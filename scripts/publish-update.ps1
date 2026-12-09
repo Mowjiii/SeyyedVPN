@@ -82,11 +82,12 @@ if (Test-Path $AndSrc) {
 
 # 4. Sync clean source trees into Open-Source Monorepo (windows/ & android/)
 Write-Host ">>> Syncing Windows & Android source trees to monorepo..."
-$robocopyExcludeDirs = @("bin", "obj", "build", ".gradle", ".idea", ".vs", "data", "core", "Release")
+$commonExcludeDirs = @("bin", "obj", "build", ".gradle", ".idea", ".vs", "data", "Release")
+$winExcludeDirs = $commonExcludeDirs + @("core")
 $robocopyExcludeFiles = @("*.jks", "*.keystore", "keystore.properties", "local.secrets.props", "local.properties", "*.gz", "*.aar", "*.svpn", "*_report.txt")
 
-& robocopy $WinSrc (Join-Path $RepoRoot "windows") /MIR /XD @robocopyExcludeDirs /XF @robocopyExcludeFiles /NFL /NDL /NJH /NJS | Out-Null
-& robocopy $AndSrc (Join-Path $RepoRoot "android") /MIR /XD @robocopyExcludeDirs /XF @robocopyExcludeFiles /NFL /NDL /NJH /NJS | Out-Null
+& robocopy $WinSrc (Join-Path $RepoRoot "windows") /MIR /XD @winExcludeDirs /XF @robocopyExcludeFiles /NFL /NDL /NJH /NJS | Out-Null
+& robocopy $AndSrc (Join-Path $RepoRoot "android") /MIR /XD @commonExcludeDirs /XF @robocopyExcludeFiles /NFL /NDL /NJH /NJS | Out-Null
 
 # 5. Build Windows Setup + Portable locally
 Write-Host ">>> Building Windows Setup & Single-File Portable v$VersionName..."

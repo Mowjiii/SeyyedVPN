@@ -1,0 +1,562 @@
+package com.windray.vpn.core
+
+import com.windray.vpn.model.AppSettings
+import com.windray.vpn.model.ServerProfile
+import com.windray.vpn.model.WarpAccount
+import org.json.JSONArray
+import org.json.JSONObject
+
+object XrayConfigBuilder {
+
+    fun buildConfig(
+        profile: ServerProfile,
+        settings: AppSettings,
+        includeTun: Boolean = true,
+        socksPort: Int = 10808,
+        httpPort: Int = 10809,
+        warpAccount: WarpAccount? = null
+    ): String {
+        val root = JSONObject()
+
+        root.put("stats", JSONObject())
+        root.put("log", JSONObject().put("loglevel", "warning"))
+
+        // Policy for traffic stats
+        val level8 = JSONObject()
+            .put("handshake", 4)
+            .put("connIdle", 300)
+            .put("uplinkOnly", 1)
+            .put("downlinkOnly", 1)
+        val policy = JSONObject()
+            .put("levels", JSONObject().put("8", level8))
+            .put(
+                "system",
+                JSONObject()
+                    .put("statsOutboundUplink", true)
+                    .put("statsOutboundDownlink", true)
+            )
+        root.put("policy", policy)
+
+        // DNS over TCP through proxy so even TCP-only tunnel relays resolve DNS cleanly
+        val dnsServer = settings.remoteDns.trim().ifBlank { "8.8.8.8" }
+        val dnsServers = JSONArray()
+            .put("tcp://$dnsServer")
+            .put("tcp://1.1.1.1")
+        root.put(
+            "dns",
+            JSONObject()
+                .put("tag", "dns-internal")
+                .put("queryStrategy", "UseIPv4")
+                .put("servers", dnsServers)
+        )
+
+        // Inbounds
+        val sniffing = JSONObject()
+            .put("enabled", true)
+            .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
+
+        val inbounds = JSONArray()
+        inbounds.put(
+            JSONObject()
+                .put("tag", "socks")
+                .put("listen", "127.0.0.1")
+                .put("port", socksPort)
+                .put("protocol", "socks")
+                .put(
+                    "settings",
+                    JSONObject()
+                        .put("auth", "noauth")
+                        .put("udp", true)
+                        .put("userLevel", 8)
+                )
+                .put("sniffing", sniffing)
+        )
+        inbounds.put(
+            JSONObject()
+                .put("tag", "http")
+                .put("listen", "127.0.0.1")
+                .put("port", httpPort)
+                .put("protocol", "http")
+                .put("settings", JSONObject().put("userLevel", 8))
+                .put("sniffing", sniffing)
+        )
+
+        if (includeTun) {
+            inbounds.put(
+                JSONObject()
+                    .put("tag", "tun")
+                    .put("protocol", "tun")
+                    .put(
+                        "settings",
+                        JSONObject()
+                            .put("name", "xray0")
+                            .put("MTU", settings.mtu.coerceIn(1280, 9000))
+                            .put("userLevel", 8)
+                    )
+                    .put("sniffing", sniffing)
+            )
+        }
+        root.put("inbounds", inbounds)
+
+        val enableWarp = settings.warpMode != 0 && warpAccount != null && warpAccount.isValid
+
+        // Outbounds
+        val outbounds = JSONArray()
+        if (enableWarp && settings.warpMode == 2 && warpAccount != null) {
+            // Full WARP Chain: default unmatched traffic exits via warp-out -> dialerProxy: proxy
+            outbounds.put(buildWarpOutbound(warpAccount, dialerTag = "proxy"))
+            outbounds.put(buildProxyOutbound(profile, tag = "proxy"))
+        } else {
+            outbounds.put(buildProxyOutbound(profile, tag = "proxy"))
+            if (enableWarp && warpAccount != null) {
+                outbounds.put(buildWarpOutbound(warpAccount, dialerTag = "proxy"))
+            }
+        }
+        outbounds.put(
+            JSONObject()
+                .put("tag", "direct")
+                .put("protocol", "freedom")
+                .put("settings", JSONObject().put("domainStrategy", "UseIP"))
+        )
+        outbounds.put(
+            JSONObject()
+                .put("tag", "dns-out")
+                .put("protocol", "dns")
+        )
+        outbounds.put(
+            JSONObject()
+                .put("tag", "block")
+                .put("protocol", "blackhole")
+        )
+        root.put("outbounds", outbounds)
+
+        // Routing
+        val rules = JSONArray()
+
+        // Route internal TCP DNS module straight through proxy node for minimal DNS latency
+        rules.put(
+            JSONObject()
+                .put("type", "field")
+                .put("inboundTag", JSONArray().put("dns-internal"))
+                .put("outboundTag", "proxy")
+        )
+
+        // Hijack port 53 DNS requests from TUN into Xray internal DNS module
+        rules.put(
+            JSONObject()
+                .put("type", "field")
+                .put("inboundTag", JSONArray().put("tun").put("socks"))
+                .put("port", 53)
+                .put("outboundTag", "dns-out")
+        )
+
+        if (settings.bypassLan) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put(
+                        "ip",
+                        JSONArray()
+                            .put("10.0.0.0/8")
+                            .put("127.0.0.0/8")
+                            .put("169.254.0.0/16")
+                            .put("172.16.0.0/12")
+                            .put("192.168.0.0/16")
+                    )
+                    .put("outboundTag", "direct")
+            )
+        }
+
+        if (settings.bypassIran) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put(
+                        "domain",
+                        JSONArray()
+                            .put("domain:ir")
+                            .put("domain:digikala.com")
+                            .put("domain:snapp.ir")
+                            .put("domain:aparat.com")
+                            .put("domain:shaparak.ir")
+                    )
+                    .put("outboundTag", "direct")
+            )
+        }
+
+        if (enableWarp && settings.warpMode == 1) {
+            val warpDomArr = JSONArray()
+            WarpManager.buildSmartDomainList(settings.customWarpDomains).forEach { d ->
+                warpDomArr.put("domain:$d")
+            }
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("domain", warpDomArr)
+                    .put("outboundTag", "warp-out")
+            )
+        }
+
+        root.put(
+            "routing",
+            JSONObject()
+                .put("domainStrategy", "IPIfNonMatch")
+                .put("rules", rules)
+        )
+
+        return root.toString(2)
+    }
+
+    private fun buildWarpOutbound(warp: WarpAccount, dialerTag: String): JSONObject {
+        val addrs = JSONArray()
+        val v4 = if (warp.addressV4.contains('/')) warp.addressV4 else "${warp.addressV4}/32"
+        addrs.put(v4)
+
+        val resArr = JSONArray()
+        if (warp.reserved.size >= 3) {
+            resArr.put(warp.reserved[0]).put(warp.reserved[1]).put(warp.reserved[2])
+        } else {
+            resArr.put(0).put(0).put(0)
+        }
+
+        val badV4Block = warp.endpointHost.startsWith("162.159.192.")
+        val host = if (warp.endpointHost.isBlank() || badV4Block) "188.114.98.224" else warp.endpointHost.trim()
+        val port = if (badV4Block || warp.endpointPort <= 0) 500 else warp.endpointPort
+        val peer = JSONObject()
+            .put("publicKey", warp.peerPublicKey)
+            .put("endpoint", "$host:$port")
+            .put("keepAlive", 25)
+
+        val settings = JSONObject()
+            .put("secretKey", warp.privateKey)
+            .put("address", addrs)
+            .put("peers", JSONArray().put(peer))
+            .put("reserved", resArr)
+            .put("mtu", 1280)
+            .put("noKernelTun", true)
+            .put("domainStrategy", "UseIPv4")
+
+        return JSONObject()
+            .put("tag", "warp-out")
+            .put("protocol", "wireguard")
+            .put("settings", settings)
+            .put(
+                "streamSettings",
+                JSONObject().put(
+                    "sockopt",
+                    JSONObject().put("dialerProxy", dialerTag)
+                )
+            )
+    }
+
+    /**
+     * Ultra-lightweight routing-free Xray config for pinging and speed testing.
+     * Avoids allocating DNS/geosite/domain-matcher tables in Go native memory so batch tests NEVER OOM!
+     */
+    fun buildMinimalTestConfig(profile: ServerProfile, httpPort: Int = 0): String {
+        val root = JSONObject()
+        root.put("log", JSONObject().put("loglevel", "none"))
+        root.put(
+            "dns",
+            JSONObject()
+                .put("tag", "dns-internal")
+                .put(
+                    "servers",
+                    JSONArray().put("8.8.8.8").put("1.1.1.1").put("85.208.254.239").put("178.22.122.100")
+                )
+        )
+
+        if (httpPort > 0) {
+            val inbounds = JSONArray()
+            inbounds.put(
+                JSONObject()
+                    .put("tag", "http")
+                    .put("listen", "127.0.0.1")
+                    .put("port", httpPort)
+                    .put("protocol", "http")
+            )
+            root.put("inbounds", inbounds)
+        }
+
+        val outbounds = JSONArray()
+        outbounds.put(buildProxyOutbound(profile, "proxy", useInternalDns = true))
+        outbounds.put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
+        root.put("outbounds", outbounds)
+        root.put(
+            "routing",
+            JSONObject()
+                .put("domainStrategy", "AsIs")
+                .put(
+                    "rules",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("type", "field")
+                            .put("inboundTag", JSONArray().put("dns-internal"))
+                            .put("outboundTag", "direct")
+                    )
+                )
+        )
+        return root.toString()
+    }
+
+    /**
+     * Single-instance multi-inbound batch ping config (identical to Windows & v2rayN!).
+     * Maps local HTTP port_i -> out_i so all servers can be tested concurrently with warm keep-alive HTTP 204 RTT
+     * inside one single reusable CoreController without spawning multiple Go Xray instances!
+     */
+    fun buildBatchPingConfig(items: List<Pair<ServerProfile, Int>>): String {
+        val inbounds = JSONArray()
+        val outbounds = JSONArray()
+        val rules = JSONArray()
+        rules.put(
+            JSONObject()
+                .put("type", "field")
+                .put("inboundTag", JSONArray().put("dns-internal"))
+                .put("outboundTag", "direct")
+        )
+
+        items.forEachIndexed { idx, (profile, port) ->
+            val inTag = "in_$idx"
+            val outTag = "out_$idx"
+
+            inbounds.put(
+                JSONObject()
+                    .put("tag", inTag)
+                    .put("listen", "127.0.0.1")
+                    .put("port", port)
+                    .put("protocol", "http")
+            )
+            outbounds.put(buildProxyOutbound(profile, outTag, useInternalDns = true))
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put(inTag))
+                    .put("outboundTag", outTag)
+            )
+        }
+
+        outbounds.put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
+
+        return JSONObject()
+            .put("log", JSONObject().put("loglevel", "none"))
+            .put(
+                "dns",
+                JSONObject()
+                    .put("tag", "dns-internal")
+                    .put(
+                        "servers",
+                        JSONArray().put("8.8.8.8").put("1.1.1.1").put("85.208.254.239").put("178.22.122.100")
+                    )
+            )
+            .put("inbounds", inbounds)
+            .put("outbounds", outbounds)
+            .put(
+                "routing",
+                JSONObject()
+                    .put("domainStrategy", "AsIs")
+                    .put("rules", rules)
+            )
+            .toString()
+    }
+
+    private fun buildProxyOutbound(p: ServerProfile, tag: String = "proxy", useInternalDns: Boolean = false): JSONObject {
+        val ob = JSONObject()
+            .put("tag", tag)
+            .put("protocol", p.protocol.lowercase())
+
+        when (p.protocol.lowercase()) {
+            "vless" -> {
+                val enc = if (p.method.isBlank() || p.method.equals("auto", ignoreCase = true)) {
+                    "none"
+                } else {
+                    p.method.trim()
+                }
+                val user = JSONObject()
+                    .put("id", p.uuidOrPassword)
+                    .put("encryption", enc)
+                    .put("level", 8)
+                if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
+                    user.put("flow", p.flow)
+                }
+                val vnext = JSONObject()
+                    .put("address", p.address)
+                    .put("port", p.port)
+                    .put("users", JSONArray().put(user))
+                ob.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
+                ob.put("streamSettings", buildStreamSettings(p))
+            }
+
+            "vmess" -> {
+                val sec = if (p.method.isBlank()) "auto" else p.method
+                val user = JSONObject()
+                    .put("id", p.uuidOrPassword)
+                    .put("alterId", p.alterId)
+                    .put("security", sec)
+                    .put("level", 8)
+                val vnext = JSONObject()
+                    .put("address", p.address)
+                    .put("port", p.port)
+                    .put("users", JSONArray().put(user))
+                ob.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
+                ob.put("streamSettings", buildStreamSettings(p))
+            }
+
+            "trojan" -> {
+                val srv = JSONObject()
+                    .put("address", p.address)
+                    .put("port", p.port)
+                    .put("password", p.uuidOrPassword)
+                    .put("level", 8)
+                ob.put("settings", JSONObject().put("servers", JSONArray().put(srv)))
+                ob.put("streamSettings", buildStreamSettings(p))
+            }
+
+            "shadowsocks" -> {
+                val srv = JSONObject()
+                    .put("address", p.address)
+                    .put("port", p.port)
+                    .put("method", p.method.ifBlank { "aes-256-gcm" })
+                    .put("password", p.uuidOrPassword)
+                    .put("level", 8)
+                ob.put("settings", JSONObject().put("servers", JSONArray().put(srv)))
+                ob.put("streamSettings", JSONObject().put("network", "tcp"))
+            }
+        }
+
+        if (useInternalDns) {
+            val ss = ob.optJSONObject("streamSettings") ?: JSONObject().also { ob.put("streamSettings", it) }
+            ss.put("sockopt", JSONObject().put("domainStrategy", "UseIP"))
+        }
+
+        ob.put("mux", JSONObject().put("enabled", false))
+        return ob
+    }
+
+    private fun buildStreamSettings(p: ServerProfile): JSONObject {
+        val ss = JSONObject()
+        val rawNet = p.network.lowercase()
+        val net = if (rawNet == "tcp" && p.headerType.equals("http", ignoreCase = true)) "tcp-http" else rawNet
+
+        when (net) {
+            "tcp-http" -> {
+                ss.put("network", "tcp")
+                val headers = JSONObject()
+                if (p.hostHeader.isNotBlank()) {
+                    val hostsArr = JSONArray()
+                    p.hostHeader.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { hostsArr.put(it) }
+                    if (hostsArr.length() > 0) headers.put("Host", hostsArr)
+                }
+                headers.put(
+                    "User-Agent",
+                    JSONArray()
+                        .put("Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/53.0.2785.143 Safari/537.36")
+                        .put("Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2 like Mac OS X) AppleWebKit/601.1 (KHTML, like Gecko) CriOS/53.0.2785.109 Mobile/14A456 Safari/601.1.46")
+                )
+                headers.put("Accept-Encoding", JSONArray().put("gzip, deflate"))
+                headers.put("Connection", JSONArray().put("keep-alive"))
+                headers.put("Pragma", JSONArray().put("no-cache"))
+
+                val paths = JSONArray()
+                val rawPath = p.path.ifBlank { "/" }
+                rawPath.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach {
+                    paths.put(if (it.startsWith("/")) it else "/$it")
+                }
+
+                val req = JSONObject()
+                    .put("version", "1.1")
+                    .put("method", "GET")
+                    .put("path", paths)
+                    .put("headers", headers)
+
+                ss.put(
+                    "tcpSettings",
+                    JSONObject().put("header", JSONObject().put("type", "http").put("request", req))
+                )
+            }
+
+            "ws" -> {
+                ss.put("network", "ws")
+                val ws = JSONObject()
+                    .put("path", p.path.ifBlank { "/" })
+                val host = p.hostHeader.ifBlank { p.sni }
+                if (host.isNotBlank()) {
+                    ws.put("host", host)
+                    ws.put("headers", JSONObject().put("Host", host))
+                }
+                ss.put("wsSettings", ws)
+            }
+
+            "grpc" -> {
+                ss.put("network", "grpc")
+                val grpc = JSONObject()
+                    .put("serviceName", p.serviceName)
+                    .put("multiMode", false)
+                ss.put("grpcSettings", grpc)
+            }
+
+            "httpupgrade" -> {
+                ss.put("network", "httpupgrade")
+                val hu = JSONObject().put("path", p.path.ifBlank { "/" })
+                if (p.hostHeader.isNotBlank()) hu.put("host", p.hostHeader)
+                ss.put("httpupgradeSettings", hu)
+            }
+
+            "xhttp" -> {
+                ss.put("network", "xhttp")
+                val xh = JSONObject()
+                    .put("path", p.path.ifBlank { "/" })
+                    .put("mode", p.xhttpMode.ifBlank { "auto" })
+                if (p.hostHeader.isNotBlank()) xh.put("host", p.hostHeader)
+                ss.put("xhttpSettings", xh)
+            }
+
+            else -> {
+                ss.put("network", "tcp")
+            }
+        }
+
+        when (p.security.lowercase()) {
+            "tls" -> {
+                ss.put("security", "tls")
+                val tls = JSONObject()
+                    .put("serverName", p.sni.ifBlank { p.address })
+                    .put("allowInsecure", p.allowInsecure)
+                    .put("fingerprint", normalizeFp(p.fingerprint))
+
+                if (p.alpn.isNotBlank()) {
+                    val alpnArr = JSONArray()
+                    p.alpn.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { alpnArr.put(it) }
+                    if (alpnArr.length() > 0) tls.put("alpn", alpnArr)
+                }
+                ss.put("tlsSettings", tls)
+            }
+
+            "reality" -> {
+                ss.put("security", "reality")
+                val reality = JSONObject()
+                    .put("serverName", p.sni.ifBlank { p.address })
+                    .put("fingerprint", normalizeFp(p.fingerprint))
+                    .put("publicKey", p.realityPublicKey)
+                    .put("shortId", p.realityShortId)
+                    .put("spiderX", p.spiderX)
+                if (p.realityPqv.isNotBlank()) {
+                    reality.put("mldsa65Verify", p.realityPqv)
+                }
+                ss.put("realitySettings", reality)
+            }
+
+            else -> {
+                ss.put("security", "none")
+            }
+        }
+
+        return ss
+    }
+
+    private fun normalizeFp(fp: String): String {
+        val f = fp.trim().lowercase()
+        return if (f in listOf("chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized")) {
+            f
+        } else "chrome"
+    }
+}

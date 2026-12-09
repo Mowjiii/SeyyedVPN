@@ -1,0 +1,1534 @@
+﻿package com.windray.vpn.core
+
+import android.content.Context
+import android.net.SSLCertificateSocketFactory
+import android.os.Build
+import android.provider.Settings
+import android.util.Base64
+import com.windray.vpn.BuildConfig
+import com.windray.vpn.model.AccountQuota
+import com.windray.vpn.model.AnnouncementItem
+import com.windray.vpn.model.AppSettings
+import com.windray.vpn.model.ServerProfile
+import com.windray.vpn.model.SubscriptionItem
+import com.windray.vpn.model.UpdateCheckInfo
+import com.windray.vpn.model.WarpAccount
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import libv2ray.CoreCallbackHandler
+import libv2ray.CoreController
+import libv2ray.Libv2ray
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import kotlin.coroutines.coroutineContext
+import kotlin.math.round
+
+data class VaultData(
+    var sessionToken: String = "",
+    var account: AccountQuota? = null,
+    var accountProfiles: MutableList<ServerProfile> = mutableListOf(),
+    var externalSubs: MutableList<SubscriptionItem> = mutableListOf(),
+    var externalProfiles: MutableList<ServerProfile> = mutableListOf(),
+    var warpAccount: WarpAccount? = null
+)
+
+class StorageManager(private val context: Context) {
+    private val dir = context.filesDir
+    private val settingsFile = File(dir, "settings_v2.json")
+    private val vaultFile = File(dir, "vault_v2.svpn")
+
+    init {
+        // Delete any legacy v1 plaintext files
+        File(dir, "profiles.json").takeIf { it.exists() }?.delete()
+        File(dir, "subscriptions.json").takeIf { it.exists() }?.delete()
+    }
+
+    fun loadSettings(): AppSettings {
+        return try {
+            if (!settingsFile.exists()) return AppSettings()
+            val o = JSONObject(settingsFile.readText())
+            AppSettings(
+                language = o.optString("language", "fa"),
+                isLightTheme = o.optBoolean("isLightTheme", false),
+                tutorialDone = o.optBoolean("tutorialDone", false),
+                spotlightTourDone = o.optBoolean("spotlightTourDone", false),
+                deviceId = o.optString("deviceId", "").ifBlank { java.util.UUID.randomUUID().toString().replace("-", "") },
+                dismissedAnnId = o.optInt("dismissedAnnId", 0),
+                bypassLan = o.optBoolean("bypassLan", true),
+                bypassIran = o.optBoolean("bypassIran", true),
+                remoteDns = o.optString("remoteDns", "8.8.8.8"),
+                mtu = o.optInt("mtu", 1400),
+                selectedServerId = o.optString("selectedServerId", ""),
+                warpMode = o.optInt("warpMode", 0).coerceIn(0, 2),
+                customWarpDomains = o.optString("customWarpDomains", "")
+            )
+        } catch (_: Exception) {
+            AppSettings()
+        }
+    }
+
+    fun saveSettings(s: AppSettings) {
+        try {
+            val o = JSONObject()
+                .put("language", s.language)
+                .put("isLightTheme", s.isLightTheme)
+                .put("tutorialDone", s.tutorialDone)
+                .put("spotlightTourDone", s.spotlightTourDone)
+                .put("deviceId", s.deviceId)
+                .put("dismissedAnnId", s.dismissedAnnId)
+                .put("bypassLan", s.bypassLan)
+                .put("bypassIran", s.bypassIran)
+                .put("remoteDns", s.remoteDns)
+                .put("mtu", s.mtu)
+                .put("selectedServerId", s.selectedServerId)
+                .put("warpMode", s.warpMode)
+                .put("customWarpDomains", s.customWarpDomains)
+            settingsFile.writeText(o.toString())
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadVault(): VaultData {
+        return try {
+            if (!vaultFile.exists()) return VaultData()
+            val blob = vaultFile.readBytes()
+            if (blob.size < 28) return VaultData()
+
+            val nonce = blob.copyOfRange(0, 12)
+            val ctAndTag = blob.copyOfRange(12, blob.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(deriveLocalKey(), "AES"), GCMParameterSpec(128, nonce))
+            val plain = String(cipher.doFinal(ctAndTag), Charsets.UTF_8)
+
+            val root = JSONObject(plain)
+            val accObj = root.optJSONObject("account")
+            val acc = if (accObj != null) {
+                AccountQuota(
+                    appUsername = accObj.optString("appUsername"),
+                    pgUsername = accObj.optString("pgUsername"),
+                    status = accObj.optString("status", "active"),
+                    usedBytes = accObj.optLong("usedBytes"),
+                    totalBytes = accObj.optLong("totalBytes"),
+                    expireUnix = accObj.optLong("expireUnix"),
+                    maxDevices = accObj.optInt("maxDevices", 3)
+                )
+            } else null
+
+            val accProfiles = deserializeProfiles(root.optJSONArray("accountProfiles"))
+                .filterNot { CountryDetector.isDummyInfoProfile(it.name, it.address, it.port) }
+                .toMutableList()
+            val extProfiles = deserializeProfiles(root.optJSONArray("externalProfiles"))
+                .filterNot { CountryDetector.isDummyInfoProfile(it.name, it.address, it.port) }
+                .toMutableList()
+            accProfiles.forEach {
+                val fromRemark = CountryDetector.detectAndClean(it.name, "").first
+                if (fromRemark != "GL") {
+                    it.countryCode = fromRemark
+                } else if (it.countryCode.isBlank() || it.countryCode == "GL") {
+                    it.countryCode = CountryDetector.detectAndClean(it.name, it.address).first
+                }
+            }
+            extProfiles.forEach {
+                val fromRemark = CountryDetector.detectAndClean(it.name, "").first
+                if (fromRemark != "GL") {
+                    it.countryCode = fromRemark
+                } else if (it.countryCode.isBlank() || it.countryCode == "GL") {
+                    it.countryCode = CountryDetector.detectAndClean(it.name, it.address).first
+                }
+            }
+
+            val warpObj = root.optJSONObject("warpAccount")
+            val warpAcc = if (warpObj != null) {
+                val rArr = warpObj.optJSONArray("reserved")
+                val resList = if (rArr != null && rArr.length() >= 3) {
+                    listOf(rArr.optInt(0, 0), rArr.optInt(1, 0), rArr.optInt(2, 0))
+                } else listOf(0, 0, 0)
+                WarpAccount(
+                    privateKey = warpObj.optString("privateKey"),
+                    publicKey = warpObj.optString("publicKey"),
+                    deviceId = warpObj.optString("deviceId"),
+                    addressV4 = warpObj.optString("addressV4", "172.16.0.2"),
+                    addressV6 = warpObj.optString("addressV6"),
+                    peerPublicKey = warpObj.optString("peerPublicKey", "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="),
+                    endpointHost = warpObj.optString("endpointHost", "188.114.98.224"),
+                    endpointPort = warpObj.optInt("endpointPort", 500),
+                    reserved = resList,
+                    warpActivated = warpObj.optBoolean("warpActivated", false)
+                ).takeIf { it.isValid }
+            } else null
+
+            VaultData(
+                sessionToken = root.optString("sessionToken"),
+                account = acc,
+                accountProfiles = accProfiles,
+                externalSubs = deserializeSubs(root.optJSONArray("externalSubs")),
+                externalProfiles = extProfiles,
+                warpAccount = warpAcc
+            )
+        } catch (_: Exception) {
+            VaultData()
+        }
+    }
+
+    fun saveVault(v: VaultData) {
+        try {
+            v.accountProfiles.forEach { it.rawUri = "" }
+            v.externalProfiles.forEach { it.rawUri = "" }
+
+            val root = JSONObject()
+                .put("sessionToken", v.sessionToken)
+                .put("accountProfiles", serializeProfiles(v.accountProfiles))
+                .put("externalSubs", serializeSubs(v.externalSubs))
+                .put("externalProfiles", serializeProfiles(v.externalProfiles))
+
+            v.warpAccount?.takeIf { it.isValid }?.let { w ->
+                val resJson = JSONArray()
+                w.reserved.take(3).forEach { resJson.put(it) }
+                root.put(
+                    "warpAccount",
+                    JSONObject()
+                        .put("privateKey", w.privateKey)
+                        .put("publicKey", w.publicKey)
+                        .put("deviceId", w.deviceId)
+                        .put("addressV4", w.addressV4)
+                        .put("addressV6", w.addressV6)
+                        .put("peerPublicKey", w.peerPublicKey)
+                        .put("endpointHost", w.endpointHost)
+                        .put("endpointPort", w.endpointPort)
+                        .put("reserved", resJson)
+                        .put("warpActivated", w.warpActivated)
+                )
+            }
+
+            v.account?.let { a ->
+                root.put(
+                    "account",
+                    JSONObject()
+                        .put("appUsername", a.appUsername)
+                        .put("pgUsername", a.pgUsername)
+                        .put("status", a.status)
+                        .put("usedBytes", a.usedBytes)
+                        .put("totalBytes", a.totalBytes)
+                        .put("expireUnix", a.expireUnix)
+                        .put("maxDevices", a.maxDevices)
+                )
+            }
+
+            val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(deriveLocalKey(), "AES"), GCMParameterSpec(128, nonce))
+            val ctAndTag = cipher.doFinal(root.toString().toByteArray(Charsets.UTF_8))
+
+            vaultFile.writeBytes(nonce + ctAndTag)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Used by WindRayVpnService to look up the selected locked profile from the encrypted vault.
+     */
+    fun loadProfiles(): MutableList<ServerProfile> {
+        val v = loadVault()
+        val combined = mutableListOf<ServerProfile>()
+        combined.addAll(v.accountProfiles)
+        combined.addAll(v.externalProfiles)
+        return combined
+    }
+
+    private fun deriveLocalKey(): ByteArray {
+        val androidId = try {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "seyyed_dev"
+        } catch (_: Exception) {
+            "seyyed_dev"
+        }
+        val seed = "SeyyedVPN_AndroidVault_2026:${context.packageName}:$androidId"
+        return MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun serializeProfiles(list: List<ServerProfile>): JSONArray {
+        val arr = JSONArray()
+        for (p in list) {
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("countryCode", p.countryCode)
+                    .put("protocol", p.protocol)
+                    .put("address", p.address)
+                    .put("port", p.port)
+                    .put("uuidOrPassword", p.uuidOrPassword)
+                    .put("method", p.method)
+                    .put("alterId", p.alterId)
+                    .put("flow", p.flow)
+                    .put("network", p.network)
+                    .put("headerType", p.headerType)
+                    .put("hostHeader", p.hostHeader)
+                    .put("path", p.path)
+                    .put("serviceName", p.serviceName)
+                    .put("security", p.security)
+                    .put("sni", p.sni)
+                    .put("fingerprint", p.fingerprint)
+                    .put("alpn", p.alpn)
+                    .put("allowInsecure", p.allowInsecure)
+                    .put("realityPublicKey", p.realityPublicKey)
+                    .put("realityShortId", p.realityShortId)
+                    .put("realityPqv", p.realityPqv)
+                    .put("spiderX", p.spiderX)
+                    .put("xhttpMode", p.xhttpMode)
+                    .put("subscriptionId", p.subscriptionId)
+                    .put("groupName", p.groupName)
+                    .put("isFavorite", p.isFavorite)
+            )
+        }
+        return arr
+    }
+
+    private fun deserializeProfiles(arr: JSONArray?): MutableList<ServerProfile> {
+        val list = mutableListOf<ServerProfile>()
+        if (arr == null) return list
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            list.add(
+                ServerProfile(
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    countryCode = o.optString("countryCode", "GL"),
+                    protocol = o.optString("protocol", "vless"),
+                    address = o.optString("address"),
+                    port = o.optInt("port", 443),
+                    uuidOrPassword = o.optString("uuidOrPassword"),
+                    method = o.optString("method", "auto"),
+                    alterId = o.optInt("alterId", 0),
+                    flow = o.optString("flow"),
+                    network = o.optString("network", "tcp"),
+                    headerType = o.optString("headerType", "none"),
+                    hostHeader = o.optString("hostHeader"),
+                    path = o.optString("path"),
+                    serviceName = o.optString("serviceName"),
+                    security = o.optString("security", "none"),
+                    sni = o.optString("sni"),
+                    fingerprint = o.optString("fingerprint", "chrome"),
+                    alpn = o.optString("alpn"),
+                    allowInsecure = o.optBoolean("allowInsecure", false),
+                    realityPublicKey = o.optString("realityPublicKey"),
+                    realityShortId = o.optString("realityShortId"),
+                    realityPqv = o.optString("realityPqv"),
+                    spiderX = o.optString("spiderX"),
+                    xhttpMode = o.optString("xhttpMode"),
+                    rawUri = "",
+                    subscriptionId = o.optString("subscriptionId"),
+                    groupName = o.optString("groupName", "SeyyedVPN"),
+                    isFavorite = o.optBoolean("isFavorite", false)
+                )
+            )
+        }
+        return list
+    }
+
+    private fun serializeSubs(subs: List<SubscriptionItem>): JSONArray {
+        val arr = JSONArray()
+        for (s in subs) {
+            arr.put(
+                JSONObject()
+                    .put("id", s.id)
+                    .put("name", s.name)
+                    .put("url", s.url)
+                    .put("lastUpdatedMs", s.lastUpdatedMs)
+                    .put("serverCount", s.serverCount)
+                    .put("uploadBytes", s.uploadBytes)
+                    .put("downloadBytes", s.downloadBytes)
+                    .put("totalBytes", s.totalBytes)
+                    .put("expireUnix", s.expireUnix)
+            )
+        }
+        return arr
+    }
+
+    private fun deserializeSubs(arr: JSONArray?): MutableList<SubscriptionItem> {
+        val list = mutableListOf<SubscriptionItem>()
+        if (arr == null) return list
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            list.add(
+                SubscriptionItem(
+                    id = o.optString("id"),
+                    name = o.optString("name", "External Sub"),
+                    url = o.optString("url"),
+                    lastUpdatedMs = o.optLong("lastUpdatedMs", 0L),
+                    serverCount = o.optInt("serverCount", 0),
+                    uploadBytes = o.optLong("uploadBytes", 0L),
+                    downloadBytes = o.optLong("downloadBytes", 0L),
+                    totalBytes = o.optLong("totalBytes", 0L),
+                    expireUnix = o.optLong("expireUnix", 0L)
+                )
+            )
+        }
+        return list
+    }
+}
+
+data class SyncPayloadResult(
+    val sessionToken: String,
+    val account: AccountQuota,
+    val lockedProfiles: List<ServerProfile>,
+    val announcements: List<AnnouncementItem>
+)
+
+data class HeartbeatResult(
+    val shouldKick: Boolean,
+    val reasonFa: String = "",
+    val reasonEn: String = ""
+)
+
+/**
+ * Anti-sanction resilient HTTPS connector:
+ * Transparently bypasses broken/filtered Iranian ISP DNS or blocked Android Private DNS
+ * using direct UDP DNS (8.8.8.8 / 1.1.1.1 / Electro / Shecan) + DNS-over-HTTPS (DoH)
+ * while enforcing full TLS SNI and strict SSL hostname certificate verification.
+ */
+object ResilientDnsHttps {
+    private data class CachedIp(val ip: String, val expiresAtMs: Long)
+    private val cache = ConcurrentHashMap<String, CachedIp>()
+
+    private class SniSslSocketFactory(
+        private val sniHost: String,
+        handshakeTimeoutMs: Int
+    ) : SSLSocketFactory() {
+        @Suppress("DEPRECATION")
+        private val delegate = SSLCertificateSocketFactory.getDefault(handshakeTimeoutMs) as SSLCertificateSocketFactory
+
+        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+
+        private fun prepareAndVerify(sock: Socket): Socket {
+            if (sock is SSLSocket) {
+                delegate.setUseSessionTickets(sock, true)
+                delegate.setHostname(sock, sniHost)
+                sock.startHandshake()
+                if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(sniHost, sock.session)) {
+                    sock.close()
+                    throw SSLPeerUnverifiedException("Hostname $sniHost not verified")
+                }
+            }
+            return sock
+        }
+
+        override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket =
+            prepareAndVerify(delegate.createSocket(s, host, port, autoClose))
+
+        override fun createSocket(host: String?, port: Int): Socket =
+            prepareAndVerify(delegate.createSocket(host, port))
+
+        override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+            prepareAndVerify(delegate.createSocket(host, port, localHost, localPort))
+
+        override fun createSocket(host: InetAddress?, port: Int): Socket =
+            prepareAndVerify(delegate.createSocket(host, port))
+
+        override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
+            prepareAndVerify(delegate.createSocket(address, port, localAddress, localPort))
+    }
+
+    fun openConnection(urlStr: String, connectTimeoutMs: Int = 12000, readTimeoutMs: Int = 12000): HttpURLConnection {
+        val parsed = URL(urlStr)
+        val host = parsed.host
+        if (host.isNullOrBlank() || isLiteralIp(host) || !parsed.protocol.equals("https", ignoreCase = true)) {
+            return (parsed.openConnection() as HttpURLConnection).apply {
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+            }
+        }
+
+        // 1) Try standard OS DNS first if it returns a clean, non-poisoned public IP
+        val osIp = tryResolveCleanOsDns(host)
+        if (osIp != null) {
+            return (parsed.openConnection() as HttpURLConnection).apply {
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+            }
+        }
+
+        // 2) OS DNS failed (UnknownHostException) or was poisoned (10.10.34.x) -> resolve via UDP DNS / DoH!
+        val fallbackIp = resolveFallbackIp(host)
+        if (fallbackIp == null) {
+            return (parsed.openConnection() as HttpURLConnection).apply {
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+            }
+        }
+
+        val portPart = if (parsed.port > 0) ":${parsed.port}" else ""
+        val pathAndQuery = buildString {
+            append(if (parsed.path.isNullOrEmpty()) "/" else parsed.path)
+            if (!parsed.query.isNullOrEmpty()) append("?").append(parsed.query)
+        }
+        val directUrl = URL("https://$fallbackIp$portPart$pathAndQuery")
+        return (directUrl.openConnection() as HttpsURLConnection).apply {
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
+            instanceFollowRedirects = false
+            sslSocketFactory = SniSslSocketFactory(host, connectTimeoutMs)
+            hostnameVerifier = HostnameVerifier { _, session ->
+                HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session)
+            }
+            setRequestProperty("Host", host)
+        }
+    }
+
+    fun resolveHostIps(host: String): List<String> =
+        listOfNotNull(tryResolveCleanOsDns(host) ?: resolveFallbackIp(host))
+
+    private fun isLiteralIp(host: String): Boolean {
+        return host.contains(':') || host.all { it.isDigit() || it == '.' }
+    }
+
+    private fun isCleanPublicIp(addr: InetAddress): Boolean {
+        if (addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress) return false
+        if (addr is Inet4Address) {
+            val b0 = addr.address[0].toInt() and 0xFF
+            // Reject Iranian ISP DNS-poisoning sinkholes (10.x.x.x) and invalid 0.x / 127.x
+            if (b0 == 0 || b0 == 10 || b0 == 127) return false
+        }
+        return true
+    }
+
+    private fun tryResolveCleanOsDns(host: String): String? {
+        return try {
+            val all = InetAddress.getAllByName(host)
+            val cleanV4 = all.firstOrNull { it is Inet4Address && isCleanPublicIp(it) }
+                ?: all.firstOrNull { isCleanPublicIp(it) }
+            cleanV4?.hostAddress?.also { ip ->
+                cache[host.lowercase()] = CachedIp(ip, System.currentTimeMillis() + 600_000L)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun resolveFallbackIp(host: String): String? {
+        val key = host.lowercase()
+        val now = System.currentTimeMillis()
+        cache[key]?.let { if (it.expiresAtMs > now) return it.ip }
+
+        for (resolver in listOf("8.8.8.8", "1.1.1.1", "85.208.254.239", "178.22.122.100")) {
+            val ip = queryUdpDnsARecord(host, resolver)
+            if (ip != null) {
+                cache[key] = CachedIp(ip, now + 600_000L)
+                return ip
+            }
+        }
+
+        for (dohUrl in listOf(
+            "https://1.1.1.1/dns-query?name=$host&type=A",
+            "https://8.8.8.8/resolve?name=$host&type=A"
+        )) {
+            try {
+                val c = (URL(dohUrl).openConnection() as HttpsURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                    setRequestProperty("Accept", "application/dns-json")
+                }
+                try {
+                    if (c.responseCode in 200..299) {
+                        val txt = c.inputStream.bufferedReader().use { it.readText() }
+                        val ans = JSONObject(txt).optJSONArray("Answer")
+                        if (ans != null) {
+                            for (i in 0 until ans.length()) {
+                                val item = ans.getJSONObject(i)
+                                if (item.optInt("type") == 1) {
+                                    val data = item.optString("data").trim()
+                                    if (data.isNotEmpty() && !data.startsWith("10.") && !data.startsWith("127.")) {
+                                        cache[key] = CachedIp(data, now + 600_000L)
+                                        return data
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    c.disconnect()
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    private fun queryUdpDnsARecord(domain: String, dnsServerIp: String): String? {
+        return try {
+            val bos = ByteArrayOutputStream(64)
+            bos.write(byteArrayOf(0xAB.toByte(), 0xCD.toByte(), 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
+            for (label in domain.trim('.').split('.')) {
+                val lb = label.toByteArray(Charsets.US_ASCII)
+                bos.write(lb.size)
+                bos.write(lb)
+            }
+            bos.write(0)
+            bos.write(byteArrayOf(0x00, 0x01, 0x00, 0x01))
+            val reqBytes = bos.toByteArray()
+
+            DatagramSocket().use { sock ->
+                sock.soTimeout = 1400
+                val pkt = DatagramPacket(reqBytes, reqBytes.size, InetAddress.getByName(dnsServerIp), 53)
+                sock.send(pkt)
+                val buf = ByteArray(512)
+                val resp = DatagramPacket(buf, buf.size)
+                sock.receive(resp)
+                if (resp.length < 12) return null
+                val qdCount = ((buf[4].toInt() and 0xFF) shl 8) or (buf[5].toInt() and 0xFF)
+                val anCount = ((buf[6].toInt() and 0xFF) shl 8) or (buf[7].toInt() and 0xFF)
+                if (anCount <= 0) return null
+
+                var offset = 12
+                repeat(qdCount) {
+                    offset = skipDnsName(buf, resp.length, offset) + 4
+                }
+                for (a in 0 until anCount) {
+                    if (offset + 10 > resp.length) break
+                    offset = skipDnsName(buf, resp.length, offset)
+                    if (offset + 10 > resp.length) break
+                    val rType = ((buf[offset].toInt() and 0xFF) shl 8) or (buf[offset + 1].toInt() and 0xFF)
+                    val rdLen = ((buf[offset + 8].toInt() and 0xFF) shl 8) or (buf[offset + 9].toInt() and 0xFF)
+                    offset += 10
+                    if (offset + rdLen > resp.length) break
+                    if (rType == 1 && rdLen == 4) {
+                        val b0 = buf[offset].toInt() and 0xFF
+                        val b1 = buf[offset + 1].toInt() and 0xFF
+                        val b2 = buf[offset + 2].toInt() and 0xFF
+                        val b3 = buf[offset + 3].toInt() and 0xFF
+                        if (b0 != 0 && b0 != 10 && b0 != 127) {
+                            return "$b0.$b1.$b2.$b3"
+                        }
+                    }
+                    offset += rdLen
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun skipDnsName(buf: ByteArray, limit: Int, start: Int): Int {
+        var idx = start
+        while (idx < limit) {
+            val len = buf[idx].toInt() and 0xFF
+            if (len == 0) return idx + 1
+            if ((len and 0xC0) == 0xC0) return idx + 2
+            idx += 1 + len
+        }
+        return idx
+    }
+}
+
+object BackendApi {
+    const val BASE_URL = "https://api.itcenter.blog"
+    const val CURRENT_VERSION_CODE = 270
+    const val CURRENT_VERSION_NAME = "2.7.0"
+    private val PEPPER: String
+        get() = BuildConfig.SEYYEDVPN_PEPPER
+
+    private val deviceName: String
+        get() = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+
+    suspend fun checkHeartbeat(sessionToken: String, deviceId: String): HeartbeatResult = withContext(Dispatchers.IO) {
+        if (sessionToken.isBlank()) return@withContext HeartbeatResult(false)
+        try {
+            val conn = ResilientDnsHttps.openConnection("$BASE_URL/api/v1/client/heartbeat", 5000, 5000).apply {
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $sessionToken")
+                setRequestProperty("X-Device-Id", deviceId)
+            }
+            try {
+                val code = conn.responseCode
+                if (code == 401 || code == 403) {
+                    val body = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    return@withContext try {
+                        val o = JSONObject(body)
+                        HeartbeatResult(
+                            shouldKick = o.optBoolean("kick", true),
+                            reasonFa = o.optString("reason_fa", "Ø­Ø³Ø§Ø¨ Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø´Ù…Ø§ Ù…Ø³Ø¯ÙˆØ¯ Ø´Ø¯."),
+                            reasonEn = o.optString("reason_en", "Account suspended by admin.")
+                        )
+                    } catch (_: Exception) {
+                        HeartbeatResult(true, "Ø­Ø³Ø§Ø¨ Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø´Ù…Ø§ ØªÙˆØ³Ø· Ù…Ø¯ÛŒØ±ÛŒØª Ù…Ø³Ø¯ÙˆØ¯ Ø´Ø¯.", "Account suspended by admin.")
+                    }
+                }
+                HeartbeatResult(false)
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            HeartbeatResult(false)
+        }
+    }
+
+    suspend fun login(username: String, password: String, deviceId: String): SyncPayloadResult = withContext(Dispatchers.IO) {
+        val req = JSONObject()
+            .put("username", username)
+            .put("password", password)
+            .put("device_id", deviceId)
+            .put("device_name", deviceName)
+            .put("platform", "android")
+        val obj = postJson("/api/v1/auth/login", req)
+        parseSyncObject(obj, deviceId)
+    }
+
+    suspend fun inspectSub(subUrl: String): JSONObject = withContext(Dispatchers.IO) {
+        postJson("/api/v1/auth/sub/inspect", JSONObject().put("sub_url", subUrl))
+    }
+
+    suspend fun completeSub(subUrl: String, mode: String, username: String, password: String, deviceId: String): SyncPayloadResult =
+        withContext(Dispatchers.IO) {
+            val req = JSONObject()
+                .put("sub_url", subUrl)
+                .put("mode", mode)
+                .put("username", username)
+                .put("password", password)
+                .put("device_id", deviceId)
+                .put("device_name", deviceName)
+                .put("platform", "android")
+            val obj = postJson("/api/v1/auth/sub/complete", req)
+            parseSyncObject(obj, deviceId)
+        }
+
+    suspend fun authCodeRaw(codeOrLink: String, username: String?, password: String?, deviceId: String): JSONObject =
+        withContext(Dispatchers.IO) {
+            val req = JSONObject()
+                .put("code_or_link", codeOrLink)
+                .put("device_id", deviceId)
+                .put("device_name", deviceName)
+                .put("platform", "android")
+            if (!username.isNullOrBlank()) req.put("username", username)
+            if (!password.isNullOrBlank()) req.put("password", password)
+            postJson("/api/v1/auth/code", req)
+        }
+
+    suspend fun syncSession(sessionToken: String, deviceId: String): SyncPayloadResult = withContext(Dispatchers.IO) {
+        val conn = ResilientDnsHttps.openConnection("$BASE_URL/api/v1/client/sync", 15000, 15000).apply {
+            requestMethod = "POST"
+            setRequestProperty("Authorization", "Bearer $sessionToken")
+            setRequestProperty("X-Device-Id", deviceId)
+        }
+        try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) throw IllegalStateException(extractError(body, code))
+            parseSyncObject(JSONObject(body), deviceId)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    fun getInstalledVersionCode(context: Context): Int {
+        return try {
+            val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode.toInt()
+            else @Suppress("DEPRECATION") pi.versionCode
+        } catch (_: Exception) {
+            CURRENT_VERSION_CODE
+        }
+    }
+
+    fun getInstalledVersionName(context: Context): String {
+        return try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: CURRENT_VERSION_NAME
+        } catch (_: Exception) {
+            CURRENT_VERSION_NAME
+        }
+    }
+
+    suspend fun checkUpdate(context: Context? = null): UpdateCheckInfo? = withContext(Dispatchers.IO) {
+        try {
+            val verCode = if (context != null) getInstalledVersionCode(context) else CURRENT_VERSION_CODE
+            val conn = ResilientDnsHttps.openConnection(
+                "$BASE_URL/api/v1/client/update-check?platform=android&version_code=$verCode",
+                10000,
+                10000
+            ).apply {
+                requestMethod = "GET"
+            }
+            try {
+                if (conn.responseCode !in 200..299) return@withContext null
+                val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                UpdateCheckInfo(
+                    hasUpdate = o.optBoolean("has_update", false),
+                    isForce = o.optBoolean("is_force", false),
+                    versionName = o.optString("version_name"),
+                    versionCode = o.optInt("version_code"),
+                    downloadUrl = o.optString("download_url"),
+                    changelogFa = o.optString("changelog_fa"),
+                    changelogEn = o.optString("changelog_en"),
+                    announcements = parseAnnouncements(o.optJSONArray("announcements"))
+                )
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun parseSyncObject(obj: JSONObject, deviceId: String): SyncPayloadResult {
+        val tok = obj.optString("session_token")
+        val accObj = obj.getJSONObject("account")
+        val acc = AccountQuota(
+            appUsername = accObj.optString("app_username"),
+            pgUsername = accObj.optString("pg_username"),
+            status = accObj.optString("status", "active"),
+            usedBytes = accObj.optLong("used_bytes"),
+            totalBytes = accObj.optLong("total_bytes"),
+            expireUnix = accObj.optLong("expire_unix"),
+            maxDevices = accObj.optInt("max_devices", 3)
+        )
+        val enc = obj.optString("encrypted_payload")
+        val profiles = decryptAndParseProfiles(enc, tok, deviceId)
+        val anns = parseAnnouncements(obj.optJSONArray("announcements"))
+        return SyncPayloadResult(tok, acc, profiles, anns)
+    }
+
+    private fun decryptAndParseProfiles(encryptedB64: String, sessionToken: String, deviceId: String): List<ServerProfile> {
+        if (encryptedB64.isBlank()) return emptyList()
+        val keyBytes = MessageDigest.getInstance("SHA-256")
+            .digest("$PEPPER:$sessionToken:$deviceId".toByteArray(Charsets.UTF_8))
+        val blob = Base64.decode(encryptedB64, Base64.DEFAULT)
+        if (blob.size < 28) return emptyList()
+
+        val nonce = blob.copyOfRange(0, 12)
+        val ctAndTag = blob.copyOfRange(12, blob.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, nonce))
+        val plainJson = String(cipher.doFinal(ctAndTag), Charsets.UTF_8)
+
+        val arr = JSONObject(plainJson).optJSONArray("links") ?: return emptyList()
+        val sb = StringBuilder()
+        for (i in 0 until arr.length()) {
+            sb.appendLine(arr.optString(i))
+        }
+        val parsed = V2RayLinkParser.parseInput(sb.toString(), "SeyyedVPN", "MAIN_ACCOUNT")
+        parsed.profiles.forEach { it.rawUri = "" } // Wipe raw link so it can never be extracted
+        return parsed.profiles
+    }
+
+    private fun parseAnnouncements(arr: JSONArray?): List<AnnouncementItem> {
+        val list = mutableListOf<AnnouncementItem>()
+        if (arr == null) return list
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            list.add(
+                AnnouncementItem(
+                    id = o.optInt("id"),
+                    titleFa = o.optString("title_fa"),
+                    titleEn = o.optString("title_en"),
+                    bodyFa = o.optString("body_fa"),
+                    bodyEn = o.optString("body_en")
+                )
+            )
+        }
+        return list
+    }
+
+    private fun postJson(path: String, payload: JSONObject): JSONObject {
+        val conn = ResilientDnsHttps.openConnection("$BASE_URL$path", 15000, 15000).apply {
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) throw IllegalStateException(extractError(body, code))
+            return JSONObject(body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun extractError(body: String, code: Int): String {
+        return try {
+            JSONObject(body).optString("detail").ifBlank { "HTTP $code" }
+        } catch (_: Exception) {
+            "Ø®Ø·Ø§ÛŒ Ø§Ø±ØªØ¨Ø§Ø· Ø¨Ø§ Ø³Ø±ÙˆØ± (Ú©Ø¯ $code)"
+        }
+    }
+}
+
+object SubscriptionFetcher {
+    suspend fun fetch(sub: SubscriptionItem): List<ServerProfile> = withContext(Dispatchers.IO) {
+        val conn = ResilientDnsHttps.openConnection(sub.url, 15000, 15000).apply {
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "v2rayNG/1.9.30")
+            setRequestProperty("Accept", "*/*")
+        }
+
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+
+            val userInfo = conn.getHeaderField("subscription-userinfo") ?: conn.getHeaderField("Subscription-Userinfo")
+            if (!userInfo.isNullOrBlank()) {
+                for (part in userInfo.split(';')) {
+                    val eq = part.indexOf('=')
+                    if (eq <= 0) continue
+                    val k = part.substring(0, eq).trim().lowercase()
+                    val v = part.substring(eq + 1).trim().substringBefore('.').toLongOrNull() ?: continue
+                    when (k) {
+                        "upload" -> sub.uploadBytes = v
+                        "download" -> sub.downloadBytes = v
+                        "total" -> sub.totalBytes = v
+                        "expire" -> sub.expireUnix = v
+                    }
+                }
+            }
+
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val parsed = V2RayLinkParser.parseInput(body, sub.name, sub.id)
+            parsed.profiles.forEach { it.rawUri = "" } // Lock external sub servers too
+            sub.serverCount = parsed.profiles.size
+            sub.lastUpdatedMs = System.currentTimeMillis()
+            parsed.profiles
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
+object NetworkTester {
+    private const val REAL_DELAY_URL = "https://www.gstatic.com/generate_204"
+    private const val CF_DOWN_URL = "https://speed.cloudflare.com/__down?bytes=16000000"
+    private const val CF_UP_URL = "https://speed.cloudflare.com/__up"
+
+    private val speedTestMutex = Mutex()
+    private var sharedSpeedCtrl: CoreController? = null
+
+    private fun getOrCreateSpeedController(): CoreController {
+        var ctrl = sharedSpeedCtrl
+        if (ctrl == null) {
+            val cb = object : CoreCallbackHandler {
+                override fun startup(): Long = 0L
+                override fun shutdown(): Long = 0L
+                override fun onEmitStatus(code: Long, msg: String?): Long = 0L
+            }
+            ctrl = Libv2ray.newCoreController(cb)
+            sharedSpeedCtrl = ctrl
+        }
+        return ctrl!!
+    }
+
+    /**
+     * Measures TRUE V2Ray 1-RTT tunnel HTTP 204 latency (Real Delay matching v2rayN!)
+     * using a single shared batch multi-inbound CoreController + warm persistent keep-alive tunnel probes.
+     */
+    suspend fun pingAll(
+        profiles: List<ServerProfile>,
+        @Suppress("UNUSED_PARAMETER") settings: AppSettings = AppSettings(),
+        onEachDone: (ServerProfile) -> Unit
+    ) {
+        if (profiles.isEmpty()) return
+        profiles.forEach { it.latencyMs = -2 }
+
+        speedTestMutex.withLock {
+            withContext(Dispatchers.IO) {
+                val valid = profiles.filter { it.address.isNotBlank() }
+                val invalid = profiles.filter { it.address.isBlank() }
+                for (inv in invalid) {
+                    inv.latencyMs = 0
+                    withContext(Dispatchers.Main) { onEachDone(inv) }
+                }
+                if (valid.isEmpty()) return@withContext
+
+                val items = valid.map { it to allocateFreePort() }
+                val ctrl = getOrCreateSpeedController()
+                var startedBatch = false
+
+                try {
+                    try {
+                        if (ctrl.isRunning) ctrl.stopLoop()
+                    } catch (_: Exception) {}
+
+                    val batchCfg = XrayConfigBuilder.buildBatchPingConfig(items)
+                    ctrl.startLoop(batchCfg, 0)
+                    startedBatch = ctrl.isRunning && waitForLocalPort(items[0].second, 1100L)
+
+                    if (startedBatch) {
+                        // Two-Stage Batch Real Ping (identical to Windows & v2rayN!):
+                        // Stage 1: Warm up DNS + TCP + REALITY/TLS/ML-KEM + TLS tunnels in parallel
+                        val warmSessions = coroutineScope {
+                            val warmSem = Semaphore(6)
+                            items.map { (p, port) ->
+                                async(Dispatchers.IO) {
+                                    warmSem.withPermit {
+                                        val sess = openWarmSslTunnelSession(p, port, 5600)
+                                        if (sess == null) {
+                                            p.latencyMs = 0
+                                            withContext(Dispatchers.Main) { onEachDone(p) }
+                                        }
+                                        sess
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+
+                        // Stage 2: Measure pure 1-RTT HTTP 204 round-trips on the quiet line (zero handshake contention!)
+                        try {
+                            coroutineScope {
+                                val probeSem = Semaphore(2)
+                                warmSessions.filterNotNull().map { sess ->
+                                    async(Dispatchers.IO) {
+                                        probeSem.withPermit {
+                                            try {
+                                                val rtts = probeRttsOnOpenSession(sess.sslSock, sampleCount = 3)
+                                                val ms = rtts.minOrNull() ?: 0
+                                                sess.profile.latencyMs = ms
+                                                withContext(Dispatchers.Main) { onEachDone(sess.profile) }
+                                            } finally {
+                                                sess.close()
+                                            }
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                        } finally {
+                            warmSessions.forEach { it?.close() }
+                        }
+                    } else {
+                        // Graceful per-profile fallback if one external link had invalid syntax in batch
+                        for (p in valid) {
+                            coroutineContext.ensureActive()
+                            p.latencyMs = measureSingleProfileFallbackLocked(ctrl, p)
+                            withContext(Dispatchers.Main) { onEachDone(p) }
+                        }
+                    }
+                } finally {
+                    try {
+                        if (ctrl.isRunning) ctrl.stopLoop()
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    suspend fun pingOne(profile: ServerProfile, @Suppress("UNUSED_PARAMETER") settings: AppSettings = AppSettings()): Int =
+        speedTestMutex.withLock {
+            withContext(Dispatchers.IO) {
+                if (profile.address.isBlank()) {
+                    profile.latencyMs = 0
+                    return@withContext 0
+                }
+                val ctrl = getOrCreateSpeedController()
+                val ms = measureSingleProfileFallbackLocked(ctrl, profile)
+                profile.latencyMs = ms
+                ms
+            }
+        }
+
+    private fun measureSingleProfileFallbackLocked(ctrl: CoreController, profile: ServerProfile): Int {
+        val port = allocateFreePort()
+        return try {
+            try {
+                if (ctrl.isRunning) ctrl.stopLoop()
+            } catch (_: Exception) {}
+            val cfg = XrayConfigBuilder.buildMinimalTestConfig(profile, httpPort = port)
+            ctrl.startLoop(cfg, 0)
+            if (!ctrl.isRunning || !waitForLocalPort(port, 1000L)) return 0
+            measureWarmTunnelHttp204(port, 5600)
+        } catch (_: Exception) {
+            0
+        } finally {
+            try {
+                if (ctrl.isRunning) ctrl.stopLoop()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun allocateFreePort(): Int {
+        return ServerSocket(0).use { it.localPort }
+    }
+
+    private fun waitForLocalPort(port: Int, maxWaitMs: Long = 900L): Boolean {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress("127.0.0.1", port), 100)
+                    return true
+                }
+            } catch (_: Exception) {
+                try { Thread.sleep(55) } catch (_: InterruptedException) { break }
+            }
+        }
+        return false
+    }
+
+    private class WarmSslTunnelSession(
+        val profile: ServerProfile,
+        val rawSock: Socket,
+        val sslSock: SSLSocket
+    ) {
+        fun close() {
+            try { sslSock.close() } catch (_: Exception) {}
+            try { rawSock.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun openWarmSslTunnelSession(profile: ServerProfile, proxyPort: Int, timeoutMs: Int): WarmSslTunnelSession? {
+        val targetHost = "www.gstatic.com"
+        val rawSock = Socket()
+        try {
+            rawSock.tcpNoDelay = true
+            rawSock.soTimeout = timeoutMs
+            rawSock.connect(InetSocketAddress("127.0.0.1", proxyPort), timeoutMs)
+
+            val connectReq = (
+                "CONNECT $targetHost:443 HTTP/1.1\r\n" +
+                    "Host: $targetHost:443\r\n" +
+                    "Proxy-Connection: keep-alive\r\n\r\n"
+                ).toByteArray(Charsets.US_ASCII)
+            rawSock.getOutputStream().write(connectReq)
+            rawSock.getOutputStream().flush()
+
+            val (proxyCode, _) = readHttpHeaderBlock(rawSock.getInputStream())
+            if (proxyCode !in 200..299) {
+                try { rawSock.close() } catch (_: Exception) {}
+                return null
+            }
+
+            val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val sslSock = sslFactory.createSocket(rawSock, targetHost, 443, true) as SSLSocket
+            sslSock.tcpNoDelay = true
+            sslSock.soTimeout = timeoutMs
+            sslSock.startHandshake()
+            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(targetHost, sslSock.session)) {
+                try { sslSock.close() } catch (_: Exception) {}
+                try { rawSock.close() } catch (_: Exception) {}
+                return null
+            }
+
+            // Send 1 warm-up HTTP 204 GET so Google's HTTP/1.1 edge pipe is 100% warm before RTT sampling!
+            val warmGet = (
+                "GET /generate_204 HTTP/1.1\r\n" +
+                    "Host: $targetHost\r\n" +
+                    "User-Agent: Mozilla/5.0\r\n" +
+                    "Connection: keep-alive\r\n\r\n"
+                ).toByteArray(Charsets.US_ASCII)
+            sslSock.getOutputStream().write(warmGet)
+            sslSock.getOutputStream().flush()
+            val (warmStatus, warmLen) = readHttpHeaderBlock(sslSock.getInputStream())
+            if (warmStatus !in 200..399) {
+                try { sslSock.close() } catch (_: Exception) {}
+                try { rawSock.close() } catch (_: Exception) {}
+                return null
+            }
+            if (warmLen > 0) drainExactBytes(sslSock.getInputStream(), warmLen)
+
+            return WarmSslTunnelSession(profile, rawSock, sslSock)
+        } catch (_: Exception) {
+            try { rawSock.close() } catch (_: Exception) {}
+            return null
+        }
+    }
+
+    private fun probeRttsOnOpenSession(ssl: SSLSocket, sampleCount: Int): List<Int> {
+        val targetHost = "www.gstatic.com"
+        val results = mutableListOf<Int>()
+        try {
+            val getBytes = (
+                "GET /generate_204 HTTP/1.1\r\n" +
+                    "Host: $targetHost\r\n" +
+                    "User-Agent: Mozilla/5.0\r\n" +
+                    "Connection: keep-alive\r\n\r\n"
+                ).toByteArray(Charsets.US_ASCII)
+            val out = ssl.getOutputStream()
+            val input = ssl.getInputStream()
+            ssl.soTimeout = 2800
+
+            for (i in 0 until sampleCount) {
+                val t0 = System.nanoTime()
+                out.write(getBytes)
+                out.flush()
+                val (status, contentLen) = readHttpHeaderBlock(input)
+                val rttMs = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+                if (status !in 200..399) break
+                if (contentLen > 0) drainExactBytes(input, contentLen)
+                results.add(rttMs)
+            }
+        } catch (_: Exception) {
+        }
+        return results
+    }
+
+    fun sampleWarmHttp204ViaLocalProxy(proxyPort: Int, sampleCount: Int = 2, timeoutMs: Int = 5600): List<Int> {
+        val sess = openWarmSslTunnelSession(ServerProfile(), proxyPort, timeoutMs) ?: return emptyList()
+        return try {
+            probeRttsOnOpenSession(sess.sslSock, sampleCount)
+        } finally {
+            sess.close()
+        }
+    }
+
+    fun measureWarmTunnelHttp204(proxyPort: Int, timeoutMs: Int = 5600): Int {
+        val samples = sampleWarmHttp204ViaLocalProxy(proxyPort, sampleCount = 2, timeoutMs = timeoutMs)
+        return samples.minOrNull() ?: 0
+    }
+
+    private fun readHttpHeaderBlock(input: InputStream): Pair<Int, Int> {
+        val sb = StringBuilder(160)
+        var state = 0
+        while (sb.length < 8192) {
+            val b = input.read()
+            if (b < 0) break
+            val ch = b.toChar()
+            sb.append(ch)
+            state = when {
+                state == 0 && ch == '\r' -> 1
+                state == 1 && ch == '\n' -> 2
+                state == 2 && ch == '\r' -> 3
+                state == 3 && ch == '\n' -> 4
+                ch == '\r' -> 1
+                else -> 0
+            }
+            if (state == 4) break
+        }
+        if (sb.isEmpty()) return (0 to 0)
+        val lines = sb.toString().split("\r\n")
+        val statusParts = lines.firstOrNull()?.split(' ') ?: return (0 to 0)
+        val code = statusParts.getOrNull(1)?.toIntOrNull() ?: 0
+        var contentLen = 0
+        for (line in lines) {
+            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                contentLen = line.substringAfter(':').trim().toIntOrNull() ?: 0
+            }
+        }
+        return (code to contentLen)
+    }
+
+    private fun drainExactBytes(input: InputStream, count: Int) {
+        var rem = count
+        val buf = ByteArray(minOf(rem, 2048))
+        while (rem > 0) {
+            val r = input.read(buf, 0, minOf(rem, buf.size))
+            if (r <= 0) break
+            rem -= r
+        }
+    }
+
+    /**
+     * Ookla-style 3-phase real-world tunnel Speed Test:
+     * 1) Ping & Jitter (keep-alive HTTP 204 RTT sampling)
+     * 2) Download (Cloudflare Anycast Edge with 64KB warm-up discard + backend fallback)
+     * 3) Upload (Server-acknowledged micro-batches so local proxy RAM buffering NEVER inflates speed!)
+     * Reuses a single shared CoreController + minimal routing-free config so batch tests NEVER crash/OOM!
+     */
+    suspend fun runSpeedTest(
+        profile: ServerProfile,
+        settings: AppSettings,
+        useActiveHttpProxy: Boolean,
+        onProgress: (phase: String, downMBps: Double, upMBps: Double) -> Unit
+    ): Pair<Double, Double> = speedTestMutex.withLock {
+        withContext(Dispatchers.IO) {
+            var ctrl: CoreController? = null
+            var proxyPort = 10809
+
+            try {
+                if (!useActiveHttpProxy) {
+                    val tempHttp = allocateFreePort()
+                    proxyPort = tempHttp
+                    val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(
+                        profile = profile,
+                        httpPort = tempHttp
+                    )
+                    ctrl = getOrCreateSpeedController()
+                    try {
+                        if (ctrl.isRunning) ctrl.stopLoop()
+                    } catch (_: Exception) {}
+
+                    ctrl.startLoop(cfgJson, 0)
+                    if (!ctrl.isRunning || !waitForLocalPort(tempHttp)) {
+                        profile.latencyMs = 0
+                        return@withContext (0.0 to 0.0)
+                    }
+                }
+
+                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort))
+
+                // =========================================================================
+                // PHASE 1: REAL PING & JITTER (Persistent warm tunnel HTTP 204 RTT samples)
+                // =========================================================================
+                withContext(Dispatchers.Main) { onProgress("ping", 0.0, 0.0) }
+                val rttSamples = sampleWarmHttp204ViaLocalProxy(proxyPort, sampleCount = 5, timeoutMs = 5800)
+                if (rttSamples.isEmpty()) {
+                    profile.latencyMs = 0
+                    return@withContext (0.0 to 0.0)
+                }
+
+                if (rttSamples.size >= 2) {
+                    val sorted = rttSamples.sorted()
+                    profile.latencyMs = sorted[sorted.size / 2]
+                    var diffSum = 0.0
+                    for (i in 1 until rttSamples.size) {
+                        diffSum += kotlin.math.abs(rttSamples[i] - rttSamples[i - 1])
+                    }
+                    profile.jitterMs = (diffSum / (rttSamples.size - 1)).toInt().coerceAtLeast(1)
+                } else {
+                    profile.latencyMs = rttSamples[0]
+                    profile.jitterMs = 1
+                }
+
+                withContext(Dispatchers.Main) { onProgress("ping", 0.0, 0.0) }
+                coroutineContext.ensureActive()
+
+                // =========================================================================
+                // PHASE 2: REAL DOWNLOAD SPEED (Cloudflare Anycast Edge -> Backend Fallback)
+                // =========================================================================
+                var downMBps = 0.0
+                withContext(Dispatchers.Main) { onProgress("down", 0.0, 0.0) }
+
+                val downEndpoints = listOf(
+                    CF_DOWN_URL,
+                    "${BackendApi.BASE_URL}/api/v1/speedtest/down?bytes_count=12000000"
+                )
+
+                for (dlUrl in downEndpoints) {
+                    coroutineContext.ensureActive()
+                    val dlConn = (URL(dlUrl).openConnection(proxy) as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 4500
+                        readTimeout = 4500
+                        useCaches = false
+                        setRequestProperty("Accept-Encoding", "identity")
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) SeyyedVPN/2.5")
+                    }
+                    try {
+                        val tTotalStart = System.currentTimeMillis()
+                        if (dlConn.responseCode in 200..299) {
+                            val buf = ByteArray(32768)
+                            val warmDiscard = 65536L // 64 KB warm-up discard
+                            var warmRead = 0L
+                            var measuredBytes = 0L
+                            var tDlStart = 0L
+                            var lastUi = 0L
+
+                            dlConn.inputStream.use { input ->
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    if (System.currentTimeMillis() - tTotalStart >= 6200L) break
+                                    val r = input.read(buf)
+                                    if (r <= 0) break
+
+                                    if (warmRead < warmDiscard) {
+                                        warmRead += r
+                                        if (warmRead >= warmDiscard) {
+                                            measuredBytes = warmRead - warmDiscard
+                                            tDlStart = System.currentTimeMillis()
+                                        }
+                                        continue
+                                    }
+
+                                    measuredBytes += r
+                                    val now = System.currentTimeMillis()
+                                    val dtMs = now - tDlStart
+                                    if (tDlStart > 0L && dtMs >= 200L) {
+                                        downMBps = (measuredBytes / (1024.0 * 1024.0)) / (dtMs / 1000.0)
+                                        if (now - lastUi >= 135L) {
+                                            lastUi = now
+                                            val snapDl = downMBps
+                                            withContext(Dispatchers.Main) { onProgress("down", snapDl, 0.0) }
+                                        }
+                                        if (dtMs >= 5000L) break
+                                    }
+                                }
+                            }
+
+                            val nowEnd = System.currentTimeMillis()
+                            if (tDlStart > 0L && (nowEnd - tDlStart) >= 120L && measuredBytes > 0L) {
+                                downMBps = (measuredBytes / (1024.0 * 1024.0)) / ((nowEnd - tDlStart) / 1000.0)
+                            } else if (warmRead > 0L && (nowEnd - tTotalStart) >= 120L) {
+                                downMBps = (warmRead / (1024.0 * 1024.0)) / ((nowEnd - tTotalStart) / 1000.0)
+                            }
+
+                            if (downMBps > 0.01) {
+                                val snapDl = downMBps
+                                withContext(Dispatchers.Main) { onProgress("down", snapDl, 0.0) }
+                                break
+                            }
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Try fallback endpoint
+                    } finally {
+                        dlConn.disconnect()
+                    }
+                }
+
+                coroutineContext.ensureActive()
+
+                // =========================================================================
+                // PHASE 3: REAL SERVER-ACKNOWLEDGED UPLOAD SPEED (Zero local buffer inflation!)
+                // =========================================================================
+                var upMBps = 0.0
+                withContext(Dispatchers.Main) { onProgress("up", downMBps, 0.0) }
+
+                val randomPool = ByteArray(262144).also { SecureRandom().nextBytes(it) }
+                val upEndpoints = listOf(
+                    CF_UP_URL,
+                    "${BackendApi.BASE_URL}/api/v1/speedtest/up"
+                )
+
+                var workingUpUrl: String? = null
+                for (candidateUrl in upEndpoints) {
+                    coroutineContext.ensureActive()
+                    val probeConn = (URL(candidateUrl).openConnection(proxy) as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 4200
+                        readTimeout = 4200
+                        useCaches = false
+                        setFixedLengthStreamingMode(16384)
+                        setRequestProperty("Content-Type", "application/octet-stream")
+                    }
+                    try {
+                        probeConn.outputStream.use { it.write(randomPool, 0, 16384) }
+                        if (probeConn.responseCode in 200..299) {
+                            try { probeConn.inputStream?.readBytes() } catch (_: Exception) {}
+                            workingUpUrl = candidateUrl
+                            break
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
+
+                if (workingUpUrl != null) {
+                    var ackedBytes = 0L
+                    val tUpStart = System.currentTimeMillis()
+
+                    while (System.currentTimeMillis() - tUpStart < 4800L) {
+                        coroutineContext.ensureActive()
+                        val chunkSize = when {
+                            upMBps >= 3.0 -> 262144
+                            upMBps >= 1.0 -> 131072
+                            else -> 65536
+                        }
+                        val remainMs = (5800L - (System.currentTimeMillis() - tUpStart)).coerceAtLeast(1600L).toInt()
+                        val upConn = (URL(workingUpUrl).openConnection(proxy) as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            doOutput = true
+                            connectTimeout = remainMs
+                            readTimeout = remainMs
+                            useCaches = false
+                            setFixedLengthStreamingMode(chunkSize)
+                            setRequestProperty("Content-Type", "application/octet-stream")
+                        }
+                        try {
+                            upConn.outputStream.use { out ->
+                                out.write(randomPool, 0, chunkSize)
+                                out.flush()
+                            }
+                            val code = upConn.responseCode
+                            if (code !in 200..299) break
+                            try { upConn.inputStream?.readBytes() } catch (_: Exception) {}
+
+                            ackedBytes += chunkSize
+                            val elapsedSec = (System.currentTimeMillis() - tUpStart).coerceAtLeast(150L) / 1000.0
+                            upMBps = (ackedBytes / (1024.0 * 1024.0)) / elapsedSec
+                            val snapDl = downMBps
+                            val snapUl = upMBps
+                            withContext(Dispatchers.Main) { onProgress("up", snapDl, snapUl) }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            break
+                        }
+                    }
+                }
+
+                val finalDown = round(downMBps * 10.0) / 10.0
+                val finalUp = round(upMBps * 10.0) / 10.0
+                profile.downMBps = finalDown
+                profile.upMBps = finalUp
+                withContext(Dispatchers.Main) { onProgress("done", finalDown, finalUp) }
+                finalDown to finalUp
+            } finally {
+                if (!useActiveHttpProxy && ctrl != null) {
+                    try {
+                        if (ctrl.isRunning) ctrl.stopLoop()
+                    } catch (_: Exception) {}
+                }
+                System.gc()
+                delay(200L)
+            }
+        }
+    }
+
+    suspend fun fetchPublicIp(viaLocalHttpProxy: Boolean): String = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("https://1.1.1.1/cdn-cgi/trace")
+            val conn = if (viaLocalHttpProxy) {
+                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 10809))
+                url.openConnection(proxy) as HttpURLConnection
+            } else {
+                url.openConnection() as HttpURLConnection
+            }
+            conn.connectTimeout = 6000
+            conn.readTimeout = 6000
+            try {
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                for (line in text.lines()) {
+                    if (line.startsWith("ip=", ignoreCase = true)) {
+                        return@withContext line.substring(3).trim()
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+        }
+        "---.---.---.---"
+    }
+}
+
+
+
+
+
+
