@@ -24,7 +24,43 @@ public static class XrayWinConfigBuilder
         return proto is "vless" or "vmess" or "trojan" or "shadowsocks";
     }
 
-    public static string BuildSingleBridgeConfig(ServerProfile p, int localSocksOrMixedPort, bool socksWithUdp = true)
+    /// <summary>
+    /// Returns true ONLY when the profile uses Xray-26-exclusive features not supported natively by sing-box
+    /// (such as VLESS Post-Quantum mlkem768x25519plus encryption, TCP HTTP-header obfuscation, XHTTP, or Reality pqv).
+    /// Standard VLESS/VMess/Trojan/SS profiles run directly in single-process sing-box for zero-overhead TUN!
+    /// </summary>
+    public static bool NeedsXrayBridge(ServerProfile p)
+    {
+        if (!IsXrayProtocol(p)) return false;
+
+        string proto = (p.Protocol ?? "").Trim().ToLowerInvariant();
+        string net = (p.Network ?? "").Trim().ToLowerInvariant();
+        string hdr = (p.HeaderType ?? "").Trim().ToLowerInvariant();
+        string method = (p.Method ?? "").Trim();
+
+        if (proto == "vless" &&
+            !string.IsNullOrEmpty(method) &&
+            !method.Equals("none", StringComparison.OrdinalIgnoreCase) &&
+            !method.Equals("auto", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (net is "tcp-http" or "xhttp" or "splithttp" || hdr == "http")
+            return true;
+
+        if (!string.IsNullOrWhiteSpace(p.RealityPqv))
+            return true;
+
+        return false;
+    }
+
+    public static string BuildSingleBridgeConfig(
+        ServerProfile p,
+        int localSocksOrMixedPort,
+        bool socksWithUdp = true,
+        string? outboundInterfaceName = null,
+        string? preResolvedServerIp = null)
     {
         var inbound = new JsonObject
         {
@@ -43,21 +79,47 @@ public static class XrayWinConfigBuilder
             };
         }
 
+        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: !string.IsNullOrWhiteSpace(preResolvedServerIp));
+        var directOb = new JsonObject
+        {
+            ["protocol"] = "freedom",
+            ["tag"] = "direct"
+        };
+        if (!string.IsNullOrWhiteSpace(outboundInterfaceName))
+        {
+            directOb["streamSettings"] = new JsonObject
+            {
+                ["sockopt"] = new JsonObject { ["interface"] = outboundInterfaceName }
+            };
+        }
+
         var root = new JsonObject
         {
             ["log"] = new JsonObject { ["loglevel"] = "warning" },
             ["inbounds"] = new JsonArray { inbound },
-            ["outbounds"] = new JsonArray
-            {
-                BuildOutbound(p, "proxy"),
-                new JsonObject { ["protocol"] = "freedom", ["tag"] = "direct" }
-            }
+            ["outbounds"] = new JsonArray { proxyOb, directOb }
         };
+
+        if (!string.IsNullOrWhiteSpace(preResolvedServerIp) &&
+            !string.IsNullOrWhiteSpace(p.Address) &&
+            !System.Net.IPAddress.TryParse(p.Address, out _))
+        {
+            root["dns"] = new JsonObject
+            {
+                ["hosts"] = new JsonObject
+                {
+                    [p.Address.Trim()] = preResolvedServerIp.Trim()
+                },
+                ["servers"] = new JsonArray("1.1.1.1", "8.8.8.8")
+            };
+        }
 
         return root.ToJsonString(PrettyJson);
     }
 
-    public static string BuildBatchPingConfig(IReadOnlyList<(ServerProfile Profile, int Port)> items)
+    public static string BuildBatchPingConfig(
+        IReadOnlyList<(ServerProfile Profile, int Port)> items,
+        string? outboundInterfaceName = null)
     {
         var inbounds = new JsonArray();
         var outbounds = new JsonArray();
@@ -77,7 +139,7 @@ public static class XrayWinConfigBuilder
                 ["protocol"] = "http"
             });
 
-            outbounds.Add(BuildOutbound(profile, outTag));
+            outbounds.Add(BuildOutbound(profile, outTag, outboundInterfaceName));
 
             rules.Add(new JsonObject
             {
@@ -87,7 +149,15 @@ public static class XrayWinConfigBuilder
             });
         }
 
-        outbounds.Add(new JsonObject { ["protocol"] = "freedom", ["tag"] = "direct" });
+        var directOb = new JsonObject { ["protocol"] = "freedom", ["tag"] = "direct" };
+        if (!string.IsNullOrWhiteSpace(outboundInterfaceName))
+        {
+            directOb["streamSettings"] = new JsonObject
+            {
+                ["sockopt"] = new JsonObject { ["interface"] = outboundInterfaceName }
+            };
+        }
+        outbounds.Add(directOb);
 
         var root = new JsonObject
         {
@@ -104,7 +174,11 @@ public static class XrayWinConfigBuilder
         return root.ToJsonString(PrettyJson);
     }
 
-    public static JsonObject BuildOutbound(ServerProfile p, string tag)
+    public static JsonObject BuildOutbound(
+        ServerProfile p,
+        string tag,
+        string? outboundInterfaceName = null,
+        bool useResolvedIpStrategy = false)
     {
         string proto = (p.Protocol ?? "vless").Trim().ToLowerInvariant();
         var ob = new JsonObject
@@ -206,6 +280,17 @@ public static class XrayWinConfigBuilder
                 ob["streamSettings"] = new JsonObject { ["network"] = "tcp" };
                 break;
             }
+        }
+
+        if (ob["streamSettings"] is JsonObject ssObj)
+        {
+            var sockopt = new JsonObject();
+            if (!string.IsNullOrWhiteSpace(outboundInterfaceName))
+                sockopt["interface"] = outboundInterfaceName;
+            if (useResolvedIpStrategy)
+                sockopt["domainStrategy"] = "UseIP";
+            if (sockopt.Count > 0)
+                ssObj["sockopt"] = sockopt;
         }
 
         return ob;

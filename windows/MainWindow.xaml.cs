@@ -77,6 +77,7 @@ public partial class MainWindow : Window
     private System.Drawing.Icon? _iconConnected;
     private System.Windows.Forms.ToolStripMenuItem? _trayConnectItem;
     private bool _isExplicitExit;
+    private bool _handingOffToAdmin;
 
     private readonly Queue<string> _logBuffer = new();
     private const int MaxLogLines = 300;
@@ -1300,6 +1301,11 @@ public partial class MainWindow : Window
             SystemProxyManager.DisableSystemProxy();
             foreach (var p in _allProfiles) p.IsActive = false;
 
+            AppendLog($"[ERROR] Core process exited unexpectedly (code {exitCode}).");
+            ShowToast(_settings.Language == "fa"
+                ? $"هسته اتصال متوقف شد (کد {exitCode})"
+                : $"Core exited unexpectedly (code {exitCode})");
+
             if (_settings.KillSwitchEnabled && AdminHelper.IsAdministrator())
             {
                 await KillSwitchManager.EnableFirewallLockAsync(null);
@@ -1375,18 +1381,34 @@ public partial class MainWindow : Window
         if (ans != MessageBoxResult.Yes) return;
         var prevM = _settings.Mode;
         var prevK = _settings.KillSwitchEnabled;
+
+        // Release ports and system proxy BEFORE launching the elevated instance so they never collide
+        bool wasActive = _isConnected || reconnectAfter;
+        _uiClockTimer.Stop();
+        _isConnected = false;
+        _isConnecting = false;
+        SystemProxyManager.DisableSystemProxy();
+        _coreService.StopSync();
+
         _settings.Mode = desiredMode;
         _settings.KillSwitchEnabled = enableKillSwitch;
+        _settings.SystemProxyWasDirty = false;
         _storage.SaveSettings(_settings);
 
-        string args = "--elevated" + (reconnectAfter ? " --autoconnect" : "");
+        string args = "--elevated" + (wasActive ? " --autoconnect" : "");
         if (AdminHelper.RestartAsAdmin(args))
+        {
+            _handingOffToAdmin = true;
             ExitApplicationCleanly();
+        }
         else
         {
             _settings.Mode = prevM;
             _settings.KillSwitchEnabled = prevK;
             _storage.SaveSettings(_settings);
+            UpdateHeroConnectionStateUi();
+            UpdateModePillsUi();
+            UpdateFirewallUi();
         }
     }
 
@@ -2255,9 +2277,12 @@ public partial class MainWindow : Window
             SystemProxyManager.DisableSystemProxy();
             KillSwitchManager.DisableFirewallLockSync();
             _coreService.Dispose();
-            _settings.SystemProxyWasDirty = false;
-            _settings.KillSwitchWasArmed = false;
-            _storage.SaveSettings(_settings);
+            if (!_handingOffToAdmin)
+            {
+                _settings.SystemProxyWasDirty = false;
+                _settings.KillSwitchWasArmed = false;
+                _storage.SaveSettings(_settings);
+            }
 
             if (_trayIcon != null)
             {

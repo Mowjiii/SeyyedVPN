@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -169,6 +172,11 @@ public partial class CoreProcessService : IDisposable
     {
         await StopAsync();
 
+        if (settings.Mode == ConnectionMode.Tun || IsTunAdapterActive())
+        {
+            CleanupOrphanedCoreProcesses();
+        }
+
         if (!CoreExists())
         {
             var (dlOk, dlErr) = await EnsureCoreBinaryAsync(msg =>
@@ -193,22 +201,63 @@ public partial class CoreProcessService : IDisposable
             settings.ClashApiPort = FindFreeLocalPort(15909, exclude: settings.MixedPort);
         }
 
+        // Before WindRayTUN comes up, detect physical network interface/DNS and pre-resolve server IP
+        string? physNic = null;
+        string? physDns = null;
+        string? preResolvedIp = null;
+        List<string>? tunExcludeCidrs = null;
+
+        if (settings.Mode == ConnectionMode.Tun)
+        {
+            (physNic, physDns) = DetectPhysicalNetworkContext();
+            try
+            {
+                var serverIps = await KillSwitchManager.ResolveServerIpsAsync(profile.Address)
+                    .WaitAsync(TimeSpan.FromSeconds(4), ct);
+                if (serverIps.Count > 0)
+                {
+                    tunExcludeCidrs = serverIps
+                        .Select(ip => ip.AddressFamily == AddressFamily.InterNetwork ? $"{ip}/32" : $"{ip}/128")
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    preResolvedIp = serverIps.FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)?.ToString()
+                                    ?? serverIps.FirstOrDefault()?.ToString();
+                }
+            }
+            catch
+            {
+                // Proceed cleanly with direct UDP DNS fallback
+            }
+            EmitLog($"[TUN] Physical adapter: '{physNic ?? "auto"}' | Direct DNS ready");
+        }
+
         int xrayBridgePort = 0;
         string ephemeralXrayCfg = "";
-        if (XrayWinConfigBuilder.IsXrayProtocol(profile) && File.Exists(XrayExePath))
+        if (XrayWinConfigBuilder.NeedsXrayBridge(profile) && File.Exists(XrayExePath))
         {
             xrayBridgePort = FindFreeLocalPort(16100, exclude: settings.MixedPort);
             if (xrayBridgePort == settings.ClashApiPort)
                 xrayBridgePort = FindFreeLocalPort(16200, exclude: settings.ClashApiPort);
 
-            string xrayJson = XrayWinConfigBuilder.BuildSingleBridgeConfig(profile, xrayBridgePort, socksWithUdp: true);
+            string xrayJson = XrayWinConfigBuilder.BuildSingleBridgeConfig(
+                profile,
+                xrayBridgePort,
+                socksWithUdp: true,
+                outboundInterfaceName: settings.Mode == ConnectionMode.Tun ? physNic : null,
+                preResolvedServerIp: preResolvedIp);
             ephemeralXrayCfg = Path.Combine(Path.GetTempPath(), $"~svpn_xr_{Guid.NewGuid():N}.json");
             await File.WriteAllTextAsync(ephemeralXrayCfg, xrayJson, Utf8NoBom, ct);
         }
 
-        string configJson = SingBoxConfigBuilder.BuildConfigJson(profile, settings, xrayBridgePort);
+        string configJson = SingBoxConfigBuilder.BuildConfigJson(
+            profile,
+            settings,
+            xrayBridgePort,
+            tunExcludeCidrs,
+            preResolvedIp,
+            physDns);
         string ephemeralCfg = Path.Combine(Path.GetTempPath(), $"~svpn_{Guid.NewGuid():N}.tmp");
-        await File.WriteAllTextAsync(ephemeralCfg, configJson, Utf8NoBom);
+        await File.WriteAllTextAsync(ephemeralCfg, configJson, Utf8NoBom, ct);
 
         // Validate config before running
         var (checkOk, checkOutput) = await ValidateConfigAsync(ephemeralCfg);
@@ -273,11 +322,32 @@ public partial class CoreProcessService : IDisposable
 
         try
         {
+            var readyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            string lastErrorMsg = "";
+            object errLock = new();
+
+            void CaptureLine(string? line)
+            {
+                if (string.IsNullOrWhiteSpace(line)) return;
+                EmitLog(line);
+                string clean = RedactAddresses(CleanAnsi(line));
+                if (clean.Contains("sing-box started", StringComparison.OrdinalIgnoreCase))
+                {
+                    readyTcs.TrySetResult(true);
+                }
+                else if (clean.Contains("FATAL", StringComparison.OrdinalIgnoreCase) ||
+                         clean.Contains("ERROR", StringComparison.OrdinalIgnoreCase))
+                {
+                    lock (errLock) { lastErrorMsg = clean; }
+                }
+            }
+
             var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            proc.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog(e.Data); };
-            proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog(e.Data); };
+            proc.OutputDataReceived += (_, e) => CaptureLine(e.Data);
+            proc.ErrorDataReceived += (_, e) => CaptureLine(e.Data);
             proc.Exited += (_, _) =>
             {
+                readyTcs.TrySetResult(false);
                 bool unexpected = !_intentionalStop;
                 int code = 0;
                 try { code = proc.ExitCode; } catch { }
@@ -287,6 +357,7 @@ public partial class CoreProcessService : IDisposable
             if (!proc.Start())
             {
                 SecureWipeFile(ephemeralCfg);
+                await StopAsync();
                 return (false, "Failed to start sing-box process.");
             }
 
@@ -295,13 +366,29 @@ public partial class CoreProcessService : IDisposable
             proc.BeginErrorReadLine();
             _process = proc;
 
-            // Wait briefly for sing-box to load config into memory, then immediately zero-wipe & delete temp config file!
-            await Task.Delay(550, ct);
+            // Wait until sing-box reports "sing-box started" (Wintun adapter + routes ready) or exits
+            int waitMs = settings.Mode == ConnectionMode.Tun ? 4500 : 1200;
+            try
+            {
+                await readyTcs.Task.WaitAsync(TimeSpan.FromMilliseconds(waitMs), ct);
+            }
+            catch (TimeoutException)
+            {
+                // Process is still running cleanly; proceed
+            }
+
             SecureWipeFile(ephemeralCfg);
 
             if (proc.HasExited)
             {
-                return (false, $"Core exited immediately (code {proc.ExitCode}). Check Diagnostics tab.");
+                int exitCode = 1;
+                try { exitCode = proc.ExitCode; } catch { }
+                await StopAsync();
+                string detail;
+                lock (errLock) { detail = lastErrorMsg; }
+                return (false, string.IsNullOrWhiteSpace(detail)
+                    ? $"Core exited immediately (code {exitCode}). Check Diagnostics tab."
+                    : detail);
             }
 
             StartTrafficMonitor(settings.ClashApiPort);
@@ -310,7 +397,128 @@ public partial class CoreProcessService : IDisposable
         catch (Exception ex)
         {
             SecureWipeFile(ephemeralCfg);
+            await StopAsync();
             return (false, ex.Message);
+        }
+    }
+
+    public static bool IsTunAdapterActive()
+    {
+        try
+        {
+            return NetworkInterface.GetAllNetworkInterfaces().Any(ni =>
+                ni.OperationalStatus == OperationalStatus.Up &&
+                string.Equals(ni.Name, "WindRayTUN", StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static (string? InterfaceName, string PhysicalDnsIp) DetectPhysicalNetworkContext()
+    {
+        try
+        {
+            var candidates = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(ni =>
+                    ni.OperationalStatus == OperationalStatus.Up &&
+                    ni.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
+                    ni.NetworkInterfaceType != NetworkInterfaceType.Tunnel &&
+                    !IsVirtualOrTunAdapter(ni))
+                .Select(ni =>
+                {
+                    var props = ni.GetIPProperties();
+                    var v4Gw = props.GatewayAddresses
+                        .Select(g => g.Address)
+                        .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any));
+                    int ifIndex = int.MaxValue;
+                    try { ifIndex = props.GetIPv4Properties()?.Index ?? int.MaxValue; } catch { }
+
+                    var v4Dns = props.DnsAddresses
+                        .FirstOrDefault(d =>
+                            d.AddressFamily == AddressFamily.InterNetwork &&
+                            !IPAddress.IsLoopback(d) &&
+                            !d.Equals(IPAddress.Any) &&
+                            !d.ToString().StartsWith("172.19.", StringComparison.Ordinal) &&
+                            !d.ToString().StartsWith("169.254.", StringComparison.Ordinal));
+
+                    bool hasValidV4 = props.UnicastAddresses.Any(u =>
+                        u.Address.AddressFamily == AddressFamily.InterNetwork &&
+                        !IPAddress.IsLoopback(u.Address) &&
+                        !u.Address.ToString().StartsWith("172.19.", StringComparison.Ordinal) &&
+                        !u.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal));
+
+                    return (Adapter: ni, HasGateway: v4Gw != null, HasV4: hasValidV4, Index: ifIndex, DnsIp: v4Dns?.ToString());
+                })
+                .Where(x => x.HasGateway || x.HasV4)
+                .OrderByDescending(x => x.HasGateway)
+                .ThenBy(x => x.Index)
+                .ToList();
+
+            var best = candidates.FirstOrDefault();
+            if (best.Adapter != null)
+            {
+                return (best.Adapter.Name, best.DnsIp ?? "8.8.8.8");
+            }
+        }
+        catch { }
+
+        return (null, "8.8.8.8");
+    }
+
+    private static bool IsVirtualOrTunAdapter(NetworkInterface ni)
+    {
+        string n = ni.Name ?? "";
+        string d = ni.Description ?? "";
+        string[] markers =
+        [
+            "WindRayTUN", "SeyyedVPN", "Wintun", "sing-tun", "sing-box",
+            "TAP-Windows", "OpenVPN", "WireGuard", "Tailscale", "ZeroTier",
+            "vEthernet", "WSL", "Hyper-V", "VMware", "VirtualBox", "Loopback"
+        ];
+        foreach (var m in markers)
+        {
+            if (n.Contains(m, StringComparison.OrdinalIgnoreCase) ||
+                d.Contains(m, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private void CleanupOrphanedCoreProcesses()
+    {
+        string sbFull = Path.GetFullPath(SingBoxExePath);
+        string xrFull = Path.GetFullPath(XrayExePath);
+        string appDataCore = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "SeyyedVPN",
+            "core");
+
+        foreach (string pName in new[] { "sing-box", "xray" })
+        {
+            try
+            {
+                foreach (var p in Process.GetProcessesByName(pName))
+                {
+                    try
+                    {
+                        string? exe = p.MainModule?.FileName;
+                        if (!string.IsNullOrEmpty(exe) &&
+                            (exe.Equals(sbFull, StringComparison.OrdinalIgnoreCase) ||
+                             exe.Equals(xrFull, StringComparison.OrdinalIgnoreCase) ||
+                             exe.StartsWith(CoreDir, StringComparison.OrdinalIgnoreCase) ||
+                             exe.StartsWith(appDataCore, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            p.Kill(entireProcessTree: true);
+                            p.WaitForExit(1500);
+                        }
+                    }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
+            }
+            catch { }
         }
     }
 

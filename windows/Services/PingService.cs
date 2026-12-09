@@ -78,7 +78,10 @@ public static class PingService
 
         try
         {
-            string cfgJson = XrayWinConfigBuilder.BuildBatchPingConfig(items);
+            string? physNic = CoreProcessService.IsTunAdapterActive()
+                ? CoreProcessService.DetectPhysicalNetworkContext().InterfaceName
+                : null;
+            string cfgJson = XrayWinConfigBuilder.BuildBatchPingConfig(items, physNic);
             await File.WriteAllTextAsync(tmpCfg, cfgJson, Utf8NoBom, ct);
 
             proc = Process.Start(new ProcessStartInfo
@@ -147,6 +150,9 @@ public static class PingService
         CancellationToken ct)
     {
         using var sem = new SemaphoreSlim(Math.Min(4, Math.Max(1, maxConcurrency)));
+        string? physNic = CoreProcessService.IsTunAdapterActive()
+            ? CoreProcessService.DetectPhysicalNetworkContext().InterfaceName
+            : null;
 
         var tasks = profiles.Select(async p =>
         {
@@ -156,7 +162,7 @@ public static class PingService
             Process? singleProc = null;
             try
             {
-                string cfg = XrayWinConfigBuilder.BuildBatchPingConfig([(p, port)]);
+                string cfg = XrayWinConfigBuilder.BuildBatchPingConfig([(p, port)], physNic);
                 await File.WriteAllTextAsync(tmp, cfg, Utf8NoBom, ct);
                 singleProc = Process.Start(new ProcessStartInfo
                 {
@@ -550,7 +556,14 @@ public static class PingService
                     if (string.IsNullOrWhiteSpace(xrayExe) || !File.Exists(xrayExe))
                         return (0, 0);
 
-                    string cfgJson = XrayWinConfigBuilder.BuildSingleBridgeConfig(profile, proxyPort, socksWithUdp: false);
+                    string? physNic = CoreProcessService.IsTunAdapterActive()
+                        ? CoreProcessService.DetectPhysicalNetworkContext().InterfaceName
+                        : null;
+                    string cfgJson = XrayWinConfigBuilder.BuildSingleBridgeConfig(
+                        profile,
+                        proxyPort,
+                        socksWithUdp: false,
+                        outboundInterfaceName: physNic);
                     await File.WriteAllTextAsync(tmpCfg, cfgJson, Utf8NoBom, ct);
 
                     tempProc = Process.Start(new ProcessStartInfo

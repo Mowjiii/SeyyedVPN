@@ -25,12 +25,13 @@ public static class SelfTestRunner
                 "trojan://TrojanPass99@fi.example.com:443?security=tls&sni=fi.example.com&type=grpc&serviceName=grpc-tun#%F0%9F%87%AB%F0%9F%87%AE%20Finland%20gRPC",
                 $"ss://{ssUserB64}@45.12.34.56:8388#Turkey%20Istanbul%20SS",
                 "hy2://Hy2AuthToken@us.example.com:443,20000-30000?sni=us.example.com&obfs=salamander&obfs-password=obfs123&insecure=0#%F0%9F%87%BA%F0%9F%87%B8%20USA%20Hysteria2",
-                "tuic://550e8400-e29b-41d4-a716-446655440000:TuicSecret@jp.example.com:443?congestion_control=bbr&alpn=h3&sni=jp.example.com#Tokyo%20TUIC"
+                "tuic://550e8400-e29b-41d4-a716-446655440000:TuicSecret@jp.example.com:443?congestion_control=bbr&alpn=h3&sni=jp.example.com#Tokyo%20TUIC",
+                "vless://550e8400-e29b-41d4-a716-446655440000@de-pq.example.com:8080?encryption=mlkem768x25519plus.native.0rtt.C5-yxedV8CbdOU9WnN9CCwHwqBE_MNpaGx1jbJWuSB8&security=none&type=tcp&headerType=http&host=cloudflare.com&path=%2F#Germany%20PQ%20Bridge"
             ]);
 
             var (profiles, _) = V2RayLinkParser.ParseInput(sampleBatch);
-            sb.AppendLine($"Parsed profiles: {profiles.Count}/6");
-            if (profiles.Count != 6)
+            sb.AppendLine($"Parsed profiles: {profiles.Count}/7");
+            if (profiles.Count != 7)
             {
                 File.WriteAllText(logPath, sb.ToString());
                 return 2;
@@ -44,14 +45,23 @@ public static class SelfTestRunner
             if (!File.Exists(xrayExe))
                 xrayExe = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "core", "xray.exe"));
 
+            var (physNic, physDns) = CoreProcessService.DetectPhysicalNetworkContext();
+            sb.AppendLine($"Detected physical NIC='{physNic ?? "auto"}', DirectDNS='{physDns}'");
+
             var utf8NoBom = new UTF8Encoding(false);
             foreach (var p in profiles)
             {
-                sb.AppendLine($"- [{p.CountryCode}] {p.Name} | {p.Protocol} | {p.TransportSummary}");
+                bool needsBridge = XrayWinConfigBuilder.NeedsXrayBridge(p);
+                sb.AppendLine($"- [{p.CountryCode}] {p.Name} | {p.Protocol} | {p.TransportSummary} | XrayBridge={needsBridge}");
 
                 if (XrayWinConfigBuilder.IsXrayProtocol(p) && File.Exists(xrayExe))
                 {
-                    string xCfg = XrayWinConfigBuilder.BuildSingleBridgeConfig(p, 19080);
+                    string xCfg = XrayWinConfigBuilder.BuildSingleBridgeConfig(
+                        p,
+                        19080,
+                        socksWithUdp: true,
+                        outboundInterfaceName: physNic,
+                        preResolvedServerIp: "1.2.3.4");
                     string tmpX = Path.Combine(Path.GetTempPath(), $"windray_xtest_{Guid.NewGuid():N}.json");
                     File.WriteAllText(tmpX, xCfg, utf8NoBom);
                     using var xProc = Process.Start(new ProcessStartInfo
@@ -77,8 +87,14 @@ public static class SelfTestRunner
                 foreach (var mode in new[] { ConnectionMode.SystemProxy, ConnectionMode.Tun })
                 {
                     var settings = new AppSettings { Mode = mode };
-                    int bridgePort = XrayWinConfigBuilder.IsXrayProtocol(p) ? 19080 : 0;
-                    string cfg = SingBoxConfigBuilder.BuildConfigJson(p, settings, bridgePort);
+                    int bridgePort = needsBridge ? 19080 : 0;
+                    string cfg = SingBoxConfigBuilder.BuildConfigJson(
+                        p,
+                        settings,
+                        bridgePort,
+                        mode == ConnectionMode.Tun ? ["1.2.3.4/32"] : null,
+                        mode == ConnectionMode.Tun ? "1.2.3.4" : null,
+                        mode == ConnectionMode.Tun ? physDns : null);
                     string tmpCfg = Path.Combine(Path.GetTempPath(), $"windray_test_{Guid.NewGuid():N}.json");
                     File.WriteAllText(tmpCfg, cfg, utf8NoBom);
 
@@ -105,7 +121,7 @@ public static class SelfTestRunner
                 }
             }
 
-            sb.AppendLine("ALL 12 CONFIG CHECKS PASSED WITH EXIT CODE 0!");
+            sb.AppendLine("ALL 14 CONFIG CHECKS PASSED WITH EXIT CODE 0!");
             File.WriteAllText(logPath, sb.ToString());
             return 0;
         }

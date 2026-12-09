@@ -13,8 +13,19 @@ public static class SingBoxConfigBuilder
         TypeInfoResolver = new DefaultJsonTypeInfoResolver()
     };
 
-    public static string BuildConfigJson(ServerProfile profile, AppSettings settings, int xrayBridgeSocksPort = 0)
+    public static string BuildConfigJson(
+        ServerProfile profile,
+        AppSettings settings,
+        int xrayBridgeSocksPort = 0,
+        IReadOnlyList<string>? tunExcludeCidrs = null,
+        string? preResolvedServerIp = null,
+        string? physicalDnsIp = null)
     {
+        bool usePreResolvedHost = xrayBridgeSocksPort <= 0
+            && !string.IsNullOrWhiteSpace(preResolvedServerIp)
+            && !string.IsNullOrWhiteSpace(profile.Address)
+            && !System.Net.IPAddress.TryParse(profile.Address.Trim(), out _);
+
         JsonObject proxyOutbound = xrayBridgeSocksPort > 0
             ? new JsonObject
             {
@@ -26,6 +37,11 @@ public static class SingBoxConfigBuilder
             }
             : BuildProxyOutbound(profile);
 
+        if (usePreResolvedHost)
+        {
+            proxyOutbound["domain_resolver"] = "dns-hosts";
+        }
+
         var root = new JsonObject
         {
             ["log"] = new JsonObject
@@ -33,8 +49,12 @@ public static class SingBoxConfigBuilder
                 ["level"] = "info",
                 ["timestamp"] = true
             },
-            ["dns"] = BuildDns(settings),
-            ["inbounds"] = BuildInbounds(settings),
+            ["dns"] = BuildDns(
+                settings,
+                usePreResolvedHost ? profile.Address.Trim() : null,
+                preResolvedServerIp,
+                physicalDnsIp),
+            ["inbounds"] = BuildInbounds(settings, tunExcludeCidrs),
             ["outbounds"] = new JsonArray
             {
                 proxyOutbound,
@@ -102,10 +122,22 @@ public static class SingBoxConfigBuilder
         return root.ToJsonString(PrettyJson);
     }
 
-    private static JsonObject BuildDns(AppSettings settings)
+    private static JsonObject BuildDns(
+        AppSettings settings,
+        string? preResolvedHostDomain = null,
+        string? preResolvedServerIp = null,
+        string? physicalDnsIp = null)
     {
         string remoteServer = string.IsNullOrWhiteSpace(settings.RemoteDns) ? "8.8.8.8" : settings.RemoteDns.Trim();
         string directSetting = string.IsNullOrWhiteSpace(settings.DirectDns) ? "local" : settings.DirectDns.Trim();
+
+        // In TUN mode, NEVER use "type": "local" (Windows svchost Dnscache) because WindRayTUN intercepts
+        // svchost's DNS queries and creates a deadlock before the proxy tunnel comes up.
+        // Instead, bind a real UDP DNS socket inside sing-box directly to the physical NIC via auto_detect_interface.
+        if (settings.Mode == ConnectionMode.Tun && directSetting.Equals("local", StringComparison.OrdinalIgnoreCase))
+        {
+            directSetting = !string.IsNullOrWhiteSpace(physicalDnsIp) ? physicalDnsIp.Trim() : "8.8.8.8";
+        }
 
         JsonObject directDnsObj = directSetting.Equals("local", StringComparison.OrdinalIgnoreCase)
             ? new JsonObject
@@ -120,24 +152,41 @@ public static class SingBoxConfigBuilder
                 ["server"] = directSetting
             };
 
-        var servers = new JsonArray
-        {
-            new JsonObject
-            {
-                ["type"] = "tcp",
-                ["tag"] = "dns-remote",
-                ["server"] = remoteServer,
-                ["detour"] = "proxy"
-            },
-            directDnsObj
-        };
-
+        var servers = new JsonArray();
         var rules = new JsonArray();
+
+        if (!string.IsNullOrWhiteSpace(preResolvedHostDomain) && !string.IsNullOrWhiteSpace(preResolvedServerIp))
+        {
+            servers.Add(new JsonObject
+            {
+                ["type"] = "hosts",
+                ["tag"] = "dns-hosts",
+                ["predefined"] = new JsonObject
+                {
+                    [preResolvedHostDomain] = preResolvedServerIp.Trim()
+                }
+            });
+            rules.Add(new JsonObject
+            {
+                ["domain"] = new JsonArray(preResolvedHostDomain),
+                ["server"] = "dns-hosts"
+            });
+        }
+
+        servers.Add(new JsonObject
+        {
+            ["type"] = "tcp",
+            ["tag"] = "dns-remote",
+            ["server"] = remoteServer,
+            ["detour"] = "proxy"
+        });
+        servers.Add(directDnsObj);
+
         if (settings.BypassIran)
         {
             rules.Add(new JsonObject
             {
-                ["domain_suffix"] = new JsonArray(".ir", "digikala.com", "snapp.ir", "aparat.com"),
+                ["domain_suffix"] = new JsonArray(".ir", "digikala.com", "snapp.ir", "aparat.com", "shaparak.ir"),
                 ["server"] = "dns-direct"
             });
         }
@@ -154,7 +203,7 @@ public static class SingBoxConfigBuilder
         return dns;
     }
 
-    private static JsonArray BuildInbounds(AppSettings settings)
+    private static JsonArray BuildInbounds(AppSettings settings, IReadOnlyList<string>? tunExcludeCidrs = null)
     {
         var inbounds = new JsonArray
         {
@@ -169,7 +218,7 @@ public static class SingBoxConfigBuilder
 
         if (settings.Mode == ConnectionMode.Tun)
         {
-            inbounds.Add(new JsonObject
+            var tunObj = new JsonObject
             {
                 ["type"] = "tun",
                 ["tag"] = "tun-in",
@@ -179,7 +228,17 @@ public static class SingBoxConfigBuilder
                 ["auto_route"] = true,
                 ["strict_route"] = true,
                 ["stack"] = string.IsNullOrWhiteSpace(settings.TunStack) ? "mixed" : settings.TunStack
-            });
+            };
+
+            if (tunExcludeCidrs is { Count: > 0 })
+            {
+                var exclArr = new JsonArray();
+                foreach (var cidr in tunExcludeCidrs)
+                    exclArr.Add(cidr);
+                tunObj["route_exclude_address"] = exclArr;
+            }
+
+            inbounds.Add(tunObj);
         }
 
         return inbounds;
@@ -437,12 +496,17 @@ public static class SingBoxConfigBuilder
         {
             new JsonObject
             {
-                ["process_name"] = new JsonArray("xray.exe", "SeyyedVPN.exe"),
+                ["process_name"] = new JsonArray("xray.exe"),
                 ["outbound"] = "direct"
             },
             new JsonObject
             {
                 ["action"] = "sniff"
+            },
+            new JsonObject
+            {
+                ["port"] = 53,
+                ["action"] = "hijack-dns"
             },
             new JsonObject
             {
