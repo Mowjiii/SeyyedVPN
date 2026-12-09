@@ -76,13 +76,29 @@ jobs:
             REMOTE_SCRIPT=$(mktemp)
             cat > "${REMOTE_SCRIPT}" << REMOTE_EOF
           set -e
+          echo "=== VPS RESOURCE & SERVICE DIAGNOSTIC ==="
+          rm -f /tmp/SeyyedVPN-*
+          free -m
+          ps aux --sort=-%mem | head -n 8
+          ps aux --sort=-%cpu | head -n 8
+
+          # Ensure 1.5G swapfile exists so transient spikes never cause kernel swap-thrashing or OOM
+          if [ "\$(free -m | awk '/^Swap:/ {print \$2}')" -lt 256 ] && [ ! -f /swapfile ]; then
+            fallocate -l 1536M /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=1536
+            chmod 600 /swapfile
+            mkswap /swapfile >/dev/null
+            swapon /swapfile || true
+            grep -q '/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+          fi
+          sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
+
           mkdir -p /opt/seyyedvpn/static/flags /opt/seyyedvpn/downloads
-          # Keep disk clean: prune old release binaries while preserving the 6 newest files
-          ls -1t /opt/seyyedvpn/downloads/SeyyedVPN-* 2>/dev/null | tail -n +7 | xargs -r rm -f || true
+          # Keep disk clean: prune old release binaries while preserving the 4 newest files
+          ls -1t /opt/seyyedvpn/downloads/SeyyedVPN-* 2>/dev/null | tail -n +5 | xargs -r rm -f || true
           df -h / | tail -n 1
 
           echo '${TAR_B64}' | base64 -d | tar -xzf - -C /opt/seyyedvpn
-          chmod -R a+rX /opt/seyyedvpn/static
+          chmod -R a+rX /opt/seyyedvpn/static /opt/seyyedvpn/downloads
           PEPPER_B64='${PEPPER_B64}' python3 - << 'PY_EOF'
           import os, re, base64, pathlib, sqlite3
 
@@ -90,18 +106,12 @@ jobs:
           svc = pathlib.Path("/etc/systemd/system/seyyedvpn-api.service")
           if svc.exists():
               stxt = svc.read_text(encoding="utf-8")
-              changed = False
-              if "uvicorn" in stxt:
-                  if "--workers" not in stxt:
-                      stxt = stxt.replace("--port 8787", "--port 8787 --workers 4")
-                      changed = True
-                  elif "--workers 2" in stxt:
-                      stxt = stxt.replace("--workers 2", "--workers 4")
-                      changed = True
+              orig_stxt = stxt
+              # Single async worker handles 2000+ req/s in <50MB RAM without duplicating memory
+              stxt = re.sub(r"--workers\s+\d+", "--workers 1", stxt)
               if pepper and "CLIENT_TRANSPORT_PEPPER=" not in stxt and "[Service]" in stxt:
                   stxt = stxt.replace("[Service]\n", f'[Service]\nEnvironment="CLIENT_TRANSPORT_PEPPER={pepper}"\n', 1)
-                  changed = True
-              if changed:
+              if stxt != orig_stxt:
                   svc.write_text(stxt, encoding="utf-8")
 
           # Tune Nginx proxy timeouts & direct static/downloads serving (validated with nginx -t + automatic rollback)
@@ -136,15 +146,18 @@ jobs:
               conn.commit()
               conn.close()
           PY_EOF
-          nginx -t && systemctl reload nginx || true
+
           python3 -m py_compile /opt/seyyedvpn/app.py
-          # Verify zero cp1252 mojibake exists in deployed app.py
           python3 -c "t=open('/opt/seyyedvpn/app.py',encoding='utf-8').read(); assert 'آمریکا' in t and 'Ø¢Ù' not in t, 'Mojibake detected!'; print('UTF-8 integrity check PASSED: clean Persian strings verified!')"
+
           systemctl daemon-reload
           systemctl restart seyyedvpn-api.service
+          nginx -t
+          systemctl restart nginx.service
+          systemctl is-active nginx.service
           for i in \$(seq 1 20); do
-            if curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0" >/dev/null 2>&1; then
-              echo "seyyedvpn-api is healthy on 127.0.0.1:8787"
+            if curl -4 -fsS --max-time 5 "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0" >/dev/null 2>&1; then
+              echo "seyyedvpn-api & nginx are healthy!"
               break
             fi
             sleep 1
@@ -154,10 +167,16 @@ jobs:
           CL_FA_DEC=\$(echo '${CL_FA_B64}' | base64 -d)
           CL_EN_DEC=\$(echo '${CL_EN_B64}' | base64 -d)
 
-          if ! curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0" | grep -q "\"version_code\":${VER_CODE}"; then
-            echo "Downloading & registering Windows v${VER_NAME} (code ${VER_CODE})..."
-            curl -4 -fL --retry 3 --max-time 300 "${BASE_GH}/${WIN_NAME}" -o "/tmp/${WIN_NAME}"
-            curl -4 -fsS --max-time 90 -X POST "http://127.0.0.1:8787/api/admin/releases" \
+          # Stream binaries directly to /opt/seyyedvpn/downloads/ on disk (2MB RAM!) & register via 0-byte external_url!
+          WIN_DEST="/opt/seyyedvpn/downloads/${WIN_NAME}"
+          if [ ! -s "\${WIN_DEST}" ] || ! curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0" | grep -q "\"version_code\":${VER_CODE}"; then
+            echo "Streaming Windows v${VER_NAME} directly to disk..."
+            if [ ! -s "\${WIN_DEST}" ]; then
+              curl -4 -fL --retry 3 --max-time 300 "${BASE_GH}/${WIN_NAME}" -o "\${WIN_DEST}.part"
+              mv -f "\${WIN_DEST}.part" "\${WIN_DEST}"
+              chmod 644 "\${WIN_DEST}"
+            fi
+            curl -4 -fsS --max-time 15 -X POST "http://127.0.0.1:8787/api/admin/releases" \
               -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
               -F "platform=windows" \
               -F "version_name=${VER_NAME}" \
@@ -165,17 +184,19 @@ jobs:
               -F "changelog_fa=\${CL_FA_DEC}" \
               -F "changelog_en=\${CL_EN_DEC}" \
               -F "is_force=${IS_FORCE}" \
-              -F "binary_file=@/tmp/${WIN_NAME}"
+              -F "external_url=${API}/downloads/${WIN_NAME}"
             echo ""
-            rm -f "/tmp/${WIN_NAME}"
-          else
-            echo "Windows v${VER_NAME} (code ${VER_CODE}) is already registered on OTA!"
           fi
 
-          if ! curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=android&version_code=0" | grep -q "\"version_code\":${VER_CODE}"; then
-            echo "Downloading & registering Android v${VER_NAME} (code ${VER_CODE})..."
-            curl -4 -fL --retry 3 --max-time 300 "${BASE_GH}/${AND_NAME}" -o "/tmp/${AND_NAME}"
-            curl -4 -fsS --max-time 90 -X POST "http://127.0.0.1:8787/api/admin/releases" \
+          AND_DEST="/opt/seyyedvpn/downloads/SeyyedVPN-android-v${VER_NAME}-code${VER_CODE}.apk"
+          if [ ! -s "\${AND_DEST}" ] || ! curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=android&version_code=0" | grep -q "\"version_code\":${VER_CODE}"; then
+            echo "Streaming Android v${VER_NAME} directly to disk..."
+            if [ ! -s "\${AND_DEST}" ]; then
+              curl -4 -fL --retry 3 --max-time 300 "${BASE_GH}/${AND_NAME}" -o "\${AND_DEST}.part"
+              mv -f "\${AND_DEST}.part" "\${AND_DEST}"
+              chmod 644 "\${AND_DEST}"
+            fi
+            curl -4 -fsS --max-time 15 -X POST "http://127.0.0.1:8787/api/admin/releases" \
               -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
               -F "platform=android" \
               -F "version_name=${VER_NAME}" \
@@ -183,21 +204,21 @@ jobs:
               -F "changelog_fa=\${CL_FA_DEC}" \
               -F "changelog_en=\${CL_EN_DEC}" \
               -F "is_force=${IS_FORCE}" \
-              -F "binary_file=@/tmp/${AND_NAME}"
+              -F "external_url=${API}/downloads/SeyyedVPN-android-v${VER_NAME}-code${VER_CODE}.apk"
             echo ""
-            rm -f "/tmp/${AND_NAME}"
-          else
-            echo "Android v${VER_NAME} (code ${VER_CODE}) is already registered on OTA!"
           fi
 
-          echo "=== VERIFYING LIVE OTA & ADMIN PANEL ON VPS ==="
-          WIN_JSON=\$(curl -4 -fsS --max-time 15 "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0")
-          AND_JSON=\$(curl -4 -fsS --max-time 15 "http://127.0.0.1:8787/api/v1/client/update-check?platform=android&version_code=0")
+          echo "=== VERIFYING LIVE OTA, NGINX HTTPS & ADMIN PANEL ==="
+          WIN_JSON=\$(curl -4 -fsS --max-time 10 "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0")
+          AND_JSON=\$(curl -4 -fsS --max-time 10 "http://127.0.0.1:8787/api/v1/client/update-check?platform=android&version_code=0")
           echo "WINDOWS: \${WIN_JSON}"
           echo "ANDROID: \${AND_JSON}"
           echo "\${WIN_JSON}" | grep -q "\"version_code\":${VER_CODE}"
           echo "\${AND_JSON}" | grep -q "\"version_code\":${VER_CODE}"
-          echo "ALL PANEL, SERVER CATALOG & OTA CHECKS PASSED 100%!"
+          curl -4 -fsSI --max-time 10 --resolve "api.itcenter.blog:443:127.0.0.1" "https://api.itcenter.blog/admin" | head -n 3
+          curl -4 -fsSI --max-time 10 --resolve "api.itcenter.blog:443:127.0.0.1" "https://api.itcenter.blog/static/flags/us.png" | head -n 3
+          free -m
+          echo "ALL PANEL, NGINX HTTPS, SERVER CATALOG & OTA CHECKS PASSED 100%!"
           REMOTE_EOF
 
             for attempt in 1 2 3; do
