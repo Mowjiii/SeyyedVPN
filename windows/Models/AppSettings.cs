@@ -1,4 +1,4 @@
-namespace WindRay.Models;
+﻿namespace WindRay.Models;
 
 public enum ConnectionMode
 {
@@ -34,3 +34,4 @@ public class AppSettings
     public bool SystemProxyWasDirty { get; set; } = false;
     public bool KillSwitchWasArmed { get; set; } = false;
 }
+
