@@ -866,6 +866,20 @@ async def auth_login(req: LoginRequest):
         token = issue_device_session(db, acc, req.device_id, req.device_name, req.platform)
     return await build_sync_response(acc, token, req.device_id)
 
+class CheckUsernameRequest(BaseModel):
+    username: str
+
+@app.post("/api/v1/auth/check-username")
+async def auth_check_username(req: CheckUsernameRequest):
+    uname = req.username.strip().lower()
+    if len(uname) < 3:
+        raise HTTPException(status_code=400, detail="Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø¨Ø§ÛŒØ¯ Ø­Ø¯Ø§Ù‚Ù„ Û³ Ú©Ø§Ø±Ø§Ú©ØªØ± Ø¨Ø§Ø´Ø¯ / Username must be at least 3 characters")
+    with get_db() as db:
+        dup = db.execute("SELECT id FROM accounts WHERE LOWER(app_username) = ?", (uname,)).fetchone()
+        if dup:
+            raise HTTPException(status_code=409, detail="Ø§ÛŒÙ† Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ù‚Ø¨Ù„Ø§Ù‹ Ø§Ù†ØªØ®Ø§Ø¨ Ø´Ø¯Ù‡ Ø§Ø³ØªØ› Ù†Ø§Ù… Ø¯ÛŒÚ¯Ø±ÛŒ ÙˆØ§Ø±Ø¯ Ú©Ù†ÛŒØ¯ / Username already taken")
+    return {"ok": True, "available": True}
+
 class SubInspectRequest(BaseModel):
     sub_url: str
 
@@ -904,7 +918,19 @@ async def auth_sub_complete(req: SubCompleteRequest):
     if len(uname) < 3 or len(req.password) < 4:
         raise HTTPException(status_code=400, detail="Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø­Ø¯Ø§Ù‚Ù„ Û³ Ú©Ø§Ø±Ø§Ú©ØªØ± Ùˆ Ø±Ù…Ø² Ø­Ø¯Ø§Ù‚Ù„ Û´ Ú©Ø§Ø±Ø§Ú©ØªØ± Ø¨Ø§Ø´Ø¯ / Username >= 3 & Password >= 4 chars")
 
-    pg_username, canonical_url, _ = await pg.resolve_sub_url(req.sub_url)
+    # Support dedicated SVPN-XXXX-XXXX panel links/codes seamlessly if pasted into Step 2
+    raw_link = req.sub_url.strip()
+    if re.search(r"SVPN-[A-Z0-9]{4}-[A-Z0-9]{4}", raw_link, re.IGNORECASE):
+        return await auth_code(CodeAuthRequest(
+            code_or_link=raw_link,
+            username=req.username,
+            password=req.password,
+            device_id=req.device_id,
+            device_name=req.device_name,
+            platform=req.platform,
+        ))
+
+    pg_username, canonical_url, _ = await pg.resolve_sub_url(raw_link)
     now = int(time.time())
 
     with get_db() as db:
@@ -912,7 +938,12 @@ async def auth_sub_complete(req: SubCompleteRequest):
 
         if req.mode == "register":
             if acc and acc["password_hash"] and acc["app_username"]:
-                raise HTTPException(status_code=409, detail="Ø§ÛŒÙ† Ø§Ø´ØªØ±Ø§Ú© Ù‚Ø¨Ù„Ø§Ù‹ Ø«Ø¨Øª Ø´Ø¯Ù‡ Ø§Ø³ØªØ› Ù„Ø·ÙØ§Ù‹ ÙˆØ§Ø±Ø¯ Ø´ÙˆÛŒØ¯ / Already registered")
+                if acc["app_username"].lower() == uname and verify_password(req.password, acc["password_hash"]):
+                    db.execute("UPDATE accounts SET sub_url = ? WHERE id = ?", (canonical_url, acc["id"]))
+                    db.commit()
+                    token = issue_device_session(db, acc, req.device_id, req.device_name, req.platform)
+                    return await build_sync_response(acc, token, req.device_id)
+                raise HTTPException(status_code=409, detail="Ø§ÛŒÙ† Ù„ÛŒÙ†Ú© Ø§Ø´ØªØ±Ø§Ú© Ù‚Ø¨Ù„Ø§Ù‹ Ø«Ø¨Øª Ø´Ø¯Ù‡ Ø§Ø³ØªØ› Ù„Ø·ÙØ§Ù‹ Ø§Ø² Ø¨Ø®Ø´ Â«ÙˆØ±ÙˆØ¯Â» ÙˆØ§Ø±Ø¯ Ø´ÙˆÛŒØ¯ / Subscription already registered; please Sign In")
             dup = db.execute("SELECT id FROM accounts WHERE LOWER(app_username) = ? AND pg_username != ?", (uname, pg_username)).fetchone()
             if dup:
                 raise HTTPException(status_code=409, detail="Ø§ÛŒÙ† Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ù‚Ø¨Ù„Ø§Ù‹ Ø§Ù†ØªØ®Ø§Ø¨ Ø´Ø¯Ù‡ Ø§Ø³Øª / Username already taken")
@@ -967,8 +998,8 @@ async def auth_code(req: CodeAuthRequest):
 
         has_creds = bool(acc["app_username"] and acc["password_hash"])
 
-        if not has_creds and not acc["allow_direct_code"]:
-            # User must create username & password on first code login
+        if not has_creds and ((req.username and req.password) or not acc["allow_direct_code"]):
+            # Bind chosen username & password on first code login / sign-up
             if not req.username or not req.password:
                 return {
                     "action": "CREATE_CREDENTIALS",

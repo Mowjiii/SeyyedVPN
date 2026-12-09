@@ -44,10 +44,13 @@ public partial class MainWindow : Window
     private bool _ipMasked;
     private string _currentPublicIp = "---.---.---.---";
 
-    // Login state machine: "user", "sub", "code"
-    private string _loginMode = "user";
-    private string _subPendingStage = ""; // "", "register", "unlock"
-    private bool _codeNeedsCredentials;
+    // Auth state machine: "signin" or "signup" (Step 1: credentials -> Step 2: subscription URL)
+    private string _loginMode = "signin";
+    private int _signUpStep = 1;
+
+    // Opening Intro Video state
+    private bool _introFinished;
+    private DispatcherTimer? _introSafetyTimer;
 
     // Tutorial & Update state
     private int _tutorialStep = 1;
@@ -146,7 +149,7 @@ public partial class MainWindow : Window
 
         ApplyThemePalette();
         ApplyLocalization();
-        SetLoginTabUi("user");
+        SetLoginTabUi("signin");
 
         // Check if already logged in inside encrypted vault
         if (!string.IsNullOrWhiteSpace(_vault.SessionToken))
@@ -193,10 +196,7 @@ public partial class MainWindow : Window
         if (isRenderShot)
             return;
 
-        if (!string.IsNullOrWhiteSpace(_vault.SessionToken) && !_settings.SpotlightTourDone)
-        {
-            _ = Dispatcher.BeginInvoke(() => ShowTutorialStep(1), DispatcherPriority.Loaded);
-        }
+        bool isSelfTest = App.LaunchArgs.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase));
 
         // Handle seyyedvpn://auth/SVPN-XXXX-XXXX protocol deep link on Windows
         string? deepArg = App.LaunchArgs.FirstOrDefault(a => a.StartsWith("seyyedvpn://", StringComparison.OrdinalIgnoreCase));
@@ -205,9 +205,22 @@ public partial class MainWindow : Window
             string code = deepArg.TrimEnd('/').Split('/').LastOrDefault() ?? "";
             if (!string.IsNullOrWhiteSpace(code))
             {
-                SetLoginTabUi("code");
-                LoginCodeBox.Text = Uri.UnescapeDataString(code);
+                SetLoginTabUi("signup", 1);
+                LoginSubUrlBox.Text = Uri.UnescapeDataString(code);
+                LoginPromptText.Text = _settings.Language == "fa"
+                    ? "کد اشتراک دریافت شد! ابتدا نام کاربری و رمز دلخواه خود را بسازید و در مرحله بعد ثبت‌نام را تکمیل کنید."
+                    : "Subscription link detected! First choose your username & password, then confirm in Step 2.";
+                LoginPromptBanner.Visibility = Visibility.Visible;
             }
+        }
+
+        if (!isSelfTest)
+        {
+            StartIntroVideoSplash();
+        }
+        else
+        {
+            FinishIntroVideoSplash(immediate: true);
         }
 
         // Check in-app update & announcements from https://api.itcenter.blog
@@ -300,7 +313,7 @@ public partial class MainWindow : Window
         LoginGlobeBackdrop.IsLightMode = _settings.IsLightTheme;
         LiveSpeedGauge.IsLightMode = _settings.IsLightTheme;
         HeroSlideDisconnect.IsLightMode = _settings.IsLightTheme;
-        SetLoginTabUi(_loginMode);
+        SetLoginTabUi(_loginMode, _signUpStep);
     }
 
     private void ApplyLocalization()
@@ -366,15 +379,14 @@ public partial class MainWindow : Window
         SaveSettingsBtn.Content = T("Save");
         CancelSettingsBtn.Content = T("Cancel");
 
-        LoginSubtitleText.Text = T("LoginTitle");
-        LoginTabUserBtn.Content = T("LoginModeUser");
-        LoginTabSubBtn.Content = T("LoginModeSub");
-        LoginTabCodeBtn.Content = T("LoginModeCode");
-        LoginUserLabel.Text = T("Username");
-        LoginPassLabel.Text = T("Password");
-        LoginSubUrlLabel.Text = T("SubUrlLabel");
-        LoginCodeLabel.Text = T("CodeLabel");
-        UpdateLoginButtonLabel();
+        LoginTabSignInBtn.Content = T("LoginTabSignIn");
+        LoginTabSignUpBtn.Content = T("LoginTabSignUp");
+        LoginSubUrlLabel.Text = T("SignUpSubLabel");
+        SignUpSubHintText.Text = T("SignUpSubHint");
+        SignUpEditStep1Btn.Content = T("BtnEditStep1");
+        PasteSubUrlBtn.Content = T("BtnPaste");
+        SkipIntroBtn.Content = T("SkipIntro");
+        SetLoginTabUi(_loginMode, _signUpStep);
 
         UpdateHeroConnectionStateUi();
         UpdateActiveServerHeroUi();
@@ -388,19 +400,147 @@ public partial class MainWindow : Window
 
     #endregion
 
-    #region 3-Mode Authentication Gate (Credentials / Sub Link / Dedicated Code)
+    #region Opening Intro Video & 2-Mode Auth Gate (Sign In / 2-Step Sign Up)
 
-    private void LoginTabUser_Click(object sender, RoutedEventArgs e) => SetLoginTabUi("user");
-    private void LoginTabSub_Click(object sender, RoutedEventArgs e) => SetLoginTabUi("sub");
-    private void LoginTabCode_Click(object sender, RoutedEventArgs e) => SetLoginTabUi("code");
-
-    private void SetLoginTabUi(string mode)
+    private void IntroVideoOverlay_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        _loginMode = mode;
-        _subPendingStage = "";
-        _codeNeedsCredentials = false;
+        if (e.NewSize.Width > 0 && e.NewSize.Height > 0)
+        {
+            IntroVideoOverlay.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 25, 25);
+        }
+    }
+
+    private void StartIntroVideoSplash()
+    {
+        try
+        {
+            string? introPath = StorageService.ResolveAndEnsureIntroVideo();
+            if (string.IsNullOrWhiteSpace(introPath) || !System.IO.File.Exists(introPath))
+            {
+                FinishIntroVideoSplash(immediate: true);
+                return;
+            }
+
+            _introFinished = false;
+            SkipIntroBtn.Content = T("SkipIntro");
+            IntroVideoOverlay.Opacity = 1.0;
+            IntroVideoOverlay.Visibility = Visibility.Visible;
+
+            _introSafetyTimer?.Stop();
+            _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(11.8) };
+            _introSafetyTimer.Tick += (_, _) => FinishIntroVideoSplash(immediate: false);
+            _introSafetyTimer.Start();
+
+            IntroMediaElement.Source = new Uri(introPath, UriKind.Absolute);
+            IntroMediaElement.Play();
+        }
+        catch
+        {
+            FinishIntroVideoSplash(immediate: true);
+        }
+    }
+
+    private void IntroMediaElement_MediaEnded(object sender, RoutedEventArgs e)
+        => FinishIntroVideoSplash(immediate: false);
+
+    private void IntroMediaElement_MediaFailed(object? sender, ExceptionRoutedEventArgs e)
+        => FinishIntroVideoSplash(immediate: true);
+
+    private void SkipIntro_Click(object sender, RoutedEventArgs e)
+        => FinishIntroVideoSplash(immediate: false);
+
+    private void FinishIntroVideoSplash(bool immediate = false)
+    {
+        if (_introFinished)
+            return;
+        _introFinished = true;
+
+        if (_introSafetyTimer != null)
+        {
+            _introSafetyTimer.Stop();
+            _introSafetyTimer = null;
+        }
+
+        void CleanupAndAfterIntro()
+        {
+            try
+            {
+                IntroMediaElement.Stop();
+                IntroMediaElement.Close();
+                IntroMediaElement.Source = null;
+            }
+            catch { }
+
+            IntroVideoOverlay.Visibility = Visibility.Collapsed;
+            IntroVideoOverlay.Opacity = 1.0;
+
+            if (!string.IsNullOrWhiteSpace(_vault.SessionToken) && !_settings.SpotlightTourDone)
+            {
+                _ = Dispatcher.BeginInvoke(() => ShowTutorialStep(1), DispatcherPriority.Loaded);
+            }
+        }
+
+        if (immediate || IntroVideoOverlay.Visibility != Visibility.Visible)
+        {
+            CleanupAndAfterIntro();
+            return;
+        }
+
+        var fade = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(340))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        };
+        fade.Completed += (_, _) => CleanupAndAfterIntro();
+        IntroVideoOverlay.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private void LoginTabSignIn_Click(object sender, RoutedEventArgs e) => SetLoginTabUi("signin", 1);
+    private void LoginTabSignUp_Click(object sender, RoutedEventArgs e) => SetLoginTabUi("signup", 1);
+    private void SignUpBackStep1_Click(object sender, RoutedEventArgs e) => SetLoginTabUi("signup", 1);
+
+    private void LoginSwitchModeHint_Click(object sender, RoutedEventArgs e)
+    {
+        if (_loginMode == "signin")
+            SetLoginTabUi("signup", 1);
+        else
+            SetLoginTabUi("signin", 1);
+    }
+
+    private void PasteSubUrl_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (System.Windows.Clipboard.ContainsText())
+            {
+                string clip = System.Windows.Clipboard.GetText().Trim();
+                if (!string.IsNullOrEmpty(clip))
+                {
+                    LoginSubUrlBox.Text = clip;
+                    LoginSubUrlBox.CaretIndex = clip.Length;
+                    LoginSubUrlBox.Focus();
+                }
+            }
+        }
+        catch { }
+    }
+
+    private void LoginInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && LoginSubmitBtn.IsEnabled)
+        {
+            e.Handled = true;
+            LoginSubmit_Click(LoginSubmitBtn, new RoutedEventArgs());
+        }
+    }
+
+    private void SetLoginTabUi(string mode, int step = 1)
+    {
+        _loginMode = mode == "signup" ? "signup" : "signin";
+        _signUpStep = _loginMode == "signup" ? Math.Clamp(step, 1, 2) : 1;
+
         LoginErrorText.Visibility = Visibility.Collapsed;
-        LoginPromptBanner.Visibility = Visibility.Collapsed;
+        if (_loginMode == "signin")
+            LoginPromptBanner.Visibility = Visibility.Collapsed;
 
         void StyleTab(Button b, bool active)
         {
@@ -408,27 +548,57 @@ public partial class MainWindow : Window
             b.Foreground = active ? Brushes.White : (_settings.IsLightTheme ? BrushHex("#0F172A") : BrushHex("#CBD5E1"));
         }
 
-        StyleTab(LoginTabUserBtn, mode == "user");
-        StyleTab(LoginTabSubBtn, mode == "sub");
-        StyleTab(LoginTabCodeBtn, mode == "code");
+        bool isSignIn = _loginMode == "signin";
+        StyleTab(LoginTabSignInBtn, isSignIn);
+        StyleTab(LoginTabSignUpBtn, !isSignIn);
 
-        LoginSubUrlGroup.Visibility = mode == "sub" ? Visibility.Visible : Visibility.Collapsed;
-        LoginCodeGroup.Visibility = mode == "code" ? Visibility.Visible : Visibility.Collapsed;
-        LoginCredentialsGroup.Visibility = mode == "user" ? Visibility.Visible : Visibility.Collapsed;
+        LoginSubtitleText.Text = isSignIn ? T("LoginTitle") : T("LoginSubtitleSignUp");
+        LoginSwitchModeHintBtn.Content = isSignIn ? T("SwitchToSignUpPrompt") : T("SwitchToSignInPrompt");
+
+        if (isSignIn)
+        {
+            SignUpStepHeader.Visibility = Visibility.Collapsed;
+            LoginCredentialsGroup.Visibility = Visibility.Visible;
+            LoginStep2SubGroup.Visibility = Visibility.Collapsed;
+            LoginUserLabel.Text = T("Username");
+            LoginPassLabel.Text = T("Password");
+        }
+        else if (_signUpStep == 1)
+        {
+            SignUpStepHeader.Visibility = Visibility.Visible;
+            SignUpStepBar1.Background = BrushHex("#818CF8");
+            SignUpStepBar2.Background = _settings.IsLightTheme ? BrushHex("#CBD5E1") : BrushHex("#2A324B");
+            SignUpStepBadgeText.Text = T("SignUpStep1Badge");
+
+            LoginCredentialsGroup.Visibility = Visibility.Visible;
+            LoginStep2SubGroup.Visibility = Visibility.Collapsed;
+            LoginUserLabel.Text = T("SignUpUserLabel");
+            LoginPassLabel.Text = T("SignUpPassLabel");
+        }
+        else
+        {
+            SignUpStepHeader.Visibility = Visibility.Visible;
+            SignUpStepBar1.Background = BrushHex("#10B981");
+            SignUpStepBar2.Background = BrushHex("#818CF8");
+            SignUpStepBadgeText.Text = T("SignUpStep2Badge");
+
+            SignUpChosenUserText.Text = LoginUsernameBox.Text.Trim();
+            LoginCredentialsGroup.Visibility = Visibility.Collapsed;
+            LoginStep2SubGroup.Visibility = Visibility.Visible;
+            LoginPromptBanner.Visibility = Visibility.Collapsed;
+        }
 
         UpdateLoginButtonLabel();
     }
 
     private void UpdateLoginButtonLabel()
     {
-        if (_loginMode == "user")
+        if (_loginMode == "signin")
             LoginSubmitBtn.Content = T("BtnLogin");
-        else if (_loginMode == "sub" && string.IsNullOrEmpty(_subPendingStage))
-            LoginSubmitBtn.Content = T("BtnContinue");
-        else if (_loginMode == "code" && !_codeNeedsCredentials)
-            LoginSubmitBtn.Content = T("BtnContinue");
+        else if (_signUpStep == 1)
+            LoginSubmitBtn.Content = T("BtnNextStep");
         else
-            LoginSubmitBtn.Content = T("BtnCreateBind");
+            LoginSubmitBtn.Content = T("BtnCompleteSignUp");
     }
 
     private async void LoginSubmit_Click(object sender, RoutedEventArgs e)
@@ -438,7 +608,7 @@ public partial class MainWindow : Window
 
         try
         {
-            if (_loginMode == "user")
+            if (_loginMode == "signin")
             {
                 string u = LoginUsernameBox.Text.Trim();
                 string p = LoginPasswordBox.Password;
@@ -448,57 +618,29 @@ public partial class MainWindow : Window
                 var sync = await _apiClient.LoginAsync(u, p, _settings.DeviceId);
                 CompleteLoginSuccess(sync);
             }
-            else if (_loginMode == "sub")
+            else if (_signUpStep == 1)
             {
+                string u = LoginUsernameBox.Text.Trim();
+                string p = LoginPasswordBox.Password;
+                if (u.Length < 3)
+                    throw new InvalidOperationException(_settings.Language == "fa" ? "نام کاربری باید حداقل ۳ کاراکتر باشد" : "Username must be at least 3 characters");
+                if (p.Length < 4)
+                    throw new InvalidOperationException(_settings.Language == "fa" ? "رمز عبور باید حداقل ۴ کاراکتر باشد" : "Password must be at least 4 characters");
+
+                await _apiClient.CheckUsernameAvailableAsync(u);
+                SetLoginTabUi("signup", 2);
+                LoginSubUrlBox.Focus();
+            }
+            else
+            {
+                string u = LoginUsernameBox.Text.Trim();
+                string p = LoginPasswordBox.Password;
                 string subUrl = LoginSubUrlBox.Text.Trim();
                 if (string.IsNullOrWhiteSpace(subUrl))
-                    throw new InvalidOperationException(_settings.Language == "fa" ? "لینک اشتراک (ساب) را وارد کنید" : "Enter subscription URL");
+                    throw new InvalidOperationException(_settings.Language == "fa" ? "لطفاً لینک اشتراک (ساب) خود را وارد کنید" : "Please enter your subscription URL");
 
-                if (string.IsNullOrEmpty(_subPendingStage))
-                {
-                    using var doc = await _apiClient.InspectSubAsync(subUrl);
-                    string action = doc.RootElement.GetProperty("action").GetString() ?? "";
-                    string msgKey = _settings.Language == "fa" ? "message_fa" : "message_en";
-                    string msg = doc.RootElement.TryGetProperty(msgKey, out var m) ? (m.GetString() ?? "") : "";
-
-                    _subPendingStage = action == "CREATE_CREDENTIALS" ? "register" : "unlock";
-                    LoginPromptText.Text = msg;
-                    LoginPromptBanner.Visibility = Visibility.Visible;
-                    LoginCredentialsGroup.Visibility = Visibility.Visible;
-                    UpdateLoginButtonLabel();
-                }
-                else
-                {
-                    string u = LoginUsernameBox.Text.Trim();
-                    string p = LoginPasswordBox.Password;
-                    var sync = await _apiClient.CompleteSubAuthAsync(subUrl, _subPendingStage, u, p, _settings.DeviceId);
-                    CompleteLoginSuccess(sync);
-                }
-            }
-            else if (_loginMode == "code")
-            {
-                string code = LoginCodeBox.Text.Trim();
-                if (string.IsNullOrWhiteSpace(code))
-                    throw new InvalidOperationException(_settings.Language == "fa" ? "کد یا لینک اختصاصی را وارد کنید" : "Enter dedicated access code");
-
-                string? u = _codeNeedsCredentials ? LoginUsernameBox.Text.Trim() : null;
-                string? p = _codeNeedsCredentials ? LoginPasswordBox.Password : null;
-
-                using var doc = await _apiClient.AuthWithCodeRawAsync(code, u, p, _settings.DeviceId);
-                if (doc.RootElement.TryGetProperty("action", out var act) && act.GetString() == "CREATE_CREDENTIALS")
-                {
-                    _codeNeedsCredentials = true;
-                    string msgKey = _settings.Language == "fa" ? "message_fa" : "message_en";
-                    LoginPromptText.Text = doc.RootElement.TryGetProperty(msgKey, out var m) ? m.GetString() : "";
-                    LoginPromptBanner.Visibility = Visibility.Visible;
-                    LoginCredentialsGroup.Visibility = Visibility.Visible;
-                    UpdateLoginButtonLabel();
-                }
-                else
-                {
-                    var sync = BackendApiClient.DeserializeSync(doc.RootElement.GetRawText());
-                    CompleteLoginSuccess(sync);
-                }
+                var sync = await _apiClient.CompleteSubAuthAsync(subUrl, "register", u, p, _settings.DeviceId);
+                CompleteLoginSuccess(sync);
             }
         }
         catch (Exception ex)
@@ -623,7 +765,7 @@ public partial class MainWindow : Window
 
         RebuildCombinedProfiles();
         RefreshServerList();
-        SetLoginTabUi("user");
+        SetLoginTabUi("signin", 1);
         LoginGateOverlay.Visibility = Visibility.Visible;
     }
 
@@ -1770,12 +1912,19 @@ public partial class MainWindow : Window
 
     private void PromptElevationForFeature(ConnectionMode desiredMode, bool enableKillSwitch, bool reconnectAfter)
     {
+        bool isFa = _settings.Language == "fa";
+        string msg = isFa
+            ? "حالت TUN و فایروال Kill Switch نیاز به دسترسی Administrator ویندوز دارند.\n\nآیا برنامه با دسترسی Administrator اجرا شود؟"
+            : "TUN Mode and Kill Switch require Windows Administrator privileges.\n\nRestart SeyyedVPN as Administrator?";
+        var opts = isFa ? (System.Windows.MessageBoxOptions.RtlReading | System.Windows.MessageBoxOptions.RightAlign) : System.Windows.MessageBoxOptions.None;
         var ans = MessageBox.Show(
             this,
-            "حالت TUN و فایروال Kill Switch نیاز به دسترسی Administrator ویندوز دارند.\n\nآیا برنامه با دسترسی Administrator اجرا شود؟",
+            msg,
             "SeyyedVPN — Administrator",
             MessageBoxButton.YesNo,
-            MessageBoxImage.Information);
+            MessageBoxImage.Information,
+            MessageBoxResult.Yes,
+            opts);
 
         if (ans != MessageBoxResult.Yes) return;
         var prevM = _settings.Mode;
@@ -2996,6 +3145,21 @@ public partial class MainWindow : Window
         else if (viewMode.Equals("login", StringComparison.OrdinalIgnoreCase))
         {
             LoginGateOverlay.Visibility = Visibility.Visible;
+            SetLoginTabUi("signin", 1);
+        }
+        else if (viewMode.Equals("signup1", StringComparison.OrdinalIgnoreCase))
+        {
+            LoginGateOverlay.Visibility = Visibility.Visible;
+            LoginUsernameBox.Text = "mowjiii";
+            LoginPasswordBox.Password = "123456";
+            SetLoginTabUi("signup", 1);
+        }
+        else if (viewMode.Equals("signup2", StringComparison.OrdinalIgnoreCase))
+        {
+            LoginGateOverlay.Visibility = Visibility.Visible;
+            LoginUsernameBox.Text = "mowjiii";
+            LoginSubUrlBox.Text = "https://panel.seyyedmt.pw/sub/YmFiYTMx...";
+            SetLoginTabUi("signup", 2);
         }
         else if (viewMode.Equals("subs", StringComparison.OrdinalIgnoreCase))
         {

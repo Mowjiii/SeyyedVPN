@@ -12,9 +12,9 @@
     <AssemblyName>SeyyedVPN</AssemblyName>
     <RootNamespace>WindRay</RootNamespace>
     <ApplicationIcon>Assets\seyyedvpn.ico</ApplicationIcon>
-    <Version>2.8.0</Version>
-    <AssemblyVersion>2.8.0.0</AssemblyVersion>
-    <FileVersion>2.8.0.280</FileVersion>
+    <Version>2.9.0</Version>
+    <AssemblyVersion>2.9.0.0</AssemblyVersion>
+    <FileVersion>2.9.0.290</FileVersion>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <Authors>SeyyedVPN</Authors>
     <Product>SeyyedVPN Client</Product>
@@ -33,6 +33,7 @@
     <Resource Include="Assets\Fonts\Vazirmatn-Medium.ttf" />
     <Resource Include="Assets\Fonts\Vazirmatn-Bold.ttf" />
     <Resource Include="Assets\Fonts\Vazirmatn-ExtraBold.ttf" />
+    <EmbeddedResource Include="Assets\intro.mp4" Condition="Exists('Assets\intro.mp4')" />
     <EmbeddedResource Include="Assets\sing-box.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\sing-box.gz')" />
     <EmbeddedResource Include="Assets\xray.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\xray.gz')" />
     <None Include="core\sing-box.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\sing-box.exe')" />
@@ -40,6 +41,7 @@
   </ItemGroup>
 
 </Project>
+
 
 
 

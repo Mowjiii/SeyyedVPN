@@ -3,15 +3,20 @@ package com.windray.vpn
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.SurfaceTexture
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaPlayer
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -23,6 +28,8 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
@@ -99,10 +106,13 @@ class MainActivity : Activity() {
     private var publicIp = "---.---.---.---"
     private var latestSnapshot = VpnUiSnapshot()
 
-    // Login State
-    private var loginMode = "user"
-    private var subPendingMode = ""
-    private var codeNeedsSetup = false
+    // Auth State ("signin" or "signup" Step 1 -> Step 2) & Opening Intro Video State
+    private var loginMode = "signin"
+    private var signUpStep = 1
+    private var introPlayedThisSession = false
+    private var introOverlay: FrameLayout? = null
+    private var introPlayer: MediaPlayer? = null
+    private var introSafetyRunnable: Runnable? = null
 
     // cc_ui_lab (Code Cloude · KINETICS · UI LAB) Obsidian + Cobalt-Violet + Emerald Palette
     private val bgCanvas get() = if (settings.isLightTheme) "#F4F5F8" else "#090B12"
@@ -221,17 +231,26 @@ class MainActivity : Activity() {
     private lateinit var logsTextView: TextView
     private lateinit var logsScrollView: ScrollView
 
-    // Login Views
-    private lateinit var loginTabUser: TextView
-    private lateinit var loginTabSub: TextView
-    private lateinit var loginTabCode: TextView
-    private lateinit var loginSubUrlInput: EditText
-    private lateinit var loginCodeInput: EditText
+    // Login / 2-Step Sign-Up Views
+    private lateinit var loginSubtitleText: TextView
+    private lateinit var loginTabSignIn: TextView
+    private lateinit var loginTabSignUp: TextView
+    private lateinit var signUpStepHeader: LinearLayout
+    private lateinit var signUpStepBar1: View
+    private lateinit var signUpStepBar2: View
+    private lateinit var signUpStepBadgeText: TextView
     private lateinit var loginHintText: TextView
     private lateinit var loginCredsBox: LinearLayout
+    private lateinit var loginUserLabel: TextView
     private lateinit var loginUserInput: EditText
+    private lateinit var loginPassLabel: TextView
     private lateinit var loginPassInput: EditText
+    private lateinit var loginStep2Box: LinearLayout
+    private lateinit var signUpChosenUserText: TextView
+    private lateinit var loginSubUrlInput: EditText
     private lateinit var loginSubmitBtn: TextView
+    private lateinit var loginErrorText: TextView
+    private lateinit var loginSwitchModeBtn: TextView
 
     private var clockJob: Job? = null
     private var speedTestJob: Job? = null
@@ -286,9 +305,17 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (!introPlayedThisSession && introOverlay?.visibility == View.VISIBLE) {
+            dismissIntroOverlay(immediate = false)
+            return
+        }
         if (isTutorialOpen && ::tutorialOverlay.isInitialized && tutorialOverlay.visibility == View.VISIBLE) {
             if (activeTutorialStep > 1) showTutorialStep(activeTutorialStep - 1)
             else finishSpotlightTour()
+            return
+        }
+        if (vault.sessionToken.isBlank() && loginMode == "signup" && signUpStep == 2) {
+            setLoginModeUi("signup", 1)
             return
         }
         if (vault.sessionToken.isNotBlank() && currentScreen != "Home") {
@@ -304,13 +331,20 @@ class MainActivity : Activity() {
         if (uri.scheme.equals("seyyedvpn", true)) {
             val code = uri.lastPathSegment.orEmpty()
             if (code.isNotBlank() && vault.sessionToken.isBlank()) {
-                setLoginModeUi("code")
-                loginCodeInput.setText(code)
+                setLoginModeUi("signup", 1)
+                loginSubUrlInput.setText(code)
+                loginHintText.text = if (settings.language == "fa") {
+                    "کد اشتراک دریافت شد! ابتدا نام کاربری و رمز دلخواه خود را بسازید و در مرحله بعد ثبت‌نام را تکمیل کنید."
+                } else {
+                    "Subscription link detected! First choose your username & password, then confirm in Step 2."
+                }
+                loginHintText.visibility = View.VISIBLE
             }
         }
     }
 
     override fun onDestroy() {
+        releaseIntroPlayer()
         speedTestJob?.cancel()
         clockJob?.cancel()
         uiScope.cancel()
@@ -371,6 +405,16 @@ class MainActivity : Activity() {
 
         loginOverlay.visibility = if (vault.sessionToken.isBlank()) View.VISIBLE else View.GONE
 
+        if (!introPlayedThisSession) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = Color.BLACK
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = Color.BLACK
+            val introView = buildIntroOverlay()
+            introOverlay = introView
+            rootStack.addView(introView)
+        }
+
         rootStack.setOnApplyWindowInsetsListener { v, insets ->
             @Suppress("DEPRECATION")
             v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
@@ -390,7 +434,7 @@ class MainActivity : Activity() {
         switchScreen(currentScreen)
         applySnapshotToHero(latestSnapshot)
 
-        if (vault.sessionToken.isNotBlank()) {
+        if (introPlayedThisSession && vault.sessionToken.isNotBlank()) {
             if (isTutorialOpen) {
                 showTutorialStep(activeTutorialStep)
             } else if (!settings.spotlightTourDone) {
@@ -1300,9 +1344,175 @@ class MainActivity : Activity() {
         return root
     }
 
-    // ==================== FULL-SCREEN CYBER 3-MODE LOGIN OVERLAY ====================
+    // ==================== OPENING INTRO VIDEO SPLASH & 2-MODE / 2-STEP AUTH OVERLAY ====================
+
+    private fun releaseIntroPlayer() {
+        introSafetyRunnable?.let { r ->
+            if (::rootStack.isInitialized) rootStack.removeCallbacks(r)
+        }
+        introSafetyRunnable = null
+        try {
+            introPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            introPlayer?.release()
+        } catch (_: Exception) {
+        }
+        introPlayer = null
+    }
+
+    private fun dismissIntroOverlay(immediate: Boolean = false) {
+        if (introPlayedThisSession) return
+        introPlayedThisSession = true
+        releaseIntroPlayer()
+
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.parseColor(bgCanvas)
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.parseColor(bgCanvas)
+
+        val ov = introOverlay
+        val finishCleanup = {
+            ov?.visibility = View.GONE
+            if (ov != null && ::rootStack.isInitialized) {
+                try {
+                    rootStack.removeView(ov)
+                } catch (_: Exception) {
+                }
+            }
+            introOverlay = null
+            if (vault.sessionToken.isNotBlank() && !settings.spotlightTourDone && !isTutorialOpen) {
+                showTutorialStep(1)
+            }
+        }
+
+        if (immediate || ov == null || ov.visibility != View.VISIBLE) {
+            finishCleanup()
+        } else {
+            ov.animate()
+                .alpha(0f)
+                .setDuration(340L)
+                .withEndAction { finishCleanup() }
+                .start()
+        }
+    }
+
+    private fun buildIntroOverlay(): FrameLayout {
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isClickable = true
+            isFocusable = true
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        val texView = TextureView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+        }
+
+        var videoW = 720
+        var videoH = 1280
+
+        fun applyFitCenterTransform(viewW: Int, viewH: Int) {
+            if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
+            val viewRatio = viewW.toFloat() / viewH.toFloat()
+            val videoRatio = videoW.toFloat() / videoH.toFloat()
+            val scaleX: Float
+            val scaleY: Float
+            if (videoRatio > viewRatio) {
+                scaleX = 1f
+                scaleY = viewRatio / videoRatio
+            } else {
+                scaleX = videoRatio / viewRatio
+                scaleY = 1f
+            }
+            val matrix = Matrix()
+            matrix.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+            texView.setTransform(matrix)
+        }
+
+        texView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
+                applyFitCenterTransform(width, height)
+                try {
+                    val afd = resources.openRawResourceFd(R.raw.intro)
+                    if (afd == null) {
+                        dismissIntroOverlay(immediate = true)
+                        return
+                    }
+                    val mp = MediaPlayer()
+                    introPlayer = mp
+                    mp.setSurface(Surface(surfaceTexture))
+                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    afd.close()
+                    mp.isLooping = false
+                    mp.setVolume(0.92f, 0.92f)
+                    mp.setOnVideoSizeChangedListener { _, w, h ->
+                        if (w > 0 && h > 0) {
+                            videoW = w
+                            videoH = h
+                            applyFitCenterTransform(texView.width, texView.height)
+                        }
+                    }
+                    mp.setOnPreparedListener { player ->
+                        applyFitCenterTransform(texView.width, texView.height)
+                        player.start()
+                    }
+                    mp.setOnCompletionListener {
+                        dismissIntroOverlay(immediate = false)
+                    }
+                    mp.setOnErrorListener { _, _, _ ->
+                        dismissIntroOverlay(immediate = true)
+                        true
+                    }
+                    mp.prepareAsync()
+                } catch (_: Exception) {
+                    dismissIntroOverlay(immediate = true)
+                }
+            }
+
+            override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+                applyFitCenterTransform(width, height)
+            }
+
+            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                releaseIntroPlayer()
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+        }
+        container.addView(texView)
+
+        val skipBtn = TextView(this).apply {
+            text = T("SkipIntro")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            background = makeRoundedBox("#401E293B", "#5594A3B8", 14f)
+            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply {
+                topMargin = dp(16f)
+                rightMargin = dp(18f)
+            }
+            setOnClickListener { dismissIntroOverlay(immediate = false) }
+        }
+        container.addView(skipBtn)
+
+        val safety = Runnable { dismissIntroOverlay(immediate = false) }
+        introSafetyRunnable = safety
+        container.postDelayed(safety, 11800L)
+
+        return container
+    }
 
     private fun buildLoginOverlay(): FrameLayout {
+        val isFa = settings.language == "fa"
         val frame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor(bgCanvas))
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -1368,14 +1578,15 @@ class MainActivity : Activity() {
         brand.addView(makeLabel("VPN", 23f, "#818CF8", bold = true))
         box.addView(brand)
 
-        box.addView(makeLabel(T("LoginSub"), 13f, txtMuted).apply {
+        loginSubtitleText = makeLabel(T("LoginSub"), 13f, txtMuted).apply {
             gravity = Gravity.CENTER
             textAlignment = View.TEXT_ALIGNMENT_CENTER
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setPadding(0, dp(3f), 0, dp(18f))
-        })
+        }
+        box.addView(loginSubtitleText)
 
-        // 3 Segmented Mode Tabs
+        // 2-Mode Segmented Switcher (ورود | ثبت‌نام)
         val modeBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = makeRoundedBox(bgCard, borderCol, 14f)
@@ -1384,19 +1595,18 @@ class MainActivity : Activity() {
                 bottomMargin = dp(14f)
             }
         }
-        loginTabUser = makeChip(T("ModeUser"), bgCard, bgCard, txtPrimary).apply {
+        loginTabSignIn = makeChip(T("TabSignIn"), bgCard, bgCard, txtPrimary).apply {
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { setLoginModeUi("user") }
+            setOnClickListener { setLoginModeUi("signin", 1) }
         }
-        loginTabSub = makeChip(T("ModeSub"), bgCard, bgCard, txtPrimary).apply {
+        loginTabSignUp = makeChip(T("TabSignUp"), bgCard, bgCard, txtPrimary).apply {
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { setLoginModeUi("sub") }
+            setOnClickListener { setLoginModeUi("signup", 1) }
         }
-        loginTabCode = makeChip(T("ModeCode"), bgCard, bgCard, txtPrimary).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { setLoginModeUi("code") }
-        }
-        modeBar.addView(loginTabUser); modeBar.addView(loginTabSub); modeBar.addView(loginTabCode)
+        modeBar.addView(loginTabSignIn)
+        modeBar.addView(loginTabSignUp)
         box.addView(modeBar)
 
         val formCard = LinearLayout(this).apply {
@@ -1406,29 +1616,159 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        loginSubUrlInput = makeEdit(T("SubUrlLabel"), ltr = true).apply { visibility = View.GONE }
-        loginCodeInput = makeEdit(T("CodeLabel"), ltr = true).apply { visibility = View.GONE }
-        formCard.addView(loginSubUrlInput)
-        formCard.addView(loginCodeInput)
+        // Sign-Up 2-Step Progress Header
+        signUpStepHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14f)
+            }
+        }
+        val barsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        signUpStepBar1 = View(this).apply {
+            background = makeRoundedBox("#818CF8", "#818CF8", 3f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(5f), 1f)
+        }
+        val barGap = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(8f), dp(5f))
+        }
+        signUpStepBar2 = View(this).apply {
+            background = makeRoundedBox("#2A324B", "#2A324B", 3f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(5f), 1f)
+        }
+        barsRow.addView(signUpStepBar1)
+        barsRow.addView(barGap)
+        barsRow.addView(signUpStepBar2)
+        signUpStepHeader.addView(barsRow)
+
+        signUpStepBadgeText = makeLabel(T("SignUpStep1Badge"), 11.5f, "#C4B5FD", bold = true).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            background = makeRoundedBox("#1E6366F1", "#44818CF8", 10f)
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        signUpStepHeader.addView(signUpStepBadgeText)
+        formCard.addView(signUpStepHeader)
 
         loginHintText = makeLabel("", 11.5f, "#C4B5FD").apply {
             background = makeRoundedBox("#246366F1", "#818CF8", 11f)
             setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8f); bottomMargin = dp(8f)
+                bottomMargin = dp(12f)
             }
         }
         formCard.addView(loginHintText)
 
+        // Credentials Box (Sign In + Sign Up Step 1)
         loginCredsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        loginUserInput = makeEdit(T("Username"), ltr = true)
-        loginPassInput = makeEdit(T("Password"), ltr = true, password = true).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) }
+        loginUserLabel = makeLabel(T("Username"), 12f, txtSecondary).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(5f)
+            }
         }
+        loginUserInput = makeEdit("", ltr = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        }
+        loginPassLabel = makeLabel(T("Password"), 12f, txtSecondary).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(5f)
+            }
+        }
+        loginPassInput = makeEdit("", ltr = true, password = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        loginCredsBox.addView(loginUserLabel)
         loginCredsBox.addView(loginUserInput)
+        loginCredsBox.addView(loginPassLabel)
         loginCredsBox.addView(loginPassInput)
         formCard.addView(loginCredsBox)
+
+        // Sign Up Step 2 Box (Subscription Link Binding)
+        loginStep2Box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+
+        val chosenUserChip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgInput, borderCol, 12f)
+            setPadding(dp(11f), dp(8f), dp(11f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        }
+        val userNameWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        userNameWrap.addView(makeLabel("👤 ", 12.5f, "#818CF8"))
+        signUpChosenUserText = makeLabel("username", 12.5f, txtPrimary, bold = true)
+        userNameWrap.addView(signUpChosenUserText)
+
+        val editStep1Btn = makeChip(T("BtnEditStep1"), bgCard, borderCol, txtSecondary).apply {
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            setOnClickListener { setLoginModeUi("signup", 1) }
+        }
+        chosenUserChip.addView(userNameWrap)
+        chosenUserChip.addView(editStep1Btn)
+        loginStep2Box.addView(chosenUserChip)
+
+        val subHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6f)
+            }
+        }
+        val subLabelView = makeLabel(T("SignUpSubLabel"), 12f, txtSecondary).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val pasteSubBtn = makeChip(T("BtnPaste"), bgCard, borderCol, "#A5B4FC").apply {
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            setOnClickListener {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val clipTxt = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString()?.trim().orEmpty()
+                    if (clipTxt.isNotEmpty()) {
+                        loginSubUrlInput.setText(clipTxt)
+                        loginSubUrlInput.setSelection(clipTxt.length)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        subHeaderRow.addView(subLabelView)
+        subHeaderRow.addView(pasteSubBtn)
+        loginStep2Box.addView(subHeaderRow)
+
+        loginSubUrlInput = makeEdit("https://...", ltr = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        loginStep2Box.addView(loginSubUrlInput)
+
+        val subInfoBanner = makeLabel(T("SignUpSubHint"), 11f, "#6EE7B7").apply {
+            background = makeRoundedBox("#1610B981", "#3310B981", 10f)
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            setLineSpacing(dpF(3f), 1f)
+            gravity = if (isFa) Gravity.RIGHT else Gravity.LEFT
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        loginStep2Box.addView(subInfoBanner)
+        formCard.addView(loginStep2Box)
 
         loginSubmitBtn = TextView(this).apply {
             text = T("BtnLogin")
@@ -1444,88 +1784,141 @@ class MainActivity : Activity() {
             setOnClickListener { submitLoginFlow() }
         }
         formCard.addView(loginSubmitBtn)
+
+        loginErrorText = makeLabel("", 11.5f, "#FB7185").apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10f)
+            }
+        }
+        formCard.addView(loginErrorText)
         box.addView(formCard)
+
+        loginSwitchModeBtn = makeLabel(T("SwitchToSignUpPrompt"), 12f, "#A5B4FC", bold = true).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            setPadding(dp(12f), dp(12f), dp(12f), dp(8f))
+            setOnClickListener {
+                if (loginMode == "signin") setLoginModeUi("signup", 1)
+                else setLoginModeUi("signin", 1)
+            }
+        }
+        box.addView(loginSwitchModeBtn)
 
         sv.addView(box)
         frame.addView(sv)
-        setLoginModeUi(loginMode)
+        setLoginModeUi(loginMode, signUpStep)
         return frame
     }
 
-    private fun setLoginModeUi(mode: String) {
-        loginMode = mode
-        subPendingMode = ""
-        codeNeedsSetup = false
-        loginHintText.visibility = View.GONE
+    private fun setLoginModeUi(mode: String, step: Int = 1) {
+        loginMode = if (mode == "signup") "signup" else "signin"
+        signUpStep = if (loginMode == "signup") step.coerceIn(1, 2) else 1
+
+        loginErrorText.visibility = View.GONE
+        if (loginMode == "signin") {
+            loginHintText.visibility = View.GONE
+        }
 
         fun styleBtn(b: TextView, active: Boolean) {
             b.background = if (active) makeAccentGradient(10f) else makeRoundedBox(bgCard, bgCard, 10f)
             b.setTextColor(if (active) Color.WHITE else Color.parseColor(txtPrimary))
         }
 
-        styleBtn(loginTabUser, mode == "user")
-        styleBtn(loginTabSub, mode == "sub")
-        styleBtn(loginTabCode, mode == "code")
+        val isSignIn = loginMode == "signin"
+        styleBtn(loginTabSignIn, isSignIn)
+        styleBtn(loginTabSignUp, !isSignIn)
 
-        loginSubUrlInput.visibility = if (mode == "sub") View.VISIBLE else View.GONE
-        loginCodeInput.visibility = if (mode == "code") View.VISIBLE else View.GONE
-        loginCredsBox.visibility = if (mode == "user") View.VISIBLE else View.GONE
+        loginSubtitleText.text = if (isSignIn) T("LoginSub") else T("LoginSubSignUp")
+        loginSwitchModeBtn.text = if (isSignIn) T("SwitchToSignUpPrompt") else T("SwitchToSignInPrompt")
 
-        loginSubmitBtn.text = if (mode == "user") T("BtnLogin") else T("BtnVerify")
+        if (isSignIn) {
+            signUpStepHeader.visibility = View.GONE
+            loginCredsBox.visibility = View.VISIBLE
+            loginStep2Box.visibility = View.GONE
+            loginUserLabel.text = T("Username")
+            loginPassLabel.text = T("Password")
+            loginSubmitBtn.text = T("BtnLogin")
+        } else if (signUpStep == 1) {
+            signUpStepHeader.visibility = View.VISIBLE
+            val mutedBar = if (settings.isLightTheme) "#CBD5E1" else "#2A324B"
+            signUpStepBar1.background = makeRoundedBox("#818CF8", "#818CF8", 3f)
+            signUpStepBar2.background = makeRoundedBox(mutedBar, mutedBar, 3f)
+            signUpStepBadgeText.text = T("SignUpStep1Badge")
+
+            loginCredsBox.visibility = View.VISIBLE
+            loginStep2Box.visibility = View.GONE
+            loginUserLabel.text = T("SignUpUserLabel")
+            loginPassLabel.text = T("SignUpPassLabel")
+            loginSubmitBtn.text = T("BtnNextStep")
+        } else {
+            signUpStepHeader.visibility = View.VISIBLE
+            signUpStepBar1.background = makeRoundedBox("#10B981", "#10B981", 3f)
+            signUpStepBar2.background = makeRoundedBox("#818CF8", "#818CF8", 3f)
+            signUpStepBadgeText.text = T("SignUpStep2Badge")
+
+            signUpChosenUserText.text = loginUserInput.text?.toString()?.trim().orEmpty()
+            loginCredsBox.visibility = View.GONE
+            loginStep2Box.visibility = View.VISIBLE
+            loginHintText.visibility = View.GONE
+            loginSubmitBtn.text = T("BtnCompleteSignUp")
+        }
     }
 
     private fun submitLoginFlow() {
+        loginErrorText.visibility = View.GONE
         loginSubmitBtn.isEnabled = false
         uiScope.launch {
             try {
-                when (loginMode) {
-                    "user" -> {
-                        val u = loginUserInput.text?.toString()?.trim().orEmpty()
-                        val p = loginPassInput.text?.toString().orEmpty()
-                        if (u.isBlank() || p.isBlank()) throw IllegalStateException("Enter username & password")
-                        val res = BackendApi.login(u, p, settings.deviceId)
-                        onLoginCompleted(res)
+                if (loginMode == "signin") {
+                    val u = loginUserInput.text?.toString()?.trim().orEmpty()
+                    val p = loginPassInput.text?.toString().orEmpty()
+                    if (u.isBlank() || p.isBlank()) {
+                        throw IllegalStateException(
+                            if (settings.language == "fa") "نام کاربری و رمز عبور را وارد کنید"
+                            else "Enter username and password"
+                        )
                     }
-                    "sub" -> {
-                        val url = loginSubUrlInput.text?.toString()?.trim().orEmpty()
-                        if (url.isBlank()) throw IllegalStateException("Enter subscription URL")
-                        if (subPendingMode.isEmpty()) {
-                            val obj = BackendApi.inspectSub(url)
-                            val act = obj.optString("action")
-                            subPendingMode = if (act == "CREATE_CREDENTIALS") "register" else "unlock"
-                            val msg = if (settings.language == "fa") obj.optString("message_fa") else obj.optString("message_en")
-                            loginHintText.text = msg
-                            loginHintText.visibility = View.VISIBLE
-                            loginCredsBox.visibility = View.VISIBLE
-                            loginSubmitBtn.text = T("BtnSaveBind")
-                        } else {
-                            val u = loginUserInput.text?.toString()?.trim().orEmpty()
-                            val p = loginPassInput.text?.toString().orEmpty()
-                            val res = BackendApi.completeSub(url, subPendingMode, u, p, settings.deviceId)
-                            onLoginCompleted(res)
-                        }
+                    val res = BackendApi.login(u, p, settings.deviceId)
+                    onLoginCompleted(res)
+                } else if (signUpStep == 1) {
+                    val u = loginUserInput.text?.toString()?.trim().orEmpty()
+                    val p = loginPassInput.text?.toString().orEmpty()
+                    if (u.length < 3) {
+                        throw IllegalStateException(
+                            if (settings.language == "fa") "نام کاربری باید حداقل ۳ کاراکتر باشد"
+                            else "Username must be at least 3 characters"
+                        )
                     }
-                    "code" -> {
-                        val code = loginCodeInput.text?.toString()?.trim().orEmpty()
-                        if (code.isBlank()) throw IllegalStateException("Enter access code")
-                        val u = if (codeNeedsSetup) loginUserInput.text?.toString()?.trim() else null
-                        val p = if (codeNeedsSetup) loginPassInput.text?.toString() else null
-                        val raw = BackendApi.authCodeRaw(code, u, p, settings.deviceId)
-                        if (raw.optString("action") == "CREATE_CREDENTIALS") {
-                            codeNeedsSetup = true
-                            val msg = if (settings.language == "fa") raw.optString("message_fa") else raw.optString("message_en")
-                            loginHintText.text = msg
-                            loginHintText.visibility = View.VISIBLE
-                            loginCredsBox.visibility = View.VISIBLE
-                            loginSubmitBtn.text = T("BtnSaveBind")
-                        } else {
-                            val res = BackendApi.parseSyncObject(raw, settings.deviceId)
-                            onLoginCompleted(res)
-                        }
+                    if (p.length < 4) {
+                        throw IllegalStateException(
+                            if (settings.language == "fa") "رمز عبور باید حداقل ۴ کاراکتر باشد"
+                            else "Password must be at least 4 characters"
+                        )
                     }
+                    BackendApi.checkUsernameAvailable(u)
+                    setLoginModeUi("signup", 2)
+                    loginSubUrlInput.requestFocus()
+                } else {
+                    val u = loginUserInput.text?.toString()?.trim().orEmpty()
+                    val p = loginPassInput.text?.toString().orEmpty()
+                    val url = loginSubUrlInput.text?.toString()?.trim().orEmpty()
+                    if (url.isBlank()) {
+                        throw IllegalStateException(
+                            if (settings.language == "fa") "لطفاً لینک اشتراک (ساب) خود را وارد کنید"
+                            else "Please enter your subscription URL"
+                        )
+                    }
+                    val res = BackendApi.completeSub(url, "register", u, p, settings.deviceId)
+                    onLoginCompleted(res)
                 }
             } catch (e: Exception) {
-                toast(e.message ?: "Login error")
+                val errMsg = e.message ?: "Login error"
+                loginErrorText.text = errMsg
+                loginErrorText.visibility = View.VISIBLE
+                toast(errMsg)
             } finally {
                 loginSubmitBtn.isEnabled = true
             }
@@ -1602,7 +1995,7 @@ class MainActivity : Activity() {
         storage.saveVault(vault)
         rebuildCombinedProfiles()
         refreshVisibleServers()
-        setLoginModeUi("user")
+        setLoginModeUi("signin", 1)
         loginOverlay.visibility = View.VISIBLE
     }
 

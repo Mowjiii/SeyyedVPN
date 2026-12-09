@@ -286,6 +286,11 @@ public class BackendApiClient
         return await PostJsonAsync<SyncResultDto>("/api/v1/auth/login", payload);
     }
 
+    public async Task CheckUsernameAvailableAsync(string username)
+    {
+        await PostRawAsync("/api/v1/auth/check-username", new { username });
+    }
+
     public async Task<JsonDocument> InspectSubAsync(string subUrl)
     {
         string raw = await PostRawAsync("/api/v1/auth/sub/inspect", new { sub_url = subUrl });

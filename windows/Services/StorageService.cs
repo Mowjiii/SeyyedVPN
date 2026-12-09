@@ -94,6 +94,47 @@ public class StorageService
 
     public static string ResolveAndEnsureXrayBinary() => ResolveAndEnsureCoreBinary("xray.exe", "xray.gz");
 
+    public static string? ResolveAndEnsureIntroVideo()
+    {
+        try
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string diskAsset = Path.Combine(baseDir, "Assets", "intro.mp4");
+            if (File.Exists(diskAsset) && new FileInfo(diskAsset).Length > 10000)
+                return diskAsset;
+
+            string dataDir = ResolveWritableDataDirectory();
+            string targetMp4 = Path.Combine(dataDir, "intro_v290.mp4");
+
+            var asm = typeof(StorageService).Assembly;
+            string? resName = asm.GetManifestResourceNames()
+                .FirstOrDefault(n => n.EndsWith("intro.mp4", StringComparison.OrdinalIgnoreCase));
+            if (resName != null)
+            {
+                using var resStream = asm.GetManifestResourceStream(resName);
+                if (resStream != null)
+                {
+                    if (File.Exists(targetMp4) && new FileInfo(targetMp4).Length == resStream.Length)
+                        return targetMp4;
+
+                    string tmpOut = targetMp4 + ".tmp";
+                    using (var fs = File.Create(tmpOut))
+                    {
+                        resStream.CopyTo(fs);
+                    }
+                    File.Move(tmpOut, targetMp4, overwrite: true);
+                    return targetMp4;
+                }
+            }
+
+            return File.Exists(targetMp4) ? targetMp4 : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static string ResolveAndEnsureCoreBinary(string exeName, string gzSuffix)
     {
         string baseDir = AppDomain.CurrentDomain.BaseDirectory;

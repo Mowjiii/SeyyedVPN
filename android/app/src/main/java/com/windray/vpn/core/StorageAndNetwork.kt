@@ -666,8 +666,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 280
-    const val CURRENT_VERSION_NAME = "2.8.0"
+    const val CURRENT_VERSION_CODE = 290
+    const val CURRENT_VERSION_NAME = "2.9.0"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
 
@@ -720,6 +720,10 @@ object BackendApi {
             .put("platform", "android")
         val obj = postJson("/api/v1/auth/login", req)
         parseSyncObject(obj, deviceId)
+    }
+
+    suspend fun checkUsernameAvailable(username: String) = withContext(Dispatchers.IO) {
+        postJson("/api/v1/auth/check-username", JSONObject().put("username", username))
     }
 
     suspend fun inspectSub(subUrl: String): JSONObject = withContext(Dispatchers.IO) {
@@ -1557,6 +1561,7 @@ object NetworkTester {
         "---.---.---.---"
     }
 }
+
 
 
 

@@ -15,14 +15,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("SeyyedVPN Official Windows Installer")]
 [assembly: AssemblyCompany("SeyyedVPN")]
 [assembly: AssemblyProduct("SeyyedVPN")]
-[assembly: AssemblyVersion("2.8.0.280")]
-[assembly: AssemblyFileVersion("2.8.0.280")]
+[assembly: AssemblyVersion("2.9.0.290")]
+[assembly: AssemblyFileVersion("2.9.0.290")]
 
 namespace SeyyedVpnSetup
 {
     internal static class Program
     {
-        public const string AppVersion = "2.8.0";
+        public const string AppVersion = "2.9.0";
         public const string MagicFooter = "SVPNPKG1";
         public const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SeyyedVPN";
         public const string ProtocolRegKey = @"Software\Classes\seyyedvpn";
@@ -613,6 +613,7 @@ namespace SeyyedVpnSetup
         }
     }
 }
+
 
 
 

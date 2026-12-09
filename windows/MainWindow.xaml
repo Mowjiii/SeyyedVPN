@@ -1448,7 +1448,7 @@
                                                HorizontalAlignment="Center"
                                                Margin="0,3,0,18"/>
 
-                                    <!-- 3 Login Mode Segmented Switcher -->
+                                    <!-- 2-Mode Segmented Switcher (ورود | ثبت‌نام) -->
                                     <Border Background="{DynamicResource ThemeBgCard}"
                                             BorderBrush="{DynamicResource ThemeBorder}"
                                             BorderThickness="1"
@@ -1459,48 +1459,151 @@
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
-                                            <Button x:Name="LoginTabUserBtn" Grid.Column="0" Content="نام کاربری" Style="{StaticResource FlatActionButton}" BorderThickness="0" Click="LoginTabUser_Click"/>
-                                            <Button x:Name="LoginTabSubBtn" Grid.Column="1" Content="لینک ساب" Style="{StaticResource FlatActionButton}" BorderThickness="0" Click="LoginTabSub_Click"/>
-                                            <Button x:Name="LoginTabCodeBtn" Grid.Column="2" Content="کد اختصاصی" Style="{StaticResource FlatActionButton}" BorderThickness="0" Click="LoginTabCode_Click"/>
+                                            <Button x:Name="LoginTabSignInBtn"
+                                                    Grid.Column="0"
+                                                    Content="ورود"
+                                                    Style="{StaticResource FlatActionButton}"
+                                                    BorderThickness="0"
+                                                    FontWeight="Bold"
+                                                    Padding="12,9"
+                                                    Click="LoginTabSignIn_Click"/>
+                                            <Button x:Name="LoginTabSignUpBtn"
+                                                    Grid.Column="1"
+                                                    Content="ثبت‌نام"
+                                                    Style="{StaticResource FlatActionButton}"
+                                                    BorderThickness="0"
+                                                    FontWeight="Bold"
+                                                    Padding="12,9"
+                                                    Click="LoginTabSignUp_Click"/>
                                         </Grid>
                                     </Border>
 
-                                    <!-- Frosted Glass Login Card -->
+                                    <!-- Frosted Glass Auth Card -->
                                     <Border Background="{DynamicResource ThemeBgCard}"
                                             BorderBrush="#44818CF8"
                                             BorderThickness="1.2"
                                             CornerRadius="20"
                                             Padding="18">
                                         <StackPanel>
-                                            <StackPanel x:Name="LoginSubUrlGroup" Visibility="Collapsed" Margin="0,0,0,10">
-                                                <TextBlock x:Name="LoginSubUrlLabel" Text="لینک اشتراک (Subscription) پنل" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="12" Margin="0,0,0,5"/>
-                                                <TextBox x:Name="LoginSubUrlBox" FlowDirection="LeftToRight" Style="{StaticResource DarkInputBox}"/>
+                                            <!-- Sign-Up 2-Step Progress Header -->
+                                            <StackPanel x:Name="SignUpStepHeader" Visibility="Collapsed" Margin="0,0,0,14">
+                                                <Grid Margin="0,0,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="8"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="SignUpStepBar1" Grid.Column="0" Height="4.5" CornerRadius="2.5" Background="#818CF8"/>
+                                                    <Border x:Name="SignUpStepBar2" Grid.Column="2" Height="4.5" CornerRadius="2.5" Background="#2A324B"/>
+                                                </Grid>
+                                                <Border Background="#1E6366F1"
+                                                        BorderBrush="#44818CF8"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Padding="10,6">
+                                                    <TextBlock x:Name="SignUpStepBadgeText"
+                                                               Text="مرحله ۱ از ۲ • ساخت نام کاربری و رمز عبور"
+                                                               Foreground="#C4B5FD"
+                                                               FontSize="11.5"
+                                                               FontWeight="Bold"
+                                                               HorizontalAlignment="Center"/>
+                                                </Border>
                                             </StackPanel>
 
-                                            <StackPanel x:Name="LoginCodeGroup" Visibility="Collapsed" Margin="0,0,0,10">
-                                                <TextBlock x:Name="LoginCodeLabel" Text="کد یا لینک اختصاصی دریافتی از پنل" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="12" Margin="0,0,0,5"/>
-                                                <TextBox x:Name="LoginCodeBox" FlowDirection="LeftToRight" Style="{StaticResource DarkInputBox}"/>
-                                            </StackPanel>
-
+                                            <!-- Optional Info / Deep-Link Banner -->
                                             <Border x:Name="LoginPromptBanner"
                                                     Background="#246366F1"
                                                     BorderBrush="#818CF8"
                                                     BorderThickness="1"
                                                     CornerRadius="11"
                                                     Padding="10,8"
-                                                    Margin="0,0,0,10"
+                                                    Margin="0,0,0,12"
                                                     Visibility="Collapsed">
                                                 <TextBlock x:Name="LoginPromptText" Foreground="#C4B5FD" FontSize="11.5" TextWrapping="Wrap"/>
                                             </Border>
 
+                                            <!-- Credentials Group (Sign In + Sign Up Step 1) -->
                                             <StackPanel x:Name="LoginCredentialsGroup">
                                                 <TextBlock x:Name="LoginUserLabel" Text="نام کاربری" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="12" Margin="0,0,0,5"/>
-                                                <TextBox x:Name="LoginUsernameBox" FlowDirection="LeftToRight" Style="{StaticResource DarkInputBox}" Margin="0,0,0,12"/>
+                                                <TextBox x:Name="LoginUsernameBox" FlowDirection="LeftToRight" Style="{StaticResource DarkInputBox}" Margin="0,0,0,12" KeyDown="LoginInput_KeyDown"/>
 
                                                 <TextBlock x:Name="LoginPassLabel" Text="رمز عبور" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="12" Margin="0,0,0,5"/>
-                                                <PasswordBox x:Name="LoginPasswordBox" FlowDirection="LeftToRight" Style="{StaticResource ThemedPasswordBox}" Margin="0,0,0,16"/>
+                                                <PasswordBox x:Name="LoginPasswordBox" FlowDirection="LeftToRight" Style="{StaticResource ThemedPasswordBox}" Margin="0,0,0,16" KeyDown="LoginInput_KeyDown"/>
+                                            </StackPanel>
+
+                                            <!-- Sign Up Step 2: Subscription Link Binding Group -->
+                                            <StackPanel x:Name="LoginStep2SubGroup" Visibility="Collapsed">
+                                                <!-- Chosen Username Confirmation Chip + Back/Edit Button -->
+                                                <Border Background="{DynamicResource ThemeBgInput}"
+                                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="12"
+                                                        Padding="11,8"
+                                                        Margin="0,0,0,12">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" FlowDirection="LeftToRight" HorizontalAlignment="Left">
+                                                            <TextBlock Text="👤 " Foreground="#818CF8" FontSize="12.5" VerticalAlignment="Center"/>
+                                                            <TextBlock x:Name="SignUpChosenUserText"
+                                                                       Text="username"
+                                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                                       FontSize="12.5"
+                                                                       FontWeight="Bold"
+                                                                       VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                        <Button x:Name="SignUpEditStep1Btn"
+                                                                Grid.Column="1"
+                                                                Content="ویرایش"
+                                                                Style="{StaticResource FlatActionButton}"
+                                                                Padding="10,3"
+                                                                FontSize="11"
+                                                                Click="SignUpBackStep1_Click"/>
+                                                    </Grid>
+                                                </Border>
+
+                                                <Grid Margin="0,0,0,6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="LoginSubUrlLabel"
+                                                               Grid.Column="0"
+                                                               Text="لینک اشتراک (ساب) خود را وارد کنید"
+                                                               Foreground="{DynamicResource ThemeTextSecondary}"
+                                                               FontSize="12"
+                                                               VerticalAlignment="Center"/>
+                                                    <Button x:Name="PasteSubUrlBtn"
+                                                            Grid.Column="1"
+                                                            Content="📋 جای‌گذاری"
+                                                            Style="{StaticResource FlatActionButton}"
+                                                            Padding="9,3"
+                                                            FontSize="10.5"
+                                                            Click="PasteSubUrl_Click"/>
+                                                </Grid>
+
+                                                <TextBox x:Name="LoginSubUrlBox"
+                                                         FlowDirection="LeftToRight"
+                                                         Style="{StaticResource DarkInputBox}"
+                                                         Margin="0,0,0,10"
+                                                         KeyDown="LoginInput_KeyDown"/>
+
+                                                <Border Background="#1610B981"
+                                                        BorderBrush="#3310B981"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Padding="10,7"
+                                                        Margin="0,0,0,15">
+                                                    <TextBlock x:Name="SignUpSubHintText"
+                                                               Text="لینک ساب شما به نام کاربری و رمز انتخاب‌شده متصل می‌شود تا دفعات بعد فقط با نام کاربری و رمز وارد شوید."
+                                                               Foreground="#6EE7B7"
+                                                               FontSize="11"
+                                                               LineHeight="17"
+                                                               TextWrapping="Wrap"/>
+                                                </Border>
                                             </StackPanel>
 
                                             <Button x:Name="LoginSubmitBtn"
@@ -1518,6 +1621,19 @@
                                                        Visibility="Collapsed"/>
                                         </StackPanel>
                                     </Border>
+
+                                    <!-- Quick Footer Mode Switcher -->
+                                    <Button x:Name="LoginSwitchModeHintBtn"
+                                            Content="حساب کاربری ندارید؟ ثبت‌نام کنید"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Foreground="#A5B4FC"
+                                            FontSize="11.5"
+                                            HorizontalAlignment="Center"
+                                            Margin="0,10,0,0"
+                                            Padding="10,5"
+                                            Click="LoginSwitchModeHint_Click"/>
                                 </StackPanel>
                             </ScrollViewer>
                         </Grid>
@@ -2083,6 +2199,47 @@
                                    FontSize="12"
                                    FontWeight="Bold"/>
                     </Border>
+                </Grid>
+
+                <!-- ========================================================================= -->
+                <!-- CINEMATIC FULL-SCREEN OPENING INTRO VIDEO SPLASH                          -->
+                <!-- ========================================================================= -->
+                <Grid x:Name="IntroVideoOverlay"
+                      Background="#000000"
+                      Panel.ZIndex="100"
+                      SizeChanged="IntroVideoOverlay_SizeChanged"
+                      Visibility="Collapsed">
+                    <MediaElement x:Name="IntroMediaElement"
+                                  LoadedBehavior="Manual"
+                                  UnloadedBehavior="Stop"
+                                  Stretch="Uniform"
+                                  Volume="0.92"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  MediaEnded="IntroMediaElement_MediaEnded"
+                                  MediaFailed="IntroMediaElement_MediaFailed"/>
+
+                    <!-- Draggable top bar + Skip button -->
+                    <Grid VerticalAlignment="Top"
+                          Height="58"
+                          Background="Transparent"
+                          FlowDirection="LeftToRight"
+                          MouseLeftButtonDown="HeroHeader_MouseLeftButtonDown">
+                        <Button x:Name="SkipIntroBtn"
+                                Content="رد کردن ›"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="16,14,18,0"
+                                Padding="13,6"
+                                FontSize="11.5"
+                                FontWeight="Bold"
+                                Foreground="#E2E8F0"
+                                Background="#381E293B"
+                                BorderBrush="#4D94A3B8"
+                                BorderThickness="1"
+                                Style="{StaticResource FlatActionButton}"
+                                Click="SkipIntro_Click"/>
+                    </Grid>
                 </Grid>
             </Grid>
         </Border>
