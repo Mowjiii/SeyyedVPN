@@ -1203,13 +1203,18 @@ class MainActivity : Activity() {
 
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
             layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         brand.addView(makeLabel("SEYYED", 23f, txtPrimary, bold = true))
         brand.addView(makeLabel("VPN", 23f, "#818CF8", bold = true))
         box.addView(brand)
 
         box.addView(makeLabel(T("LoginSub"), 13f, txtMuted).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setPadding(0, dp(3f), 0, dp(18f))
         })
 

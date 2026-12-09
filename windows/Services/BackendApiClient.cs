@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -73,15 +76,201 @@ public class BackendApiClient
         TypeInfoResolver = new DefaultJsonTypeInfoResolver()
     };
 
-    private static readonly HttpClient Http = new()
+    private static readonly ConcurrentDictionary<string, (IPAddress Ip, DateTime ExpiresUtc)> DnsCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly HttpClient DohHttp = new(new SocketsHttpHandler { UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(3.5) })
     {
-        Timeout = TimeSpan.FromSeconds(20)
+        Timeout = TimeSpan.FromSeconds(4)
     };
 
-    private static readonly HttpClient DirectHttp = new(new HttpClientHandler { UseProxy = false })
+    private static readonly HttpClient Http = CreateResilientHttpClient(TimeSpan.FromSeconds(20), useProxy: true);
+
+    private static readonly HttpClient DirectHttp = CreateResilientHttpClient(TimeSpan.FromSeconds(8), useProxy: false);
+
+    public static HttpClient CreateResilientHttpClient(TimeSpan timeout, bool useProxy = true)
     {
-        Timeout = TimeSpan.FromSeconds(8)
-    };
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = useProxy,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(3),
+            ConnectCallback = async (ctx, ct) =>
+            {
+                string host = ctx.DnsEndPoint.Host;
+                int port = ctx.DnsEndPoint.Port;
+                IPAddress targetIp = await ResolveHostResilientAsync(host, ct);
+
+                var socket = new Socket(targetIp.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                {
+                    NoDelay = true
+                };
+                try
+                {
+                    await socket.ConnectAsync(new IPEndPoint(targetIp, port), ct);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch
+                {
+                    socket.Dispose();
+                    DnsCache.TryRemove(host, out _);
+                    throw;
+                }
+            }
+        };
+        return new HttpClient(handler) { Timeout = timeout };
+    }
+
+    private static bool IsValidPublicIp(IPAddress ip)
+    {
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
+            return false;
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            byte[] b = ip.GetAddressBytes();
+            // Reject Iranian ISP DNS-poisoning sinkholes (10.x.x.x) and link-local/0.x
+            if (b[0] is 0 or 10 or 127) return false;
+            if (b[0] == 169 && b[1] == 254) return false;
+        }
+        return true;
+    }
+
+    private static async Task<IPAddress> ResolveHostResilientAsync(string host, CancellationToken ct)
+    {
+        if (IPAddress.TryParse(host, out var literal))
+            return literal;
+
+        if (DnsCache.TryGetValue(host, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
+            return cached.Ip;
+
+        // 1) Fast OS DNS check (accept only non-poisoned public IPs)
+        try
+        {
+            var osAddrs = await Dns.GetHostAddressesAsync(host, ct).WaitAsync(TimeSpan.FromSeconds(2.5), ct);
+            IPAddress? clean = osAddrs.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && IsValidPublicIp(a))
+                               ?? osAddrs.FirstOrDefault(IsValidPublicIp);
+            if (clean is not null)
+            {
+                DnsCache[host] = (clean, DateTime.UtcNow.AddMinutes(10));
+                return clean;
+            }
+        }
+        catch { }
+
+        // 2) Direct UDP DNS queries to reliable anti-sanction & global resolvers (bypasses broken ISP/router DNS)
+        foreach (string resolver in new[] { "8.8.8.8", "1.1.1.1", "85.208.254.239", "178.22.122.100" })
+        {
+            var udpIp = await QueryUdpDnsARecordAsync(host, resolver, ct);
+            if (udpIp != null && IsValidPublicIp(udpIp))
+            {
+                DnsCache[host] = (udpIp, DateTime.UtcNow.AddMinutes(10));
+                return udpIp;
+            }
+        }
+
+        // 3) DNS-over-HTTPS (DoH JSON over direct IP 1.1.1.1 / 8.8.8.8)
+        foreach (string dohUrl in new[]
+        {
+            $"https://1.1.1.1/dns-query?name={Uri.EscapeDataString(host)}&type=A",
+            $"https://8.8.8.8/resolve?name={Uri.EscapeDataString(host)}&type=A"
+        })
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, dohUrl);
+                req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/dns-json"));
+                using var resp = await DohHttp.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode) continue;
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                if (doc.RootElement.TryGetProperty("Answer", out var ansArr))
+                {
+                    foreach (var ans in ansArr.EnumerateArray())
+                    {
+                        if (ans.TryGetProperty("type", out var t) && t.GetInt32() == 1 &&
+                            ans.TryGetProperty("data", out var d) &&
+                            IPAddress.TryParse(d.GetString(), out var dohIp) &&
+                            IsValidPublicIp(dohIp))
+                        {
+                            DnsCache[host] = (dohIp, DateTime.UtcNow.AddMinutes(10));
+                            return dohIp;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        // Final fallback to standard OS exception
+        var fallback = await Dns.GetHostAddressesAsync(host, ct);
+        return fallback[0];
+    }
+
+    private static async Task<IPAddress?> QueryUdpDnsARecordAsync(string domain, string dnsServerIp, CancellationToken ct)
+    {
+        try
+        {
+            using var udp = new UdpClient();
+            var pkt = new List<byte>(64)
+            {
+                0xAB, 0xCD, // ID
+                0x01, 0x00, // Standard recursive query
+                0x00, 0x01, // QDCOUNT = 1
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+            };
+            foreach (var label in domain.Trim('.').Split('.'))
+            {
+                byte[] lb = Encoding.ASCII.GetBytes(label);
+                pkt.Add((byte)lb.Length);
+                pkt.AddRange(lb);
+            }
+            pkt.Add(0x00);
+            pkt.AddRange([0x00, 0x01, 0x00, 0x01]); // QTYPE=A, QCLASS=IN
+
+            byte[] queryBytes = [.. pkt];
+            var ep = new IPEndPoint(IPAddress.Parse(dnsServerIp), 53);
+            await udp.SendAsync(queryBytes, ep, ct);
+
+            var recv = await udp.ReceiveAsync(ct).AsTask().WaitAsync(TimeSpan.FromMilliseconds(1400), ct);
+            byte[] buf = recv.Buffer;
+            if (buf.Length < 12) return null;
+            int qdCount = (buf[4] << 8) | buf[5];
+            int anCount = (buf[6] << 8) | buf[7];
+            if (anCount <= 0) return null;
+
+            int offset = 12;
+            for (int q = 0; q < qdCount; q++)
+            {
+                offset = SkipDnsName(buf, offset);
+                offset += 4;
+            }
+            for (int a = 0; a < anCount && offset + 10 <= buf.Length; a++)
+            {
+                offset = SkipDnsName(buf, offset);
+                if (offset + 10 > buf.Length) break;
+                int rType = (buf[offset] << 8) | buf[offset + 1];
+                int rdLen = (buf[offset + 8] << 8) | buf[offset + 9];
+                offset += 10;
+                if (offset + rdLen > buf.Length) break;
+                if (rType == 1 && rdLen == 4)
+                {
+                    return new IPAddress(buf.AsSpan(offset, 4));
+                }
+                offset += rdLen;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static int SkipDnsName(byte[] buf, int offset)
+    {
+        while (offset < buf.Length)
+        {
+            byte len = buf[offset];
+            if (len == 0) return offset + 1;
+            if ((len & 0xC0) == 0xC0) return offset + 2;
+            offset += 1 + len;
+        }
+        return offset;
+    }
 
     public async Task<SyncResultDto> LoginAsync(string username, string password, string deviceId)
     {
@@ -134,14 +323,13 @@ public class BackendApiClient
 
     public async Task<SyncResultDto> SyncSessionAsync(string sessionToken, string deviceId)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sync");
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
-        req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
-
-        using var resp = await Http.SendAsync(req);
-        string body = await resp.Content.ReadAsStringAsync();
-        if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException(ExtractErrorDetail(body, (int)resp.StatusCode));
+        string body = await SendWithFallbackAsync(() =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sync");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+            req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
+            return req;
+        });
 
         return JsonSerializer.Deserialize<SyncResultDto>(body, JsonOpts)
                ?? throw new InvalidOperationException("Invalid sync response");
@@ -152,7 +340,7 @@ public class BackendApiClient
         try
         {
             string url = $"{ApiBaseUrl}/api/v1/client/update-check?platform=windows&version_code={AppSettings.CurrentVersionCode}";
-            string body = await Http.GetStringAsync(url);
+            string body = await SendWithFallbackAsync(() => new HttpRequestMessage(HttpMethod.Get, url));
             return JsonSerializer.Deserialize<UpdateCheckDto>(body, JsonOpts);
         }
         catch
@@ -209,7 +397,7 @@ public class BackendApiClient
         string prefix = fileNameFromUrl.Contains("setup", StringComparison.OrdinalIgnoreCase) ? "SeyyedVPN-Setup" : "SeyyedVPN-Update";
         string outExe = Path.Combine(updatesDir, $"{prefix}-{DateTime.Now:yyyyMMddHHmmss}.exe");
 
-        using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        using var client = CreateResilientHttpClient(TimeSpan.FromMinutes(10), useProxy: true);
         using var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead);
         resp.EnsureSuccessStatusCode();
 
@@ -286,12 +474,41 @@ public class BackendApiClient
     private static async Task<string> PostRawAsync(string path, object payload)
     {
         string json = JsonSerializer.Serialize(payload, JsonOpts);
-        using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var resp = await Http.PostAsync($"{ApiBaseUrl}{path}", content);
-        string respBody = await resp.Content.ReadAsStringAsync();
-        if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException(ExtractErrorDetail(respBody, (int)resp.StatusCode));
-        return respBody;
+        return await SendWithFallbackAsync(() =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}{path}")
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+            return req;
+        });
+    }
+
+    private static async Task<string> SendWithFallbackAsync(Func<HttpRequestMessage> reqFactory)
+    {
+        Exception? lastEx = null;
+        // Try DirectHttp (useProxy: false) first so a dead/stale Windows System Proxy from another app never blocks Login/Sync!
+        foreach (var client in new[] { DirectHttp, Http })
+        {
+            using var req = reqFactory();
+            try
+            {
+                using var resp = await client.SendAsync(req);
+                string respBody = await resp.Content.ReadAsStringAsync();
+                if (!resp.IsSuccessStatusCode)
+                    throw new InvalidOperationException(ExtractErrorDetail(respBody, (int)resp.StatusCode));
+                return respBody;
+            }
+            catch (InvalidOperationException)
+            {
+                throw; // Server responded with an explicit HTTP 4xx/5xx detail message; do not retry blindly
+            }
+            catch (Exception ex)
+            {
+                lastEx = ex;
+            }
+        }
+        throw lastEx ?? new HttpRequestException("Failed to reach SeyyedVPN backend.");
     }
 
     private static string ExtractErrorDetail(string body, int code)

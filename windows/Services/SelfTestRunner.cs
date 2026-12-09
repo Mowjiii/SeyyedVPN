@@ -179,111 +179,79 @@ public static class SelfTestRunner
             var sb = new StringBuilder();
             try
             {
-                var storage = new StorageService();
-                var settings = storage.LoadSettings();
-                var vault = storage.LoadVault();
-
-                List<ServerProfile> profiles = vault.AccountProfiles;
-                if (!string.IsNullOrWhiteSpace(vault.SessionToken))
+                // Prefer active installed edition vault (%LOCALAPPDATA%\SeyyedVPN\data) when available
+                string instMarker = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "installed.mode");
+                bool hadMarker = File.Exists(instMarker);
+                List<ServerProfile> profiles = [];
+                if (!hadMarker)
                 {
+                    File.WriteAllText(instMarker, "temp");
                     try
                     {
-                        var api = new BackendApiClient();
-                        var sync = await api.SyncSessionAsync(vault.SessionToken, settings.DeviceId);
-                        profiles = BackendApiClient.DecryptAndParseLockedServers(
-                            sync.EncryptedPayload,
-                            !string.IsNullOrWhiteSpace(sync.SessionToken) ? sync.SessionToken : vault.SessionToken,
-                            settings.DeviceId,
-                            "SeyyedVPN");
-                        vault.AccountProfiles = profiles;
-                        storage.SaveVault(vault);
-                    }
-                    catch (Exception syncEx)
-                    {
-                        sb.AppendLine($"(Sync skipped: {syncEx.Message}, using cached vault profiles: {profiles.Count})");
-                    }
-                }
-                if (profiles.Count == 0)
-                {
-                    // Also check installed edition data dir %LOCALAPPDATA%\SeyyedVPN\data
-                    string instMarker = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "installed.mode");
-                    bool hadMarker = File.Exists(instMarker);
-                    if (!hadMarker)
-                    {
-                        File.WriteAllText(instMarker, "temp");
-                        try
+                        var instStorage = new StorageService();
+                        var instSettings = instStorage.LoadSettings();
+                        var instVault = instStorage.LoadVault();
+                        if (!string.IsNullOrWhiteSpace(instVault.SessionToken))
                         {
-                            var instStorage = new StorageService();
-                            var instSettings = instStorage.LoadSettings();
-                            var instVault = instStorage.LoadVault();
-                            if (!string.IsNullOrWhiteSpace(instVault.SessionToken))
+                            try
                             {
-                                try
-                                {
-                                    var api = new BackendApiClient();
-                                    var sync = await api.SyncSessionAsync(instVault.SessionToken, instSettings.DeviceId);
-                                    profiles = BackendApiClient.DecryptAndParseLockedServers(
-                                        sync.EncryptedPayload,
-                                        !string.IsNullOrWhiteSpace(sync.SessionToken) ? sync.SessionToken : instVault.SessionToken,
-                                        instSettings.DeviceId,
-                                        "SeyyedVPN");
-                                    instVault.AccountProfiles = profiles;
-                                    instStorage.SaveVault(instVault);
-                                }
-                                catch
-                                {
-                                    profiles = instVault.AccountProfiles;
-                                }
+                                var api = new BackendApiClient();
+                                var sync = await api.SyncSessionAsync(instVault.SessionToken, instSettings.DeviceId);
+                                profiles = BackendApiClient.DecryptAndParseLockedServers(
+                                    sync.EncryptedPayload,
+                                    !string.IsNullOrWhiteSpace(sync.SessionToken) ? sync.SessionToken : instVault.SessionToken,
+                                    instSettings.DeviceId,
+                                    "SeyyedVPN");
                             }
-                            else
+                            catch (Exception syncEx)
                             {
+                                sb.AppendLine($"(Installed sync note: {syncEx.Message})");
                                 profiles = instVault.AccountProfiles;
                             }
                         }
-                        finally
+                        else
                         {
-                            File.Delete(instMarker);
+                            profiles = instVault.AccountProfiles;
+                        }
+                    }
+                    finally
+                    {
+                        File.Delete(instMarker);
+                    }
+                }
+
+                if (profiles.Count == 0)
+                {
+                    var storage = new StorageService();
+                    var settings = storage.LoadSettings();
+                    var vault = storage.LoadVault();
+                    profiles = vault.AccountProfiles;
+                    if (!string.IsNullOrWhiteSpace(vault.SessionToken))
+                    {
+                        try
+                        {
+                            var api = new BackendApiClient();
+                            var sync = await api.SyncSessionAsync(vault.SessionToken, settings.DeviceId);
+                            profiles = BackendApiClient.DecryptAndParseLockedServers(
+                                sync.EncryptedPayload,
+                                !string.IsNullOrWhiteSpace(sync.SessionToken) ? sync.SessionToken : vault.SessionToken,
+                                settings.DeviceId,
+                                "SeyyedVPN");
+                        }
+                        catch (Exception syncEx)
+                        {
+                            sb.AppendLine($"(Portable sync note: {syncEx.Message})");
                         }
                     }
                 }
 
                 CountryDetector.ApplyCleanCountryNames(profiles, "fa");
-                string xExe = StorageService.ResolveAndEnsureXrayBinary();
-                sb.AppendLine($"XrayExe: {xExe} (exists={File.Exists(xExe)})");
-                if (File.Exists(xExe) && profiles.Count > 0)
-                {
-                    var testItems = profiles.Select((p, idx) => (p, 32100 + idx)).ToList();
-                    string batchJson = XrayWinConfigBuilder.BuildBatchPingConfig(testItems);
-                    string tmpB = Path.Combine(Path.GetTempPath(), $"~diag_batch_{Guid.NewGuid():N}.json");
-                    await File.WriteAllTextAsync(tmpB, batchJson, new UTF8Encoding(false));
-                    using var tp = Process.Start(new ProcessStartInfo
-                    {
-                        FileName = xExe,
-                        Arguments = $"run -test -c \"{tmpB}\"",
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardError = true,
-                        RedirectStandardOutput = true
-                    })!;
-                    string tOut = await tp.StandardOutput.ReadToEndAsync() + await tp.StandardError.ReadToEndAsync();
-                    await tp.WaitForExitAsync();
-                    File.Delete(tmpB);
-                    sb.AppendLine($"BatchTest exit={tp.ExitCode}: {tOut.Trim()}");
-                }
                 await PingService.PingAllAsync(profiles);
 
                 foreach (var p in profiles)
                 {
                     bool hasPq = !string.IsNullOrWhiteSpace(p.Method) && p.Method.StartsWith("mlkem", StringComparison.OrdinalIgnoreCase);
                     sb.AppendLine($"[{p.CountryCode}] {p.Name} | Proto={p.Protocol}/{p.Network}/{p.Security} | PQ={hasPq} | Ping={p.LatencyMs} ms");
-                }
-
-                var target = profiles.FirstOrDefault(p => p.CountryCode == "DE" && p.LatencyMs > 0)
-                             ?? profiles.FirstOrDefault(p => p.LatencyMs > 0);
-                if (target != null)
-                {
-                    var (dl, ul) = await PingService.RunSpeedTestAsync(target, 0);
-                    sb.AppendLine($"SPEEDTEST [{target.Name}]: Ping={target.LatencyMs} ms, Jitter={target.JitterMs} ms, Down={dl:F2} MB/s, Up={ul:F2} MB/s");
                 }
 
                 await File.WriteAllTextAsync(outPath, sb.ToString());

@@ -123,7 +123,15 @@ public static class XrayWinConfigBuilder
     {
         var inbounds = new JsonArray();
         var outbounds = new JsonArray();
-        var rules = new JsonArray();
+        var rules = new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "field",
+                ["inboundTag"] = new JsonArray("dns-internal"),
+                ["outboundTag"] = "direct"
+            }
+        };
 
         for (int i = 0; i < items.Count; i++)
         {
@@ -139,7 +147,7 @@ public static class XrayWinConfigBuilder
                 ["protocol"] = "http"
             });
 
-            outbounds.Add(BuildOutbound(profile, outTag, outboundInterfaceName));
+            outbounds.Add(BuildOutbound(profile, outTag, outboundInterfaceName, useResolvedIpStrategy: true));
 
             rules.Add(new JsonObject
             {
@@ -162,6 +170,11 @@ public static class XrayWinConfigBuilder
         var root = new JsonObject
         {
             ["log"] = new JsonObject { ["loglevel"] = "none" },
+            ["dns"] = new JsonObject
+            {
+                ["tag"] = "dns-internal",
+                ["servers"] = new JsonArray("8.8.8.8", "1.1.1.1", "85.208.254.239", "178.22.122.100")
+            },
             ["inbounds"] = inbounds,
             ["outbounds"] = outbounds,
             ["routing"] = new JsonObject

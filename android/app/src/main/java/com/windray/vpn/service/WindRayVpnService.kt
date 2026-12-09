@@ -75,7 +75,8 @@ class WindRayVpnService : VpnService() {
             val ctrl = activeController ?: return -1L
             if (!ctrl.isRunning) return -1L
             return try {
-                ctrl.measureDelay("https://cp.cloudflare.com/generate_204")
+                val warm = com.windray.vpn.core.NetworkTester.measureWarmTunnelHttp204(10809, 5500)
+                if (warm > 0) warm.toLong() else ctrl.measureDelay("https://www.gstatic.com/generate_204")
             } catch (_: Exception) {
                 -1L
             }

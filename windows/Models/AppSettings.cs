@@ -8,8 +8,8 @@ public enum ConnectionMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 252;
-    public const string CurrentVersionName = "2.5.2";
+    public const int CurrentVersionCode = 253;
+    public const string CurrentVersionName = "2.5.3";
 
     public string Language { get; set; } = "fa"; // "fa" or "en"
     public bool IsLightTheme { get; set; } = false;
@@ -34,5 +34,6 @@ public class AppSettings
     public bool SystemProxyWasDirty { get; set; } = false;
     public bool KillSwitchWasArmed { get; set; } = false;
 }
+
 
 
