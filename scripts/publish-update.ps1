@@ -210,8 +210,15 @@ if ($OtaToken) {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     $forceStr = if ($ForceUpdate.IsPresent) { "true" } else { "false" }
+    $otaCurlRouting = @("--resolve", "api.itcenter.blog:443:91.107.249.188")
+    if (Get-NetTCPConnection -LocalPort 15808 -State Listen -ErrorAction SilentlyContinue) {
+        $otaCurlRouting = @("-x", "http://127.0.0.1:15808")
+    } elseif (Get-NetTCPConnection -LocalPort 10808 -State Listen -ErrorAction SilentlyContinue) {
+        $otaCurlRouting = @("-x", "http://127.0.0.1:10808")
+    }
+
     Write-Host ">>> Pushing Direct Live OTA Update to Windows ($OtaUrl)..."
-    curl.exe -fsS --retry 3 --resolve "api.itcenter.blog:443:91.107.249.188" -X POST "$OtaUrl/api/admin/releases" `
+    curl.exe -fsS --retry 3 @otaCurlRouting -X POST "$OtaUrl/api/admin/releases" `
       -H "Authorization: Bearer $OtaToken" `
       -F "platform=windows" `
       -F "version_name=$VersionName" `
@@ -224,7 +231,7 @@ if ($OtaToken) {
     Write-Host ""
 
     Write-Host ">>> Pushing Direct Live OTA Update to Android ($OtaUrl)..."
-    curl.exe -fsS --retry 3 --resolve "api.itcenter.blog:443:91.107.249.188" -X POST "$OtaUrl/api/admin/releases" `
+    curl.exe -fsS --retry 3 @otaCurlRouting -X POST "$OtaUrl/api/admin/releases" `
       -H "Authorization: Bearer $OtaToken" `
       -F "platform=android" `
       -F "version_name=$VersionName" `
