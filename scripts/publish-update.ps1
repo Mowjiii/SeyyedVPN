@@ -13,9 +13,13 @@ $WinSrc = Join-Path $ScratchRoot "WindRay"
 $AndSrc = Join-Path $ScratchRoot "WindRay-Android"
 $RelDir = Join-Path $ScratchRoot "SeyyedVPN-Release"
 
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+function Read-Utf8([string]$p) { return [System.IO.File]::ReadAllText($p, $Utf8NoBom) }
+function Write-Utf8([string]$p, [string]$c) { [System.IO.File]::WriteAllText($p, $c, $Utf8NoBom) }
+
 # 1. Load local gitignored deploy credentials (or environment variables)
 $SecretsFile = Join-Path $ScratchRoot "SeyyedVPN-Backend\.ota_secrets.json"
-$LocalSecrets = if (Test-Path $SecretsFile) { Get-Content $SecretsFile -Raw | ConvertFrom-Json } else { $null }
+$LocalSecrets = if (Test-Path $SecretsFile) { (Read-Utf8 $SecretsFile) | ConvertFrom-Json } else { $null }
 $GhToken = if ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } elseif ($LocalSecrets -and $LocalSecrets.github_token) { $LocalSecrets.github_token } else { "" }
 $OtaToken = if ($env:OTA_DEPLOY_TOKEN) { $env:OTA_DEPLOY_TOKEN } elseif ($LocalSecrets -and $LocalSecrets.ota_deploy_token) { $LocalSecrets.ota_deploy_token } else { "" }
 $OtaUrl = if ($env:OTA_API_URL) { $env:OTA_API_URL.TrimEnd('/') } else { "https://api.itcenter.blog" }
@@ -29,7 +33,7 @@ if ($VersionCode -le 0) {
             if ($chk.version_code -gt $liveMax) { $liveMax = [int]$chk.version_code }
         } catch { }
     }
-    $gradleTxt = Get-Content (Join-Path $AndSrc "app\build.gradle.kts") -Raw
+    $gradleTxt = Read-Utf8 (Join-Path $AndSrc "app\build.gradle.kts")
     $curCode = if ($gradleTxt -match 'versionCode\s*=\s*(\d+)') { [int]$Matches[1] } else { 251 }
     $VersionCode = [Math]::Max($curCode, $liveMax + 1)
 }
@@ -42,42 +46,42 @@ if ([string]::IsNullOrWhiteSpace($VersionName)) {
 
 Write-Host ">>> Preparing Unified Release v$VersionName (code $VersionCode) | Force=$($ForceUpdate.IsPresent) <<<" -ForegroundColor Cyan
 
-# 3. Stamp version across BOTH Windows & Android sources
+# 3. Stamp version across BOTH Windows & Android sources (strictly UTF-8 without BOM!)
 foreach ($rootWin in @($WinSrc)) {
     if (Test-Path $rootWin) {
-        (Get-Content "$rootWin\WindRay.csproj" -Raw) `
+        $csprojTxt = (Read-Utf8 "$rootWin\WindRay.csproj") `
           -replace '<Version>[^<]+</Version>', "<Version>$VersionName</Version>" `
           -replace '<AssemblyVersion>[^<]+</AssemblyVersion>', "<AssemblyVersion>$VersionName.0</AssemblyVersion>" `
-          -replace '<FileVersion>[^<]+</FileVersion>', "<FileVersion>$VersionName.$VersionCode</FileVersion>" |
-          Set-Content "$rootWin\WindRay.csproj" -Encoding UTF8
+          -replace '<FileVersion>[^<]+</FileVersion>', "<FileVersion>$VersionName.$VersionCode</FileVersion>"
+        Write-Utf8 "$rootWin\WindRay.csproj" $csprojTxt
 
-        (Get-Content "$rootWin\Models\AppSettings.cs" -Raw) `
+        $setTxt = (Read-Utf8 "$rootWin\Models\AppSettings.cs") `
           -replace 'CurrentVersionCode\s*=\s*\d+;', "CurrentVersionCode = $VersionCode;" `
-          -replace 'CurrentVersionName\s*=\s*"[^"]+";', "CurrentVersionName = `"$VersionName`";" |
-          Set-Content "$rootWin\Models\AppSettings.cs" -Encoding UTF8
+          -replace 'CurrentVersionName\s*=\s*"[^"]+";', "CurrentVersionName = `"$VersionName`";"
+        Write-Utf8 "$rootWin\Models\AppSettings.cs" $setTxt
 
-        (Get-Content "$rootWin\InstallerSrc\SetupProgram.cs" -Raw) `
+        $setupTxt = (Read-Utf8 "$rootWin\InstallerSrc\SetupProgram.cs") `
           -replace 'AssemblyVersion\("[^"]+"\)', "AssemblyVersion(`"$VersionName.$VersionCode`")" `
           -replace 'AssemblyFileVersion\("[^"]+"\)', "AssemblyFileVersion(`"$VersionName.$VersionCode`")" `
-          -replace 'AppVersion\s*=\s*"[^"]+";', "AppVersion = `"$VersionName`";" |
-          Set-Content "$rootWin\InstallerSrc\SetupProgram.cs" -Encoding UTF8
+          -replace 'AppVersion\s*=\s*"[^"]+";', "AppVersion = `"$VersionName`";"
+        Write-Utf8 "$rootWin\InstallerSrc\SetupProgram.cs" $setupTxt
 
-        (Get-Content "$rootWin\InstallerSrc\UninstallProgram.cs" -Raw) `
-          -replace 'AssemblyVersion\("[^"]+"\)', "AssemblyVersion(`"$VersionName.$VersionCode`")" |
-          Set-Content "$rootWin\InstallerSrc\UninstallProgram.cs" -Encoding UTF8
+        $uninstTxt = (Read-Utf8 "$rootWin\InstallerSrc\UninstallProgram.cs") `
+          -replace 'AssemblyVersion\("[^"]+"\)', "AssemblyVersion(`"$VersionName.$VersionCode`")"
+        Write-Utf8 "$rootWin\InstallerSrc\UninstallProgram.cs" $uninstTxt
     }
 }
 
 if (Test-Path $AndSrc) {
-    (Get-Content "$AndSrc\app\build.gradle.kts" -Raw) `
+    $grdTxt = (Read-Utf8 "$AndSrc\app\build.gradle.kts") `
       -replace 'versionCode\s*=\s*\d+', "versionCode = $VersionCode" `
-      -replace 'versionName\s*=\s*"[^"]+"', "versionName = `"$VersionName`"" |
-      Set-Content "$AndSrc\app\build.gradle.kts" -Encoding UTF8
+      -replace 'versionName\s*=\s*"[^"]+"', "versionName = `"$VersionName`""
+    Write-Utf8 "$AndSrc\app\build.gradle.kts" $grdTxt
 
-    (Get-Content "$AndSrc\app\src\main\java\com\windray\vpn\core\StorageAndNetwork.kt" -Raw) `
+    $snTxt = (Read-Utf8 "$AndSrc\app\src\main\java\com\windray\vpn\core\StorageAndNetwork.kt") `
       -replace 'CURRENT_VERSION_CODE\s*=\s*\d+', "CURRENT_VERSION_CODE = $VersionCode" `
-      -replace 'CURRENT_VERSION_NAME\s*=\s*"[^"]+"', "CURRENT_VERSION_NAME = `"$VersionName`"" |
-      Set-Content "$AndSrc\app\src\main\java\com\windray\vpn\core\StorageAndNetwork.kt" -Encoding UTF8
+      -replace 'CURRENT_VERSION_NAME\s*=\s*"[^"]+"', "CURRENT_VERSION_NAME = `"$VersionName`""
+    Write-Utf8 "$AndSrc\app\src\main\java\com\windray\vpn\core\StorageAndNetwork.kt" $snTxt
 }
 
 # 4. Sync clean source trees into Open-Source Monorepo (windows/ & android/)
@@ -92,8 +96,8 @@ $robocopyExcludeFiles = @("*.jks", "*.keystore", "keystore.properties", "local.s
 $BackSrc = Join-Path $ScratchRoot "SeyyedVPN-Backend"
 if (Test-Path "$BackSrc\app.py") {
     New-Item -ItemType Directory -Force (Join-Path $RepoRoot "backend") | Out-Null
-    $cleanPy = (Get-Content "$BackSrc\app.py" -Raw) -replace 'SeyyedVPN_v2_GoldShield_2026_#FCA311', 'OPEN_SOURCE_DEV_PEPPER'
-    [IO.File]::WriteAllText((Join-Path $RepoRoot "backend\app.py"), $cleanPy, (New-Object Text.UTF8Encoding($false)))
+    $cleanPy = (Read-Utf8 "$BackSrc\app.py") -replace 'SeyyedVPN_v2_GoldShield_2026_#FCA311', 'OPEN_SOURCE_DEV_PEPPER'
+    Write-Utf8 (Join-Path $RepoRoot "backend\app.py") $cleanPy
     Copy-Item "$BackSrc\admin.html" (Join-Path $RepoRoot "backend\admin.html") -Force
 }
 

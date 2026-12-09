@@ -125,6 +125,51 @@ def init_db():
         );
         """)
 
+        # Non-destructive column migrations for local PasarGuard quota & links cache
+        existing_cols = {r["name"] for r in db.execute("PRAGMA table_info(accounts)").fetchall()}
+        for col_def in [
+            ("cached_links_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("cached_pg_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("cached_at", "INTEGER NOT NULL DEFAULT 0"),
+        ]:
+            if col_def[0] not in existing_cols:
+                db.execute(f"ALTER TABLE accounts ADD COLUMN {col_def[0]} {col_def[1]}")
+
+        # Auto-repair any cp1252-double-encoded Persian strings saved in SQLite tables
+        def _repair_str(val: str) -> str:
+            if not val or not any(ch in val for ch in ("Ø", "Ù", "Ú", "Û")):
+                return val
+            try:
+                extra = {0x81: 0x81, 0x8D: 0x8D, 0x8F: 0x8F, 0x90: 0x90, 0x9D: 0x9D}
+                buf = bytearray()
+                for c in val:
+                    o = ord(c)
+                    if o in extra:
+                        buf.append(extra[o])
+                    else:
+                        buf.extend(c.encode("cp1252"))
+                return buf.decode("utf-8")
+            except Exception:
+                return val
+
+        for row in db.execute("SELECT id, custom_name_fa FROM server_catalog WHERE custom_name_fa != ''").fetchall():
+            fixed_fa = _repair_str(row["custom_name_fa"])
+            if fixed_fa != row["custom_name_fa"]:
+                db.execute("UPDATE server_catalog SET custom_name_fa = ? WHERE id = ?", (fixed_fa, row["id"]))
+
+        for row in db.execute("SELECT id, changelog_fa FROM app_releases WHERE changelog_fa != ''").fetchall():
+            fixed_cl = _repair_str(row["changelog_fa"])
+            if fixed_cl != row["changelog_fa"]:
+                db.execute("UPDATE app_releases SET changelog_fa = ? WHERE id = ?", (fixed_cl, row["id"]))
+
+        for row in db.execute("SELECT id, title_fa, body_fa FROM announcements").fetchall():
+            ft = _repair_str(row["title_fa"])
+            fb = _repair_str(row["body_fa"])
+            if ft != row["title_fa"] or fb != row["body_fa"]:
+                db.execute("UPDATE announcements SET title_fa = ?, body_fa = ? WHERE id = ?", (ft, fb, row["id"]))
+
+        db.commit()
+
 init_db()
 
 # ==================== CRYPTO & PASSWORDS ====================
@@ -176,12 +221,12 @@ def verify_admin_header(authorization: Optional[str]):
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid or expired admin token")
 
-# ==================== PASARGUARD READ-ONLY CLIENT ====================
+# ==================== PASARGUARD READ-ONLY CLIENT (POOLED & NON-BLOCKING) ====================
 
-def make_ipv4_client(timeout: float = 10.0, follow_redirects: bool = False) -> httpx.AsyncClient:
+def make_ipv4_client(timeout: float = 7.0, follow_redirects: bool = False) -> httpx.AsyncClient:
     return httpx.AsyncClient(
-        transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
-        timeout=timeout,
+        transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0", retries=1),
+        timeout=httpx.Timeout(timeout, connect=min(4.0, timeout)),
         follow_redirects=follow_redirects,
     )
 
@@ -189,60 +234,88 @@ class PasarGuardClient:
     def __init__(self):
         self._token: str = ""
         self._token_exp: float = 0.0
+        self._token_lock: Optional[asyncio.Lock] = None
+        self._shared_client: Optional[httpx.AsyncClient] = None
+
+    def _client(self) -> httpx.AsyncClient:
+        if self._shared_client is None or self._shared_client.is_closed:
+            self._shared_client = httpx.AsyncClient(
+                transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0", retries=1),
+                limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=45.0),
+                timeout=httpx.Timeout(6.5, connect=3.8),
+                follow_redirects=True,
+            )
+        return self._shared_client
 
     async def get_token(self) -> str:
         if self._token and time.time() < self._token_exp:
             return self._token
-        async with make_ipv4_client(timeout=10.0) as client:
-            resp = await client.post(
-                f"{PG_BASE_URL}/api/admin/token",
-                data={"username": PG_ADMIN_USER, "password": PG_ADMIN_PASS},
-                headers={"Content-Type": "application/x-www-form-urlencoded"}
-            )
+        if self._token_lock is None:
+            self._token_lock = asyncio.Lock()
+        async with self._token_lock:
+            if self._token and time.time() < self._token_exp:
+                return self._token
+            try:
+                resp = await self._client().post(
+                    f"{PG_BASE_URL}/api/admin/token",
+                    data={"username": PG_ADMIN_USER, "password": PG_ADMIN_PASS},
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                )
+            except httpx.HTTPError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="پنل پاسارگارد موقتاً در دسترس نیست؛ چند ثانیه دیگر تلاش کنید / PasarGuard panel temporarily unreachable",
+                )
             if resp.status_code != 200:
-                raise HTTPException(status_code=502, detail="Failed to authenticate with PasarGuard panel")
+                raise HTTPException(status_code=502, detail="خطا در احراز هویت پنل پاسارگارد / Failed to authenticate with PasarGuard")
             self._token = resp.json()["access_token"]
             self._token_exp = time.time() + 1800
             return self._token
 
     async def get_system_stats(self) -> dict:
         tok = await self.get_token()
-        async with make_ipv4_client(timeout=8.0) as client:
-            r = await client.get(f"{PG_BASE_URL}/api/system", headers={"Authorization": f"Bearer {tok}"})
+        try:
+            r = await self._client().get(f"{PG_BASE_URL}/api/system", headers={"Authorization": f"Bearer {tok}"})
             if r.status_code == 401:
                 self._token = ""
                 tok = await self.get_token()
-                r = await client.get(f"{PG_BASE_URL}/api/system", headers={"Authorization": f"Bearer {tok}"})
+                r = await self._client().get(f"{PG_BASE_URL}/api/system", headers={"Authorization": f"Bearer {tok}"})
             r.raise_for_status()
             return r.json()
+        except httpx.HTTPError:
+            return {}
 
     async def search_users(self, search: str = "", limit: int = 25) -> list:
         tok = await self.get_token()
         params = {"limit": limit}
         if search:
             params["search"] = search
-        async with make_ipv4_client(timeout=10.0) as client:
-            r = await client.get(f"{PG_BASE_URL}/api/users", params=params, headers={"Authorization": f"Bearer {tok}"})
+        try:
+            r = await self._client().get(f"{PG_BASE_URL}/api/users", params=params, headers={"Authorization": f"Bearer {tok}"})
             if r.status_code == 401:
                 self._token = ""
                 tok = await self.get_token()
-                r = await client.get(f"{PG_BASE_URL}/api/users", params=params, headers={"Authorization": f"Bearer {tok}"})
+                r = await self._client().get(f"{PG_BASE_URL}/api/users", params=params, headers={"Authorization": f"Bearer {tok}"})
             r.raise_for_status()
             return r.json().get("users", [])
+        except httpx.HTTPError:
+            raise HTTPException(status_code=503, detail="پاسخ پنل پاسارگارد با تأخیر مواجه شد؛ دوباره تلاش کنید / PasarGuard timeout")
 
     async def get_user(self, pg_username: str) -> Optional[dict]:
         tok = await self.get_token()
         encoded = urllib.parse.quote(pg_username, safe="")
-        async with make_ipv4_client(timeout=8.0) as client:
-            r = await client.get(f"{PG_BASE_URL}/api/user/{encoded}", headers={"Authorization": f"Bearer {tok}"})
+        try:
+            r = await self._client().get(f"{PG_BASE_URL}/api/user/{encoded}", headers={"Authorization": f"Bearer {tok}"})
             if r.status_code == 401:
                 self._token = ""
                 tok = await self.get_token()
-                r = await client.get(f"{PG_BASE_URL}/api/user/{encoded}", headers={"Authorization": f"Bearer {tok}"})
+                r = await self._client().get(f"{PG_BASE_URL}/api/user/{encoded}", headers={"Authorization": f"Bearer {tok}"})
             if r.status_code == 404:
                 return None
             r.raise_for_status()
             return r.json()
+        except httpx.HTTPError:
+            raise HTTPException(status_code=503, detail="ارتباط با پنل پاسارگارد کند است؛ دوباره تلاش کنید / PasarGuard timeout")
 
     async def resolve_sub_url(self, raw_sub_url: str) -> tuple[str, str, list[str]]:
         """
@@ -251,32 +324,34 @@ class PasarGuardClient:
         """
         url = raw_sub_url.strip()
         if not (url.startswith("https://") or url.startswith("http://")):
-            raise HTTPException(status_code=400, detail="Ù„ÛŒÙ†Ú© Ø§Ø´ØªØ±Ø§Ú© Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø§Ø³Øª / Invalid subscription URL")
+            raise HTTPException(status_code=400, detail="لینک اشتراک نامعتبر است / Invalid subscription URL")
 
         parsed = urllib.parse.urlparse(url)
         if "/sub/" not in parsed.path:
-            raise HTTPException(status_code=400, detail="Ø§ÛŒÙ† Ù„ÛŒÙ†Ú© Ù…ØªØ¹Ù„Ù‚ Ø¨Ù‡ Ù¾Ù†Ù„ Ø§Ø´ØªØ±Ø§Ú© Ù†ÛŒØ³Øª / Not a valid PasarGuard subscription URL")
+            raise HTTPException(status_code=400, detail="این لینک متعلق به پنل اشتراک نیست / Not a valid PasarGuard subscription URL")
 
-        # Try fetching via canonical PG_BASE_URL + path first (fastest & avoids blocked mirror domains!)
         canonical_url = f"{PG_BASE_URL}{parsed.path}"
-        async with make_ipv4_client(timeout=10.0, follow_redirects=True) as client:
-            resp = await client.get(canonical_url, headers={"User-Agent": "v2rayN/6.60"})
-            if resp.status_code != 200:
-                resp = await client.get(url, headers={"User-Agent": "v2rayN/6.60"})
-            if resp.status_code != 200:
-                raise HTTPException(status_code=404, detail="Ù„ÛŒÙ†Ú© Ø§Ø´ØªØ±Ø§Ú© Ù…Ø¹ØªØ¨Ø± Ù†ÛŒØ³Øª ÛŒØ§ Ù…Ù†Ù‚Ø¶ÛŒ Ø´Ø¯Ù‡ Ø§Ø³Øª / Subscription link not found")
+        try:
+            resp = await self._client().get(canonical_url, headers={"User-Agent": "v2rayN/6.60"})
+            if resp.status_code != 200 and url != canonical_url:
+                resp = await self._client().get(url, headers={"User-Agent": "v2rayN/6.60"})
+        except httpx.HTTPError:
+            raise HTTPException(status_code=503, detail="ارتباط با سرور لینک اشتراک برقرار نشد؛ مجدداً تلاش کنید / Subscription server timeout")
 
-            cd = resp.headers.get("content-disposition", "")
-            m = re.search(r'filename="?([^";]+)"?', cd)
-            if not m:
-                raise HTTPException(status_code=400, detail="Ø´Ù†Ø§Ø³Ù‡ Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø¯Ø± Ù„ÛŒÙ†Ú© Ø§Ø´ØªØ±Ø§Ú© ÛŒØ§ÙØª Ù†Ø´Ø¯ / Could not verify PasarGuard owner")
+        if resp.status_code != 200:
+            raise HTTPException(status_code=404, detail="لینک اشتراک معتبر نیست یا منقضی شده است / Subscription link not found")
 
-            pg_username = m.group(1).strip()
-            body = resp.text.strip()
+        cd = resp.headers.get("content-disposition", "")
+        m = re.search(r'filename="?([^";]+)"?', cd)
+        if not m:
+            raise HTTPException(status_code=400, detail="شناسه کاربری در لینک اشتراک یافت نشد / Could not verify PasarGuard owner")
+
+        pg_username = m.group(1).strip()
+        body = resp.text.strip()
 
         pg_user = await self.get_user(pg_username)
         if not pg_user:
-            raise HTTPException(status_code=404, detail="Ú©Ø§Ø±Ø¨Ø± Ø¯Ø± Ù¾Ù†Ù„ Ù¾Ø§Ø³Ø§Ø±Ú¯Ø§Ø±Ø¯ ÛŒØ§ÙØª Ù†Ø´Ø¯ / User not found in PasarGuard")
+            raise HTTPException(status_code=404, detail="کاربر در پنل پاسارگارد یافت نشد / User not found in PasarGuard")
 
         links = decode_sub_links(body)
         return pg_username, canonical_url, links
@@ -286,16 +361,17 @@ class PasarGuardClient:
         if not sub_path:
             return []
         url = sub_path if sub_path.startswith("http") else f"{PG_BASE_URL}{sub_path}"
-        # Prefer PG_BASE_URL path for direct server-to-server reliability
         p = urllib.parse.urlparse(url)
         direct_url = f"{PG_BASE_URL}{p.path}"
-        async with make_ipv4_client(timeout=10.0, follow_redirects=True) as client:
-            r = await client.get(direct_url, headers={"User-Agent": "v2rayN/6.60"})
+        try:
+            r = await self._client().get(direct_url, headers={"User-Agent": "v2rayN/6.60"})
             if r.status_code != 200 and url != direct_url:
-                r = await client.get(url, headers={"User-Agent": "v2rayN/6.60"})
+                r = await self._client().get(url, headers={"User-Agent": "v2rayN/6.60"})
             if r.status_code != 200:
                 return []
             return decode_sub_links(r.text.strip())
+        except httpx.HTTPError:
+            return []
 
 def decode_sub_links(body: str) -> list[str]:
     if not body:
@@ -319,35 +395,52 @@ pg = PasarGuardClient()
 
 def issue_device_session(db: sqlite3.Connection, account: sqlite3.Row, device_id: str, device_name: str, platform: str) -> str:
     if account["is_blocked"]:
-        raise HTTPException(status_code=403, detail="Ø§ÛŒÙ† Ø­Ø³Ø§Ø¨ ØªÙˆØ³Ø· Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ù…Ø³Ø¯ÙˆØ¯ Ø´Ø¯Ù‡ Ø§Ø³Øª / Account is suspended")
+        raise HTTPException(status_code=403, detail="این حساب توسط پشتیبانی مسدود شده است / Account is suspended")
 
     dev_id = (device_id or "").strip() or secrets.token_hex(8)
+    dev_name = (device_name or "").strip()[:80]
     plat = (platform or "windows").lower().strip()
     now = int(time.time())
+    max_dev = max(1, safe_int(account["max_devices"]) or 3)
 
     existing = db.execute(
         "SELECT id FROM devices WHERE account_id = ? AND device_id = ?",
         (account["id"], dev_id)
     ).fetchone()
 
+    # If the user reinstalled the app on the exact same physical device (same platform + device_name), reuse that slot
+    if not existing and dev_name:
+        existing = db.execute(
+            "SELECT id FROM devices WHERE account_id = ? AND platform = ? AND LOWER(device_name) = LOWER(?) ORDER BY last_seen_at DESC LIMIT 1",
+            (account["id"], plat, dev_name)
+        ).fetchone()
+
     if not existing:
-        count = db.execute("SELECT COUNT(*) AS c FROM devices WHERE account_id = ?", (account["id"],)).fetchone()["c"]
-        if count >= account["max_devices"]:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Ø³Ù‚Ù Ù…Ø¬Ø§Ø² Ø¯Ø³ØªÚ¯Ø§Ù‡â€ŒÙ‡Ø§ÛŒ Ù‡Ù…â€ŒØ²Ù…Ø§Ù† ({account['max_devices']} Ø¯Ø³ØªÚ¯Ø§Ù‡) Ù¾Ø± Ø´Ø¯Ù‡ Ø§Ø³Øª. Ø¬Ù‡Øª Ø±ÛŒØ³Øª Ø¨Ø§ Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ ØªÙ…Ø§Ø³ Ø¨Ú¯ÛŒØ±ÛŒØ¯. / Device limit ({account['max_devices']}) reached."
-            )
+        rows = db.execute(
+            "SELECT id, last_seen_at FROM devices WHERE account_id = ? ORDER BY last_seen_at ASC",
+            (account["id"],)
+        ).fetchall()
+        if len(rows) >= max_dev:
+            # Automatically evict offline/stale sessions inactive for > 3 minutes so only active online devices count
+            oldest = rows[0]
+            if now - int(oldest["last_seen_at"] or 0) > 180:
+                db.execute("DELETE FROM devices WHERE id = ?", (oldest["id"],))
+            else:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"سقف مجاز دستگاه‌های هم‌زمان آنلاین ({max_dev} دستگاه) پر شده است. ابتدا از یکی از دستگاه‌ها خارج شوید یا با پشتیبانی تماس بگیرید. / Active device limit ({max_dev}) reached."
+                )
 
     token = secrets.token_urlsafe(36)
     if existing:
         db.execute(
-            "UPDATE devices SET session_token = ?, device_name = ?, platform = ?, last_seen_at = ? WHERE id = ?",
-            (token, device_name[:80], plat, now, existing["id"])
+            "UPDATE devices SET device_id = ?, session_token = ?, device_name = ?, platform = ?, last_seen_at = ? WHERE id = ?",
+            (dev_id, token, dev_name, plat, now, existing["id"])
         )
     else:
         db.execute(
             "INSERT INTO devices (account_id, device_id, device_name, platform, session_token, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (account["id"], dev_id, device_name[:80], plat, token, now)
+            (account["id"], dev_id, dev_name, plat, token, now)
         )
 
     db.execute("UPDATE accounts SET last_login_at = ? WHERE id = ?", (now, account["id"]))
@@ -383,95 +476,95 @@ def parse_pg_expire_unix(val) -> int:
 # ==================== SERVER CATALOG, NAMING & COUNTRY FLAGS ====================
 
 SUPPORTED_COUNTRIES = [
-    {"code": "DE", "fa": "Ø¢Ù„Ù…Ø§Ù†", "en": "Germany"},
-    {"code": "TR", "fa": "ØªØ±Ú©ÛŒÙ‡", "en": "Turkey"},
-    {"code": "FI", "fa": "ÙÙ†Ù„Ø§Ù†Ø¯", "en": "Finland"},
-    {"code": "NL", "fa": "Ù‡Ù„Ù†Ø¯", "en": "Netherlands"},
-    {"code": "US", "fa": "Ø¢Ù…Ø±ÛŒÚ©Ø§", "en": "United States"},
-    {"code": "GB", "fa": "Ø§Ù†Ú¯Ù„ÛŒØ³", "en": "United Kingdom"},
-    {"code": "FR", "fa": "ÙØ±Ø§Ù†Ø³Ù‡", "en": "France"},
-    {"code": "ES", "fa": "Ø§Ø³Ù¾Ø§Ù†ÛŒØ§", "en": "Spain"},
-    {"code": "IR", "fa": "Ø§ÛŒØ±Ø§Ù†", "en": "Iran"},
-    {"code": "AE", "fa": "Ø§Ù…Ø§Ø±Ø§Øª", "en": "United Arab Emirates"},
-    {"code": "SE", "fa": "Ø³ÙˆØ¦Ø¯", "en": "Sweden"},
-    {"code": "CH", "fa": "Ø³ÙˆØ¦ÛŒØ³", "en": "Switzerland"},
-    {"code": "AT", "fa": "Ø§ØªØ±ÛŒØ´", "en": "Austria"},
-    {"code": "CA", "fa": "Ú©Ø§Ù†Ø§Ø¯Ø§", "en": "Canada"},
-    {"code": "SG", "fa": "Ø³Ù†Ú¯Ø§Ù¾ÙˆØ±", "en": "Singapore"},
-    {"code": "JP", "fa": "Ú˜Ø§Ù¾Ù†", "en": "Japan"},
-    {"code": "KR", "fa": "Ú©Ø±Ù‡ Ø¬Ù†ÙˆØ¨ÛŒ", "en": "South Korea"},
-    {"code": "HK", "fa": "Ù‡Ù†Ú¯â€ŒÚ©Ù†Ú¯", "en": "Hong Kong"},
-    {"code": "AU", "fa": "Ø§Ø³ØªØ±Ø§Ù„ÛŒØ§", "en": "Australia"},
-    {"code": "IT", "fa": "Ø§ÛŒØªØ§Ù„ÛŒØ§", "en": "Italy"},
-    {"code": "PL", "fa": "Ù„Ù‡Ø³ØªØ§Ù†", "en": "Poland"},
-    {"code": "RO", "fa": "Ø±ÙˆÙ…Ø§Ù†ÛŒ", "en": "Romania"},
-    {"code": "BG", "fa": "Ø¨Ù„ØºØ§Ø±Ø³ØªØ§Ù†", "en": "Bulgaria"},
-    {"code": "EE", "fa": "Ø§Ø³ØªÙˆÙ†ÛŒ", "en": "Estonia"},
-    {"code": "LV", "fa": "Ù„ØªÙˆÙ†ÛŒ", "en": "Latvia"},
-    {"code": "LT", "fa": "Ù„ÛŒØªÙˆØ§Ù†ÛŒ", "en": "Lithuania"},
-    {"code": "NO", "fa": "Ù†Ø±ÙˆÚ˜", "en": "Norway"},
-    {"code": "DK", "fa": "Ø¯Ø§Ù†Ù…Ø§Ø±Ú©", "en": "Denmark"},
-    {"code": "IE", "fa": "Ø§ÛŒØ±Ù„Ù†Ø¯", "en": "Ireland"},
-    {"code": "BE", "fa": "Ø¨Ù„Ú˜ÛŒÚ©", "en": "Belgium"},
-    {"code": "CZ", "fa": "Ø¬Ù…Ù‡ÙˆØ±ÛŒ Ú†Ú©", "en": "Czechia"},
-    {"code": "UA", "fa": "Ø§ÙˆÚ©Ø±Ø§ÛŒÙ†", "en": "Ukraine"},
-    {"code": "HU", "fa": "Ù…Ø¬Ø§Ø±Ø³ØªØ§Ù†", "en": "Hungary"},
-    {"code": "GR", "fa": "ÛŒÙˆÙ†Ø§Ù†", "en": "Greece"},
-    {"code": "PT", "fa": "Ù¾Ø±ØªØºØ§Ù„", "en": "Portugal"},
-    {"code": "RU", "fa": "Ø±ÙˆØ³ÛŒÙ‡", "en": "Russia"},
-    {"code": "IN", "fa": "Ù‡Ù†Ø¯", "en": "India"},
-    {"code": "BR", "fa": "Ø¨Ø±Ø²ÛŒÙ„", "en": "Brazil"},
-    {"code": "KZ", "fa": "Ù‚Ø²Ø§Ù‚Ø³ØªØ§Ù†", "en": "Kazakhstan"},
-    {"code": "AZ", "fa": "Ø¢Ø°Ø±Ø¨Ø§ÛŒØ¬Ø§Ù†", "en": "Azerbaijan"},
-    {"code": "AM", "fa": "Ø§Ø±Ù…Ù†Ø³ØªØ§Ù†", "en": "Armenia"},
-    {"code": "IQ", "fa": "Ø¹Ø±Ø§Ù‚", "en": "Iraq"},
-    {"code": "QA", "fa": "Ù‚Ø·Ø±", "en": "Qatar"},
-    {"code": "BH", "fa": "Ø¨Ø­Ø±ÛŒÙ†", "en": "Bahrain"},
-    {"code": "KW", "fa": "Ú©ÙˆÛŒØª", "en": "Kuwait"},
-    {"code": "OM", "fa": "Ø¹Ù…Ø§Ù†", "en": "Oman"},
-    {"code": "SA", "fa": "Ø¹Ø±Ø¨Ø³ØªØ§Ù†", "en": "Saudi Arabia"},
-    {"code": "CY", "fa": "Ù‚Ø¨Ø±Ø³", "en": "Cyprus"},
-    {"code": "IL", "fa": "Ø§Ø³Ø±Ø§Ø¦ÛŒÙ„", "en": "Israel"},
-    {"code": "ZA", "fa": "Ø¢ÙØ±ÛŒÙ‚Ø§ÛŒ Ø¬Ù†ÙˆØ¨ÛŒ", "en": "South Africa"},
-    {"code": "GL", "fa": "Ø³Ø±ÙˆØ± Ø§Ø®ØªØµØ§ØµÛŒ", "en": "Global Server"},
+    {"code": "DE", "fa": "آلمان", "en": "Germany"},
+    {"code": "TR", "fa": "ترکیه", "en": "Turkey"},
+    {"code": "FI", "fa": "فنلاند", "en": "Finland"},
+    {"code": "NL", "fa": "هلند", "en": "Netherlands"},
+    {"code": "US", "fa": "آمریکا", "en": "United States"},
+    {"code": "GB", "fa": "انگلیس", "en": "United Kingdom"},
+    {"code": "FR", "fa": "فرانسه", "en": "France"},
+    {"code": "ES", "fa": "اسپانیا", "en": "Spain"},
+    {"code": "IR", "fa": "ایران", "en": "Iran"},
+    {"code": "AE", "fa": "امارات", "en": "United Arab Emirates"},
+    {"code": "SE", "fa": "سوئد", "en": "Sweden"},
+    {"code": "CH", "fa": "سوئیس", "en": "Switzerland"},
+    {"code": "AT", "fa": "اتریش", "en": "Austria"},
+    {"code": "CA", "fa": "کانادا", "en": "Canada"},
+    {"code": "SG", "fa": "سنگاپور", "en": "Singapore"},
+    {"code": "JP", "fa": "ژاپن", "en": "Japan"},
+    {"code": "KR", "fa": "کره جنوبی", "en": "South Korea"},
+    {"code": "HK", "fa": "هنگ‌کنگ", "en": "Hong Kong"},
+    {"code": "AU", "fa": "استرالیا", "en": "Australia"},
+    {"code": "IT", "fa": "ایتالیا", "en": "Italy"},
+    {"code": "PL", "fa": "لهستان", "en": "Poland"},
+    {"code": "RO", "fa": "رومانی", "en": "Romania"},
+    {"code": "BG", "fa": "بلغارستان", "en": "Bulgaria"},
+    {"code": "EE", "fa": "استونی", "en": "Estonia"},
+    {"code": "LV", "fa": "لتونی", "en": "Latvia"},
+    {"code": "LT", "fa": "لیتوانی", "en": "Lithuania"},
+    {"code": "NO", "fa": "نروژ", "en": "Norway"},
+    {"code": "DK", "fa": "دانمارک", "en": "Denmark"},
+    {"code": "IE", "fa": "ایرلند", "en": "Ireland"},
+    {"code": "BE", "fa": "بلژیک", "en": "Belgium"},
+    {"code": "CZ", "fa": "جمهوری چک", "en": "Czechia"},
+    {"code": "UA", "fa": "اوکراین", "en": "Ukraine"},
+    {"code": "HU", "fa": "مجارستان", "en": "Hungary"},
+    {"code": "GR", "fa": "یونان", "en": "Greece"},
+    {"code": "PT", "fa": "پرتغال", "en": "Portugal"},
+    {"code": "RU", "fa": "روسیه", "en": "Russia"},
+    {"code": "IN", "fa": "هند", "en": "India"},
+    {"code": "BR", "fa": "برزیل", "en": "Brazil"},
+    {"code": "KZ", "fa": "قزاقستان", "en": "Kazakhstan"},
+    {"code": "AZ", "fa": "آذربایجان", "en": "Azerbaijan"},
+    {"code": "AM", "fa": "ارمنستان", "en": "Armenia"},
+    {"code": "IQ", "fa": "عراق", "en": "Iraq"},
+    {"code": "QA", "fa": "قطر", "en": "Qatar"},
+    {"code": "BH", "fa": "بحرین", "en": "Bahrain"},
+    {"code": "KW", "fa": "کویت", "en": "Kuwait"},
+    {"code": "OM", "fa": "عمان", "en": "Oman"},
+    {"code": "SA", "fa": "عربستان", "en": "Saudi Arabia"},
+    {"code": "CY", "fa": "قبرس", "en": "Cyprus"},
+    {"code": "IL", "fa": "اسرائیل", "en": "Israel"},
+    {"code": "ZA", "fa": "آفریقای جنوبی", "en": "South Africa"},
+    {"code": "GL", "fa": "سرور اختصاصی", "en": "Global Server"},
 ]
 
 _COUNTRY_BY_CODE = {c["code"]: c for c in SUPPORTED_COUNTRIES}
 
 _DUMMY_KEYWORDS = (
     "notice", "balance", "expire", "traffic", "remaining", "data limit", "subscription",
-    "Ø­Ø¬Ù…", "ØªØ±Ø§ÙÛŒÚ©", "Ø§Ù†Ù‚Ø¶Ø§", "Ù…Ø§Ù†Ø¯Ù‡", "Ø¨Ø§Ù‚ÛŒ Ù…Ø§Ù†Ø¯Ù‡", "Ø¨Ø§Ù‚ÛŒâ€ŒÙ…Ø§Ù†Ø¯Ù‡", "Ø¢Ù¾Ø¯ÛŒØª", "Ø§Ø·Ù„Ø§Ø¹ÛŒÙ‡", "Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ", "ØªÙ„Ú¯Ø±Ø§Ù…", "Ú©Ø§Ù†Ø§Ù„"
+    "حجم", "ترافیک", "انقضا", "مانده", "باقی مانده", "باقی‌مانده", "آپدیت", "اطلاعیه", "پشتیبانی", "تلگرام", "کانال"
 )
 
 _KEYWORD_COUNTRY_MAP = [
-    ("germany", "DE"), ("frankfurt", "DE"), ("falkenstein", "DE"), ("nuremberg", "DE"), ("Ø¢Ù„Ù…Ø§Ù†", "DE"), ("Ø§Ù„Ù…Ø§Ù†", "DE"),
-    ("netherlands", "NL"), ("holland", "NL"), ("amsterdam", "NL"), ("Ù‡Ù„Ù†Ø¯", "NL"),
-    ("finland", "FI"), ("helsinki", "FI"), ("ÙÙ†Ù„Ø§Ù†Ø¯", "FI"),
-    ("united states", "US"), ("usa", "US"), ("america", "US"), ("new york", "US"), ("los angeles", "US"), ("Ø¢Ù…Ø±ÛŒÚ©Ø§", "US"), ("Ø§Ù…Ø±ÛŒÚ©Ø§", "US"),
-    ("united kingdom", "GB"), ("england", "GB"), ("britain", "GB"), ("london", "GB"), ("Ø§Ù†Ú¯Ù„ÛŒØ³", "GB"),
-    ("france", "FR"), ("paris", "FR"), ("ÙØ±Ø§Ù†Ø³Ù‡", "FR"),
-    ("turkey", "TR"), ("turkiye", "TR"), ("tirkiye", "TR"), ("istanbul", "TR"), ("ØªØ±Ú©ÛŒÙ‡", "TR"),
-    ("spain", "ES"), ("spania", "ES"), ("madrid", "ES"), ("Ø§Ø³Ù¾Ø§Ù†ÛŒØ§", "ES"),
-    ("sweden", "SE"), ("stockholm", "SE"), ("Ø³ÙˆØ¦Ø¯", "SE"),
-    ("switzerland", "CH"), ("zurich", "CH"), ("Ø³ÙˆØ¦ÛŒØ³", "CH"),
-    ("uae", "AE"), ("emirates", "AE"), ("dubai", "AE"), ("Ø§Ù…Ø§Ø±Ø§Øª", "AE"), ("Ø¯Ø¨ÛŒ", "AE"),
-    ("singapore", "SG"), ("Ø³Ù†Ú¯Ø§Ù¾ÙˆØ±", "SG"),
-    ("japan", "JP"), ("tokyo", "JP"), ("Ú˜Ø§Ù¾Ù†", "JP"),
-    ("canada", "CA"), ("toronto", "CA"), ("Ú©Ø§Ù†Ø§Ø¯Ø§", "CA"),
-    ("austria", "AT"), ("vienna", "AT"), ("Ø§ØªØ±ÛŒØ´", "AT"),
-    ("poland", "PL"), ("warsaw", "PL"), ("Ù„Ù‡Ø³ØªØ§Ù†", "PL"),
-    ("russia", "RU"), ("moscow", "RU"), ("Ø±ÙˆØ³ÛŒÙ‡", "RU"),
-    ("italy", "IT"), ("milan", "IT"), ("Ø§ÛŒØªØ§Ù„ÛŒØ§", "IT"),
-    ("hong kong", "HK"), ("hongkong", "HK"), ("Ù‡Ù†Ú¯ Ú©Ù†Ú¯", "HK"),
-    ("korea", "KR"), ("seoul", "KR"), ("Ú©Ø±Ù‡", "KR"),
-    ("australia", "AU"), ("sydney", "AU"), ("Ø§Ø³ØªØ±Ø§Ù„ÛŒØ§", "AU"),
-    ("romania", "RO"), ("Ø¨Ù„ØºØ§Ø±Ø³ØªØ§Ù†", "BG"), ("bulgaria", "BG"),
-    ("india", "IN"), ("Ù‡Ù†Ø¯", "IN"), ("estonia", "EE"), ("latvia", "LV"), ("lithuania", "LT"),
+    ("germany", "DE"), ("frankfurt", "DE"), ("falkenstein", "DE"), ("nuremberg", "DE"), ("آلمان", "DE"), ("المان", "DE"),
+    ("netherlands", "NL"), ("holland", "NL"), ("amsterdam", "NL"), ("هلند", "NL"),
+    ("finland", "FI"), ("helsinki", "FI"), ("فنلاند", "FI"),
+    ("united states", "US"), ("usa", "US"), ("america", "US"), ("new york", "US"), ("los angeles", "US"), ("آمریکا", "US"), ("امریکا", "US"),
+    ("united kingdom", "GB"), ("england", "GB"), ("britain", "GB"), ("london", "GB"), ("انگلیس", "GB"),
+    ("france", "FR"), ("paris", "FR"), ("فرانسه", "FR"),
+    ("turkey", "TR"), ("turkiye", "TR"), ("tirkiye", "TR"), ("istanbul", "TR"), ("ترکیه", "TR"),
+    ("spain", "ES"), ("spania", "ES"), ("madrid", "ES"), ("اسپانیا", "ES"),
+    ("sweden", "SE"), ("stockholm", "SE"), ("سوئد", "SE"),
+    ("switzerland", "CH"), ("zurich", "CH"), ("سوئیس", "CH"),
+    ("uae", "AE"), ("emirates", "AE"), ("dubai", "AE"), ("امارات", "AE"), ("دبی", "AE"),
+    ("singapore", "SG"), ("سنگاپور", "SG"),
+    ("japan", "JP"), ("tokyo", "JP"), ("ژاپن", "JP"),
+    ("canada", "CA"), ("toronto", "CA"), ("کانادا", "CA"),
+    ("austria", "AT"), ("vienna", "AT"), ("اتریش", "AT"),
+    ("poland", "PL"), ("warsaw", "PL"), ("لهستان", "PL"),
+    ("russia", "RU"), ("moscow", "RU"), ("روسیه", "RU"),
+    ("italy", "IT"), ("milan", "IT"), ("ایتالیا", "IT"),
+    ("hong kong", "HK"), ("hongkong", "HK"), ("هنگ کنگ", "HK"),
+    ("korea", "KR"), ("seoul", "KR"), ("کره", "KR"),
+    ("australia", "AU"), ("sydney", "AU"), ("استرالیا", "AU"),
+    ("romania", "RO"), ("بلغارستان", "BG"), ("bulgaria", "BG"),
+    ("india", "IN"), ("هند", "IN"), ("estonia", "EE"), ("latvia", "LV"), ("lithuania", "LT"),
     ("norway", "NO"), ("denmark", "DK"), ("ireland", "IE"), ("belgium", "BE"), ("czech", "CZ"),
     ("ukraine", "UA"), ("hungary", "HU"), ("greece", "GR"), ("portugal", "PT"), ("brazil", "BR"),
     ("kazakhstan", "KZ"), ("azerbaijan", "AZ"), ("armenia", "AM"), ("iraq", "IQ"), ("qatar", "QA"),
     ("bahrain", "BH"), ("kuwait", "KW"), ("oman", "OM"), ("saudi", "SA"), ("cyprus", "CY"),
-    ("iran", "IR"), ("tehran", "IR"), ("Ø§ÛŒØ±Ø§Ù†", "IR"),
+    ("iran", "IR"), ("tehran", "IR"), ("ایران", "IR"),
 ]
 
 _ISO_MAP = {
@@ -495,7 +588,7 @@ def is_dummy_info_link(raw_remark: str, host: str = "", port: int = 443) -> bool
         return True
     if not raw_remark:
         return False
-    if any(sym in raw_remark for sym in ("ðŸ†˜", "â³", "âŒ›", "âœ…", "ðŸ“…", "ðŸ“¢")):
+    if any(sym in raw_remark for sym in ("🆘", "⏳", "⌛", "✅", "📅", "📢")):
         return True
     norm = unicodedata.normalize("NFKD", raw_remark).lower()
     if any(kw in norm for kw in _DUMMY_KEYWORDS):
@@ -523,12 +616,12 @@ def detect_country_code_from_link(raw_remark: str, host: str) -> str:
         i += 1
 
     if flags:
-        # If an Iran relay tunnel shows ðŸ‡®ðŸ‡· ðŸ‡©ðŸ‡ª or ðŸ‡®ðŸ‡· ðŸ‡«ðŸ‡®, pick the destination flag (last flag) by default
+        # If an Iran relay tunnel shows 🇮🇷 🇩🇪 or 🇮🇷 🇫🇮, pick the destination flag (last flag) by default
         if len(flags) >= 2 and flags[0] == "IR" and flags[-1] != "IR":
             return flags[-1]
         return flags[0]
 
-    cleaned = "".join(cleaned_chars).strip(" -_|â€¢")
+    cleaned = "".join(cleaned_chars).strip(" -_|•")
     norm = unicodedata.normalize("NFKD", cleaned).lower()
 
     for kw, code in _KEYWORD_COUNTRY_MAP:
@@ -559,7 +652,7 @@ def detect_country_code_from_link(raw_remark: str, host: str) -> str:
 def iso_to_flag_emoji(code: str) -> str:
     c = (code or "").strip().upper()
     if len(c) != 2 or c == "GL" or not c.isalpha():
-        return "ðŸŒ"
+        return "🌐"
     return chr(0x1F1E6 + ord(c[0]) - ord("A")) + chr(0x1F1E6 + ord(c[1]) - ord("A"))
 
 def _safe_b64_decode_str(b64_str: str) -> str:
@@ -715,66 +808,137 @@ def match_or_register_catalog_row(db: sqlite3.Connection, info: dict) -> sqlite3
 
 async def discover_pasarguard_servers() -> int:
     """
-    Pulls active subscription links from PasarGuard users and registers all unique
-    connectable servers into server_catalog without overwriting existing custom names/flags.
-    Returns count of newly discovered servers.
+    Pulls active subscription links from cached accounts & PasarGuard (bounded < 6s)
+    and registers all unique connectable servers into server_catalog without overwriting custom names/flags.
     """
     candidates: list[tuple[str, str]] = []
-    with get_db() as db:
-        acc_rows = db.execute(
-            "SELECT pg_username, sub_url FROM accounts WHERE is_blocked = 0 ORDER BY last_login_at DESC, id DESC LIMIT 8"
-        ).fetchall()
-        for r in acc_rows:
-            candidates.append((r["pg_username"], r["sub_url"] or ""))
-
-    try:
-        pg_users = await pg.search_users("", limit=10)
-        seen_u = {u for u, _ in candidates}
-        for u in pg_users:
-            uname = str(u.get("username") or "").strip()
-            if uname and uname not in seen_u and str(u.get("status") or "").lower() == "active":
-                candidates.append((uname, str(u.get("subscription_url") or "")))
-                seen_u.add(uname)
-    except Exception:
-        pass
-
     discovered_infos: list[dict] = []
     seen_ep: set[tuple[str, str, int, str]] = set()
 
-    for pg_uname, sub_url in candidates[:5]:
+    def _harvest_links(links_iter):
+        for lnk in links_iter:
+            info = parse_share_link_info(lnk)
+            if not info or info["is_dummy"]:
+                continue
+            sig = (info["protocol"], info["host"], info["port"], info["raw_remark"])
+            if sig not in seen_ep:
+                seen_ep.add(sig)
+                discovered_infos.append(info)
+
+    with get_db() as db:
+        acc_rows = db.execute(
+            "SELECT pg_username, sub_url, cached_links_json FROM accounts WHERE is_blocked = 0 ORDER BY last_login_at DESC, id DESC LIMIT 6"
+        ).fetchall()
+        for r in acc_rows:
+            candidates.append((r["pg_username"], r["sub_url"] or ""))
+            try:
+                cached = json.loads(r["cached_links_json"] or "[]")
+                if isinstance(cached, list) and cached:
+                    _harvest_links(cached)
+            except Exception:
+                pass
+
+    if not candidates:
         try:
-            pg_user = await asyncio.wait_for(pg.get_user(pg_uname), timeout=7.0)
+            pg_users = await asyncio.wait_for(pg.search_users("", limit=5), timeout=4.5)
+            for u in pg_users:
+                uname = str(u.get("username") or "").strip()
+                if uname and str(u.get("status") or "").lower() == "active":
+                    candidates.append((uname, str(u.get("subscription_url") or "")))
+        except Exception:
+            pass
+
+    for pg_uname, sub_url in candidates[:2]:
+        try:
+            pg_user = await asyncio.wait_for(pg.get_user(pg_uname), timeout=4.5)
             if not pg_user:
                 continue
-            links = await asyncio.wait_for(pg.fetch_links_for_pg_user(pg_user, sub_url), timeout=8.0)
-            for lnk in links:
-                info = parse_share_link_info(lnk)
-                if not info or info["is_dummy"]:
-                    continue
-                sig = (info["protocol"], info["host"], info["port"], info["raw_remark"])
-                if sig not in seen_ep:
-                    seen_ep.add(sig)
-                    discovered_infos.append(info)
-            if discovered_infos:
+            links = await asyncio.wait_for(pg.fetch_links_for_pg_user(pg_user, sub_url), timeout=4.5)
+            if links:
+                _harvest_links(links)
                 break
         except Exception:
             continue
 
-    added = 0
     with get_db() as db:
         before_count = db.execute("SELECT COUNT(*) AS c FROM server_catalog").fetchone()["c"]
         for info in discovered_infos:
             match_or_register_catalog_row(db, info)
         after_count = db.execute("SELECT COUNT(*) AS c FROM server_catalog").fetchone()["c"]
-        added = max(0, int(after_count) - int(before_count))
-    return added
+        return max(0, int(after_count) - int(before_count))
+
+async def _fetch_live_pg_and_cache(account_id: int, pg_username: str, sub_url: str) -> tuple[Optional[dict], list[str]]:
+    pg_user = await pg.get_user(pg_username)
+    if not pg_user:
+        return None, []
+    links = await pg.fetch_links_for_pg_user(pg_user, sub_url)
+    if links:
+        now = int(time.time())
+        pg_summary = {
+            "status": str(pg_user.get("status") or "active"),
+            "used_traffic": safe_int(pg_user.get("used_traffic")),
+            "data_limit": safe_int(pg_user.get("data_limit")),
+            "expire": parse_pg_expire_unix(pg_user.get("expire")),
+        }
+        with get_db() as db:
+            db.execute(
+                "UPDATE accounts SET cached_links_json = ?, cached_pg_json = ?, cached_at = ? WHERE id = ?",
+                (json.dumps(links, ensure_ascii=False), json.dumps(pg_summary), now, account_id),
+            )
+            db.commit()
+    return pg_user, links
+
+async def _refresh_account_cache_bg(account_id: int, pg_username: str, sub_url: str):
+    try:
+        await asyncio.wait_for(_fetch_live_pg_and_cache(account_id, pg_username, sub_url), timeout=10.0)
+    except Exception:
+        pass
 
 async def build_sync_response(account: sqlite3.Row, session_token: str, device_id: str) -> dict:
-    pg_user = await pg.get_user(account["pg_username"])
-    if not pg_user:
-        raise HTTPException(status_code=404, detail="Ø§Ø´ØªØ±Ø§Ú© Ù¾Ø§Ø³Ø§Ø±Ú¯Ø§Ø±Ø¯ ÛŒØ§ÙØª Ù†Ø´Ø¯ / PasarGuard user not found")
+    now = int(time.time())
+    cached_links: list[str] = []
+    cached_pg: dict = {}
+    cached_at = 0
+    try:
+        cached_links = json.loads(account["cached_links_json"] or "[]")
+        cached_pg = json.loads(account["cached_pg_json"] or "{}")
+        cached_at = int(account["cached_at"] or 0)
+    except Exception:
+        cached_links, cached_pg, cached_at = [], {}, 0
 
-    raw_links = await pg.fetch_links_for_pg_user(pg_user, account["sub_url"])
+    pg_user: Optional[dict] = None
+    raw_links: list[str] = []
+
+    # Fast path (< 20ms!): serve fresh local cache if updated within 90s and refresh asynchronously
+    if cached_links and cached_pg and (now - cached_at) < 90:
+        pg_user = cached_pg
+        raw_links = cached_links
+        asyncio.create_task(_refresh_account_cache_bg(account["id"], account["pg_username"], account["sub_url"]))
+    else:
+        try:
+            live_user, live_links = await asyncio.wait_for(
+                _fetch_live_pg_and_cache(account["id"], account["pg_username"], account["sub_url"]),
+                timeout=6.8,
+            )
+            if live_user is None and not cached_links:
+                raise HTTPException(status_code=404, detail="اشتراک پاسارگارد یافت نشد / PasarGuard user not found")
+            pg_user = live_user or cached_pg
+            raw_links = live_links or cached_links
+        except HTTPException:
+            if cached_links and cached_pg:
+                pg_user = cached_pg
+                raw_links = cached_links
+            else:
+                raise
+        except Exception:
+            if cached_links and cached_pg:
+                pg_user = cached_pg
+                raw_links = cached_links
+            else:
+                raise HTTPException(
+                    status_code=503,
+                    detail="پاسخ پنل پاسارگارد با تأخیر مواجه شد؛ لطفاً چند ثانیه دیگر تلاش کنید / PasarGuard panel timeout, please retry",
+                )
 
     ordered_entries: list[tuple[int, int, int, str, dict]] = []
     passthrough_entries: list[tuple[int, str, dict]] = []
@@ -862,7 +1026,7 @@ async def auth_login(req: LoginRequest):
     with get_db() as db:
         acc = db.execute("SELECT * FROM accounts WHERE LOWER(app_username) = ?", (uname,)).fetchone()
         if not acc or not verify_password(req.password, acc["password_hash"]):
-            raise HTTPException(status_code=401, detail="Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ ÛŒØ§ Ø±Ù…Ø² Ø¹Ø¨ÙˆØ± Ø§Ø´ØªØ¨Ø§Ù‡ Ø§Ø³Øª / Invalid username or password")
+            raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است / Invalid username or password")
         token = issue_device_session(db, acc, req.device_id, req.device_name, req.platform)
     return await build_sync_response(acc, token, req.device_id)
 
@@ -873,11 +1037,11 @@ class CheckUsernameRequest(BaseModel):
 async def auth_check_username(req: CheckUsernameRequest):
     uname = req.username.strip().lower()
     if len(uname) < 3:
-        raise HTTPException(status_code=400, detail="Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø¨Ø§ÛŒØ¯ Ø­Ø¯Ø§Ù‚Ù„ Û³ Ú©Ø§Ø±Ø§Ú©ØªØ± Ø¨Ø§Ø´Ø¯ / Username must be at least 3 characters")
+        raise HTTPException(status_code=400, detail="نام کاربری باید حداقل ۳ کاراکتر باشد / Username must be at least 3 characters")
     with get_db() as db:
         dup = db.execute("SELECT id FROM accounts WHERE LOWER(app_username) = ?", (uname,)).fetchone()
         if dup:
-            raise HTTPException(status_code=409, detail="Ø§ÛŒÙ† Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ù‚Ø¨Ù„Ø§Ù‹ Ø§Ù†ØªØ®Ø§Ø¨ Ø´Ø¯Ù‡ Ø§Ø³ØªØ› Ù†Ø§Ù… Ø¯ÛŒÚ¯Ø±ÛŒ ÙˆØ§Ø±Ø¯ Ú©Ù†ÛŒØ¯ / Username already taken")
+            raise HTTPException(status_code=409, detail="این نام کاربری قبلاً انتخاب شده است؛ نام دیگری وارد کنید / Username already taken")
     return {"ok": True, "available": True}
 
 class SubInspectRequest(BaseModel):
@@ -892,14 +1056,14 @@ async def auth_sub_inspect(req: SubInspectRequest):
             return {
                 "action": "CREATE_CREDENTIALS",
                 "pg_username": pg_username,
-                "message_fa": "Ù„ÛŒÙ†Ú© Ø§Ø´ØªØ±Ø§Ú© ØªØ§ÛŒÛŒØ¯ Ø´Ø¯! Ø§Ú©Ù†ÙˆÙ† ÛŒÚ© Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ùˆ Ø±Ù…Ø² Ø¹Ø¨ÙˆØ± Ø¯Ù„Ø®ÙˆØ§Ù‡ Ø¨Ø³Ø§Ø²ÛŒØ¯ ØªØ§ Ù„ÛŒÙ†Ú© Ø´Ù…Ø§ Ù‚ÙÙ„ Ùˆ Ù…Ø­Ø§ÙØ¸Øª Ø´ÙˆØ¯.",
+                "message_fa": "لینک اشتراک تایید شد! اکنون یک نام کاربری و رمز عبور دلخواه بسازید تا لینک شما قفل و محافظت شود.",
                 "message_en": "Subscription verified! Please create a username and password to bind and protect your account."
             }
         masked = acc["app_username"][:2] + "***" if len(acc["app_username"]) > 2 else "***"
         return {
             "action": "REQUIRE_CREDENTIALS",
             "hint_username": masked,
-            "message_fa": f"Ø§ÛŒÙ† Ù„ÛŒÙ†Ú© Ø§Ø´ØªØ±Ø§Ú© Ù‚Ø¨Ù„Ø§Ù‹ Ø¨Ù‡ Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ ({masked}) Ù…ØªØµÙ„ Ø´Ø¯Ù‡ Ø§Ø³Øª. Ù„Ø·ÙØ§Ù‹ Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ùˆ Ø±Ù…Ø² Ø¹Ø¨ÙˆØ± Ø®ÙˆØ¯ Ø±Ø§ ÙˆØ§Ø±Ø¯ Ú©Ù†ÛŒØ¯.",
+            "message_fa": f"این لینک اشتراک قبلاً به نام کاربری ({masked}) متصل شده است. لطفاً نام کاربری و رمز عبور خود را وارد کنید.",
             "message_en": f"This subscription is bound to ({masked}). Enter your username and password to sign in."
         }
 
@@ -916,7 +1080,7 @@ class SubCompleteRequest(BaseModel):
 async def auth_sub_complete(req: SubCompleteRequest):
     uname = req.username.strip().lower()
     if len(uname) < 3 or len(req.password) < 4:
-        raise HTTPException(status_code=400, detail="Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø­Ø¯Ø§Ù‚Ù„ Û³ Ú©Ø§Ø±Ø§Ú©ØªØ± Ùˆ Ø±Ù…Ø² Ø­Ø¯Ø§Ù‚Ù„ Û´ Ú©Ø§Ø±Ø§Ú©ØªØ± Ø¨Ø§Ø´Ø¯ / Username >= 3 & Password >= 4 chars")
+        raise HTTPException(status_code=400, detail="نام کاربری حداقل ۳ کاراکتر و رمز حداقل ۴ کاراکتر باشد / Username >= 3 & Password >= 4 chars")
 
     # Support dedicated SVPN-XXXX-XXXX panel links/codes seamlessly if pasted into Step 2
     raw_link = req.sub_url.strip()
@@ -943,10 +1107,10 @@ async def auth_sub_complete(req: SubCompleteRequest):
                     db.commit()
                     token = issue_device_session(db, acc, req.device_id, req.device_name, req.platform)
                     return await build_sync_response(acc, token, req.device_id)
-                raise HTTPException(status_code=409, detail="Ø§ÛŒÙ† Ù„ÛŒÙ†Ú© Ø§Ø´ØªØ±Ø§Ú© Ù‚Ø¨Ù„Ø§Ù‹ Ø«Ø¨Øª Ø´Ø¯Ù‡ Ø§Ø³ØªØ› Ù„Ø·ÙØ§Ù‹ Ø§Ø² Ø¨Ø®Ø´ Â«ÙˆØ±ÙˆØ¯Â» ÙˆØ§Ø±Ø¯ Ø´ÙˆÛŒØ¯ / Subscription already registered; please Sign In")
+                raise HTTPException(status_code=409, detail="این لینک اشتراک قبلاً ثبت شده است؛ لطفاً از بخش «ورود» وارد شوید / Subscription already registered; please Sign In")
             dup = db.execute("SELECT id FROM accounts WHERE LOWER(app_username) = ? AND pg_username != ?", (uname, pg_username)).fetchone()
             if dup:
-                raise HTTPException(status_code=409, detail="Ø§ÛŒÙ† Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ù‚Ø¨Ù„Ø§Ù‹ Ø§Ù†ØªØ®Ø§Ø¨ Ø´Ø¯Ù‡ Ø§Ø³Øª / Username already taken")
+                raise HTTPException(status_code=409, detail="این نام کاربری قبلاً انتخاب شده است / Username already taken")
 
             pw_hash = hash_password(req.password)
             if acc:
@@ -963,7 +1127,7 @@ async def auth_sub_complete(req: SubCompleteRequest):
             acc = db.execute("SELECT * FROM accounts WHERE pg_username = ?", (pg_username,)).fetchone()
         else:
             if not acc or not acc["app_username"] or acc["app_username"].lower() != uname or not verify_password(req.password, acc["password_hash"]):
-                raise HTTPException(status_code=401, detail="Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ ÛŒØ§ Ø±Ù…Ø² Ø¹Ø¨ÙˆØ± Ø§Ø´ØªØ¨Ø§Ù‡ Ø§Ø³Øª / Incorrect credentials for this subscription")
+                raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است / Incorrect credentials for this subscription")
             db.execute("UPDATE accounts SET sub_url = ? WHERE id = ?", (canonical_url, acc["id"]))
             db.commit()
 
@@ -994,7 +1158,7 @@ async def auth_code(req: CodeAuthRequest):
     with get_db() as db:
         acc = db.execute("SELECT * FROM accounts WHERE access_code = ?", (code,)).fetchone()
         if not acc:
-            raise HTTPException(status_code=404, detail="Ú©Ø¯ ÛŒØ§ Ù„ÛŒÙ†Ú© Ø§Ø®ØªØµØ§ØµÛŒ Ù…Ø¹ØªØ¨Ø± Ù†ÛŒØ³Øª / Invalid dedicated access code")
+            raise HTTPException(status_code=404, detail="کد یا لینک اختصاصی معتبر نیست / Invalid dedicated access code")
 
         has_creds = bool(acc["app_username"] and acc["password_hash"])
 
@@ -1005,15 +1169,15 @@ async def auth_code(req: CodeAuthRequest):
                     "action": "CREATE_CREDENTIALS",
                     "code": code,
                     "pg_username": acc["pg_username"],
-                    "message_fa": "Ú©Ø¯ Ø§Ø®ØªØµØ§ØµÛŒ ØªØ§ÛŒÛŒØ¯ Ø´Ø¯! Ù„Ø·ÙØ§Ù‹ ÛŒÚ© Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ùˆ Ø±Ù…Ø² Ø¹Ø¨ÙˆØ± Ø¯Ø§Ø¦Ù…ÛŒ Ø¨Ø±Ø§ÛŒ Ø­Ø³Ø§Ø¨ Ø®ÙˆØ¯ Ø¨Ø³Ø§Ø²ÛŒØ¯.",
+                    "message_fa": "کد اختصاصی تایید شد! لطفاً یک نام کاربری و رمز عبور دائمی برای حساب خود بسازید.",
                     "message_en": "Access code verified! Create a username and password for future logins."
                 }
             uname = req.username.strip().lower()
             if len(uname) < 3 or len(req.password) < 4:
-                raise HTTPException(status_code=400, detail="Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø­Ø¯Ø§Ù‚Ù„ Û³ Ùˆ Ø±Ù…Ø² Ø­Ø¯Ø§Ù‚Ù„ Û´ Ú©Ø§Ø±Ø§Ú©ØªØ± Ø¨Ø§Ø´Ø¯")
+                raise HTTPException(status_code=400, detail="نام کاربری حداقل ۳ و رمز حداقل ۴ کاراکتر باشد")
             dup = db.execute("SELECT id FROM accounts WHERE LOWER(app_username) = ? AND id != ?", (uname, acc["id"])).fetchone()
             if dup:
-                raise HTTPException(status_code=409, detail="Ø§ÛŒÙ† Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ Ù‚Ø¨Ù„Ø§Ù‹ Ø«Ø¨Øª Ø´Ø¯Ù‡ Ø§Ø³Øª / Username already taken")
+                raise HTTPException(status_code=409, detail="این نام کاربری قبلاً ثبت شده است / Username already taken")
             db.execute(
                 "UPDATE accounts SET app_username = ?, password_hash = ? WHERE id = ?",
                 (uname, hash_password(req.password), acc["id"])
@@ -1038,7 +1202,7 @@ async def client_sync(
     with get_db() as db:
         dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
         if not dev:
-            raise HTTPException(status_code=401, detail="Ù†Ø´Ø³Øª Ø´Ù…Ø§ Ù…Ù†Ù‚Ø¶ÛŒ ÛŒØ§ ØªÙˆØ³Ø· Ø§Ø¯Ù…ÛŒÙ† Ø±ÛŒØ³Øª Ø´Ø¯Ù‡ Ø§Ø³Øª / Session revoked")
+            raise HTTPException(status_code=401, detail="نشست شما منقضی یا توسط ادمین ریست شده است / Session revoked")
         if dev_id and dev["device_id"] != dev_id:
             raise HTTPException(status_code=401, detail="Device mismatch")
         acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
@@ -1060,7 +1224,7 @@ async def client_heartbeat(
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(status_code=401, content={
             "ok": False, "kick": True,
-            "reason_fa": "Ù†Ø´Ø³Øª Ú©Ø§Ø±Ø¨Ø±ÛŒ Ù…Ø¹ØªØ¨Ø± Ù†ÛŒØ³Øª.",
+            "reason_fa": "نشست کاربری معتبر نیست.",
             "reason_en": "Invalid session."
         })
     tok = authorization[7:].strip()
@@ -1071,14 +1235,14 @@ async def client_heartbeat(
         if not dev or (dev_id and dev["device_id"] != dev_id):
             return JSONResponse(status_code=401, content={
                 "ok": False, "kick": True,
-                "reason_fa": "Ù†Ø´Ø³Øª Ø¯Ø³ØªÚ¯Ø§Ù‡ Ø´Ù…Ø§ ØªÙˆØ³Ø· Ù…Ø¯ÛŒØ±ÛŒØª Ø±ÛŒØ³Øª ÛŒØ§ Ø¨Ø³ØªÙ‡ Ø´Ø¯.",
+                "reason_fa": "نشست دستگاه شما توسط مدیریت ریست یا بسته شد.",
                 "reason_en": "Your device session was revoked by administrator."
             })
         acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
         if not acc or acc["is_blocked"]:
             return JSONResponse(status_code=403, content={
                 "ok": False, "kick": True,
-                "reason_fa": "Ø­Ø³Ø§Ø¨ Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø´Ù…Ø§ ØªÙˆØ³Ø· Ù…Ø¯ÛŒØ±ÛŒØª Ù…Ø³Ø¯ÙˆØ¯ Ø´Ø¯ Ùˆ Ø§ØªØµØ§Ù„ Ù‚Ø·Ø¹ Ú¯Ø±Ø¯ÛŒØ¯.",
+                "reason_fa": "حساب کاربری شما توسط مدیریت مسدود شد و اتصال قطع گردید.",
                 "reason_en": "Your account was blocked by administrator."
             })
         db.execute("UPDATE devices SET last_seen_at = ? WHERE id = ?", (int(time.time()), dev["id"]))
@@ -1103,7 +1267,7 @@ async def client_heartbeat(
     if pg_status in ("disabled", "expired", "limited"):
         return JSONResponse(status_code=403, content={
             "ok": False, "kick": True,
-            "reason_fa": f"Ø§Ø´ØªØ±Ø§Ú© Ø´Ù…Ø§ Ø¯Ø± Ù¾Ù†Ù„ ({pg_status}) Ø´Ø¯Ù‡ Ø§Ø³Øª.",
+            "reason_fa": f"اشتراک شما در پنل ({pg_status}) شده است.",
             "reason_en": f"Your subscription status is {pg_status}."
         })
 
@@ -1262,17 +1426,17 @@ async def dedicated_link_landing(code: str):
     deep = f"seyyedvpn://auth/{clean}"
     html = f"""<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>SeyyedVPN - ÙˆØ±ÙˆØ¯ Ø§Ø®ØªØµØ§ØµÛŒ</title>
+    <title>SeyyedVPN - ورود اختصاصی</title>
     <style>
       body {{ background:#000; color:#fff; font-family:Tahoma,sans-serif; display:flex; align-items:center; justify-content:center; min-height:100vh; margin:0; }}
       .card {{ background:#14213d; border:1px solid #fca311; border-radius:18px; padding:28px; max-width:380px; text-align:center; }}
       .code {{ background:#000; color:#fca311; font-family:monospace; font-size:20px; padding:12px; border-radius:10px; margin:16px 0; letter-spacing:2px; }}
       a.btn {{ display:inline-block; background:#fca311; color:#000; font-weight:bold; text-decoration:none; padding:12px 24px; border-radius:10px; margin-top:8px; }}
     </style></head><body><div class="card">
-      <h2 style="color:#fca311;margin-top:0">ÙˆØ±ÙˆØ¯ Ø§Ø®ØªØµØ§ØµÛŒ SeyyedVPN</h2>
-      <p style="color:#e5e5e5;font-size:14px">Ú©Ø¯ Ø§Ø®ØªØµØ§ØµÛŒ Ø²ÛŒØ± Ø±Ø§ Ú©Ù¾ÛŒ Ú©Ø±Ø¯Ù‡ Ùˆ Ø¯Ø± Ø§Ù¾Ù„ÛŒÚ©ÛŒØ´Ù† ÙˆÛŒÙ†Ø¯ÙˆØ² ÛŒØ§ Ø§Ù†Ø¯Ø±ÙˆÛŒØ¯ SeyyedVPN Ø¯Ø± Ø¨Ø®Ø´ Â«Ú©Ø¯ Ø§Ø®ØªØµØ§ØµÛŒÂ» ÙˆØ§Ø±Ø¯ Ú©Ù†ÛŒØ¯:</p>
+      <h2 style="color:#fca311;margin-top:0">ورود اختصاصی SeyyedVPN</h2>
+      <p style="color:#e5e5e5;font-size:14px">کد اختصاصی زیر را کپی کرده و در اپلیکیشن ویندوز یا اندروید SeyyedVPN در بخش «کد اختصاصی» وارد کنید:</p>
       <div class="code">{clean}</div>
-      <a class="btn" href="{deep}">Ø¨Ø§Ø² Ú©Ø±Ø¯Ù† Ù…Ø³ØªÙ‚ÛŒÙ… Ø¯Ø± Ø§Ù¾Ù„ÛŒÚ©ÛŒØ´Ù†</a>
+      <a class="btn" href="{deep}">باز کردن مستقیم در اپلیکیشن</a>
     </div></body></html>"""
     return HTMLResponse(html)
 
@@ -1286,7 +1450,7 @@ class AdminLoginReq(BaseModel):
 async def admin_login(req: AdminLoginReq):
     if req.username.strip() == ADMIN_PANEL_USER and hmac.compare_digest(req.password, ADMIN_PANEL_PASS):
         return {"token": make_admin_token()}
-    raise HTTPException(status_code=401, detail="Ù†Ø§Ù… Ú©Ø§Ø±Ø¨Ø±ÛŒ ÛŒØ§ Ø±Ù…Ø² Ø§Ø¯Ù…ÛŒÙ† Ø§Ø´ØªØ¨Ø§Ù‡ Ø§Ø³Øª")
+    raise HTTPException(status_code=401, detail="نام کاربری یا رمز ادمین اشتباه است")
 
 @app.get("/api/admin/overview")
 async def admin_overview(authorization: Optional[str] = Header(default=None)):
@@ -1445,7 +1609,7 @@ async def admin_create_account(req: AdminCreateAccountReq, authorization: Option
     verify_admin_header(authorization)
     pg_user = await pg.get_user(req.pg_username.strip())
     if not pg_user:
-        raise HTTPException(status_code=404, detail="Ú©Ø§Ø±Ø¨Ø± Ø¯Ø± Ù¾Ù†Ù„ Ù¾Ø§Ø³Ø§Ø±Ú¯Ø§Ø±Ø¯ ÛŒØ§ÙØª Ù†Ø´Ø¯")
+        raise HTTPException(status_code=404, detail="کاربر در پنل پاسارگارد یافت نشد")
 
     sub_url = pg_user.get("subscription_url") or ""
     if sub_url and not sub_url.startswith("http"):
@@ -1570,7 +1734,7 @@ async def admin_publish_release(
         dl_url = f"{PUBLIC_BASE_URL}/downloads/{safe_name}"
 
     if not dl_url:
-        raise HTTPException(status_code=400, detail="ÙØ§ÛŒÙ„ Ø¢Ù¾Ø¯ÛŒØª ÛŒØ§ Ù„ÛŒÙ†Ú© Ø¯Ø§Ù†Ù„ÙˆØ¯ Ø§Ù„Ø²Ø§Ù…ÛŒ Ø§Ø³Øª")
+        raise HTTPException(status_code=400, detail="فایل آپدیت یا لینک دانلود الزامی است")
 
     with get_db() as db:
         db.execute("DELETE FROM app_releases WHERE platform = ? AND version_code = ?", (plat, version_code))

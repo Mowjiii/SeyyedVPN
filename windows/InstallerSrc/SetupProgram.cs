@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -15,14 +15,14 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("SeyyedVPN Official Windows Installer")]
 [assembly: AssemblyCompany("SeyyedVPN")]
 [assembly: AssemblyProduct("SeyyedVPN")]
-[assembly: AssemblyVersion("2.9.2.292")]
-[assembly: AssemblyFileVersion("2.9.2.292")]
+[assembly: AssemblyVersion("2.9.3.293")]
+[assembly: AssemblyFileVersion("2.9.3.293")]
 
 namespace SeyyedVpnSetup
 {
     internal static class Program
     {
-        public const string AppVersion = "2.9.2";
+        public const string AppVersion = "2.9.3";
         public const string MagicFooter = "SVPNPKG1";
         public const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SeyyedVPN";
         public const string ProtocolRegKey = @"Software\Classes\seyyedvpn";
@@ -106,7 +106,7 @@ namespace SeyyedVpnSetup
             bool createStartMenuShortcut,
             Action<int, string> onProgress)
         {
-            if (onProgress != null) onProgress(5, "Ø¯Ø± Ø­Ø§Ù„ Ø¨Ø³ØªÙ† Ù¾Ø±Ø¯Ø§Ø²Ø´â€ŒÙ‡Ø§ÛŒ Ù‚Ø¨Ù„ÛŒ SeyyedVPN...");
+            if (onProgress != null) onProgress(5, "در حال بستن پردازش‌های قبلی SeyyedVPN...");
             StopRunningInstances();
 
             Directory.CreateDirectory(targetDir);
@@ -116,7 +116,7 @@ namespace SeyyedVpnSetup
 
             try
             {
-                if (onProgress != null) onProgress(12, "Ø¯Ø± Ø­Ø§Ù„ Ø¢Ù…Ø§Ø¯Ù‡â€ŒØ³Ø§Ø²ÛŒ Ø¨Ø³ØªÙ‡ Ù†ØµØ¨ÛŒ...");
+                if (onProgress != null) onProgress(12, "در حال آماده‌سازی بسته نصبی...");
                 ExtractOverlayZipToTemp(selfExe, tempZip);
 
                 using (var archive = ZipFile.OpenRead(tempZip))
@@ -137,7 +137,7 @@ namespace SeyyedVpnSetup
 
                         Directory.CreateDirectory(Path.GetDirectoryName(destPath));
                         int pct = 15 + (int)((idx * 72.0) / total);
-                        if (onProgress != null) onProgress(pct, "Ø¯Ø± Ø­Ø§Ù„ Ù†ØµØ¨: " + entry.Name);
+                        if (onProgress != null) onProgress(pct, "در حال نصب: " + entry.Name);
 
                         using (var inStream = entry.Open())
                         using (var outStream = File.Create(destPath))
@@ -150,7 +150,7 @@ namespace SeyyedVpnSetup
                 // Mark as installed edition so user vault/settings live safely in %LOCALAPPDATA%\SeyyedVPN\data
                 File.WriteAllText(Path.Combine(targetDir, "installed.mode"), Program.AppVersion, Encoding.UTF8);
 
-                if (onProgress != null) onProgress(91, "Ø¯Ø± Ø­Ø§Ù„ Ø«Ø¨Øª Ø¯Ø± ÙˆÛŒÙ†Ø¯ÙˆØ² Ùˆ Ø³Ø§Ø®Øª Ù…ÛŒØ§Ù†Ø¨Ø±Ù‡Ø§...");
+                if (onProgress != null) onProgress(91, "در حال ثبت در ویندوز و ساخت میانبرها...");
                 string mainExe = Path.Combine(targetDir, "SeyyedVPN.exe");
                 string uninstExe = Path.Combine(targetDir, "Uninstall.exe");
 
@@ -169,7 +169,7 @@ namespace SeyyedVpnSetup
                     CreateShortcut(startLnk, mainExe, targetDir, "SeyyedVPN Secure Client");
                 }
 
-                if (onProgress != null) onProgress(100, "Ù†ØµØ¨ SeyyedVPN Ø¨Ø§ Ù…ÙˆÙÙ‚ÛŒØª Ú©Ø§Ù…Ù„ Ø´Ø¯ âœ“");
+                if (onProgress != null) onProgress(100, "نصب SeyyedVPN با موفقیت کامل شد ✓");
             }
             finally
             {
@@ -182,18 +182,18 @@ namespace SeyyedVpnSetup
             using (var fs = new FileStream(selfExePath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 if (fs.Length < 32)
-                    throw new InvalidOperationException("ÙØ§ÛŒÙ„ Ù†ØµØ¨ÛŒ Ù†Ø§Ù‚Øµ Ø§Ø³Øª.");
+                    throw new InvalidOperationException("فایل نصبی ناقص است.");
 
                 fs.Seek(-16, SeekOrigin.End);
                 byte[] footer = new byte[16];
                 int r = fs.Read(footer, 0, 16);
                 if (r != 16)
-                    throw new InvalidOperationException("Ø§Ù…Ø¶Ø§ÛŒ Ø¨Ø³ØªÙ‡ Ù†ØµØ¨ÛŒ Ø®ÙˆØ§Ù†Ø¯Ù‡ Ù†Ø´Ø¯.");
+                    throw new InvalidOperationException("امضای بسته نصبی خوانده نشد.");
 
                 long zipLen = BitConverter.ToInt64(footer, 0);
                 string magic = Encoding.ASCII.GetString(footer, 8, 8);
                 if (magic != Program.MagicFooter || zipLen <= 0 || zipLen > fs.Length - 16)
-                    throw new InvalidOperationException("Ø³Ø§Ø®ØªØ§Ø± Ø¨Ø³ØªÙ‡ Ù†ØµØ¨ÛŒ Ù…Ø¹ØªØ¨Ø± Ù†ÛŒØ³Øª.");
+                    throw new InvalidOperationException("ساختار بسته نصبی معتبر نیست.");
 
                 long zipStart = fs.Length - 16 - zipLen;
                 fs.Seek(zipStart, SeekOrigin.Begin);
@@ -365,7 +365,7 @@ namespace SeyyedVpnSetup
 
             var subLbl = new Label
             {
-                Text = "Ù†ØµØ¨â€ŒÚ©Ù†Ù†Ø¯Ù‡ Ø±Ø³Ù…ÛŒ ÙˆÛŒÙ†Ø¯ÙˆØ²  â€¢  Ù†Ø³Ø®Ù‡ v" + Program.AppVersion,
+                Text = "نصب‌کننده رسمی ویندوز  •  نسخه v" + Program.AppVersion,
                 Font = new Font("Tahoma", 9.5f, FontStyle.Regular),
                 ForeColor = Color.FromArgb(167, 139, 250),
                 AutoSize = true,
@@ -376,7 +376,7 @@ namespace SeyyedVpnSetup
 
             _closeBtn = new Button
             {
-                Text = "âœ•",
+                Text = "✕",
                 FlatStyle = FlatStyle.Flat,
                 Size = new Size(34, 32),
                 Location = new Point(452, 14),
@@ -392,7 +392,7 @@ namespace SeyyedVpnSetup
             // Install Location Label & Box
             var dirCaption = new Label
             {
-                Text = "Ù…Ø³ÛŒØ± Ù†ØµØ¨ Ø¨Ø±Ù†Ø§Ù…Ù‡ (Install Location):",
+                Text = "مسیر نصب برنامه (Install Location):",
                 Font = new Font("Tahoma", 9.2f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(203, 213, 225),
                 AutoSize = true,
@@ -414,7 +414,7 @@ namespace SeyyedVpnSetup
 
             _browseBtn = new Button
             {
-                Text = "ØªØºÛŒÛŒØ±...",
+                Text = "تغییر...",
                 Location = new Point(390, 138),
                 Size = new Size(84, 29),
                 FlatStyle = FlatStyle.Flat,
@@ -428,9 +428,9 @@ namespace SeyyedVpnSetup
             Controls.Add(_browseBtn);
 
             // Options Checkboxes
-            _chkDesktop = MakeOption("Ø§ÛŒØ¬Ø§Ø¯ Ø¢ÛŒÚ©ÙˆÙ† Ø¨Ø±Ù†Ø§Ù…Ù‡ Ø±ÙˆÛŒ Ø¯Ø³Ú©ØªØ§Ù¾ (Desktop Shortcut)", 184, true);
-            _chkStartMenu = MakeOption("Ø§ÙØ²ÙˆØ¯Ù† Ø¨Ù‡ Ù…Ù†ÙˆÛŒ Ø§Ø³ØªØ§Ø±Øª ÙˆÛŒÙ†Ø¯ÙˆØ² (Start Menu Shortcut)", 214, true);
-            _chkLaunch = MakeOption("Ø§Ø¬Ø±Ø§ÛŒ Ø®ÙˆØ¯Ú©Ø§Ø± SeyyedVPN Ù¾Ø³ Ø§Ø² Ù¾Ø§ÛŒØ§Ù† Ù†ØµØ¨", 244, true);
+            _chkDesktop = MakeOption("ایجاد آیکون برنامه روی دسکتاپ (Desktop Shortcut)", 184, true);
+            _chkStartMenu = MakeOption("افزودن به منوی استارت ویندوز (Start Menu Shortcut)", 214, true);
+            _chkLaunch = MakeOption("اجرای خودکار SeyyedVPN پس از پایان نصب", 244, true);
             Controls.Add(_chkDesktop);
             Controls.Add(_chkStartMenu);
             Controls.Add(_chkLaunch);
@@ -438,7 +438,7 @@ namespace SeyyedVpnSetup
             // Progress Track & Status
             _statusLabel = new Label
             {
-                Text = "Ø¢Ù…Ø§Ø¯Ù‡ Ù†ØµØ¨ Ù†Ø³Ø®Ù‡ Ú©Ø§Ù…Ù„ SeyyedVPN Ø¨Ù‡ Ù‡Ù…Ø±Ø§Ù‡ Ù‡Ø³ØªÙ‡ sing-box",
+                Text = "آماده نصب نسخه کامل SeyyedVPN به همراه هسته sing-box",
                 Font = new Font("Tahoma", 9f, FontStyle.Regular),
                 ForeColor = Color.FromArgb(148, 163, 184),
                 AutoSize = false,
@@ -465,7 +465,7 @@ namespace SeyyedVpnSetup
             // Main CTA Install Button
             _installBtn = new Button
             {
-                Text = "ðŸš€  Ù†ØµØ¨ Ø¨Ø±Ù†Ø§Ù…Ù‡  (Install SeyyedVPN)",
+                Text = "🚀  نصب برنامه  (Install SeyyedVPN)",
                 Location = new Point(26, 344),
                 Size = new Size(448, 48),
                 FlatStyle = FlatStyle.Flat,
@@ -515,7 +515,7 @@ namespace SeyyedVpnSetup
         {
             using (var dlg = new FolderBrowserDialog())
             {
-                dlg.Description = "Ù…Ø³ÛŒØ± Ù†ØµØ¨ SeyyedVPN Ø±Ø§ Ø§Ù†ØªØ®Ø§Ø¨ Ú©Ù†ÛŒØ¯";
+                dlg.Description = "مسیر نصب SeyyedVPN را انتخاب کنید";
                 dlg.SelectedPath = _dirBox.Text;
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
@@ -568,7 +568,7 @@ namespace SeyyedVpnSetup
                 _progressFill.BackColor = Color.FromArgb(34, 197, 94);
                 _statusLabel.ForeColor = Color.FromArgb(34, 197, 94);
                 _installBtn.BackColor = Color.FromArgb(22, 163, 74);
-                _installBtn.Text = "âœ“  Ù¾Ø§ÛŒØ§Ù† Ùˆ Ø§Ø¬Ø±Ø§ÛŒ Ø¨Ø±Ù†Ø§Ù…Ù‡  (Finish)";
+                _installBtn.Text = "✓  پایان و اجرای برنامه  (Finish)";
                 _installBtn.Enabled = true;
 
                 if (_chkLaunch.Checked)
@@ -585,7 +585,7 @@ namespace SeyyedVpnSetup
                 _browseBtn.Enabled = true;
                 _dirBox.ReadOnly = false;
                 _statusLabel.ForeColor = Color.FromArgb(248, 113, 113);
-                _statusLabel.Text = "Ø®Ø·Ø§ Ø¯Ø± Ù†ØµØ¨: " + ex.Message;
+                _statusLabel.Text = "خطا در نصب: " + ex.Message;
                 MessageBox.Show(this, ex.Message, "SeyyedVPN Setup Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }

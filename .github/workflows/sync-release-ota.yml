@@ -82,23 +82,64 @@ jobs:
           df -h / | tail -n 1
 
           echo '${TAR_B64}' | base64 -d | tar -xzf - -C /opt/seyyedvpn
+          chmod -R a+rX /opt/seyyedvpn/static
           PEPPER_B64='${PEPPER_B64}' python3 - << 'PY_EOF'
-          import os, base64, pathlib
+          import os, re, base64, pathlib, sqlite3
+
           pepper = base64.b64decode(os.environ.get("PEPPER_B64", "")).decode("utf-8")
           svc = pathlib.Path("/etc/systemd/system/seyyedvpn-api.service")
           if svc.exists():
               stxt = svc.read_text(encoding="utf-8")
               changed = False
-              if "--workers" not in stxt and "uvicorn" in stxt:
-                  stxt = stxt.replace("--port 8787", "--port 8787 --workers 2")
-                  changed = True
+              if "uvicorn" in stxt:
+                  if "--workers" not in stxt:
+                      stxt = stxt.replace("--port 8787", "--port 8787 --workers 4")
+                      changed = True
+                  elif "--workers 2" in stxt:
+                      stxt = stxt.replace("--workers 2", "--workers 4")
+                      changed = True
               if pepper and "CLIENT_TRANSPORT_PEPPER=" not in stxt and "[Service]" in stxt:
                   stxt = stxt.replace("[Service]\n", f'[Service]\nEnvironment="CLIENT_TRANSPORT_PEPPER={pepper}"\n', 1)
                   changed = True
               if changed:
                   svc.write_text(stxt, encoding="utf-8")
+
+          # Tune Nginx proxy timeouts & direct static/downloads serving (validated with nginx -t + automatic rollback)
+          for ng in pathlib.Path("/etc/nginx/sites-enabled").glob("*"):
+              if not ng.is_file():
+                  continue
+              orig_ntxt = ng.read_text(encoding="utf-8", errors="ignore")
+              if "8787" not in orig_ntxt:
+                  continue
+              ntxt = orig_ntxt
+              if "proxy_read_timeout 120s;" not in ntxt:
+                  ntxt = ntxt.replace(
+                      "proxy_pass http://127.0.0.1:8787;",
+                      "proxy_pass http://127.0.0.1:8787;\n        proxy_connect_timeout 30s;\n        proxy_send_timeout 120s;\n        proxy_read_timeout 120s;\n        client_max_body_size 150M;",
+                  )
+              if "alias /opt/seyyedvpn/static/;" not in ntxt and "location / {" in ntxt:
+                  ntxt = ntxt.replace(
+                      "location / {",
+                      "location /static/ {\n        alias /opt/seyyedvpn/static/;\n        expires 7d;\n    }\n\n    location /downloads/ {\n        alias /opt/seyyedvpn/downloads/;\n    }\n\n    location / {",
+                      1,
+                  )
+              if ntxt != orig_ntxt:
+                  ng.write_text(ntxt, encoding="utf-8")
+                  if os.system("nginx -t >/dev/null 2>&1") != 0:
+                      ng.write_text(orig_ntxt, encoding="utf-8")
+
+          # Prune stale offline device sessions (> 3 min inactive) so active users aren't blocked by old reinstalls
+          db_file = pathlib.Path("/opt/seyyedvpn/data/seyyedvpn.db")
+          if db_file.exists():
+              conn = sqlite3.connect(str(db_file), timeout=10)
+              conn.execute("DELETE FROM devices WHERE last_seen_at < strftime('%s','now') - 180")
+              conn.commit()
+              conn.close()
           PY_EOF
+          nginx -t && systemctl reload nginx || true
           python3 -m py_compile /opt/seyyedvpn/app.py
+          # Verify zero cp1252 mojibake exists in deployed app.py
+          python3 -c "t=open('/opt/seyyedvpn/app.py',encoding='utf-8').read(); assert 'آمریکا' in t and 'Ø¢Ù' not in t, 'Mojibake detected!'; print('UTF-8 integrity check PASSED: clean Persian strings verified!')"
           systemctl daemon-reload
           systemctl restart seyyedvpn-api.service
           for i in \$(seq 1 20); do

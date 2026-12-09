@@ -43,6 +43,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import com.windray.vpn.core.BackendApi
 import com.windray.vpn.core.CountryDetector
 import com.windray.vpn.core.NetworkTester
@@ -255,6 +256,8 @@ class MainActivity : Activity() {
     private var clockJob: Job? = null
     private var speedTestJob: Job? = null
     private var initialSyncJob: Job? = null
+    private var updateDownloadJob: Job? = null
+    private var pendingInstallApkFile: File? = null
     private var isBatchSpeedRunning = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -303,6 +306,17 @@ class MainActivity : Activity() {
         handleDeepLink(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        val apk = pendingInstallApkFile
+        if (apk != null && apk.exists()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                pendingInstallApkFile = null
+                launchApkPackageInstaller(apk)
+            }
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (!introPlayedThisSession && introOverlay?.visibility == View.VISIBLE) {
@@ -345,6 +359,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         releaseIntroPlayer()
+        updateDownloadJob?.cancel()
         speedTestJob?.cancel()
         clockJob?.cancel()
         uiScope.cancel()
@@ -2717,43 +2732,230 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun installDownloadedApkOrRequestPerm(apkFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallApkFile = apkFile
+            toast(
+                if (settings.language == "fa") "برای نصب خودکار آپدیت، مجوز نصب را برای SeyyedVPN فعال کنید"
+                else "Please allow installing updates from SeyyedVPN"
+            )
+            try {
+                val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(permIntent)
+            } catch (e: Exception) {
+                toast("Error: ${e.message}")
+            }
+            return
+        }
+        launchApkPackageInstaller(apkFile)
+    }
+
+    private fun launchApkPackageInstaller(apkFile: File) {
+        try {
+            val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(installIntent)
+        } catch (e: Exception) {
+            toast(
+                if (settings.language == "fa") "خطا در اجرای نصب‌کننده: ${e.message}"
+                else "Installer error: ${e.message}"
+            )
+        }
+    }
+
     private fun showUpdateModal(upd: UpdateCheckInfo) {
-        val container = LinearLayout(this).apply {
+        val isFa = settings.language == "fa"
+        val outer = FrameLayout(this).apply {
+            setPadding(dp(18f), dp(10f), dp(18f), dp(10f))
+        }
+
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#131724"))
-            setPadding(dp(18f), dp(16f), dp(18f), dp(12f))
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCard, "#7C5CFC", 22f)
+            setPadding(dp(20f), dp(18f), dp(20f), dp(18f))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        val notes = if (settings.language == "fa" && upd.changelogFa.isNotBlank()) upd.changelogFa else upd.changelogEn.ifBlank { upd.changelogFa }
-        container.addView(makeLabel("v${upd.versionName}", 14f, "#A78BFA", bold = true))
-        container.addView(makeLabel(notes, 12.5f, "#FFFFFF").apply { setPadding(0, dp(6f), 0, dp(10f)) })
+
+        card.addView(makeLabel(T("UpdateTitle"), 15.5f, "#A78BFA", bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6f)
+            }
+        })
+
+        val verChip = makeLabel("v${upd.versionName} (${upd.versionCode})", 12f, "#C4B5FD", bold = true).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox("#1E6366F1", "#4D818CF8", 9f)
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        card.addView(verChip)
+
+        val notes = if (isFa && upd.changelogFa.isNotBlank()) upd.changelogFa else upd.changelogEn.ifBlank { upd.changelogFa }
+        card.addView(makeLabel(notes, 12.4f, txtSecondary).apply {
+            setLineSpacing(dpF(3.5f), 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        })
+
         if (upd.isForce) {
-            container.addView(makeLabel(T("ForceUpdate"), 11.5f, "#FCA5A5", bold = true).apply { setPadding(0, 0, 0, dp(10f)) })
+            card.addView(makeLabel(T("ForceUpdate"), 11.5f, "#FCA5A5", bold = true).apply {
+                background = makeRoundedBox("#1FEF4444", "#44EF4444", 10f)
+                setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(12f)
+                }
+            })
         }
+
+        val dlStatusText = makeLabel("", 11.3f, "#6EE7B7", bold = true).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6f)
+            }
+        }
+        card.addView(dlStatusText)
+
+        val progressTrack = FrameLayout(this).apply {
+            background = makeRoundedBox(bgInput, borderCol, 6f)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10f)).apply {
+                bottomMargin = dp(14f)
+            }
+        }
+        val progressFill = View(this).apply {
+            background = makeAccentGradient(6f)
+            layoutParams = FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
+        }
+        progressTrack.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        progressTrack.addView(progressFill)
+        card.addView(progressTrack)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        val btnDownload = TextView(this).apply {
+            text = T("UpdateNow")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(13f)
+            setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.55f)
+        }
+
+        val btnLater = TextView(this).apply {
+            text = T("UpdateLater")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor(txtSecondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+            gravity = Gravity.CENTER
+            background = makeRoundedBox(bgInput, borderCol, 13f)
+            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            visibility = if (upd.isForce) View.GONE else View.VISIBLE
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f).apply {
+                marginStart = dp(8f)
+            }
+        }
+
+        btnRow.addView(btnDownload)
+        btnRow.addView(btnLater)
+        card.addView(btnRow)
+        outer.addView(card)
 
         @Suppress("DEPRECATION")
-        val builder = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle(T("UpdateTitle"))
-            .setView(container)
+        val dialog = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(outer)
             .setCancelable(!upd.isForce)
-            .setPositiveButton(T("UpdateNow"), null)
+            .create()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
 
-        if (!upd.isForce) builder.setNegativeButton(T("UpdateLater"), null)
+        var downloadedReadyFile: File? = null
 
-        val dialog = builder.create()
-        dialog.setOnShowListener {
-            val btn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            btn?.setOnClickListener {
+        btnLater.setOnClickListener {
+            updateDownloadJob?.cancel()
+            dialog.dismiss()
+        }
+
+        btnDownload.setOnClickListener {
+            val ready = downloadedReadyFile
+            if (ready != null && ready.exists() && ready.length() > 500_000L) {
+                installDownloadedApkOrRequestPerm(ready)
+                return@setOnClickListener
+            }
+
+            btnDownload.isEnabled = false
+            btnLater.isEnabled = false
+            dlStatusText.setTextColor(Color.parseColor("#A5B4FC"))
+            dlStatusText.text = if (isFa) "در حال اتصال و دانلود مستقیم آپدیت..." else "Downloading update directly in-app..."
+            dlStatusText.visibility = View.VISIBLE
+            progressTrack.visibility = View.VISIBLE
+            progressFill.layoutParams = FrameLayout.LayoutParams(dp(8f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
+
+            val baseCache = externalCacheDir ?: cacheDir
+            val targetApk = File(File(baseCache, "updates"), "SeyyedVPN-v${upd.versionName}-code${upd.versionCode}.apk")
+
+            updateDownloadJob?.cancel()
+            updateDownloadJob = uiScope.launch {
                 try {
-                    val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val savedApk = BackendApi.downloadUpdateApk(upd.downloadUrl, targetApk) { pct, got, total ->
+                        uiScope.launch {
+                            val gotMb = got / (1024.0 * 1024.0)
+                            val totMb = if (total > 0) total / (1024.0 * 1024.0) else 0.0
+                            val trackW = progressTrack.width.takeIf { it > 0 } ?: dp(260f)
+                            val fillW = if (pct >= 0) ((trackW * pct) / 100).coerceAtLeast(dp(6f)) else (trackW / 2)
+                            progressFill.layoutParams = FrameLayout.LayoutParams(fillW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
+                            dlStatusText.text = if (total > 0 && pct >= 0) {
+                                String.format(
+                                    Locale.US,
+                                    if (isFa) "در حال دانلود درون‌برنامه‌ای... %d%% (%.1f / %.1f MB)"
+                                    else "Downloading in-app... %d%% (%.1f / %.1f MB)",
+                                    pct,
+                                    gotMb,
+                                    totMb
+                                )
+                            } else {
+                                String.format(
+                                    Locale.US,
+                                    if (isFa) "در حال دانلود درون‌برنامه‌ای... %.1f MB"
+                                    else "Downloading in-app... %.1f MB",
+                                    gotMb
+                                )
+                            }
+                        }
                     }
-                    startActivity(browserIntent)
-                    if (!upd.isForce) dialog.dismiss()
+
+                    downloadedReadyFile = savedApk
+                    dlStatusText.setTextColor(Color.parseColor("#6EE7B7"))
+                    dlStatusText.text = if (isFa) "✓ دانلود کامل شد! در حال اجرای نصب‌کننده..." else "✓ Download complete! Launching installer..."
+                    btnDownload.text = if (isFa) "نصب آپدیت" else "Install Update"
+                    btnDownload.isEnabled = true
+                    btnLater.isEnabled = true
+                    installDownloadedApkOrRequestPerm(savedApk)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    toast("Error: ${e.message}")
+                    dlStatusText.setTextColor(Color.parseColor("#FB7185"))
+                    dlStatusText.text = if (isFa) "خطا در دانلود: ${e.message}" else "Download failed: ${e.message}"
+                    btnDownload.text = if (isFa) "تلاش مجدد دانلود" else "Retry Download"
+                    btnDownload.isEnabled = true
+                    btnLater.isEnabled = true
                 }
             }
         }
+
         dialog.show()
     }
 

@@ -84,9 +84,9 @@ public class BackendApiClient
         Timeout = TimeSpan.FromSeconds(4)
     };
 
-    private static readonly HttpClient Http = CreateResilientHttpClient(TimeSpan.FromSeconds(20), useProxy: true);
+    private static readonly HttpClient Http = CreateResilientHttpClient(TimeSpan.FromSeconds(26), useProxy: true);
 
-    private static readonly HttpClient DirectHttp = CreateResilientHttpClient(TimeSpan.FromSeconds(8), useProxy: false);
+    private static readonly HttpClient DirectHttp = CreateResilientHttpClient(TimeSpan.FromSeconds(12), useProxy: false);
 
     public static HttpClient CreateResilientHttpClient(TimeSpan timeout, bool useProxy = true)
     {

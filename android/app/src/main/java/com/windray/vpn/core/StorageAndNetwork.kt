@@ -1,4 +1,4 @@
-﻿package com.windray.vpn.core
+package com.windray.vpn.core
 
 import android.content.Context
 import android.net.SSLCertificateSocketFactory
@@ -666,8 +666,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 292
-    const val CURRENT_VERSION_NAME = "2.9.2"
+    const val CURRENT_VERSION_CODE = 293
+    const val CURRENT_VERSION_NAME = "2.9.3"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
 
@@ -690,11 +690,11 @@ object BackendApi {
                         val o = JSONObject(body)
                         HeartbeatResult(
                             shouldKick = o.optBoolean("kick", true),
-                            reasonFa = o.optString("reason_fa", "Ø­Ø³Ø§Ø¨ Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø´Ù…Ø§ Ù…Ø³Ø¯ÙˆØ¯ Ø´Ø¯."),
+                            reasonFa = o.optString("reason_fa", "حساب کاربری شما مسدود شد."),
                             reasonEn = o.optString("reason_en", "Account suspended by admin.")
                         )
                     } catch (_: Exception) {
-                        HeartbeatResult(true, "Ø­Ø³Ø§Ø¨ Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø´Ù…Ø§ ØªÙˆØ³Ø· Ù…Ø¯ÛŒØ±ÛŒØª Ù…Ø³Ø¯ÙˆØ¯ Ø´Ø¯.", "Account suspended by admin.")
+                        HeartbeatResult(true, "حساب کاربری شما توسط مدیریت مسدود شد.", "Account suspended by admin.")
                     }
                 }
                 if (code in 200..299) {
@@ -757,7 +757,7 @@ object BackendApi {
         }
 
     suspend fun syncSession(sessionToken: String, deviceId: String): SyncPayloadResult = withContext(Dispatchers.IO) {
-        val conn = ResilientDnsHttps.openConnection("$BASE_URL/api/v1/client/sync", 15000, 15000).apply {
+        val conn = ResilientDnsHttps.openConnection("$BASE_URL/api/v1/client/sync", 15000, 25000).apply {
             requestMethod = "POST"
             setRequestProperty("Authorization", "Bearer $sessionToken")
             setRequestProperty("X-Device-Id", deviceId)
@@ -771,6 +771,82 @@ object BackendApi {
         } finally {
             conn.disconnect()
         }
+    }
+
+    suspend fun downloadUpdateApk(
+        downloadUrl: String,
+        destFile: File,
+        onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        destFile.parentFile?.mkdirs()
+        val tmpFile = File(destFile.parentFile, "${destFile.name}.part")
+        if (tmpFile.exists()) tmpFile.delete()
+
+        var currentUrl = downloadUrl.trim()
+        var redirects = 0
+        while (redirects < 6) {
+            val conn = ResilientDnsHttps.openConnection(currentUrl, 15000, 60000).apply {
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", "SeyyedVPN-Android/$CURRENT_VERSION_NAME")
+                setRequestProperty("Accept", "*/*")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    val loc = conn.getHeaderField("Location").orEmpty().trim()
+                    if (loc.isBlank()) throw IllegalStateException("Redirect missing Location header")
+                    currentUrl = if (loc.startsWith("http://", true) || loc.startsWith("https://", true)) {
+                        loc
+                    } else {
+                        URL(URL(currentUrl), loc).toString()
+                    }
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) {
+                    throw IllegalStateException("HTTP $code while downloading update")
+                }
+
+                val totalBytes = conn.contentLengthLong
+                var downloaded = 0L
+                var lastReportMs = 0L
+
+                conn.inputStream.use { input ->
+                    tmpFile.outputStream().buffered(64 * 1024).use { out ->
+                        val buf = ByteArray(32 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            out.write(buf, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportMs >= 80L) {
+                                lastReportMs = now
+                                val pct = if (totalBytes > 0) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+                                onProgress(pct, downloaded, totalBytes)
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+
+                if (downloaded < 500_000L) {
+                    tmpFile.delete()
+                    throw IllegalStateException("فایل دانلودشده ناقص است؛ مجدداً تلاش کنید / Incomplete APK download")
+                }
+
+                onProgress(100, downloaded, if (totalBytes > 0) totalBytes else downloaded)
+                if (destFile.exists()) destFile.delete()
+                if (!tmpFile.renameTo(destFile)) {
+                    tmpFile.copyTo(destFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                return@withContext destFile
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw IllegalStateException("Too many redirects while downloading update")
     }
 
     fun getInstalledVersionCode(context: Context): Int {
@@ -900,28 +976,37 @@ object BackendApi {
     }
 
     private fun postJson(path: String, payload: JSONObject): JSONObject {
-        val conn = ResilientDnsHttps.openConnection("$BASE_URL$path", 15000, 15000).apply {
-            requestMethod = "POST"
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        var lastErr: Exception? = null
+        for (attempt in 0..1) {
+            val conn = ResilientDnsHttps.openConnection("$BASE_URL$path", 15000, 25000).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            try {
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (code !in 200..299) throw IllegalStateException(extractError(body, code))
+                return JSONObject(body)
+            } catch (e: java.net.SocketTimeoutException) {
+                lastErr = e
+                if (attempt == 1) {
+                    throw IllegalStateException("پاسخ سرور با تأخیر مواجه شد؛ لطفاً مجدداً تلاش کنید / Server timed out, please retry")
+                }
+            } finally {
+                conn.disconnect()
+            }
         }
-        try {
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw IllegalStateException(extractError(body, code))
-            return JSONObject(body)
-        } finally {
-            conn.disconnect()
-        }
+        throw (lastErr ?: IllegalStateException("Connection error"))
     }
 
     private fun extractError(body: String, code: Int): String {
         return try {
             JSONObject(body).optString("detail").ifBlank { "HTTP $code" }
         } catch (_: Exception) {
-            "Ø®Ø·Ø§ÛŒ Ø§Ø±ØªØ¨Ø§Ø· Ø¨Ø§ Ø³Ø±ÙˆØ± (Ú©Ø¯ $code)"
+            "خطای ارتباط با سرور (کد $code)"
         }
     }
 }

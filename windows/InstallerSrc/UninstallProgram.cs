@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("SeyyedVPN Uninstaller")]
 [assembly: AssemblyProduct("SeyyedVPN")]
-[assembly: AssemblyVersion("2.9.2.292")]
+[assembly: AssemblyVersion("2.9.3.293")]
 
 namespace SeyyedVpnUninstaller
 {
@@ -28,7 +28,7 @@ namespace SeyyedVpnUninstaller
             {
                 Application.EnableVisualStyles();
                 var ans = MessageBox.Show(
-                    "Ø¢ÛŒØ§ Ø§Ø² Ø­Ø°Ù Ø¨Ø±Ù†Ø§Ù…Ù‡ SeyyedVPN Ø§Ø² ÙˆÛŒÙ†Ø¯ÙˆØ² Ø§Ø·Ù…ÛŒÙ†Ø§Ù† Ø¯Ø§Ø±ÛŒØ¯ØŸ\n\nAre you sure you want to uninstall SeyyedVPN?",
+                    "آیا از حذف برنامه SeyyedVPN از ویندوز اطمینان دارید؟\n\nAre you sure you want to uninstall SeyyedVPN?",
                     "SeyyedVPN Uninstaller",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question);
@@ -94,7 +94,7 @@ namespace SeyyedVpnUninstaller
             if (!silent)
             {
                 MessageBox.Show(
-                    "Ø¨Ø±Ù†Ø§Ù…Ù‡ SeyyedVPN Ø¨Ø§ Ù…ÙˆÙÙ‚ÛŒØª Ø§Ø² Ø³ÛŒØ³ØªÙ… Ø­Ø°Ù Ø´Ø¯.",
+                    "برنامه SeyyedVPN با موفقیت از سیستم حذف شد.",
                     "SeyyedVPN Uninstaller",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
