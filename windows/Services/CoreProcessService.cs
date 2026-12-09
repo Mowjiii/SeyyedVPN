@@ -202,33 +202,38 @@ public partial class CoreProcessService : IDisposable
             settings.ClashApiPort = FindFreeLocalPort(15909, exclude: settings.MixedPort);
         }
 
-        // Before WindRayTUN comes up, detect physical network interface/DNS and pre-resolve server IP
+        // Pre-resolve server IP using anti-sanction DNS in BOTH SystemProxy and TUN modes so ISP/Shecan/Electro DNS
+        // never interferes with server bootstrap, and capture physical NIC/DNS when TUN mode is active.
         string? physNic = null;
         string? physDns = null;
         string? preResolvedIp = null;
         List<string>? tunExcludeCidrs = null;
 
-        if (settings.Mode == ConnectionMode.Tun)
+        try
         {
-            (physNic, physDns) = DetectPhysicalNetworkContext();
-            try
+            var serverIps = await KillSwitchManager.ResolveServerIpsAsync(profile.Address)
+                .WaitAsync(TimeSpan.FromSeconds(4), ct);
+            if (serverIps.Count > 0)
             {
-                var serverIps = await KillSwitchManager.ResolveServerIpsAsync(profile.Address)
-                    .WaitAsync(TimeSpan.FromSeconds(4), ct);
-                if (serverIps.Count > 0)
+                preResolvedIp = serverIps.FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)?.ToString()
+                                ?? serverIps.FirstOrDefault()?.ToString();
+                if (settings.Mode == ConnectionMode.Tun)
                 {
                     tunExcludeCidrs = serverIps
                         .Select(ip => ip.AddressFamily == AddressFamily.InterNetwork ? $"{ip}/32" : $"{ip}/128")
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
-                    preResolvedIp = serverIps.FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)?.ToString()
-                                    ?? serverIps.FirstOrDefault()?.ToString();
                 }
             }
-            catch
-            {
-                // Proceed cleanly with direct UDP DNS fallback
-            }
+        }
+        catch
+        {
+            // Proceed cleanly with direct UDP DNS fallback
+        }
+
+        if (settings.Mode == ConnectionMode.Tun)
+        {
+            (physNic, physDns) = DetectPhysicalNetworkContext();
             EmitLog($"[TUN] Physical adapter: '{physNic ?? "auto"}' | Direct DNS ready");
         }
 
@@ -393,6 +398,7 @@ public partial class CoreProcessService : IDisposable
                     : detail);
             }
 
+            FlushWindowsDnsCacheSilent();
             StartTrafficMonitor(settings.ClashApiPort);
             return (true, "");
         }
@@ -402,6 +408,21 @@ public partial class CoreProcessService : IDisposable
             await StopAsync();
             return (false, ex.Message);
         }
+    }
+
+    private static void FlushWindowsDnsCacheSilent()
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo
+            {
+                FileName = "ipconfig.exe",
+                Arguments = "/flushdns",
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+        }
+        catch { }
     }
 
     public static bool IsTunAdapterActive()

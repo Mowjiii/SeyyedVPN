@@ -165,12 +165,15 @@ class SeyyedVpnService : VpnService() {
 
             fun establishTunFd(): ParcelFileDescriptor {
                 val b = Builder()
-                    .setSession("WindRay VPN")
+                    .setSession("SeyyedVPN")
                     .setMtu(settings.mtu.coerceIn(1280, 9000))
                     .addAddress("10.10.14.1", 30)
                     .addRoute("0.0.0.0", 0)
-                    .addDnsServer("8.8.8.8")
+                    // Capture IPv6 as well so mobile carrier native IPv6 (MCI/Irancell 5G) never leaks real geolocation outside VPN
+                    .addAddress("fd00::1", 126)
+                    .addRoute("::", 0)
                     .addDnsServer("1.1.1.1")
+                    .addDnsServer("8.8.8.8")
                 try {
                     // Exclude SeyyedVPN itself so Xray's outbound sockets use physical Wi-Fi/Cellular directly
                     b.addDisallowedApplication(packageName)

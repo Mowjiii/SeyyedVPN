@@ -37,11 +37,34 @@ object XrayConfigBuilder {
             )
         root.put("policy", policy)
 
-        // DNS over TCP through proxy so even TCP-only tunnel relays resolve DNS cleanly
-        val dnsServer = settings.remoteDns.trim().ifBlank { "8.8.8.8" }
+        val enableWarp = settings.warpMode != 0 && warpAccount != null && warpAccount.isValid
+        val smartWarpDomains = if (enableWarp && settings.warpMode == 1) {
+            WarpManager.buildSmartDomainList(settings.customWarpDomains)
+        } else {
+            emptyList()
+        }
+
+        // DNS over TCP: when WARP is active, resolve WARP domains via Cloudflare 1.1.1.1 inside warp-out
+        // so Iranian ISP/Shecan/Electro DNS and raw VPS EDNS NEVER poison or mis-geolocate Gemini, ChatGPT, or Claude!
+        val rawDns = settings.remoteDns.trim().ifBlank { "8.8.8.8" }
+        val nonWarpDns = if (enableWarp && (rawDns == "1.1.1.1" || rawDns == "1.0.0.1")) "8.8.8.8" else rawDns
         val dnsServers = JSONArray()
-            .put("tcp://$dnsServer")
-            .put("tcp://1.1.1.1")
+        if (enableWarp && settings.warpMode == 2) {
+            dnsServers.put("tcp://1.1.1.1")
+            dnsServers.put("tcp://1.0.0.1")
+        } else if (enableWarp && settings.warpMode == 1) {
+            val warpDnsDomArr = JSONArray()
+            smartWarpDomains.forEach { d -> warpDnsDomArr.put("domain:$d") }
+            dnsServers.put(
+                JSONObject()
+                    .put("address", "tcp://1.1.1.1")
+                    .put("domains", warpDnsDomArr)
+            )
+            dnsServers.put("tcp://$nonWarpDns")
+        } else {
+            dnsServers.put("tcp://$rawDns")
+            dnsServers.put("tcp://1.1.1.1")
+        }
         root.put(
             "dns",
             JSONObject()
@@ -50,9 +73,10 @@ object XrayConfigBuilder {
                 .put("servers", dnsServers)
         )
 
-        // Inbounds
+        // Inbounds (routeOnly=false guarantees poisoned cached Shecan/Electro IPs 185.255.91.x / 85.208.254.x get overwritten by sniffed TLS SNI!)
         val sniffing = JSONObject()
             .put("enabled", true)
+            .put("routeOnly", false)
             .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
 
         val inbounds = JSONArray()
@@ -98,8 +122,6 @@ object XrayConfigBuilder {
         }
         root.put("inbounds", inbounds)
 
-        val enableWarp = settings.warpMode != 0 && warpAccount != null && warpAccount.isValid
-
         // Outbounds
         val outbounds = JSONArray()
         if (enableWarp && settings.warpMode == 2 && warpAccount != null) {
@@ -133,13 +155,31 @@ object XrayConfigBuilder {
         // Routing
         val rules = JSONArray()
 
-        // Route internal TCP DNS module straight through proxy node for minimal DNS latency
-        rules.put(
-            JSONObject()
-                .put("type", "field")
-                .put("inboundTag", JSONArray().put("dns-internal"))
-                .put("outboundTag", "proxy")
-        )
+        // Route WARP DNS (1.1.1.1) inside warp-out so DNS geo-resolution matches Cloudflare WARP exit 100%
+        if (enableWarp && settings.warpMode == 2) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("dns-internal"))
+                    .put("outboundTag", "warp-out")
+            )
+        } else {
+            if (enableWarp && settings.warpMode == 1) {
+                rules.put(
+                    JSONObject()
+                        .put("type", "field")
+                        .put("inboundTag", JSONArray().put("dns-internal"))
+                        .put("ip", JSONArray().put("1.1.1.1/32"))
+                        .put("outboundTag", "warp-out")
+                )
+            }
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("dns-internal"))
+                    .put("outboundTag", "proxy")
+            )
+        }
 
         // Hijack port 53 DNS requests from TUN into Xray internal DNS module
         rules.put(
@@ -149,6 +189,18 @@ object XrayConfigBuilder {
                 .put("port", 53)
                 .put("outboundTag", "dns-out")
         )
+
+        // Block UDP:443 (HTTP/3 QUIC) when WARP WireGuard-over-VLESS is active so browsers & Gemini/ChatGPT apps
+        // use clean TCP:443 TLS 1.3 (HTTP/2) without 1350-byte QUIC MTU drops or connection coalescing leaks.
+        if (enableWarp) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("network", "udp")
+                    .put("port", 443)
+                    .put("outboundTag", "block")
+            )
+        }
 
         if (settings.bypassLan) {
             rules.put(
@@ -186,7 +238,7 @@ object XrayConfigBuilder {
 
         if (enableWarp && settings.warpMode == 1) {
             val warpDomArr = JSONArray()
-            WarpManager.buildSmartDomainList(settings.customWarpDomains).forEach { d ->
+            smartWarpDomains.forEach { d ->
                 warpDomArr.put("domain:$d")
             }
             rules.put(
@@ -232,7 +284,7 @@ object XrayConfigBuilder {
             .put("address", addrs)
             .put("peers", JSONArray().put(peer))
             .put("reserved", resArr)
-            .put("mtu", 1280)
+            .put("mtu", 1220)
             .put("noKernelTun", true)
             .put("domainStrategy", "UseIPv4")
 

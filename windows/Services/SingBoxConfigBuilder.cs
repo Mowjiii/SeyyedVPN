@@ -44,6 +44,12 @@ public static class SingBoxConfigBuilder
         {
             proxyOutbound["domain_resolver"] = "dns-hosts";
         }
+        else if (xrayBridgeSocksPort <= 0 &&
+                 !string.IsNullOrWhiteSpace(profile.Address) &&
+                 !System.Net.IPAddress.TryParse(profile.Address.Trim(), out _))
+        {
+            proxyOutbound["domain_resolver"] = "dns-direct";
+        }
 
         var root = new JsonObject
         {
@@ -72,7 +78,8 @@ public static class SingBoxConfigBuilder
             new JsonObject
             {
                 ["type"] = "direct",
-                ["tag"] = "direct"
+                ["tag"] = "direct",
+                ["domain_resolver"] = "dns-direct"
             }
         };
         root["route"] = BuildRoute(settings, enableWarp);
@@ -136,8 +143,13 @@ public static class SingBoxConfigBuilder
                 ["address"] = addrArr,
                 ["private_key"] = warp.PrivateKey,
                 ["peers"] = new JsonArray { peer },
-                ["mtu"] = 1280,
-                ["detour"] = "proxy"
+                ["mtu"] = 1220,
+                ["detour"] = "proxy",
+                ["domain_resolver"] = new JsonObject
+                {
+                    ["server"] = "dns-warp",
+                    ["strategy"] = "ipv4_only"
+                }
             }
         };
     }
@@ -239,6 +251,19 @@ public static class SingBoxConfigBuilder
             });
         }
 
+        if (enableWarp)
+        {
+            // Resolve WARP-routed domains via Cloudflare 1.1.1.1 inside warp-out so local Iranian ISP/Shecan/Electro DNS
+            // (185.255.91.x / 85.208.254.x) and raw VPS EDNS NEVER poison or mis-geolocate Gemini, ChatGPT, or Claude!
+            servers.Add(new JsonObject
+            {
+                ["type"] = "tcp",
+                ["tag"] = "dns-warp",
+                ["server"] = "1.1.1.1",
+                ["detour"] = "warp-out"
+            });
+        }
+
         servers.Add(new JsonObject
         {
             ["type"] = "tcp",
@@ -257,14 +282,29 @@ public static class SingBoxConfigBuilder
             });
         }
 
+        if (enableWarp && settings.WarpMode == WarpRoutingMode.Smart)
+        {
+            var warpDnsDomains = new JsonArray();
+            foreach (var d in WarpService.BuildSmartDomainList(settings.CustomWarpDomains))
+                warpDnsDomains.Add(d);
+
+            rules.Add(new JsonObject
+            {
+                ["domain_suffix"] = warpDnsDomains,
+                ["server"] = "dns-warp"
+            });
+        }
+
+        string finalDnsTag = (enableWarp && settings.WarpMode == WarpRoutingMode.Full)
+            ? "dns-warp"
+            : "dns-remote";
+
         var dns = new JsonObject
         {
             ["servers"] = servers,
-            ["final"] = "dns-remote"
+            ["final"] = finalDnsTag,
+            ["strategy"] = "ipv4_only"
         };
-
-        if (enableWarp || settings.Mode == ConnectionMode.Tun)
-            dns["strategy"] = "ipv4_only";
 
         if (rules.Count > 0)
             dns["rules"] = rules;
@@ -292,7 +332,8 @@ public static class SingBoxConfigBuilder
                 ["type"] = "tun",
                 ["tag"] = "tun-in",
                 ["interface_name"] = "WindRayTUN",
-                ["address"] = new JsonArray("172.19.0.1/30"),
+                // Capture both IPv4 and IPv6 inside TUN so native ISP IPv6 never leaks real geolocation outside VPN
+                ["address"] = new JsonArray("172.19.0.1/30", "fdfe:dcba:9876::1/126"),
                 ["mtu"] = settings.TunMtu is >= 1280 and <= 9000 ? settings.TunMtu : 1400,
                 ["auto_route"] = true,
                 ["strict_route"] = true,
@@ -584,6 +625,18 @@ public static class SingBoxConfigBuilder
             }
         };
 
+        if (enableWarp)
+        {
+            // Block UDP:443 (HTTP/3 QUIC) when WARP WireGuard-over-VLESS is active so browsers & AI apps
+            // immediately use clean TCP:443 TLS 1.3 (HTTP/2) without 1350-byte QUIC MTU stalls or connection coalescing leaks.
+            rules.Add(new JsonObject
+            {
+                ["network"] = "udp",
+                ["port"] = 443,
+                ["action"] = "reject"
+            });
+        }
+
         if (settings.BypassLan)
         {
             rules.Add(new JsonObject
@@ -619,9 +672,19 @@ public static class SingBoxConfigBuilder
             ? "warp-out"
             : "proxy";
 
+        string defaultResolverTag = (enableWarp && settings.WarpMode == WarpRoutingMode.Full)
+            ? "dns-warp"
+            : "dns-remote";
+
         return new JsonObject
         {
-            ["default_domain_resolver"] = "dns-direct",
+            // CRITICAL: Never use dns-direct (local ISP / Shecan / Electro DNS) as default_domain_resolver!
+            // Always resolve proxied & WARP domains via encrypted tunnel DNS (dns-warp / dns-remote).
+            ["default_domain_resolver"] = new JsonObject
+            {
+                ["server"] = defaultResolverTag,
+                ["strategy"] = "ipv4_only"
+            },
             ["auto_detect_interface"] = true,
             ["final"] = finalOutbound,
             ["rules"] = rules
