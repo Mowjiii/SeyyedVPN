@@ -1,6 +1,8 @@
 package com.seyyedvpn.client
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.PendingIntent
@@ -30,10 +32,17 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.BaseAdapter
 import android.widget.CheckBox
 import android.widget.EditText
@@ -62,16 +71,20 @@ import com.seyyedvpn.client.service.TunnelState
 import com.seyyedvpn.client.service.VpnStateBus
 import com.seyyedvpn.client.service.VpnUiSnapshot
 import com.seyyedvpn.client.service.SeyyedVpnService
+import com.seyyedvpn.client.ui.AnimatedPullUpOrbView
 import com.seyyedvpn.client.ui.AppFonts
 import com.seyyedvpn.client.ui.CountryFlagView
 import com.seyyedvpn.client.ui.CyberGlobeView
 import com.seyyedvpn.client.ui.I18n
 import com.seyyedvpn.client.ui.PowerRingButtonView
+import com.seyyedvpn.client.ui.ServerDockShimmerView
 import com.seyyedvpn.client.ui.SignalBarsView
 import com.seyyedvpn.client.ui.SlideToDisconnectView
 import com.seyyedvpn.client.ui.SpeedGaugeView
 import com.seyyedvpn.client.ui.dp
 import com.seyyedvpn.client.ui.dpF
+import kotlin.math.abs
+import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -200,7 +213,17 @@ class MainActivity : Activity() {
 
     // Screen 2: Server List Views + Connected Hero Card
     private lateinit var locationsContainer: LinearLayout
+    private lateinit var locationsHeaderSection: View
     private lateinit var favFilterBtn: TextView
+
+    // Interactive Swipe-Up / Pull-Down Sheet & Animated Dock State
+    private var dockFloatAnimator: ObjectAnimator? = null
+    private var gestureMode = 0 // 0=none, 1=home_track, 2=home_swiping_up, 3=servers_hdr_track, 4=servers_pulling_down
+    private var gestureDownRawX = 0f
+    private var gestureDownRawY = 0f
+    private var gestureStartedOnDock = false
+    private var gestureVelocity: VelocityTracker? = null
+    private var isSheetTransitioning = false
     private lateinit var connectedHeroCard: LinearLayout
     private lateinit var connHeroFlag: CountryFlagView
     private lateinit var connHeroName: TextView
@@ -357,11 +380,202 @@ class MainActivity : Activity() {
             return
         }
         if (vault.sessionToken.isNotBlank() && currentScreen != "Home") {
-            switchScreen("Home")
+            if (currentScreen == "Servers") closeServersSheetAnimated() else switchScreen("Home")
             return
         }
         @Suppress("DEPRECATION")
         super.onBackPressed()
+    }
+
+    private fun isPointInsideView(rawX: Float, rawY: Float, view: View): Boolean {
+        if (!view.isShown || view.width <= 0 || view.height <= 0) return false
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        return rawX >= loc[0] && rawX <= loc[0] + view.width &&
+            rawY >= loc[1] && rawY <= loc[1] + view.height
+    }
+
+    private fun recycleGestureVelocity() {
+        gestureVelocity?.recycle()
+        gestureVelocity = null
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!::homeContainer.isInitialized || isSheetTransitioning) {
+            return super.dispatchTouchEvent(ev)
+        }
+        if ((::loginOverlay.isInitialized && loginOverlay.visibility == View.VISIBLE) ||
+            introOverlay?.visibility == View.VISIBLE ||
+            (isTutorialOpen && ::tutorialOverlay.isInitialized && tutorialOverlay.visibility == View.VISIBLE)
+        ) {
+            gestureMode = 0
+            recycleGestureVelocity()
+            return super.dispatchTouchEvent(ev)
+        }
+
+        val slop = ViewConfiguration.get(this).scaledTouchSlop.toFloat()
+
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                gestureMode = 0
+                recycleGestureVelocity()
+                if (currentScreen == "Home") {
+                    val onPingPill = ::homeLivePingPill.isInitialized && isPointInsideView(ev.rawX, ev.rawY, homeLivePingPill)
+                    if (!onPingPill) {
+                        gestureStartedOnDock = ::tourServerSelector.isInitialized && isPointInsideView(ev.rawX, ev.rawY, tourServerSelector)
+                        if (gestureStartedOnDock || ev.rawY >= dpF(88f)) {
+                            gestureMode = 1
+                            gestureDownRawX = ev.rawX
+                            gestureDownRawY = ev.rawY
+                            gestureVelocity = VelocityTracker.obtain().also { it.addMovement(ev) }
+                            if (gestureStartedOnDock && ::tourServerSelector.isInitialized) {
+                                dockFloatAnimator?.cancel()
+                                tourServerSelector.animate().scaleX(0.986f).scaleY(0.986f).setDuration(90L).start()
+                            }
+                        }
+                    }
+                } else if (currentScreen == "Servers") {
+                    if (::locationsHeaderSection.isInitialized && isPointInsideView(ev.rawX, ev.rawY, locationsHeaderSection)) {
+                        gestureMode = 3
+                        gestureDownRawX = ev.rawX
+                        gestureDownRawY = ev.rawY
+                        gestureVelocity = VelocityTracker.obtain().also { it.addMovement(ev) }
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (gestureMode != 0) {
+                    gestureVelocity?.addMovement(ev)
+                    val dx = abs(ev.rawX - gestureDownRawX)
+
+                    if (gestureMode == 1 || gestureMode == 2) {
+                        val dyUp = gestureDownRawY - ev.rawY // Positive = bottom-to-top upward swipe
+                        if (gestureMode == 1) {
+                            val trigger = if (gestureStartedOnDock) slop * 0.85f else slop * 1.45f
+                            if (dyUp > trigger && dyUp > dx * 1.22f) {
+                                gestureMode = 2
+                                val cancelEv = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                                super.dispatchTouchEvent(cancelEv)
+                                cancelEv.recycle()
+                                dockFloatAnimator?.cancel()
+                                if (::tourServerSelector.isInitialized) tourServerSelector.animate().cancel()
+                            } else if (dx > slop * 2.1f || dyUp < -slop * 2.1f) {
+                                if (gestureStartedOnDock) resetHomeDockAfterTouch()
+                                gestureMode = 0
+                                recycleGestureVelocity()
+                            }
+                        }
+
+                        if (gestureMode == 2) {
+                            val clamped = dyUp.coerceIn(0f, dpF(160f))
+                            if (::tourServerSelector.isInitialized) {
+                                tourServerSelector.translationY = -min(clamped * 0.48f, dpF(44f))
+                                val sc = 1f + min(clamped / dpF(160f), 1f) * 0.024f
+                                tourServerSelector.scaleX = sc
+                                tourServerSelector.scaleY = sc
+                            }
+                            if (dyUp >= dpF(125f)) {
+                                finishHomeSwipeGesture(open = true, dragPx = clamped)
+                            }
+                            return true
+                        }
+                    } else if (gestureMode == 3 || gestureMode == 4) {
+                        val dyDown = ev.rawY - gestureDownRawY // Positive = top-to-bottom pull-down
+                        if (gestureMode == 3) {
+                            if (dyDown > slop * 1.25f && dyDown > dx * 1.22f) {
+                                gestureMode = 4
+                                val cancelEv = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                                super.dispatchTouchEvent(cancelEv)
+                                cancelEv.recycle()
+                                locationsContainer.animate().cancel()
+                            } else if (dx > slop * 2.0f || dyDown < -slop * 2.0f) {
+                                gestureMode = 0
+                                recycleGestureVelocity()
+                            }
+                        }
+
+                        if (gestureMode == 4) {
+                            val d = dyDown.coerceAtLeast(0f)
+                            locationsContainer.translationY = d * 0.85f
+                            locationsContainer.alpha = (1f - d / dpF(340f)).coerceIn(0.25f, 1f)
+                            return true
+                        }
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (gestureMode == 2) {
+                    gestureVelocity?.addMovement(ev)
+                    gestureVelocity?.computeCurrentVelocity(1000)
+                    val vy = gestureVelocity?.yVelocity ?: 0f
+                    val dyUp = gestureDownRawY - ev.rawY
+                    val shouldOpen = ev.actionMasked == MotionEvent.ACTION_UP &&
+                        (dyUp >= dpF(44f) || (dyUp >= dpF(20f) && vy < -620f))
+                    finishHomeSwipeGesture(open = shouldOpen, dragPx = dyUp.coerceAtLeast(0f))
+                    return true
+                } else if (gestureMode == 1) {
+                    if (gestureStartedOnDock) resetHomeDockAfterTouch()
+                    gestureMode = 0
+                    recycleGestureVelocity()
+                } else if (gestureMode == 4) {
+                    gestureVelocity?.addMovement(ev)
+                    gestureVelocity?.computeCurrentVelocity(1000)
+                    val vy = gestureVelocity?.yVelocity ?: 0f
+                    val dyDown = ev.rawY - gestureDownRawY
+                    val shouldClose = ev.actionMasked == MotionEvent.ACTION_UP &&
+                        (dyDown >= dpF(56f) || vy > 680f)
+                    gestureMode = 0
+                    recycleGestureVelocity()
+                    if (shouldClose) {
+                        closeServersSheetAnimated()
+                    } else {
+                        locationsContainer.animate()
+                            .translationY(0f)
+                            .alpha(1f)
+                            .setDuration(170L)
+                            .setInterpolator(DecelerateInterpolator(1.5f))
+                            .start()
+                    }
+                    return true
+                } else if (gestureMode == 3) {
+                    gestureMode = 0
+                    recycleGestureVelocity()
+                }
+            }
+        }
+
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun resetHomeDockAfterTouch() {
+        if (!::tourServerSelector.isInitialized) return
+        tourServerSelector.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationY(0f)
+            .setDuration(140L)
+            .withEndAction {
+                if (currentScreen == "Home") startDockIdleFloat()
+            }
+            .start()
+    }
+
+    private fun finishHomeSwipeGesture(open: Boolean, dragPx: Float) {
+        gestureMode = 0
+        recycleGestureVelocity()
+        if (::tourServerSelector.isInitialized) {
+            tourServerSelector.animate().cancel()
+            tourServerSelector.scaleX = 1f
+            tourServerSelector.scaleY = 1f
+            tourServerSelector.translationY = 0f
+        }
+        if (open) {
+            openServersSheetAnimated(fromDragProgressPx = dragPx)
+        } else {
+            startDockIdleFloat()
+        }
     }
 
     private fun handleDeepLink(intent: Intent?) {
@@ -382,6 +596,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        dockFloatAnimator?.cancel()
+        recycleGestureVelocity()
         releaseIntroPlayer()
         updateDownloadJob?.cancel()
         speedTestJob?.cancel()
@@ -403,6 +619,7 @@ class MainActivity : Activity() {
     // ==================== BUILD ENTIRE CYBER REDESIGNED SCREEN ====================
 
     private fun rebuildEntireScreen() {
+        dockFloatAnimator?.cancel()
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.parseColor(bgCanvas)
         @Suppress("DEPRECATION")
@@ -877,15 +1094,25 @@ class MainActivity : Activity() {
         warpRow.addView(warpSegBox)
         root.addView(warpRow)
 
-        // Bottom Frosted Server Selector Pill + Interactive Live Ping Capsule (Matches Windows 1-to-1!)
+        // Bottom Animated Frosted Server Selector Dock + Aurora Shimmer + Pull-Up Grabber + Dual-Chevron Orb (Matches Windows 1-to-1!)
+        val serverDockFrame = FrameLayout(this).apply {
+            background = makeRoundedBox(bgCardElevated, "#5E818CF8", 20f)
+            clipChildren = true
+            clipToPadding = true
+            setOnClickListener { openServersSheetAnimated() }
+        }
+        tourServerSelector = serverDockFrame
+        serverDockFrame.addView(
+            ServerDockShimmerView(this),
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+
         val serverSelector = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = makeRoundedBox(bgCardElevated, "#4D818CF8", 20f)
-            setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
-            setOnClickListener { switchScreen("Servers") }
+            setPadding(dp(14f), dp(13f), dp(14f), dp(11f))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        tourServerSelector = serverSelector
         activeFlagView = CountryFlagView(this).apply {
             isCircular = false
             layoutParams = LinearLayout.LayoutParams(dp(46f), dp(31f)).apply { marginEnd = dp(12f) }
@@ -971,17 +1198,12 @@ class MainActivity : Activity() {
         homeLivePingPill.addView(pingRefreshGlyph)
         serverSelector.addView(homeLivePingPill)
 
-        val arrowCircle = TextView(this).apply {
-            text = "›"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            gravity = Gravity.CENTER
-            background = makeAccentGradient(16f)
-            layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f))
+        val arrowOrb = AnimatedPullUpOrbView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f))
         }
-        serverSelector.addView(arrowCircle)
-        root.addView(serverSelector)
+        serverSelector.addView(arrowOrb)
+        serverDockFrame.addView(serverSelector)
+        root.addView(serverDockFrame)
 
         return root
     }
@@ -996,16 +1218,33 @@ class MainActivity : Activity() {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
+        val headerWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        locationsHeaderSection = headerWrap
+
+        // Glowing Top Pull-Down Sheet Grabber Handle
+        val pullDownHandle = View(this).apply {
+            background = makeRoundedBox("#66818CF8", "#44A78BFA", 3f)
+            layoutParams = LinearLayout.LayoutParams(dp(42f), dp(4f)).apply {
+                topMargin = dp(8f)
+            }
+        }
+        headerWrap.addView(pullDownHandle)
+
         // Top Header Bar (LTR layout)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setPadding(dp(16f), dp(12f), dp(16f), dp(10f))
+            setPadding(dp(16f), dp(8f), dp(16f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         header.addView(makeChip("←", bgCardElevated, borderCol, txtPrimary).apply {
             setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
-            setOnClickListener { switchScreen("Home") }
+            setOnClickListener { closeServersSheetAnimated() }
         })
 
         val titleBox = LinearLayout(this).apply {
@@ -1032,7 +1271,8 @@ class MainActivity : Activity() {
             setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
             setOnClickListener { showSettingsDialog() }
         })
-        root.addView(header)
+        headerWrap.addView(header)
+        root.addView(headerWrap)
 
         // PINNED CONNECTED SERVER HERO CARD (Matches Screenshot 3!)
         connectedHeroCard = LinearLayout(this).apply {
@@ -3860,7 +4100,7 @@ class MainActivity : Activity() {
         }
 
         addMenuBtn(T("MenuHome"), active = (currentScreen == "Home")) { switchScreen("Home") }
-        addMenuBtn(T("MenuServers"), active = (currentScreen == "Servers")) { switchScreen("Servers") }
+        addMenuBtn(T("MenuServers"), active = (currentScreen == "Servers")) { openServersSheetAnimated() }
         addMenuBtn(T("MenuExtSubs"), active = (currentScreen == "Subs")) { switchScreen("Subs") }
         addMenuBtn(T("MenuLogs"), active = (currentScreen == "Logs")) { switchScreen("Logs") }
         addMenuBtn(T("MenuSpeed")) { showSpeedTestDialog() }
@@ -4333,12 +4573,101 @@ class MainActivity : Activity() {
         subsContainer.visibility = if (screen == "Subs") View.VISIBLE else View.GONE
         logsContainer.visibility = if (screen == "Logs") View.VISIBLE else View.GONE
 
+        if (screen == "Home") {
+            startDockIdleFloat()
+        } else {
+            dockFloatAnimator?.cancel()
+            if (::tourServerSelector.isInitialized) {
+                tourServerSelector.translationY = 0f
+                tourServerSelector.scaleX = 1f
+                tourServerSelector.scaleY = 1f
+            }
+        }
+
         if (screen == "Servers") {
+            locationsContainer.animate().cancel()
+            locationsContainer.translationY = 0f
+            locationsContainer.alpha = 1f
             updateFavFilterButtonUi()
             updateConnectedHeroCard()
             refreshVisibleServers()
         }
         if (screen == "Subs") subsAdapter.notifyDataSetChanged()
+    }
+
+    private fun startDockIdleFloat() {
+        if (!::tourServerSelector.isInitialized) return
+        dockFloatAnimator?.cancel()
+        tourServerSelector.scaleX = 1f
+        tourServerSelector.scaleY = 1f
+        dockFloatAnimator = ObjectAnimator.ofFloat(tourServerSelector, View.TRANSLATION_Y, 0f, -dpF(2.5f)).apply {
+            duration = 1550L
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+            start()
+        }
+    }
+
+    private fun openServersSheetAnimated(fromDragProgressPx: Float = 0f) {
+        if (isSheetTransitioning) return
+        favFilterOnly = false
+        switchScreen("Servers")
+        val h = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(dpF(500f))
+        val startY = (h * 0.36f - fromDragProgressPx * 0.5f).coerceIn(dpF(65f), h * 0.42f)
+        locationsContainer.animate().cancel()
+        locationsContainer.translationY = startY
+        locationsContainer.alpha = 0.2f
+        isSheetTransitioning = true
+        locationsContainer.animate()
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(270L)
+            .setInterpolator(DecelerateInterpolator(1.75f))
+            .withEndAction { isSheetTransitioning = false }
+            .start()
+        serversListView.post { animateVisibleServerRowsCascade() }
+    }
+
+    private fun animateVisibleServerRowsCascade() {
+        if (!::serversListView.isInitialized) return
+        val count = min(serversListView.childCount, 9)
+        for (i in 0 until count) {
+            val child = serversListView.getChildAt(i) ?: continue
+            child.animate().cancel()
+            child.translationY = dpF(20f)
+            child.alpha = 0f
+            child.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setStartDelay(i * 22L)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
+        }
+    }
+
+    private fun closeServersSheetAnimated() {
+        if (currentScreen != "Servers") {
+            switchScreen("Home")
+            return
+        }
+        if (isSheetTransitioning) return
+        val h = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(dpF(500f))
+        isSheetTransitioning = true
+        locationsContainer.animate().cancel()
+        locationsContainer.animate()
+            .translationY(h * 0.34f)
+            .alpha(0f)
+            .setDuration(195L)
+            .setInterpolator(AccelerateInterpolator(1.4f))
+            .withEndAction {
+                isSheetTransitioning = false
+                locationsContainer.translationY = 0f
+                locationsContainer.alpha = 1f
+                switchScreen("Home")
+            }
+            .start()
     }
 
     private fun updateFavFilterButtonUi() {
@@ -4497,7 +4826,16 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(dp(24f), dp(24f))
             })
 
-            // Tapping a row ONLY selects that country and returns to Home Screen (user connects via big Power Button)
+            // Tactile spring press feel + Tapping a row selects that country and glides smoothly back down to Home Screen!
+            row.setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.982f).scaleY(0.982f).setDuration(85L).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.animate().scaleX(1f).scaleY(1f).setDuration(150L).setInterpolator(OvershootInterpolator(1.4f)).start()
+                    }
+                }
+                false
+            }
             row.setOnClickListener {
                 selectedProfile = p
                 settings.selectedServerId = p.id
@@ -4505,7 +4843,7 @@ class MainActivity : Activity() {
                 updateActiveHeroCard()
                 applySnapshotToHero(latestSnapshot)
                 notifyDataSetChanged()
-                switchScreen("Home")
+                closeServersSheetAnimated()
             }
 
             return row

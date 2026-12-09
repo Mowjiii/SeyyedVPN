@@ -42,7 +42,12 @@
                     <!-- ===================================================================== -->
                     <!-- SCREEN 1: FULL-SCREEN CYBER HOME VIEW                                 -->
                     <!-- ===================================================================== -->
-                    <Grid x:Name="HomeViewGrid" Visibility="Visible">
+                    <Grid x:Name="HomeViewGrid"
+                          Background="Transparent"
+                          Visibility="Visible"
+                          PreviewMouseLeftButtonDown="HomeView_PreviewMouseLeftButtonDown"
+                          PreviewMouseMove="HomeView_PreviewMouseMove"
+                          PreviewMouseLeftButtonUp="HomeView_PreviewMouseLeftButtonUp">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
@@ -612,32 +617,53 @@
                             </Border>
                         </Grid>
 
-                        <!-- BOTTOM FROSTED SERVER SELECTOR PILL + LIVE INTERACTIVE PING CAPSULE -->
+                        <!-- BOTTOM ANIMATED SERVER SELECTOR DOCK (Swipe-Up or Tap + Shimmer + Animated Pull-Up Orb) -->
                         <Border x:Name="HomeServerSelectorCard"
                                 Grid.Row="5"
                                 Margin="20,4,20,16"
                                 CornerRadius="20"
                                 Background="{DynamicResource ThemeBgCardElevated}"
-                                BorderBrush="#44818CF8"
-                                BorderThickness="1.2"
-                                Padding="14,11"
+                                BorderBrush="#5E818CF8"
+                                BorderThickness="1.3"
+                                Padding="0"
                                 Cursor="Hand"
-                                MouseLeftButtonUp="OpenServerList_Click">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
+                                RenderTransformOrigin="0.5,0.5"
+                                MouseEnter="HomeServerDock_MouseEnter"
+                                MouseLeave="HomeServerDock_MouseLeave"
+                                MouseWheel="HomeServerDock_MouseWheel">
+                            <Border.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform x:Name="HomeDockScale" ScaleX="1" ScaleY="1"/>
+                                    <TranslateTransform x:Name="HomeDockTranslate" Y="0"/>
+                                </TransformGroup>
+                            </Border.RenderTransform>
+                            <Border.Effect>
+                                <DropShadowEffect x:Name="HomeDockGlowEffect"
+                                                  Color="#6D4AFF"
+                                                  BlurRadius="18"
+                                                  ShadowDepth="0"
+                                                  Opacity="0.24"/>
+                            </Border.Effect>
 
-                                <controls:CountryFlagBadge x:Name="ActiveFlagBadge"
-                                                           Grid.Column="0"
-                                                           CountryCode="GL"
-                                                           IsCircular="False"
-                                                           Width="46" Height="31"
-                                                           VerticalAlignment="Center"
-                                                           Margin="0,0,12,0"/>
+                            <Grid>
+                                <!-- Travelling Aurora Shimmer + Top Luminous Pull-Up Grabber Handle -->
+                                <controls:ServerDockShimmerOverlay/>
+
+                                <Grid Margin="14,13,13,11">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <controls:CountryFlagBadge x:Name="ActiveFlagBadge"
+                                                               Grid.Column="0"
+                                                               CountryCode="GL"
+                                                               IsCircular="False"
+                                                               Width="46" Height="31"
+                                                               VerticalAlignment="Center"
+                                                               Margin="0,0,12,0"/>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal">
@@ -717,27 +743,25 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border Grid.Column="3"
-                                        Width="32" Height="32"
-                                        CornerRadius="16"
-                                        Background="{StaticResource BrandAccentGradient}"
-                                        VerticalAlignment="Center">
-                                    <TextBlock Text="›"
-                                               Foreground="#FFFFFF"
-                                               FontSize="18"
-                                               FontWeight="Bold"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center"
-                                               Margin="0,-2,0,0"/>
-                                </Border>
+                                    <!-- Animated Dual Up-Chevron Orb + Pulsing Neon Halo -->
+                                    <controls:AnimatedPullUpOrb Grid.Column="3"
+                                                                Width="36" Height="36"
+                                                                VerticalAlignment="Center"/>
+                                </Grid>
                             </Grid>
                         </Border>
                     </Grid>
 
                     <!-- ===================================================================== -->
-                    <!-- SCREEN 2: FULL-SCREEN SERVER LIST VIEW (All Locations + Active Card)  -->
+                    <!-- SCREEN 2: FULL-SCREEN SERVER LIST VIEW (Animated Bottom-Sheet Slide)  -->
                     <!-- ===================================================================== -->
-                    <Grid x:Name="LocationsPanel" Visibility="Collapsed" Background="{DynamicResource ThemeBgCanvas}">
+                    <Grid x:Name="LocationsPanel"
+                          Visibility="Collapsed"
+                          Background="{DynamicResource ThemeBgCanvas}"
+                          RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="LocationsPanelTranslate" Y="0"/>
+                        </Grid.RenderTransform>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
@@ -746,12 +770,22 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <!-- Header Bar (LTR layout for back button & title consistency) -->
-                        <Grid Grid.Row="0"
-                              FlowDirection="LeftToRight"
-                              Margin="18,15,18,10"
-                              Background="Transparent"
-                              MouseLeftButtonDown="HeroHeader_MouseLeftButtonDown">
+                        <!-- Header Bar + Top Sheet Pull-Down Handle (Swipe down or click ← to return Home) -->
+                        <StackPanel Grid.Row="0"
+                                    Background="Transparent"
+                                    MouseLeftButtonDown="LocationsHeader_MouseLeftButtonDown"
+                                    MouseMove="LocationsHeader_MouseMove"
+                                    MouseLeftButtonUp="LocationsHeader_MouseLeftButtonUp">
+                            <Border Width="42" Height="4"
+                                    CornerRadius="2"
+                                    Background="#66818CF8"
+                                    HorizontalAlignment="Center"
+                                    Margin="0,8,0,0"
+                                    Cursor="SizeNS"
+                                    ToolTip="بکشید به پایین برای بستن / Pull down to close"/>
+                            <Grid FlowDirection="LeftToRight"
+                                  Margin="18,9,18,10"
+                                  Background="Transparent">
                             <Button Width="36" Height="36"
                                     Style="{StaticResource FlatActionButton}"
                                     Padding="0"
@@ -783,7 +817,8 @@
                                         ToolTip="تنظیمات / Preferences"
                                         Click="OpenSettings_Click"/>
                             </StackPanel>
-                        </Grid>
+                            </Grid>
+                        </StackPanel>
 
                         <!-- PINNED CONNECTED SERVER HERO CARD (cc_ui_lab + Animated Slide-to-Disconnect) -->
                         <Border x:Name="ConnectedServerHeroCard"
@@ -983,7 +1018,7 @@
                             </Grid>
                         </StackPanel>
 
-                        <!-- Server Cards List (Uncropped 3:2 Flags + Country Name + Signal Bars + Speedometer + Select-and-Return) -->
+                        <!-- Server Cards List (Uncropped 3:2 Flags + Country Name + Signal Bars + Speedometer + Tactile Spring Hover) -->
                         <ListBox x:Name="ServersListBox"
                                  Grid.Row="4"
                                  Background="Transparent"
@@ -991,10 +1026,13 @@
                                  Margin="14,2,14,14"
                                  HorizontalContentAlignment="Stretch"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.RenderTransform>
+                                <TranslateTransform x:Name="ServersListTranslate" Y="0"/>
+                            </ListBox.RenderTransform>
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
                                     <Setter Property="Padding" Value="0"/>
-                                    <Setter Property="Margin" Value="0,0,0,8"/>
+                                    <Setter Property="Margin" Value="2,0,2,8"/>
                                     <Setter Property="Background" Value="Transparent"/>
                                     <Setter Property="Template">
                                         <Setter.Value>
@@ -1006,13 +1044,38 @@
                                                         CornerRadius="16"
                                                         Padding="12,10"
                                                         Cursor="Hand"
+                                                        RenderTransformOrigin="0.5,0.5"
                                                         MouseLeftButtonUp="ServerItemCard_MouseLeftButtonUp">
+                                                    <Border.RenderTransform>
+                                                        <TransformGroup>
+                                                            <ScaleTransform x:Name="RowScale" ScaleX="1" ScaleY="1"/>
+                                                            <TranslateTransform x:Name="RowLift" Y="0"/>
+                                                        </TransformGroup>
+                                                    </Border.RenderTransform>
                                                     <ContentPresenter/>
                                                 </Border>
                                                 <ControlTemplate.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True">
                                                         <Setter TargetName="ItemBd" Property="Background" Value="{DynamicResource ThemeBgRowHover}"/>
-                                                        <Setter TargetName="ItemBd" Property="BorderBrush" Value="#6D4AFF"/>
+                                                        <Setter TargetName="ItemBd" Property="BorderBrush" Value="#7C5CFC"/>
+                                                        <Trigger.EnterActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.013" Duration="0:0:0.15"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.013" Duration="0:0:0.15"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="-1.5" Duration="0:0:0.15"/>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.EnterActions>
+                                                        <Trigger.ExitActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.16"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.16"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.16"/>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.ExitActions>
                                                     </Trigger>
                                                     <Trigger Property="IsSelected" Value="True">
                                                         <Setter TargetName="ItemBd" Property="Background" Value="{DynamicResource ThemeBgRowSelected}"/>

@@ -1093,3 +1093,224 @@ class PowerRingButtonView(context: Context) : View(context) {
         canvas.drawLine(cx, cy - glyphR - context.dpF(3.5f), cx, cy + context.dpF(1.5f), iconArcPaint)
     }
 }
+
+/**
+ * Animated circular pull-up launch orb with pulsing neon radar halo and cascading dual upward chevrons (⌃⌃)
+ * enticing the user to swipe bottom-to-top or tap to open the Server List.
+ */
+class AnimatedPullUpOrbView(context: Context) : View(context) {
+    private var phase: Float = 0.22f
+    private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dpF(1.4f)
+    }
+    private val orbFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dpF(1.0f)
+        color = Color.argb(88, 255, 255, 255)
+    }
+    private val chevronPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val chevronPath = Path()
+
+    private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1280L
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+        addUpdateListener {
+            phase = it.animatedValue as Float
+            invalidate()
+        }
+    }
+
+    init {
+        isClickable = false
+        isFocusable = false
+        layoutDirection = LAYOUT_DIRECTION_LTR
+    }
+
+    private fun syncAnim() {
+        if (isAttachedToWindow && isShown) {
+            if (!animator.isRunning) animator.start()
+        } else {
+            if (animator.isRunning) animator.cancel()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        syncAnim()
+    }
+
+    override fun onDetachedFromWindow() {
+        animator.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncAnim()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val cx = w / 2f
+        val cy = h / 2f
+        val coreR = min(w, h) * 0.415f
+
+        // 1) Expanding outer pulse halo ring
+        val haloR = coreR + phase * context.dpF(4.3f)
+        val haloAlpha = ((1f - phase) * 155f).roundToInt().coerceIn(0, 255)
+        haloPaint.color = Color.argb(haloAlpha, 167, 139, 250)
+        canvas.drawCircle(cx, cy, haloR, haloPaint)
+
+        // 2) Core violet-indigo gradient orb + specular rim
+        orbFillPaint.shader = LinearGradient(
+            cx - coreR, cy - coreR, cx + coreR, cy + coreR,
+            intArrayOf(
+                Color.parseColor("#3B5BFF"),
+                Color.parseColor("#6D4AFF"),
+                Color.parseColor("#9333EA")
+            ),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, coreR, orbFillPaint)
+        orbFillPaint.shader = null
+        canvas.drawCircle(cx, cy, coreR, rimPaint)
+
+        // 3) Cascading dual upward chevrons (⌃ above ⌃) floating upward
+        val wave1 = sin(phase * 2.0 * PI).toFloat()
+        val wave2 = sin((phase - 0.22f) * 2.0 * PI).toFloat()
+        val lift = -sin(phase * PI).toFloat() * context.dpF(2.0f)
+
+        val alphaTop = (155f + (wave2 * 0.5f + 0.5f) * 100f).roundToInt().coerceIn(90, 255)
+        val alphaBot = (140f + (wave1 * 0.5f + 0.5f) * 115f).roundToInt().coerceIn(85, 255)
+
+        drawUpChevron(canvas, cx, cy - context.dpF(2.7f) + lift, context.dpF(4.6f), context.dpF(2.7f), alphaTop, context.dpF(2.05f))
+        drawUpChevron(canvas, cx, cy + context.dpF(3.1f) + lift * 0.75f, context.dpF(4.6f), context.dpF(2.7f), alphaBot, context.dpF(1.95f))
+    }
+
+    private fun drawUpChevron(canvas: Canvas, cx: Float, cy: Float, halfW: Float, halfH: Float, alpha: Int, stroke: Float) {
+        chevronPath.reset()
+        chevronPath.moveTo(cx - halfW, cy + halfH * 0.55f)
+        chevronPath.lineTo(cx, cy - halfH * 0.75f)
+        chevronPath.lineTo(cx + halfW, cy + halfH * 0.55f)
+        chevronPaint.strokeWidth = stroke
+        chevronPaint.color = Color.argb(alpha, 255, 255, 255)
+        canvas.drawPath(chevronPath, chevronPaint)
+    }
+}
+
+/**
+ * Ambient diagonal aurora shimmer + top glowing breathing pull-up grabber pill across the Home Server Selector Dock.
+ */
+class ServerDockShimmerView(context: Context) : View(context) {
+    private var t: Float = 0.35f
+    private val clipPath = Path()
+    private val cardRect = RectF()
+    private val pillRect = RectF()
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 2850L
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+        addUpdateListener {
+            t = it.animatedValue as Float
+            invalidate()
+        }
+    }
+
+    init {
+        isClickable = false
+        isFocusable = false
+        layoutDirection = LAYOUT_DIRECTION_LTR
+    }
+
+    private fun syncAnim() {
+        if (isAttachedToWindow && isShown) {
+            if (!animator.isRunning) animator.start()
+        } else {
+            if (animator.isRunning) animator.cancel()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        syncAnim()
+    }
+
+    override fun onDetachedFromWindow() {
+        animator.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncAnim()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 10f || h <= 10f) return
+
+        val corner = context.dpF(19.5f)
+        cardRect.set(0f, 0f, w, h)
+        canvas.save()
+        clipPath.reset()
+        clipPath.addRoundRect(cardRect, corner, corner, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+
+        // 1) Travelling diagonal aurora light sweep across the card
+        if (t < 0.68f) {
+            val p = t / 0.68f
+            val bandW = w * 0.44f
+            val x0 = -bandW + p * (w + bandW * 2f)
+            sheenPaint.shader = LinearGradient(
+                x0, 0f, x0 + bandW, h * 0.55f,
+                intArrayOf(
+                    Color.argb(0, 167, 139, 250),
+                    Color.argb(28, 167, 139, 250),
+                    Color.argb(44, 221, 214, 254),
+                    Color.argb(0, 129, 140, 248)
+                ),
+                floatArrayOf(0f, 0.45f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(cardRect, sheenPaint)
+            sheenPaint.shader = null
+        }
+
+        // 2) Top glowing pull-up grabber pill (breathing width & luminescence)
+        val breath = (0.5 + 0.5 * sin(t * 2.0 * PI)).toFloat()
+        val pillW = context.dpF(34f + breath * 12f)
+        val pillH = context.dpF(3.2f)
+        val pillX = (w - pillW) / 2f
+        val pillY = context.dpF(4.3f - breath * 0.7f)
+
+        val glowA = (38f + breath * 58f).roundToInt().coerceIn(0, 255)
+        val coreA = (125f + breath * 115f).roundToInt().coerceIn(0, 255)
+
+        pillPaint.color = Color.argb(glowA, 139, 92, 246)
+        pillRect.set(pillX - context.dpF(3f), pillY - context.dpF(1.2f), pillX + pillW + context.dpF(3f), pillY + pillH + context.dpF(1.2f))
+        canvas.drawRoundRect(pillRect, context.dpF(3f), context.dpF(3f), pillPaint)
+
+        pillPaint.color = Color.argb(coreA, 196, 181, 253)
+        pillRect.set(pillX, pillY, pillX + pillW, pillY + pillH)
+        canvas.drawRoundRect(pillRect, context.dpF(1.8f), context.dpF(1.8f), pillPaint)
+
+        canvas.restore()
+    }
+}
