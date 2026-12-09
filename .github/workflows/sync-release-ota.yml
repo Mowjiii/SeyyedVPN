@@ -25,6 +25,10 @@ on:
         default: 'false'
         type: string
 
+concurrency:
+  group: sync-release-ota
+  cancel-in-progress: false
+
 jobs:
   sync-ota:
     name: Deploy Backend Panel, Sync PasarGuard Servers & Push Direct OTA
@@ -111,9 +115,12 @@ jobs:
           fi
 
           echo "Syncing live PasarGuard servers into api.itcenter.blog Server Catalog..."
-          SRV_SYNC=$(curl -4 -fsS --max-time 30 -X POST "${API}/api/admin/servers/sync" \
-            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}")
-          echo "${SRV_SYNC}" | python3 -c "import sys, json; d=json.load(sys.stdin); print(f'Catalog ready: {len(d.get(\"servers\", []))} servers loaded (newly added: {d.get(\"added\", 0)})')"
+          if SRV_SYNC=$(curl -4 -fsS --max-time 25 -X POST "${API}/api/admin/servers/sync" \
+            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}"); then
+            echo "${SRV_SYNC}" | python3 -c "import sys, json; d=json.load(sys.stdin); print(f'Catalog ready: {len(d.get(\"servers\", []))} servers loaded (newly added: {d.get(\"added\", 0)})')"
+          else
+            echo "Warning: PasarGuard sync timed out; keeping existing server catalog intact."
+          fi
 
           echo "Pushing Windows OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
           curl -4 -fsS --max-time 60 -X POST "${API}/api/admin/releases" \
