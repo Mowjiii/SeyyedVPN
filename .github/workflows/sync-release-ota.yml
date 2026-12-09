@@ -30,10 +30,12 @@ jobs:
     name: Push GitHub Release Binaries to Direct OTA Server
     runs-on: ubuntu-latest
     steps:
-      - name: Download Release Assets & Push Direct OTA
+      - name: Ensure Healthy Multi-Worker OTA Service & Push Direct OTA
         env:
           OTA_API_URL: ${{ secrets.OTA_API_URL }}
           OTA_DEPLOY_TOKEN: ${{ secrets.OTA_DEPLOY_TOKEN }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PASS: ${{ secrets.VPS_SSH_PASS }}
           VER_NAME: ${{ inputs.version_name }}
           VER_CODE: ${{ inputs.version_code }}
           CL_FA: ${{ inputs.changelog_fa }}
@@ -47,13 +49,49 @@ jobs:
           AND_NAME="SeyyedVPN-Android-arm64-v${VER_NAME}-code${VER_CODE}.apk"
           BASE_GH="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VER_NAME}"
 
-          echo "Downloading ${WIN_NAME} and ${AND_NAME} from GitHub Release v${VER_NAME}..."
-          curl -4 -fsSL "${BASE_GH}/${WIN_NAME}" -o "/tmp/${WIN_NAME}"
-          curl -4 -fsSL "${BASE_GH}/${AND_NAME}" -o "/tmp/${AND_NAME}"
-          ls -lh "/tmp/${WIN_NAME}" "/tmp/${AND_NAME}"
+          if [ -n "${VPS_HOST:-}" ] && [ -n "${VPS_SSH_PASS:-}" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq sshpass >/dev/null
+            SSHPASS="${VPS_SSH_PASS}" sshpass -e ssh -o StrictHostKeyChecking=no -o ConnectTimeout=12 "root@${VPS_HOST}" 'bash -s' << 'REMOTE_EOF'
+          set -e
+          python3 - << 'PY_EOF'
+          import pathlib, re
+          p = pathlib.Path("/opt/seyyedvpn/app.py")
+          txt = p.read_text(encoding="utf-8")
+          if "import asyncio" not in txt:
+              txt = "import asyncio\n" + txt
+          old_pattern = re.compile(r"dest = DOWNLOADS_DIR / safe_name\s+.*?dl_url = f\"\{PUBLIC_BASE_URL\}/downloads/\{safe_name\}\"", re.DOTALL)
+          replacement = '''dest = DOWNLOADS_DIR / safe_name
+                  proc = await asyncio.create_subprocess_exec(
+                      "curl", "-4", "-fsSL", "--max-time", "120", "-o", str(dest), src_url,
+                      stdout=asyncio.subprocess.PIPE,
+                      stderr=asyncio.subprocess.PIPE,
+                  )
+                  _, err_out = await proc.communicate()
+                  if proc.returncode != 0 or not dest.exists() or dest.stat().st_size < 1024:
+                      raise HTTPException(status_code=502, detail=f"Failed fetching release asset: {err_out.decode(errors='ignore').strip()}")
+                  dl_url = f"{PUBLIC_BASE_URL}/downloads/{safe_name}"'''
+          txt2, n = old_pattern.subn(replacement, txt, count=1)
+          if n > 0:
+              p.write_text(txt2, encoding="utf-8")
+              print("Patched /opt/seyyedvpn/app.py to fast IPv4 curl fetch")
+          svc = pathlib.Path("/etc/systemd/system/seyyedvpn-api.service")
+          if svc.exists():
+              stxt = svc.read_text(encoding="utf-8")
+              if "--workers" not in stxt and "uvicorn" in stxt:
+                  stxt = stxt.replace("--port 8787", "--port 8787 --workers 2")
+                  svc.write_text(stxt, encoding="utf-8")
+                  print("Enabled 2 uvicorn workers in seyyedvpn-api.service")
+          PY_EOF
+          systemctl daemon-reload
+          python3 -m py_compile /opt/seyyedvpn/app.py
+          systemctl restart seyyedvpn-api.service
+          sleep 1.5
+          systemctl is-active seyyedvpn-api.service
+          REMOTE_EOF
+          fi
 
           echo "Pushing Windows OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
-          curl -4 -fsS --max-time 90 -X POST "${API}/api/admin/releases" \
+          curl -4 -fsS --max-time 60 -X POST "${API}/api/admin/releases" \
             -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
             -F "platform=windows" \
             -F "version_name=${VER_NAME}" \
@@ -61,11 +99,11 @@ jobs:
             -F "changelog_fa=${CL_FA}" \
             -F "changelog_en=${CL_EN}" \
             -F "is_force=${IS_FORCE}" \
-            -F "binary_file=@/tmp/${WIN_NAME}"
+            -F "fetch_from_url=${BASE_GH}/${WIN_NAME}"
           echo ""
 
           echo "Pushing Android OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
-          curl -4 -fsS --max-time 90 -X POST "${API}/api/admin/releases" \
+          curl -4 -fsS --max-time 60 -X POST "${API}/api/admin/releases" \
             -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
             -F "platform=android" \
             -F "version_name=${VER_NAME}" \
@@ -73,7 +111,7 @@ jobs:
             -F "changelog_fa=${CL_FA}" \
             -F "changelog_en=${CL_EN}" \
             -F "is_force=${IS_FORCE}" \
-            -F "binary_file=@/tmp/${AND_NAME}"
+            -F "fetch_from_url=${BASE_GH}/${AND_NAME}"
           echo ""
 
           echo "=== VERIFYING LIVE OTA ENDPOINTS ==="

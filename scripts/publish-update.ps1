@@ -163,7 +163,13 @@ $status = git status --porcelain
 if ($status) {
     git commit -m "Release v$VersionName (code $VersionCode): $ChangelogEn [skip-ota]"
 }
-git push -u origin main
+$gitProxyArgs = @()
+if (Get-NetTCPConnection -LocalPort 15808 -State Listen -ErrorAction SilentlyContinue) {
+    $gitProxyArgs = @("-c", "http.proxy=http://127.0.0.1:15808", "-c", "https.proxy=http://127.0.0.1:15808")
+} elseif (Get-NetTCPConnection -LocalPort 10808 -State Listen -ErrorAction SilentlyContinue) {
+    $gitProxyArgs = @("-c", "http.proxy=http://127.0.0.1:10808", "-c", "https.proxy=http://127.0.0.1:10808")
+}
+git @gitProxyArgs push -u origin main
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "git push failed with code $LASTEXITCODE" }
 Pop-Location
 $ErrorActionPreference = $prevEap
