@@ -98,6 +98,8 @@ jobs:
           df -h / | tail -n 1
 
           echo '${TAR_B64}' | base64 -d | tar -xzf - -C /opt/seyyedvpn
+          chmod 755 /opt /opt/seyyedvpn
+          chmod 700 /opt/seyyedvpn/data 2>/dev/null || true
           chmod -R a+rX /opt/seyyedvpn/static /opt/seyyedvpn/downloads
           PEPPER_B64='${PEPPER_B64}' python3 - << 'PY_EOF'
           import os, re, base64, pathlib, sqlite3
@@ -215,8 +217,11 @@ jobs:
           echo "ANDROID: \${AND_JSON}"
           echo "\${WIN_JSON}" | grep -q "\"version_code\":${VER_CODE}"
           echo "\${AND_JSON}" | grep -q "\"version_code\":${VER_CODE}"
-          curl -4 -fsSI --max-time 10 --resolve "api.itcenter.blog:443:127.0.0.1" "https://api.itcenter.blog/admin" | head -n 3
-          curl -4 -fsSI --max-time 10 --resolve "api.itcenter.blog:443:127.0.0.1" "https://api.itcenter.blog/static/flags/us.png" | head -n 3
+          ADMIN_CODE=\$(curl -4 -fsS -o /dev/null -w "%{http_code}" --max-time 10 --resolve "api.itcenter.blog:443:127.0.0.1" "https://api.itcenter.blog/admin")
+          FLAG_CODE=\$(curl -4 -fsS -o /dev/null -w "%{http_code}" --max-time 10 --resolve "api.itcenter.blog:443:127.0.0.1" "https://api.itcenter.blog/static/flags/us.png")
+          APK_CODE=\$(curl -4 -fsSI -o /dev/null -w "%{http_code}" --max-time 10 --resolve "api.itcenter.blog:443:127.0.0.1" "https://api.itcenter.blog/downloads/SeyyedVPN-android-v${VER_NAME}-code${VER_CODE}.apk")
+          echo "HTTPS STATUS -> /admin=\${ADMIN_CODE} | /static/flags/us.png=\${FLAG_CODE} | /downloads/apk=\${APK_CODE}"
+          [ "\${ADMIN_CODE}" = "200" ] && [ "\${FLAG_CODE}" = "200" ] && [ "\${APK_CODE}" = "200" ]
           free -m
           echo "ALL PANEL, NGINX HTTPS, SERVER CATALOG & OTA CHECKS PASSED 100%!"
           REMOTE_EOF
