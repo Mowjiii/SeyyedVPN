@@ -207,7 +207,24 @@ if ($GhToken) {
 }
 
 # 9. Directly Push Live In-App OTA Update to BOTH Windows & Android!
-if ($OtaToken) {
+if ($GhToken) {
+    Write-Host ">>> Dispatching High-Speed Cloud OTA Sync (sync-release-ota.yml) for v$VersionName (code $VersionCode)..."
+    $ghHeaders = @{ Authorization = "Bearer $GhToken"; Accept = "application/vnd.github+json"; "User-Agent" = "SeyyedVPN-Publisher" }
+    $forceStr = if ($ForceUpdate.IsPresent) { "true" } else { "false" }
+    $dispBody = @{
+        ref = "main"
+        inputs = @{
+            version_name = "$VersionName"
+            version_code = "$VersionCode"
+            changelog_fa = "$ChangelogFa"
+            changelog_en = "$ChangelogEn"
+            is_force     = "$forceStr"
+        }
+    } | ConvertTo-Json -Depth 4
+    Invoke-RestMethod -Uri "https://api.github.com/repos/Mowjiii/SeyyedVPN/actions/workflows/sync-release-ota.yml/dispatches" `
+      -Headers $ghHeaders -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($dispBody)) -ContentType "application/json; charset=utf-8"
+    Write-Host ">>> SUCCESS: v$VersionName (code $VersionCode) pushed to GitHub & Cloud Direct OTA Sync dispatched! <<<" -ForegroundColor Green
+} elseif ($OtaToken) {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     $forceStr = if ($ForceUpdate.IsPresent) { "true" } else { "false" }

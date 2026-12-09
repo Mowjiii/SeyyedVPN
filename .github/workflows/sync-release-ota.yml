@@ -1,0 +1,89 @@
+name: Sync GitHub Release to Direct OTA
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name (e.g. 2.7.0)'
+        required: true
+        type: string
+      version_code:
+        description: 'Monotonic integer version code (e.g. 270)'
+        required: true
+        type: string
+      changelog_fa:
+        description: 'Persian changelog'
+        required: true
+        type: string
+      changelog_en:
+        description: 'English changelog'
+        required: true
+        type: string
+      is_force:
+        description: 'Mandatory update?'
+        required: false
+        default: 'false'
+        type: string
+
+jobs:
+  sync-ota:
+    name: Push GitHub Release Binaries to Direct OTA Server
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Release Assets & Push Direct OTA
+        env:
+          OTA_API_URL: ${{ secrets.OTA_API_URL }}
+          OTA_DEPLOY_TOKEN: ${{ secrets.OTA_DEPLOY_TOKEN }}
+          VER_NAME: ${{ inputs.version_name }}
+          VER_CODE: ${{ inputs.version_code }}
+          CL_FA: ${{ inputs.changelog_fa }}
+          CL_EN: ${{ inputs.changelog_en }}
+          IS_FORCE: ${{ inputs.is_force }}
+        run: |
+          set -euo pipefail
+          API="${OTA_API_URL:-https://api.itcenter.blog}"
+          API="${API%/}"
+          WIN_NAME="SeyyedVPN-Setup-v${VER_NAME}-code${VER_CODE}.exe"
+          AND_NAME="SeyyedVPN-Android-arm64-v${VER_NAME}-code${VER_CODE}.apk"
+          BASE_GH="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VER_NAME}"
+
+          echo "Downloading ${WIN_NAME} and ${AND_NAME} from GitHub Release v${VER_NAME}..."
+          curl -4 -fsSL "${BASE_GH}/${WIN_NAME}" -o "/tmp/${WIN_NAME}"
+          curl -4 -fsSL "${BASE_GH}/${AND_NAME}" -o "/tmp/${AND_NAME}"
+          ls -lh "/tmp/${WIN_NAME}" "/tmp/${AND_NAME}"
+
+          echo "Pushing Windows OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
+          curl -4 -fsS --max-time 90 -X POST "${API}/api/admin/releases" \
+            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+            -F "platform=windows" \
+            -F "version_name=${VER_NAME}" \
+            -F "version_code=${VER_CODE}" \
+            -F "changelog_fa=${CL_FA}" \
+            -F "changelog_en=${CL_EN}" \
+            -F "is_force=${IS_FORCE}" \
+            -F "binary_file=@/tmp/${WIN_NAME}"
+          echo ""
+
+          echo "Pushing Android OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
+          curl -4 -fsS --max-time 90 -X POST "${API}/api/admin/releases" \
+            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+            -F "platform=android" \
+            -F "version_name=${VER_NAME}" \
+            -F "version_code=${VER_CODE}" \
+            -F "changelog_fa=${CL_FA}" \
+            -F "changelog_en=${CL_EN}" \
+            -F "is_force=${IS_FORCE}" \
+            -F "binary_file=@/tmp/${AND_NAME}"
+          echo ""
+
+          echo "=== VERIFYING LIVE OTA ENDPOINTS ==="
+          WIN_JSON=$(curl -4 -fsS "${API}/api/v1/client/update-check?platform=windows&version_code=0")
+          AND_JSON=$(curl -4 -fsS "${API}/api/v1/client/update-check?platform=android&version_code=0")
+          echo "WINDOWS: ${WIN_JSON}"
+          echo "ANDROID: ${AND_JSON}"
+          echo "${WIN_JSON}" | grep -q "\"version_code\":${VER_CODE}"
+          echo "${AND_JSON}" | grep -q "\"version_code\":${VER_CODE}"
+
+          curl -4 -fsSI "${API}/downloads/${WIN_NAME}" | grep -iE "HTTP/|content-length"
+          curl -4 -fsSI "${API}/downloads/SeyyedVPN-android-v${VER_NAME}-code${VER_CODE}.apk" | grep -iE "HTTP/|content-length"
+          echo "ALL OTA CHECKS PASSED 100%!"
