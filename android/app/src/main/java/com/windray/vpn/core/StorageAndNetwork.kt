@@ -666,8 +666,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 293
-    const val CURRENT_VERSION_NAME = "2.9.3"
+    const val CURRENT_VERSION_CODE = 294
+    const val CURRENT_VERSION_NAME = "2.9.4"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
 
@@ -756,11 +756,12 @@ object BackendApi {
             postJson("/api/v1/auth/code", req)
         }
 
-    suspend fun syncSession(sessionToken: String, deviceId: String): SyncPayloadResult = withContext(Dispatchers.IO) {
+    suspend fun syncSession(sessionToken: String, deviceId: String, forceFresh: Boolean = true): SyncPayloadResult = withContext(Dispatchers.IO) {
         val conn = ResilientDnsHttps.openConnection("$BASE_URL/api/v1/client/sync", 15000, 25000).apply {
             requestMethod = "POST"
             setRequestProperty("Authorization", "Bearer $sessionToken")
             setRequestProperty("X-Device-Id", deviceId)
+            setRequestProperty("X-Force-Refresh", if (forceFresh) "1" else "0")
         }
         try {
             val code = conn.responseCode

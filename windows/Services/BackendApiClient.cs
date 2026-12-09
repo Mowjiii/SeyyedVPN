@@ -93,6 +93,7 @@ public class BackendApiClient
         var handler = new SocketsHttpHandler
         {
             UseProxy = useProxy,
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
             PooledConnectionLifetime = TimeSpan.FromMinutes(3),
             ConnectCallback = async (ctx, ct) =>
             {
@@ -327,13 +328,14 @@ public class BackendApiClient
         return JsonDocument.Parse(raw);
     }
 
-    public async Task<SyncResultDto> SyncSessionAsync(string sessionToken, string deviceId)
+    public async Task<SyncResultDto> SyncSessionAsync(string sessionToken, string deviceId, bool forceFresh = true)
     {
         string body = await SendWithFallbackAsync(() =>
         {
             var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sync");
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
             req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
+            req.Headers.TryAddWithoutValidation("X-Force-Refresh", forceFresh ? "1" : "0");
             return req;
         });
 

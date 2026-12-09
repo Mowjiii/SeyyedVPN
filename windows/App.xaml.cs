@@ -95,7 +95,11 @@ public partial class App : Application
             {
                 Dispatcher.BeginInvoke(() =>
                 {
-                    if (MainWindow != null)
+                    if (MainWindow is MainWindow mw)
+                    {
+                        mw.RestoreFromTray();
+                    }
+                    else if (MainWindow != null)
                     {
                         MainWindow.Show();
                         if (MainWindow.WindowState == WindowState.Minimized)

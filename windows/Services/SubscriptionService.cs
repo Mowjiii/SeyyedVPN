@@ -5,21 +5,12 @@ namespace WindRay.Services;
 
 public class SubscriptionService
 {
-    private static readonly HttpClient Http = CreateClient();
+    private static readonly HttpClient Http = CreateClient(useProxy: true, TimeSpan.FromSeconds(18));
+    private static readonly HttpClient DirectHttp = CreateClient(useProxy: false, TimeSpan.FromSeconds(14));
 
-    private static HttpClient CreateClient()
+    private static HttpClient CreateClient(bool useProxy, TimeSpan timeout)
     {
-        var handler = new HttpClientHandler
-        {
-            AutomaticDecompression = System.Net.DecompressionMethods.All,
-            UseProxy = false // Direct fetch or system default? Actually UseProxy=true allows updating over existing VPN!
-        };
-        handler.UseProxy = true;
-
-        var client = new HttpClient(handler)
-        {
-            Timeout = TimeSpan.FromSeconds(20)
-        };
+        var client = BackendApiClient.CreateResilientHttpClient(timeout, useProxy);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("v2rayN/6.60 (Windows NT 10.0; Win64; x64) Sing-Box/1.14");
         client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
         return client;
@@ -27,41 +18,58 @@ public class SubscriptionService
 
     public async Task<List<ServerProfile>> FetchSubscriptionAsync(SubscriptionItem sub, CancellationToken ct = default)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, sub.Url);
-        using var resp = await Http.SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
-
-        // Parse Profile-Title header if subscription has default name
-        if (resp.Headers.TryGetValues("profile-title", out var titles) ||
-            resp.Headers.TryGetValues("Profile-Title", out titles))
+        HttpResponseMessage? resp = null;
+        try
         {
-            string rawTitle = titles.FirstOrDefault() ?? "";
-            if (rawTitle.StartsWith("base64:", StringComparison.OrdinalIgnoreCase))
+            try
             {
-                string? decoded = V2RayLinkParser.TryDecodeBase64(rawTitle["base64:".Length..]);
-                if (!string.IsNullOrWhiteSpace(decoded))
-                    rawTitle = decoded.Trim();
+                using var req = new HttpRequestMessage(HttpMethod.Get, sub.Url);
+                resp = await Http.SendAsync(req, ct);
             }
-            if (!string.IsNullOrWhiteSpace(rawTitle) &&
-                (sub.Name.StartsWith("Subscription", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(sub.Name)))
+            catch
             {
-                sub.Name = rawTitle;
+                resp?.Dispose();
+                using var reqDirect = new HttpRequestMessage(HttpMethod.Get, sub.Url);
+                resp = await DirectHttp.SendAsync(reqDirect, ct);
             }
-        }
+            resp.EnsureSuccessStatusCode();
 
-        // Parse Subscription-Userinfo: upload=123; download=456; total=789; expire=1799999999
-        if (resp.Headers.TryGetValues("subscription-userinfo", out var userInfos) ||
-            resp.Headers.TryGetValues("Subscription-Userinfo", out userInfos))
+            // Parse Profile-Title header if subscription has default name
+            if (resp.Headers.TryGetValues("profile-title", out var titles) ||
+                resp.Headers.TryGetValues("Profile-Title", out titles))
+            {
+                string rawTitle = titles.FirstOrDefault() ?? "";
+                if (rawTitle.StartsWith("base64:", StringComparison.OrdinalIgnoreCase))
+                {
+                    string? decoded = V2RayLinkParser.TryDecodeBase64(rawTitle["base64:".Length..]);
+                    if (!string.IsNullOrWhiteSpace(decoded))
+                        rawTitle = decoded.Trim();
+                }
+                if (!string.IsNullOrWhiteSpace(rawTitle) &&
+                    (sub.Name.StartsWith("Subscription", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(sub.Name)))
+                {
+                    sub.Name = rawTitle;
+                }
+            }
+
+            // Parse Subscription-Userinfo: upload=123; download=456; total=789; expire=1799999999
+            if (resp.Headers.TryGetValues("subscription-userinfo", out var userInfos) ||
+                resp.Headers.TryGetValues("Subscription-Userinfo", out userInfos))
+            {
+                ParseUserInfoHeader(userInfos.FirstOrDefault() ?? "", sub);
+            }
+
+            string body = await resp.Content.ReadAsStringAsync(ct);
+            var (profiles, _) = V2RayLinkParser.ParseInput(body, sub.Name, sub.Id);
+
+            sub.ServerCount = profiles.Count;
+            sub.LastUpdated = DateTime.Now;
+            return profiles;
+        }
+        finally
         {
-            ParseUserInfoHeader(userInfos.FirstOrDefault() ?? "", sub);
+            resp?.Dispose();
         }
-
-        string body = await resp.Content.ReadAsStringAsync(ct);
-        var (profiles, _) = V2RayLinkParser.ParseInput(body, sub.Name, sub.Id);
-
-        sub.ServerCount = profiles.Count;
-        sub.LastUpdated = DateTime.Now;
-        return profiles;
     }
 
     private static void ParseUserInfoHeader(string header, SubscriptionItem sub)

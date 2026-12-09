@@ -78,7 +78,7 @@ public partial class MainWindow : Window
     private Storyboard? _spinnerStoryboard;
     private Storyboard? _pulseStoryboard;
 
-    // System Tray
+    // System Tray & Open/Close Auto-Refresh Lifecycle
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private System.Drawing.Icon? _iconDisconnected;
     private System.Drawing.Icon? _iconConnecting;
@@ -86,6 +86,10 @@ public partial class MainWindow : Window
     private System.Windows.Forms.ToolStripMenuItem? _trayConnectItem;
     private bool _isExplicitExit;
     private bool _handingOffToAdmin;
+    private bool _autoOpenSyncBusy;
+    private DateTime _lastAutoOpenSyncUtc = DateTime.MinValue;
+    private bool _wasHiddenToTray;
+    private DateTime _lastHiddenToTrayUtc = DateTime.MinValue;
 
     private readonly Queue<string> _logBuffer = new();
     private const int MaxLogLines = 300;
@@ -231,12 +235,6 @@ public partial class MainWindow : Window
         // Check in-app update & announcements from https://api.itcenter.blog
         _ = CheckRemoteUpdatesAndAnnouncementsAsync();
 
-        // Refresh encrypted session with PasarGuard live
-        if (!string.IsNullOrWhiteSpace(_vault.SessionToken))
-        {
-            _ = RefreshSessionSilentAsync();
-        }
-
         _ = Task.Run(async () =>
         {
             string ip = await PingService.FetchDirectPublicIpAsync();
@@ -248,9 +246,18 @@ public partial class MainWindow : Window
         });
 
         bool forceAutoConnect = App.LaunchArgs.Any(a => a.Equals("--autoconnect", StringComparison.OrdinalIgnoreCase));
-        if (!string.IsNullOrWhiteSpace(_vault.SessionToken) && (_settings.AutoConnectOnStartup || forceAutoConnect) && _selectedProfile != null)
+        bool shouldAutoConnect = (!string.IsNullOrWhiteSpace(_vault.SessionToken) || _externalSubs.Count > 0)
+                                 && (_settings.AutoConnectOnStartup || forceAutoConnect);
+
+        if (shouldAutoConnect)
         {
-            await ConnectAsync(_selectedProfile);
+            await RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
+            if (_selectedProfile != null)
+                await ConnectAsync(_selectedProfile);
+        }
+        else
+        {
+            _ = RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
         }
     }
 
@@ -681,11 +688,11 @@ public partial class MainWindow : Window
         await RefreshSessionSilentAsync(notifyToast: true);
     }
 
-    private async Task RefreshSessionSilentAsync(bool notifyToast = false)
+    private async Task RefreshSessionSilentAsync(bool notifyToast = false, bool forceFresh = true)
     {
         try
         {
-            var sync = await _apiClient.SyncSessionAsync(_vault.SessionToken, _settings.DeviceId);
+            var sync = await _apiClient.SyncSessionAsync(_vault.SessionToken, _settings.DeviceId, forceFresh);
             ApplySyncedPayload(sync);
             if (notifyToast)
                 ShowToast(_settings.Language == "fa" ? "اشتراک و سرورها بروزرسانی شد" : "Account & servers synced");
@@ -702,6 +709,48 @@ public partial class MainWindow : Window
             {
                 ShowToast(ex.Message);
             }
+        }
+    }
+
+    public async Task RefreshAllSubscriptionsOnOpenAsync(bool forceImmediate = false)
+    {
+        if (_autoOpenSyncBusy) return;
+        if (!forceImmediate && (DateTime.UtcNow - _lastAutoOpenSyncUtc).TotalSeconds < 3.0) return;
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken) && _externalSubs.Count == 0) return;
+
+        _autoOpenSyncBusy = true;
+        _lastAutoOpenSyncUtc = DateTime.UtcNow;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_vault.SessionToken))
+            {
+                await RefreshSessionSilentAsync(notifyToast: false, forceFresh: true);
+            }
+
+            if (_externalSubs.Count > 0)
+            {
+                await RefreshExternalSubscriptionsSilentAsync(notifyToast: false);
+            }
+
+            AppendLog("[SYNC] Subscription links updated automatically.");
+
+            var untested = _allProfiles.Where(p => p.LatencyMs == -1).ToList();
+            if (untested.Count > 0 && !_isConnected && !_isConnecting)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await PingService.PingAllAsync(untested);
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        RefreshServerList();
+                        UpdateActiveServerHeroUi();
+                    });
+                });
+            }
+        }
+        finally
+        {
+            _autoOpenSyncBusy = false;
         }
     }
 
@@ -809,7 +858,7 @@ public partial class MainWindow : Window
                 _lastServersRev = serversRev;
                 if (hadPrevRev)
                 {
-                    await RefreshSessionSilentAsync(notifyToast: false);
+                    await RefreshSessionSilentAsync(notifyToast: false, forceFresh: false);
                 }
             }
         }
@@ -1450,6 +1499,58 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task RefreshExternalSubscriptionsSilentAsync(bool notifyToast = false)
+    {
+        if (_externalSubs.Count == 0) return;
+
+        bool anyUpdated = false;
+        foreach (var sub in _externalSubs.ToList())
+        {
+            try
+            {
+                var prevByKey = new Dictionary<string, ServerProfile>(StringComparer.OrdinalIgnoreCase);
+                foreach (var oldP in _vault.ExternalProfiles.Where(p => p.SubscriptionId == sub.Id))
+                {
+                    prevByKey.TryAdd($"{oldP.Address}:{oldP.Port}:{oldP.Protocol}", oldP);
+                }
+
+                var fetched = await _subService.FetchSubscriptionAsync(sub);
+                foreach (var p in fetched)
+                {
+                    p.RawUri = "";
+                    p.IsLocked = true;
+                    p.SubscriptionId = sub.Id;
+                    p.GroupName = sub.Name;
+                    if (prevByKey.TryGetValue($"{p.Address}:{p.Port}:{p.Protocol}", out var prev))
+                    {
+                        p.Id = prev.Id;
+                        p.IsFavorite = prev.IsFavorite;
+                        p.LatencyMs = prev.LatencyMs;
+                        p.JitterMs = prev.JitterMs;
+                        p.DownMBps = prev.DownMBps;
+                        p.UpMBps = prev.UpMBps;
+                    }
+                }
+
+                _vault.ExternalProfiles.RemoveAll(p => p.SubscriptionId == sub.Id);
+                _vault.ExternalProfiles.AddRange(fetched);
+                anyUpdated = true;
+            }
+            catch { }
+        }
+
+        if (anyUpdated)
+        {
+            _vault.ExternalSubscriptions = _externalSubs.ToList();
+            _storage.SaveVault(_vault);
+            RebuildCombinedProfiles();
+            RefreshServerList();
+            SubsListBox.Items.Refresh();
+            if (notifyToast)
+                ShowToast(_settings.Language == "fa" ? "تمامی ساب‌ها بروزرسانی شدند" : "External subscriptions updated");
+        }
+    }
+
     private async void UpdateAllSubs_Click(object sender, RoutedEventArgs e)
     {
         if (_externalSubs.Count == 0)
@@ -1461,22 +1562,7 @@ public partial class MainWindow : Window
         UpdateAllSubsBtn.IsEnabled = false;
         try
         {
-            foreach (var sub in _externalSubs.ToList())
-            {
-                try
-                {
-                    var fetched = await _subService.FetchSubscriptionAsync(sub);
-                    foreach (var p in fetched) { p.RawUri = ""; p.IsLocked = true; p.SubscriptionId = sub.Id; p.GroupName = sub.Name; }
-                    _vault.ExternalProfiles.RemoveAll(p => p.SubscriptionId == sub.Id);
-                    _vault.ExternalProfiles.AddRange(fetched);
-                }
-                catch { }
-            }
-            _vault.ExternalSubscriptions = _externalSubs.ToList();
-            _storage.SaveVault(_vault);
-            RebuildCombinedProfiles();
-            RefreshServerList();
-            ShowToast(_settings.Language == "fa" ? "تمامی ساب‌ها بروزرسانی شدند" : "External subscriptions updated");
+            await RefreshExternalSubscriptionsSilentAsync(notifyToast: true);
         }
         finally
         {
@@ -1489,14 +1575,36 @@ public partial class MainWindow : Window
         if ((sender as FrameworkElement)?.Tag is not SubscriptionItem sub) return;
         try
         {
+            var prevByKey = new Dictionary<string, ServerProfile>(StringComparer.OrdinalIgnoreCase);
+            foreach (var oldP in _vault.ExternalProfiles.Where(p => p.SubscriptionId == sub.Id))
+            {
+                prevByKey.TryAdd($"{oldP.Address}:{oldP.Port}:{oldP.Protocol}", oldP);
+            }
+
             var fetched = await _subService.FetchSubscriptionAsync(sub);
-            foreach (var p in fetched) { p.RawUri = ""; p.IsLocked = true; p.SubscriptionId = sub.Id; p.GroupName = sub.Name; }
+            foreach (var p in fetched)
+            {
+                p.RawUri = "";
+                p.IsLocked = true;
+                p.SubscriptionId = sub.Id;
+                p.GroupName = sub.Name;
+                if (prevByKey.TryGetValue($"{p.Address}:{p.Port}:{p.Protocol}", out var prev))
+                {
+                    p.Id = prev.Id;
+                    p.IsFavorite = prev.IsFavorite;
+                    p.LatencyMs = prev.LatencyMs;
+                    p.JitterMs = prev.JitterMs;
+                    p.DownMBps = prev.DownMBps;
+                    p.UpMBps = prev.UpMBps;
+                }
+            }
             _vault.ExternalProfiles.RemoveAll(p => p.SubscriptionId == sub.Id);
             _vault.ExternalProfiles.AddRange(fetched);
             _vault.ExternalSubscriptions = _externalSubs.ToList();
             _storage.SaveVault(_vault);
             RebuildCombinedProfiles();
             RefreshServerList();
+            SubsListBox.Items.Refresh();
             ShowToast($"{sub.Name} ({fetched.Count})");
         }
         catch (Exception ex)
@@ -1584,12 +1692,27 @@ public partial class MainWindow : Window
         _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
     }
 
-    private void RestoreFromTray()
+    private void HideToTray()
     {
+        _wasHiddenToTray = true;
+        _lastHiddenToTrayUtc = DateTime.UtcNow;
+        Hide();
+    }
+
+    public void RestoreFromTray()
+    {
+        bool shouldRefreshOnReopen = _wasHiddenToTray && (DateTime.UtcNow - _lastHiddenToTrayUtc).TotalSeconds >= 1.5;
+        _wasHiddenToTray = false;
+
         Show();
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
         Activate();
+
+        if (shouldRefreshOnReopen)
+        {
+            _ = RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
+        }
     }
 
     private void UpdateTrayStatus()
@@ -3152,7 +3275,7 @@ public partial class MainWindow : Window
     private void CloseWindow_Click(object sender, RoutedEventArgs e)
     {
         if (_settings.MinimizeToTrayOnClose)
-            Hide();
+            HideToTray();
         else
             ExitApplicationCleanly();
     }
@@ -3162,7 +3285,7 @@ public partial class MainWindow : Window
         if (!_isExplicitExit && _settings.MinimizeToTrayOnClose)
         {
             e.Cancel = true;
-            Hide();
+            HideToTray();
             return;
         }
         CleanupBeforeShutdownSync();

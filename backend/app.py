@@ -894,7 +894,7 @@ async def _refresh_account_cache_bg(account_id: int, pg_username: str, sub_url: 
     except Exception:
         pass
 
-async def build_sync_response(account: sqlite3.Row, session_token: str, device_id: str) -> dict:
+async def build_sync_response(account: sqlite3.Row, session_token: str, device_id: str, force_fresh: bool = False) -> dict:
     now = int(time.time())
     cached_links: list[str] = []
     cached_pg: dict = {}
@@ -909,8 +909,8 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
     pg_user: Optional[dict] = None
     raw_links: list[str] = []
 
-    # Fast path (< 20ms!): serve fresh local cache if updated within 90s and refresh asynchronously
-    if cached_links and cached_pg and (now - cached_at) < 90:
+    # Fast path (< 20ms!): serve local cache if updated within 90s UNLESS client requested live refresh on app open/reopen
+    if not force_fresh and cached_links and cached_pg and (now - cached_at) < 90:
         pg_user = cached_pg
         raw_links = cached_links
         asyncio.create_task(_refresh_account_cache_bg(account["id"], account["pg_username"], account["sub_url"]))
@@ -1191,13 +1191,16 @@ async def auth_code(req: CodeAuthRequest):
 
 @app.post("/api/v1/client/sync")
 async def client_sync(
+    fresh: int = 0,
     authorization: Optional[str] = Header(default=None),
-    x_device_id: Optional[str] = Header(default=None)
+    x_device_id: Optional[str] = Header(default=None),
+    x_force_refresh: Optional[str] = Header(default=None),
 ):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Session expired")
     tok = authorization[7:].strip()
     dev_id = (x_device_id or "").strip()
+    force_fresh = (fresh == 1) or ((x_force_refresh or "").strip().lower() in ("1", "true", "yes"))
 
     with get_db() as db:
         dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
@@ -1211,7 +1214,7 @@ async def client_sync(
         db.execute("UPDATE devices SET last_seen_at = ? WHERE id = ?", (int(time.time()), dev["id"]))
         db.commit()
 
-    return await build_sync_response(acc, tok, dev["device_id"])
+    return await build_sync_response(acc, tok, dev["device_id"], force_fresh=force_fresh)
 
 # Cache PasarGuard user status for 30s per pg_username so 5s heartbeats don't flood PasarGuard API
 _pg_status_cache: dict[str, tuple[float, str]] = {}

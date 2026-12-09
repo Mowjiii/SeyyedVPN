@@ -259,6 +259,10 @@ class MainActivity : Activity() {
     private var updateDownloadJob: Job? = null
     private var pendingInstallApkFile: File? = null
     private var isBatchSpeedRunning = false
+    private var isOpenSyncBusy = false
+    private var lastOpenSyncAtMs = 0L
+    private var wasStoppedInBackground = false
+    private var lastStoppedAtMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -288,8 +292,8 @@ class MainActivity : Activity() {
             }
         }
 
-        if (vault.sessionToken.isNotBlank()) {
-            initialSyncJob = uiScope.launch { syncAccountSilent(notifyUser = false) }
+        if (vault.sessionToken.isNotBlank() || vault.externalSubs.isNotEmpty()) {
+            initialSyncJob = uiScope.launch { refreshAllLinksOnAppOpen(forceImmediate = true) }
         }
 
         uiScope.launch {
@@ -304,6 +308,25 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         handleDeepLink(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (wasStoppedInBackground) {
+            wasStoppedInBackground = false
+            val closedElapsedMs = System.currentTimeMillis() - lastStoppedAtMs
+            if (closedElapsedMs >= 1500L && pendingInstallApkFile == null) {
+                initialSyncJob = uiScope.launch { refreshAllLinksOnAppOpen(forceImmediate = true) }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            wasStoppedInBackground = true
+            lastStoppedAtMs = System.currentTimeMillis()
+        }
     }
 
     override fun onResume() {
@@ -1955,9 +1978,9 @@ class MainActivity : Activity() {
         }
     }
 
-    private suspend fun syncAccountSilent(notifyUser: Boolean) {
+    private suspend fun syncAccountSilent(notifyUser: Boolean, forceFresh: Boolean = true) {
         try {
-            val res = BackendApi.syncSession(vault.sessionToken, settings.deviceId)
+            val res = BackendApi.syncSession(vault.sessionToken, settings.deviceId, forceFresh = forceFresh)
             applySyncResult(res)
             if (notifyUser) toast(if (settings.language == "fa") "اشتراک همگام‌سازی شد" else "Account synced")
         } catch (e: Exception) {
@@ -1967,6 +1990,77 @@ class MainActivity : Activity() {
             } else if (notifyUser) {
                 toast(m)
             }
+        }
+    }
+
+    private suspend fun refreshExternalSubsSilent(notifyUser: Boolean = false) {
+        if (vault.externalSubs.isEmpty()) return
+        var anyUpdated = false
+        for (s in vault.externalSubs.toList()) {
+            try {
+                val prevByKey = vault.externalProfiles
+                    .filter { it.subscriptionId == s.id }
+                    .associateBy { "${it.address}:${it.port}:${it.protocol}".lowercase() }
+                val fetched = SubscriptionFetcher.fetch(s)
+                fetched.forEach { p ->
+                    val prev = prevByKey["${p.address}:${p.port}:${p.protocol}".lowercase()]
+                    if (prev != null) {
+                        p.id = prev.id
+                        p.isFavorite = prev.isFavorite
+                        p.latencyMs = prev.latencyMs
+                        p.jitterMs = prev.jitterMs
+                        p.downMBps = prev.downMBps
+                        p.upMBps = prev.upMBps
+                    }
+                }
+                vault.externalProfiles.removeAll { it.subscriptionId == s.id }
+                vault.externalProfiles.addAll(fetched)
+                anyUpdated = true
+            } catch (_: Exception) {}
+        }
+        if (anyUpdated) {
+            storage.saveVault(vault)
+            rebuildCombinedProfiles()
+            if (::subsAdapter.isInitialized) subsAdapter.notifyDataSetChanged()
+            updateActiveHeroCard()
+            updateConnectedHeroCard()
+            refreshVisibleServers()
+            if (notifyUser) {
+                toast(if (settings.language == "fa") "تمامی ساب‌ها بروزرسانی شدند" else "Subscriptions updated")
+            }
+        }
+    }
+
+    private suspend fun refreshAllLinksOnAppOpen(forceImmediate: Boolean = false) {
+        if (isOpenSyncBusy) return
+        val now = System.currentTimeMillis()
+        if (!forceImmediate && now - lastOpenSyncAtMs < 3000L) return
+        if (vault.sessionToken.isBlank() && vault.externalSubs.isEmpty()) return
+
+        isOpenSyncBusy = true
+        lastOpenSyncAtMs = now
+        try {
+            if (vault.sessionToken.isNotBlank()) {
+                syncAccountSilent(notifyUser = false, forceFresh = true)
+            }
+            if (vault.externalSubs.isNotEmpty()) {
+                refreshExternalSubsSilent(notifyUser = false)
+            }
+            VpnStateBus.appendLog("[SYNC] Subscription links updated automatically.")
+
+            if (latestSnapshot.state == TunnelState.DISCONNECTED && !isBatchSpeedRunning) {
+                val untested = allProfiles.filter { it.latencyMs == -1 }
+                if (untested.isNotEmpty()) {
+                    uiScope.launch {
+                        NetworkTester.pingAll(untested, settings) {
+                            if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+                            updateActiveHeroCard()
+                        }
+                    }
+                }
+            }
+        } finally {
+            isOpenSyncBusy = false
         }
     }
 
@@ -3016,18 +3110,7 @@ class MainActivity : Activity() {
     private fun updateAllExtSubs() {
         if (vault.externalSubs.isEmpty()) return
         uiScope.launch {
-            for (s in vault.externalSubs.toList()) {
-                try {
-                    val fetched = SubscriptionFetcher.fetch(s)
-                    vault.externalProfiles.removeAll { it.subscriptionId == s.id }
-                    vault.externalProfiles.addAll(fetched)
-                } catch (_: Exception) {}
-            }
-            storage.saveVault(vault)
-            rebuildCombinedProfiles()
-            subsAdapter.notifyDataSetChanged()
-            refreshVisibleServers()
-            toast("Updated")
+            refreshExternalSubsSilent(notifyUser = true)
         }
     }
 
@@ -3471,16 +3554,7 @@ class MainActivity : Activity() {
         }
         if (vault.externalSubs.isNotEmpty() &&
             vault.externalProfiles.any { it.method.startsWith("mlkem", ignoreCase = true) && it.network != "tcp-http" }) {
-            for (s in vault.externalSubs.toList()) {
-                try {
-                    val fetched = SubscriptionFetcher.fetch(s)
-                    vault.externalProfiles.removeAll { it.subscriptionId == s.id }
-                    vault.externalProfiles.addAll(fetched)
-                } catch (_: Exception) {}
-            }
-            storage.saveVault(vault)
-            rebuildCombinedProfiles()
-            refreshVisibleServers()
+            refreshExternalSubsSilent(notifyUser = false)
         }
     }
 
@@ -4401,7 +4475,21 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     uiScope.launch {
                         try {
+                            val prevByKey = vault.externalProfiles
+                                .filter { it.subscriptionId == sub.id }
+                                .associateBy { "${it.address}:${it.port}:${it.protocol}".lowercase() }
                             val fetched = SubscriptionFetcher.fetch(sub)
+                            fetched.forEach { p ->
+                                val prev = prevByKey["${p.address}:${p.port}:${p.protocol}".lowercase()]
+                                if (prev != null) {
+                                    p.id = prev.id
+                                    p.isFavorite = prev.isFavorite
+                                    p.latencyMs = prev.latencyMs
+                                    p.jitterMs = prev.jitterMs
+                                    p.downMBps = prev.downMBps
+                                    p.upMBps = prev.upMBps
+                                }
+                            }
                             vault.externalProfiles.removeAll { it.subscriptionId == sub.id }
                             vault.externalProfiles.addAll(fetched)
                             storage.saveVault(vault)
