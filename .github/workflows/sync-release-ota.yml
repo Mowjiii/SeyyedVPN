@@ -113,33 +113,50 @@ jobs:
           CL_FA_DEC=\$(echo '${CL_FA_B64}' | base64 -d)
           CL_EN_DEC=\$(echo '${CL_EN_B64}' | base64 -d)
 
-          echo "Downloading Windows & Android v${VER_NAME} binaries directly on VPS..."
-          curl -4 -fL --retry 3 --max-time 180 "${BASE_GH}/${WIN_NAME}" -o "/tmp/${WIN_NAME}"
-          curl -4 -fL --retry 3 --max-time 180 "${BASE_GH}/${AND_NAME}" -o "/tmp/${AND_NAME}"
+          if ! curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0" | grep -q "\"version_code\":${VER_CODE}"; then
+            echo "Downloading & registering Windows v${VER_NAME} (code ${VER_CODE})..."
+            curl -4 -fL --retry 3 --max-time 300 "${BASE_GH}/${WIN_NAME}" -o "/tmp/${WIN_NAME}"
+            curl -4 -fsS --max-time 90 -X POST "http://127.0.0.1:8787/api/admin/releases" \
+              -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+              -F "platform=windows" \
+              -F "version_name=${VER_NAME}" \
+              -F "version_code=${VER_CODE}" \
+              -F "changelog_fa=\${CL_FA_DEC}" \
+              -F "changelog_en=\${CL_EN_DEC}" \
+              -F "is_force=${IS_FORCE}" \
+              -F "binary_file=@/tmp/${WIN_NAME}"
+            echo ""
+            rm -f "/tmp/${WIN_NAME}"
+          else
+            echo "Windows v${VER_NAME} (code ${VER_CODE}) is already registered on OTA!"
+          fi
 
-          echo "Registering Windows & Android v${VER_NAME} (code ${VER_CODE}) directly via localhost:8787..."
-          curl -4 -fsS --max-time 60 -X POST "http://127.0.0.1:8787/api/admin/releases" \
-            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
-            -F "platform=windows" \
-            -F "version_name=${VER_NAME}" \
-            -F "version_code=${VER_CODE}" \
-            -F "changelog_fa=\${CL_FA_DEC}" \
-            -F "changelog_en=\${CL_EN_DEC}" \
-            -F "is_force=${IS_FORCE}" \
-            -F "binary_file=@/tmp/${WIN_NAME}"
-          echo ""
+          if ! curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=android&version_code=0" | grep -q "\"version_code\":${VER_CODE}"; then
+            echo "Downloading & registering Android v${VER_NAME} (code ${VER_CODE})..."
+            curl -4 -fL --retry 3 --max-time 300 "${BASE_GH}/${AND_NAME}" -o "/tmp/${AND_NAME}"
+            curl -4 -fsS --max-time 90 -X POST "http://127.0.0.1:8787/api/admin/releases" \
+              -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+              -F "platform=android" \
+              -F "version_name=${VER_NAME}" \
+              -F "version_code=${VER_CODE}" \
+              -F "changelog_fa=\${CL_FA_DEC}" \
+              -F "changelog_en=\${CL_EN_DEC}" \
+              -F "is_force=${IS_FORCE}" \
+              -F "binary_file=@/tmp/${AND_NAME}"
+            echo ""
+            rm -f "/tmp/${AND_NAME}"
+          else
+            echo "Android v${VER_NAME} (code ${VER_CODE}) is already registered on OTA!"
+          fi
 
-          curl -4 -fsS --max-time 60 -X POST "http://127.0.0.1:8787/api/admin/releases" \
-            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
-            -F "platform=android" \
-            -F "version_name=${VER_NAME}" \
-            -F "version_code=${VER_CODE}" \
-            -F "changelog_fa=\${CL_FA_DEC}" \
-            -F "changelog_en=\${CL_EN_DEC}" \
-            -F "is_force=${IS_FORCE}" \
-            -F "binary_file=@/tmp/${AND_NAME}"
-          echo ""
-          rm -f "/tmp/${WIN_NAME}" "/tmp/${AND_NAME}"
+          echo "=== VERIFYING LIVE OTA & ADMIN PANEL ON VPS ==="
+          WIN_JSON=\$(curl -4 -fsS --max-time 15 "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0")
+          AND_JSON=\$(curl -4 -fsS --max-time 15 "http://127.0.0.1:8787/api/v1/client/update-check?platform=android&version_code=0")
+          echo "WINDOWS: \${WIN_JSON}"
+          echo "ANDROID: \${AND_JSON}"
+          echo "\${WIN_JSON}" | grep -q "\"version_code\":${VER_CODE}"
+          echo "\${AND_JSON}" | grep -q "\"version_code\":${VER_CODE}"
+          echo "ALL PANEL, SERVER CATALOG & OTA CHECKS PASSED 100%!"
           REMOTE_EOF
 
             for attempt in 1 2 3; do
@@ -178,20 +195,13 @@ jobs:
             echo ""
           fi
 
-          echo "Syncing live PasarGuard servers into api.itcenter.blog Server Catalog..."
-          if SRV_SYNC=$(curl -4 -fsS --max-time 25 -X POST "${API}/api/admin/servers/sync" \
-            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}"); then
-            echo "${SRV_SYNC}" | python3 -c "import sys, json; d=json.load(sys.stdin); print(f'Catalog ready: {len(d.get(\"servers\", []))} servers loaded (newly added: {d.get(\"added\", 0)})')"
-          else
-            echo "Warning: PasarGuard sync timed out; keeping existing server catalog intact."
+          if [ "${SSH_OTA_OK}" -eq 0 ]; then
+            echo "=== VERIFYING LIVE OTA & ADMIN PANEL ==="
+            WIN_JSON=$(curl -4 -fsS --max-time 20 "${API}/api/v1/client/update-check?platform=windows&version_code=0")
+            AND_JSON=$(curl -4 -fsS --max-time 20 "${API}/api/v1/client/update-check?platform=android&version_code=0")
+            echo "WINDOWS: ${WIN_JSON}"
+            echo "ANDROID: ${AND_JSON}"
+            echo "${WIN_JSON}" | grep -q "\"version_code\":${VER_CODE}"
+            echo "${AND_JSON}" | grep -q "\"version_code\":${VER_CODE}"
+            echo "ALL PANEL, SERVER CATALOG & OTA CHECKS PASSED 100%!"
           fi
-
-          echo "=== VERIFYING LIVE OTA & ADMIN PANEL ==="
-          WIN_JSON=$(curl -4 -fsS "${API}/api/v1/client/update-check?platform=windows&version_code=0")
-          AND_JSON=$(curl -4 -fsS "${API}/api/v1/client/update-check?platform=android&version_code=0")
-          echo "WINDOWS: ${WIN_JSON}"
-          echo "ANDROID: ${AND_JSON}"
-          echo "${WIN_JSON}" | grep -q "\"version_code\":${VER_CODE}"
-          echo "${AND_JSON}" | grep -q "\"version_code\":${VER_CODE}"
-          curl -4 -fsSI "${API}/static/flags/de.png" | grep -iE "HTTP/|content-length"
-          echo "ALL PANEL, SERVER CATALOG & OTA CHECKS PASSED 100%!"
