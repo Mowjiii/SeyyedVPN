@@ -3468,6 +3468,15 @@ class MainActivity : Activity() {
                 val prev = latestSnapshot.state
                 latestSnapshot = snap
                 applySnapshotToHero(snap)
+                if (snap.warpFallbackNotice.isNotBlank()) {
+                    val notice = snap.warpFallbackNotice
+                    VpnStateBus.update { it.copy(warpFallbackNotice = "") }
+                    settings.warpMode = 0
+                    storage.saveSettings(settings)
+                    updateWarpModeUi()
+                    updateActiveHeroCard()
+                    toast(notice)
+                }
                 if (snap.kickedReason.isNotBlank()) {
                     val reason = snap.kickedReason
                     VpnStateBus.update { it.copy(kickedReason = "") }
@@ -3690,7 +3699,10 @@ class MainActivity : Activity() {
         }
         toast(msg)
 
-        if (wasConnected || latestSnapshot.state == TunnelState.CONNECTED) {
+        val shouldHotReload = wasConnected ||
+            latestSnapshot.state == TunnelState.CONNECTED ||
+            latestSnapshot.state == TunnelState.CONNECTING
+        if (shouldHotReload) {
             val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
             if (activeId.isNotBlank()) {
                 launchVpnService(activeId)

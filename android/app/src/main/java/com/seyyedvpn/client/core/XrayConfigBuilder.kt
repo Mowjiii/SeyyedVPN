@@ -14,7 +14,10 @@ object XrayConfigBuilder {
         includeTun: Boolean = true,
         socksPort: Int = 10808,
         httpPort: Int = 10809,
-        warpAccount: WarpAccount? = null
+        warpAccount: WarpAccount? = null,
+        preResolvedServerIp: String? = null,
+        overrideWarpHost: String? = null,
+        overrideWarpPort: Int = 0
     ): String {
         val root = JSONObject()
 
@@ -37,6 +40,13 @@ object XrayConfigBuilder {
             )
         root.put("policy", policy)
 
+        val cleanProfileAddr = profile.address.trim().trim('[', ']')
+        val isDomainProfileAddr = cleanProfileAddr.isNotEmpty() &&
+            !cleanProfileAddr.contains(':') &&
+            !cleanProfileAddr.all { it.isDigit() || it == '.' }
+        val isIpv6Server = (!preResolvedServerIp.isNullOrBlank() && preResolvedServerIp.contains(':')) ||
+            profile.address.contains(':')
+
         val enableWarp = settings.warpMode != 0 && warpAccount != null && warpAccount.isValid
         val smartWarpDomains = if (enableWarp && settings.warpMode == 1) {
             WarpManager.buildSmartDomainList(settings.customWarpDomains)
@@ -44,14 +54,27 @@ object XrayConfigBuilder {
             emptyList()
         }
 
-        // DNS over TCP: when WARP is active, resolve WARP domains via Cloudflare 1.1.1.1 inside warp-out
-        // so Iranian ISP/Shecan/Electro DNS and raw VPS EDNS NEVER poison or mis-geolocate Gemini, ChatGPT, or Claude!
+        // DNS over TCP + Direct Bootstrap DNS:
+        // 1) 8.8.4.4 resolves ONLY full:<profile.address> via "direct" outbound (0 circular dependency on warp-out or carrier netd!).
+        // 2) Pre-resolved clean server IP is injected into dns.hosts for instant 0ms dial without DNS roundtrip.
+        // 3) WARP domains resolve via Cloudflare 1.1.1.1 inside warp-out so ISP/Shecan/Electro DNS never poisons AI/geo sites.
         val rawDns = settings.remoteDns.trim().ifBlank { "8.8.8.8" }
-        val nonWarpDns = if (enableWarp && (rawDns == "1.1.1.1" || rawDns == "1.0.0.1")) "8.8.8.8" else rawDns
+        val nonWarpDns = if (enableWarp && (rawDns == "1.1.1.1" || rawDns == "1.0.0.1" || rawDns == "8.8.4.4")) "8.8.8.8"
+        else if (rawDns == "8.8.4.4") "8.8.8.8"
+        else rawDns
+
         val dnsServers = JSONArray()
+        if (isDomainProfileAddr) {
+            dnsServers.put(
+                JSONObject()
+                    .put("address", "8.8.4.4")
+                    .put("domains", JSONArray().put("full:$cleanProfileAddr"))
+                    .put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4")
+            )
+        }
         if (enableWarp && settings.warpMode == 2) {
-            dnsServers.put("tcp://1.1.1.1")
-            dnsServers.put("tcp://1.0.0.1")
+            dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", "tcp://1.0.0.1").put("queryStrategy", "UseIPv4"))
         } else if (enableWarp && settings.warpMode == 1) {
             val warpDnsDomArr = JSONArray()
             smartWarpDomains.forEach { d -> warpDnsDomArr.put("domain:$d") }
@@ -59,19 +82,22 @@ object XrayConfigBuilder {
                 JSONObject()
                     .put("address", "tcp://1.1.1.1")
                     .put("domains", warpDnsDomArr)
+                    .put("queryStrategy", "UseIPv4")
             )
-            dnsServers.put("tcp://$nonWarpDns")
+            dnsServers.put(JSONObject().put("address", "tcp://$nonWarpDns").put("queryStrategy", "UseIPv4"))
         } else {
-            dnsServers.put("tcp://$rawDns")
-            dnsServers.put("tcp://1.1.1.1")
+            dnsServers.put(JSONObject().put("address", "tcp://$rawDns").put("queryStrategy", "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", "UseIPv4"))
         }
-        root.put(
-            "dns",
-            JSONObject()
-                .put("tag", "dns-internal")
-                .put("queryStrategy", "UseIPv4")
-                .put("servers", dnsServers)
-        )
+
+        val dnsObj = JSONObject()
+            .put("tag", "dns-internal")
+            .put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4")
+            .put("servers", dnsServers)
+        if (isDomainProfileAddr && !preResolvedServerIp.isNullOrBlank()) {
+            dnsObj.put("hosts", JSONObject().put(cleanProfileAddr, preResolvedServerIp.trim()))
+        }
+        root.put("dns", dnsObj)
 
         // Inbounds (routeOnly=false guarantees poisoned cached Shecan/Electro IPs 185.255.91.x / 85.208.254.x get overwritten by sniffed TLS SNI!)
         val sniffing = JSONObject()
@@ -124,14 +150,14 @@ object XrayConfigBuilder {
 
         // Outbounds
         val outbounds = JSONArray()
-        if (enableWarp && settings.warpMode == 2 && warpAccount != null) {
+        if (enableWarp && settings.warpMode == 2) {
             // Full WARP Chain: default unmatched traffic exits via warp-out -> dialerProxy: proxy
-            outbounds.put(buildWarpOutbound(warpAccount, dialerTag = "proxy"))
-            outbounds.put(buildProxyOutbound(profile, tag = "proxy"))
+            outbounds.put(buildWarpOutbound(warpAccount!!, dialerTag = "proxy", overrideWarpHost = overrideWarpHost, overrideWarpPort = overrideWarpPort))
+            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr))
         } else {
-            outbounds.put(buildProxyOutbound(profile, tag = "proxy"))
-            if (enableWarp && warpAccount != null) {
-                outbounds.put(buildWarpOutbound(warpAccount, dialerTag = "proxy"))
+            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr))
+            if (enableWarp) {
+                outbounds.put(buildWarpOutbound(warpAccount!!, dialerTag = "proxy", overrideWarpHost = overrideWarpHost, overrideWarpPort = overrideWarpPort))
             }
         }
         outbounds.put(
@@ -154,6 +180,18 @@ object XrayConfigBuilder {
 
         // Routing
         val rules = JSONArray()
+
+        // Top-priority bootstrap DNS rule: 8.8.4.4 (used ONLY for full:<profile.address>) always exits via direct
+        // so proxy outbound NEVER deadlocks on warp-out or proxy!
+        if (isDomainProfileAddr) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("dns-internal"))
+                    .put("ip", JSONArray().put("8.8.4.4/32"))
+                    .put("outboundTag", "direct")
+            )
+        }
 
         // Route WARP DNS (1.1.1.1) inside warp-out so DNS geo-resolution matches Cloudflare WARP exit 100%
         if (enableWarp && settings.warpMode == 2) {
@@ -190,16 +228,29 @@ object XrayConfigBuilder {
                 .put("outboundTag", "dns-out")
         )
 
-        // Block UDP:443 (HTTP/3 QUIC) when WARP WireGuard-over-VLESS is active so browsers & Gemini/ChatGPT apps
+        // Block UDP:443 (HTTP/3 QUIC) on WARP-routed traffic so browsers & Gemini/ChatGPT apps
         // use clean TCP:443 TLS 1.3 (HTTP/2) without 1350-byte QUIC MTU drops or connection coalescing leaks.
         if (enableWarp) {
-            rules.put(
-                JSONObject()
-                    .put("type", "field")
-                    .put("network", "udp")
-                    .put("port", 443)
-                    .put("outboundTag", "block")
-            )
+            if (settings.warpMode == 1 && smartWarpDomains.isNotEmpty()) {
+                val quicDomArr = JSONArray()
+                smartWarpDomains.forEach { d -> quicDomArr.put("domain:$d") }
+                rules.put(
+                    JSONObject()
+                        .put("type", "field")
+                        .put("network", "udp")
+                        .put("port", 443)
+                        .put("domain", quicDomArr)
+                        .put("outboundTag", "block")
+                )
+            } else {
+                rules.put(
+                    JSONObject()
+                        .put("type", "field")
+                        .put("network", "udp")
+                        .put("port", 443)
+                        .put("outboundTag", "block")
+                )
+            }
         }
 
         if (settings.bypassLan) {
@@ -259,10 +310,20 @@ object XrayConfigBuilder {
         return root.toString(2)
     }
 
-    private fun buildWarpOutbound(warp: WarpAccount, dialerTag: String): JSONObject {
+    private fun buildWarpOutbound(
+        warp: WarpAccount,
+        dialerTag: String,
+        overrideWarpHost: String? = null,
+        overrideWarpPort: Int = 0
+    ): JSONObject {
         val addrs = JSONArray()
-        val v4 = if (warp.addressV4.contains('/')) warp.addressV4 else "${warp.addressV4}/32"
+        val v4 = if (warp.addressV4.contains('/')) warp.addressV4.trim() else "${warp.addressV4.trim()}/32"
         addrs.put(v4)
+        if (warp.addressV6.isNotBlank()) {
+            val rawV6 = warp.addressV6.trim()
+            val v6 = if (rawV6.contains('/')) rawV6 else "$rawV6/128"
+            addrs.put(v6)
+        }
 
         val resArr = JSONArray()
         if (warp.reserved.size >= 3) {
@@ -272,11 +333,25 @@ object XrayConfigBuilder {
         }
 
         val badV4Block = warp.endpointHost.startsWith("162.159.192.")
-        val host = if (warp.endpointHost.isBlank() || badV4Block) "188.114.98.224" else warp.endpointHost.trim()
-        val port = if (badV4Block || warp.endpointPort <= 0) 500 else warp.endpointPort
+        val host = if (!overrideWarpHost.isNullOrBlank()) {
+            overrideWarpHost.trim().trim('[', ']')
+        } else if (warp.endpointHost.isBlank() || badV4Block) {
+            "188.114.98.224"
+        } else {
+            warp.endpointHost.trim().trim('[', ']')
+        }
+        val port = if (overrideWarpPort > 0) {
+            overrideWarpPort
+        } else if (badV4Block || warp.endpointPort <= 0) {
+            500
+        } else {
+            warp.endpointPort
+        }
+
+        val endpointStr = if (host.contains(':')) "[$host]:$port" else "$host:$port"
         val peer = JSONObject()
             .put("publicKey", warp.peerPublicKey)
-            .put("endpoint", "$host:$port")
+            .put("endpoint", endpointStr)
             .put("keepAlive", 25)
 
         val settings = JSONObject()
@@ -286,7 +361,7 @@ object XrayConfigBuilder {
             .put("reserved", resArr)
             .put("mtu", 1220)
             .put("noKernelTun", true)
-            .put("domainStrategy", "UseIPv4")
+            .put("domainStrategy", if (host.contains(':')) "UseIP" else "UseIPv4")
 
         return JSONObject()
             .put("tag", "warp-out")

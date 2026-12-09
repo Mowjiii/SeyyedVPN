@@ -518,8 +518,117 @@ object ResilientDnsHttps {
         }
     }
 
+    private val serverBootstrapCache = java.util.concurrent.ConcurrentHashMap<String, CachedIp>()
+
     fun resolveHostIps(host: String): List<String> =
         listOfNotNull(tryResolveCleanOsDns(host) ?: resolveFallbackIp(host))
+
+    /**
+     * Resolves a VLESS/VMess/Trojan server hostname directly against global DNS (8.8.8.8 / 1.1.1.1)
+     * supporting BOTH IPv4 (A) and IPv6-only (AAAA) nodes while rejecting Iranian ISP sinkholes (10.x)
+     * and local Shecan/Electro SNI-proxy IPs so Xray bootstrap never deadlocks or hits a fake proxy IP!
+     */
+    fun resolveServerBootstrapIp(host: String): String? {
+        val cleanHost = host.trim().trim('[', ']')
+        if (cleanHost.isEmpty()) return null
+        if (isLiteralIp(cleanHost)) return cleanHost
+
+        val key = cleanHost.lowercase()
+        val now = System.currentTimeMillis()
+        serverBootstrapCache[key]?.let { if (it.expiresAtMs > now) return it.ip }
+
+        // 1) Clean global UDP DNS for IPv4 A record
+        for (resolver in listOf("8.8.8.8", "1.1.1.1")) {
+            val v4 = queryUdpDnsRecord(cleanHost, resolver, qType = 1)
+            if (v4 != null && !isAntiSanctionProxyIpStr(v4)) {
+                serverBootstrapCache[key] = CachedIp(v4, now + 600_000L)
+                return v4
+            }
+        }
+
+        // 2) Clean global UDP DNS for IPv6 AAAA record (for IPv6-only servers like grman.1406.info / testy.1406.info)
+        for (resolver in listOf("8.8.8.8", "1.1.1.1")) {
+            val v6 = queryUdpDnsRecord(cleanHost, resolver, qType = 28)
+            if (v6 != null) {
+                serverBootstrapCache[key] = CachedIp(v6, now + 600_000L)
+                return v6
+            }
+        }
+
+        // 3) DoH JSON fallback (A then AAAA)
+        for ((dohUrl, wantType) in listOf(
+            "https://1.1.1.1/dns-query?name=$cleanHost&type=A" to 1,
+            "https://8.8.8.8/resolve?name=$cleanHost&type=A" to 1,
+            "https://1.1.1.1/dns-query?name=$cleanHost&type=AAAA" to 28
+        )) {
+            val dohIp = queryDohRecord(dohUrl, wantType)
+            if (dohIp != null && !isAntiSanctionProxyIpStr(dohIp)) {
+                serverBootstrapCache[key] = CachedIp(dohIp, now + 600_000L)
+                return dohIp
+            }
+        }
+
+        // 4) OS DNS fallback filtered against sinkholes & SNI proxies
+        return try {
+            val all = InetAddress.getAllByName(cleanHost)
+            val best = all.firstOrNull { it is Inet4Address && isCleanPublicIp(it) && !isAntiSanctionProxyIpStr(it.hostAddress ?: "") }
+                ?: all.firstOrNull { isCleanPublicIp(it) && !isAntiSanctionProxyIpStr(it.hostAddress ?: "") }
+            best?.hostAddress?.also { ip ->
+                serverBootstrapCache[key] = CachedIp(ip, now + 600_000L)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isAntiSanctionProxyIpStr(ip: String): Boolean {
+        if (ip.isBlank() || ip.contains(':')) return false
+        val parts = ip.split('.')
+        if (parts.size != 4) return false
+        val b0 = parts[0].toIntOrNull() ?: return false
+        val b1 = parts[1].toIntOrNull() ?: return false
+        val b2 = parts[2].toIntOrNull() ?: return false
+        if (b0 == 0 || b0 == 10 || b0 == 127) return true
+        if (b0 == 185 && b1 == 255 && b2 in 88..91) return true
+        if (b0 == 85 && b1 == 208 && (b2 == 254 || b2 == 255)) return true
+        if (b0 == 178 && b1 == 22 && b2 == 122) return true
+        if (b0 == 185 && b1 == 51 && b2 == 200) return true
+        if (b0 == 78 && b1 == 157 && b2 == 42) return true
+        return false
+    }
+
+    private fun queryDohRecord(dohUrl: String, wantType: Int): String? {
+        return try {
+            val c = (URL(dohUrl).openConnection() as HttpsURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2800
+                readTimeout = 2800
+                setRequestProperty("Accept", "application/dns-json")
+            }
+            try {
+                if (c.responseCode in 200..299) {
+                    val txt = c.inputStream.bufferedReader().use { it.readText() }
+                    val ans = JSONObject(txt).optJSONArray("Answer")
+                    if (ans != null) {
+                        for (i in 0 until ans.length()) {
+                            val item = ans.getJSONObject(i)
+                            if (item.optInt("type") == wantType) {
+                                val data = item.optString("data").trim()
+                                if (data.isNotEmpty() && !data.startsWith("10.") && !data.startsWith("127.")) {
+                                    return data
+                                }
+                            }
+                        }
+                    }
+                }
+                null
+            } finally {
+                c.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun isLiteralIp(host: String): Boolean {
         return host.contains(':') || host.all { it.isDigit() || it == '.' }
@@ -598,21 +707,25 @@ object ResilientDnsHttps {
         return null
     }
 
-    private fun queryUdpDnsARecord(domain: String, dnsServerIp: String): String? {
+    private fun queryUdpDnsARecord(domain: String, dnsServerIp: String): String? =
+        queryUdpDnsRecord(domain, dnsServerIp, qType = 1)
+
+    private fun queryUdpDnsRecord(domain: String, dnsServerIp: String, qType: Int): String? {
         return try {
-            val bos = ByteArrayOutputStream(64)
+            val bos = ByteArrayOutputStream(96)
             bos.write(byteArrayOf(0xAB.toByte(), 0xCD.toByte(), 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00))
             for (label in domain.trim('.').split('.')) {
                 val lb = label.toByteArray(Charsets.US_ASCII)
+                if (lb.isEmpty() || lb.size > 63) return null
                 bos.write(lb.size)
                 bos.write(lb)
             }
             bos.write(0)
-            bos.write(byteArrayOf(0x00, 0x01, 0x00, 0x01))
+            bos.write(byteArrayOf(((qType shr 8) and 0xFF).toByte(), (qType and 0xFF).toByte(), 0x00, 0x01))
             val reqBytes = bos.toByteArray()
 
             DatagramSocket().use { sock ->
-                sock.soTimeout = 1400
+                sock.soTimeout = 1350
                 val pkt = DatagramPacket(reqBytes, reqBytes.size, InetAddress.getByName(dnsServerIp), 53)
                 sock.send(pkt)
                 val buf = ByteArray(512)
@@ -635,13 +748,19 @@ object ResilientDnsHttps {
                     val rdLen = ((buf[offset + 8].toInt() and 0xFF) shl 8) or (buf[offset + 9].toInt() and 0xFF)
                     offset += 10
                     if (offset + rdLen > resp.length) break
-                    if (rType == 1 && rdLen == 4) {
+                    if (rType == 1 && rdLen == 4 && qType == 1) {
                         val b0 = buf[offset].toInt() and 0xFF
                         val b1 = buf[offset + 1].toInt() and 0xFF
                         val b2 = buf[offset + 2].toInt() and 0xFF
                         val b3 = buf[offset + 3].toInt() and 0xFF
                         if (b0 != 0 && b0 != 10 && b0 != 127) {
                             return "$b0.$b1.$b2.$b3"
+                        }
+                    } else if (rType == 28 && rdLen == 16 && qType == 28) {
+                        val raw6 = buf.copyOfRange(offset, offset + 16)
+                        val addr6 = InetAddress.getByAddress(raw6)
+                        if (!addr6.isLoopbackAddress) {
+                            return addr6.hostAddress
                         }
                     }
                     offset += rdLen
@@ -667,8 +786,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 299
-    const val CURRENT_VERSION_NAME = "2.9.9"
+    const val CURRENT_VERSION_CODE = 300
+    const val CURRENT_VERSION_NAME = "3.0.0"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
 

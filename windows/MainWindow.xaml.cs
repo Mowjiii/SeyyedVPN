@@ -75,6 +75,8 @@ public partial class MainWindow : Window
     private bool _isManualPingBusy;
     private CancellationTokenSource? _toastCts;
     private CancellationTokenSource? _connectCts;
+    private readonly System.Threading.SemaphoreSlim _connectGate = new(1, 1);
+    private bool _didForceRefreshWarpKeySession;
     private Storyboard? _spinnerStoryboard;
     private Storyboard? _pulseStoryboard;
 
@@ -1905,9 +1907,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task ConnectAsync(ServerProfile profile)
+    private async Task ConnectAsync(ServerProfile profile, bool allowInterruptConnecting = false)
     {
-        if (_isConnecting) return;
+        if (_isConnecting && !allowInterruptConnecting) return;
 
         if (_settings.Mode == ConnectionMode.Tun && !AdminHelper.IsAdministrator())
         {
@@ -1916,147 +1918,185 @@ public partial class MainWindow : Window
         }
 
         _connectCts?.Cancel();
-        _connectCts = new CancellationTokenSource();
-        var ct = _connectCts.Token;
-
-        // If already connected and switching into WARP mode, register WARP key BEFORE tearing down the active tunnel!
-        if (_isConnected && _settings.WarpMode != WarpRoutingMode.Off && _vault.WarpAccount is not { IsValid: true })
+        await _connectGate.WaitAsync();
+        try
         {
-            try
+            _connectCts = new CancellationTokenSource();
+            var ct = _connectCts.Token;
+
+            // If already connected and switching into WARP mode, register WARP key BEFORE tearing down the active tunnel!
+            if (_isConnected && _settings.WarpMode != WarpRoutingMode.Off && _vault.WarpAccount is not { IsValid: true })
             {
-                await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: _settings.MixedPort, ct: ct);
-            }
-            catch { }
-        }
-
-        if (_isConnected)
-        {
-            await DisconnectAsync(userInitiated: false);
-        }
-
-        _selectedProfile = profile;
-        _connectedProfile = profile;
-        _settings.SelectedServerId = profile.Id;
-        _storage.SaveSettings(_settings);
-
-        foreach (var p in _allProfiles)
-            p.IsActive = (p.Id == profile.Id);
-
-        _isConnecting = true;
-        _isConnected = false;
-        UpdateHeroConnectionStateUi();
-        UpdateActiveServerHeroUi();
-        UpdateTrayStatus();
-
-        AppendLog($"[SEYYEDVPN] Connecting to '{profile.Name}' ({profile.ProtocolBadge} • {_settings.Mode})...");
-
-        List<System.Net.IPAddress> serverIps = [];
-        if (_settings.KillSwitchEnabled && _settings.Mode == ConnectionMode.SystemProxy && AdminHelper.IsAdministrator())
-        {
-            serverIps = await KillSwitchManager.ResolveServerIpsAsync(profile.Address);
-        }
-
-        WarpAccountInfo? warpAcc = null;
-        if (_settings.WarpMode != WarpRoutingMode.Off)
-        {
-            StatusText.Text = _settings.Language == "fa" ? "آماده‌سازی تونل WARP..." : "Preparing WARP Chain...";
-            try
-            {
-                warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: 0, ct: ct);
-                AppendLog($"[WARP] Cloudflare WARP chain active ({_settings.WarpMode} • {warpAcc.AddressV4})");
-            }
-            catch (Exception wEx)
-            {
-                AppendLog($"[WARN] Pre-tunnel WARP registration deferred ({wEx.Message}); will activate via tunnel.");
-            }
-        }
-
-        var (ok, err) = await _coreService.StartAsync(
-            profile,
-            _settings,
-            statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
-            ct,
-            warpAcc);
-
-        // If raw ISP blocked initial WARP key registration before VPN connected, register now over the newly opened VLESS tunnel and hot-enable WARP!
-        if (ok && !ct.IsCancellationRequested && _settings.WarpMode != WarpRoutingMode.Off && warpAcc == null)
-        {
-            try
-            {
-                warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: _settings.MixedPort, ct: ct);
-                var (wOk, wErr) = await _coreService.StartAsync(
-                    profile,
-                    _settings,
-                    statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
-                    ct,
-                    warpAcc);
-                if (wOk)
+                try
                 {
-                    AppendLog($"[WARP] Cloudflare WARP chain activated via tunnel ({_settings.WarpMode} • {warpAcc.AddressV4})");
+                    await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: _settings.MixedPort, ct: ct);
                 }
-                else
-                {
-                    AppendLog($"[WARN] WARP chain reload fallback ({wErr}); reconnecting direct tunnel.");
-                    (ok, err) = await _coreService.StartAsync(profile, _settings, null, ct, null);
-                }
+                catch { }
             }
-            catch (Exception postEx)
-            {
-                AppendLog($"[WARN] Post-connect WARP registration unavailable ({postEx.Message}); staying connected directly.");
-                ShowToast(_settings.Language == "fa" ? "ساخت کلید وارپ انجام نشد؛ اتصال عادی برقرار شد" : "WARP unavailable; connected directly");
-            }
-        }
 
-        if (!ok || ct.IsCancellationRequested)
-        {
-            _isConnecting = false;
+            if (_isConnected || _coreService.IsRunning)
+            {
+                await DisconnectAsync(userInitiated: false);
+            }
+
+            _selectedProfile = profile;
+            _connectedProfile = profile;
+            _settings.SelectedServerId = profile.Id;
+            _storage.SaveSettings(_settings);
+
+            foreach (var p in _allProfiles)
+                p.IsActive = (p.Id == profile.Id);
+
+            _isConnecting = true;
             _isConnected = false;
-            _connectedProfile = null;
-            foreach (var p in _allProfiles) p.IsActive = false;
             UpdateHeroConnectionStateUi();
+            UpdateActiveServerHeroUi();
             UpdateTrayStatus();
-            if (!ct.IsCancellationRequested)
+
+            AppendLog($"[SEYYEDVPN] Connecting to '{profile.Name}' ({profile.ProtocolBadge} • {_settings.Mode})...");
+
+            List<System.Net.IPAddress> serverIps = [];
+            if (_settings.KillSwitchEnabled && _settings.Mode == ConnectionMode.SystemProxy && AdminHelper.IsAdministrator())
             {
-                ShowToast(_settings.Language == "fa" ? "اتصال برقرار نشد" : "Connection failed");
-                AppendLog($"[ERROR] {err}");
+                serverIps = await KillSwitchManager.ResolveServerIpsAsync(profile.Address);
             }
-            return;
-        }
 
-        if (_settings.Mode == ConnectionMode.SystemProxy)
-        {
-            SystemProxyManager.EnableSystemProxy(_settings.MixedPort);
-            _settings.SystemProxyWasDirty = true;
-
-            if (_settings.KillSwitchEnabled && AdminHelper.IsAdministrator())
+            bool hadCachedWarpKey = _vault.WarpAccount is { IsValid: true };
+            WarpAccountInfo? warpAcc = null;
+            if (_settings.WarpMode != WarpRoutingMode.Off)
             {
-                await KillSwitchManager.EnableFirewallLockAsync(serverIps);
-                _settings.KillSwitchWasArmed = true;
-                KillSwitchLockBanner.Visibility = Visibility.Collapsed;
+                StatusText.Text = _settings.Language == "fa" ? "آماده‌سازی تونل WARP..." : "Preparing WARP Chain...";
+                try
+                {
+                    warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: 0, ct: ct);
+                    AppendLog($"[WARP] Cloudflare WARP chain active ({_settings.WarpMode} • {warpAcc.AddressV4})");
+                }
+                catch (Exception wEx)
+                {
+                    AppendLog($"[WARN] Pre-tunnel WARP registration deferred ({wEx.Message}); will activate via tunnel.");
+                }
             }
+
+            var (ok, err) = await _coreService.StartAsync(
+                profile,
+                _settings,
+                statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
+                ct,
+                warpAcc);
+
+            // One-time self-heal if a cached WARP device key in vault was revoked upstream
+            if (ok && !ct.IsCancellationRequested && _coreService.LastStartFellBackFromWarp && hadCachedWarpKey && !_didForceRefreshWarpKeySession)
+            {
+                _didForceRefreshWarpKeySession = true;
+                try
+                {
+                    var refreshedAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: true, activeLocalProxyPort: _settings.MixedPort, ct: ct);
+                    var (rOk, _) = await _coreService.StartAsync(
+                        profile,
+                        _settings,
+                        statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
+                        ct,
+                        refreshedAcc);
+                    if (rOk) ok = true;
+                }
+                catch { }
+            }
+
+            // If raw ISP blocked initial WARP key registration before VPN connected, register now over the newly opened VLESS tunnel and hot-enable WARP!
+            if (ok && !ct.IsCancellationRequested && _settings.WarpMode != WarpRoutingMode.Off && warpAcc == null)
+            {
+                try
+                {
+                    warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: _settings.MixedPort, ct: ct);
+                    var (wOk, wErr) = await _coreService.StartAsync(
+                        profile,
+                        _settings,
+                        statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
+                        ct,
+                        warpAcc);
+                    if (wOk && !_coreService.LastStartFellBackFromWarp)
+                    {
+                        AppendLog($"[WARP] Cloudflare WARP chain activated via tunnel ({_settings.WarpMode} • {warpAcc.AddressV4})");
+                    }
+                    else if (!wOk)
+                    {
+                        AppendLog($"[WARN] WARP chain reload fallback ({wErr}); reconnecting direct tunnel.");
+                        (ok, err) = await _coreService.StartAsync(profile, _settings, null, ct, null);
+                    }
+                }
+                catch (Exception postEx)
+                {
+                    AppendLog($"[WARN] Post-connect WARP registration unavailable ({postEx.Message}); staying connected directly.");
+                    ShowToast(_settings.Language == "fa" ? "ساخت کلید وارپ انجام نشد؛ اتصال عادی برقرار شد" : "WARP unavailable; connected directly");
+                }
+            }
+
+            if (ok && !ct.IsCancellationRequested && _coreService.LastStartFellBackFromWarp)
+            {
+                _settings.WarpMode = WarpRoutingMode.Off;
+                _storage.SaveSettings(_settings);
+                UpdateWarpPillsUi();
+                ShowToast(_settings.Language == "fa"
+                    ? "⚠ این سرور ترافیک UDP وارپ را پشتیبانی نمی‌کند؛ اتصال مستقیم بدون قطعی حفظ شد"
+                    : "⚠ Server blocks WireGuard UDP; direct encrypted connection preserved");
+            }
+
+            if (!ok || ct.IsCancellationRequested)
+            {
+                _isConnecting = false;
+                _isConnected = false;
+                _connectedProfile = null;
+                foreach (var p in _allProfiles) p.IsActive = false;
+                UpdateHeroConnectionStateUi();
+                UpdateTrayStatus();
+                if (!ct.IsCancellationRequested)
+                {
+                    ShowToast(_settings.Language == "fa" ? "اتصال برقرار نشد" : "Connection failed");
+                    AppendLog($"[ERROR] {err}");
+                }
+                return;
+            }
+
+            if (_settings.Mode == ConnectionMode.SystemProxy)
+            {
+                SystemProxyManager.EnableSystemProxy(_settings.MixedPort);
+                _settings.SystemProxyWasDirty = true;
+
+                if (_settings.KillSwitchEnabled && AdminHelper.IsAdministrator())
+                {
+                    await KillSwitchManager.EnableFirewallLockAsync(serverIps);
+                    _settings.KillSwitchWasArmed = true;
+                    KillSwitchLockBanner.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                SystemProxyManager.DisableSystemProxy();
+                _settings.SystemProxyWasDirty = false;
+                if (KillSwitchManager.IsLocked)
+                    await KillSwitchManager.DisableFirewallLockAsync();
+            }
+
+            _storage.SaveSettings(_settings);
+
+            _isConnecting = false;
+            _isConnected = true;
+            _connectedSince = DateTime.Now;
+            _sessionTotalBytes = 0;
+            _uiClockTimer.Start();
+
+            UpdateHeroConnectionStateUi();
+            UpdateActiveServerHeroUi();
+            UpdateTrayStatus();
+            if (!_coreService.LastStartFellBackFromWarp)
+                ShowToast($"{T("Connected")}: {profile.Name}");
+
+            _ = VerifyActiveTunnelBackgroundAsync(profile);
         }
-        else
+        finally
         {
-            SystemProxyManager.DisableSystemProxy();
-            _settings.SystemProxyWasDirty = false;
-            if (KillSwitchManager.IsLocked)
-                await KillSwitchManager.DisableFirewallLockAsync();
+            _connectGate.Release();
         }
-
-        _storage.SaveSettings(_settings);
-
-        _isConnecting = false;
-        _isConnected = true;
-        _connectedSince = DateTime.Now;
-        _sessionTotalBytes = 0;
-        _uiClockTimer.Start();
-
-        UpdateHeroConnectionStateUi();
-        UpdateActiveServerHeroUi();
-        UpdateTrayStatus();
-        ShowToast($"{T("Connected")}: {profile.Name}");
-
-        _ = VerifyActiveTunnelBackgroundAsync(profile);
     }
 
     private async Task VerifyActiveTunnelBackgroundAsync(ServerProfile profile)
@@ -2114,6 +2154,7 @@ public partial class MainWindow : Window
         if (!wasUnexpected) return;
         Dispatcher.BeginInvoke(async () =>
         {
+            if (_isConnecting || _coreService.IsRunning) return;
             _uiClockTimer.Stop();
             _isConnected = false;
             _isConnecting = false;
@@ -2511,10 +2552,11 @@ public partial class MainWindow : Window
         };
         ShowToast(_settings.Language == "fa" ? msgFa : msgEn);
 
+        bool shouldHotReload = _isConnected || _isConnecting;
         var target = _connectedProfile ?? _selectedProfile;
-        if (_isConnected && target != null)
+        if (shouldHotReload && target != null)
         {
-            await ConnectAsync(target);
+            await ConnectAsync(target, allowInterruptConnecting: true);
         }
     }
 

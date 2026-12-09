@@ -14,12 +14,14 @@ import android.util.Base64
 import com.seyyedvpn.client.MainActivity
 import com.seyyedvpn.client.R
 import com.seyyedvpn.client.core.BackendApi
+import com.seyyedvpn.client.core.ResilientDnsHttps
 import com.seyyedvpn.client.core.StorageManager
 import com.seyyedvpn.client.core.WarpManager
 import com.seyyedvpn.client.core.XrayConfigBuilder
 import com.seyyedvpn.client.model.SubscriptionItem
 import com.seyyedvpn.client.model.WarpAccount
 import go.Seq
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +30,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
@@ -48,6 +52,9 @@ class SeyyedVpnService : VpnService() {
 
         @Volatile
         private var activeController: CoreController? = null
+
+        @Volatile
+        private var didForceRefreshWarpKeySession = false
 
         fun ensureCoreInitialized(context: Context) {
             if (coreEnvInitialized.compareAndSet(false, true)) {
@@ -86,6 +93,8 @@ class SeyyedVpnService : VpnService() {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val tunnelMutex = Mutex()
+    private var tunnelLaunchJob: Job? = null
     private var vpnInterface: ParcelFileDescriptor? = null
     private var coreController: CoreController? = null
     private var statsJob: Job? = null
@@ -100,22 +109,31 @@ class SeyyedVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_CONNECT
         if (action == ACTION_DISCONNECT) {
-            disconnectTunnel()
+            tunnelLaunchJob?.cancel()
+            tunnelLaunchJob = null
+            serviceScope.launch {
+                tunnelMutex.withLock {
+                    disconnectTunnel()
+                }
+            }
             return START_NOT_STICKY
         }
 
         val requestedId = intent?.getStringExtra(EXTRA_SERVER_ID).orEmpty()
         startForegroundCompat(buildNotification("SeyyedVPN • Connecting...", "Establishing encrypted tunnel"))
 
-        serviceScope.launch {
-            startTunnelInternal(requestedId)
+        tunnelLaunchJob?.cancel()
+        tunnelLaunchJob = serviceScope.launch {
+            tunnelMutex.withLock {
+                startTunnelInternal(requestedId)
+            }
         }
         return START_STICKY
     }
 
     private suspend fun startTunnelInternal(requestedId: String) {
         try {
-            // Stop existing tunnel cleanly if hot-switching servers
+            // Stop existing tunnel cleanly if hot-switching servers or toggling WARP
             stopCoreAndInterfaceOnly()
 
             val storage = StorageManager(this)
@@ -145,23 +163,9 @@ class SeyyedVpnService : VpnService() {
             }
             VpnStateBus.appendLog("[WINDRAY] Connecting to '${profile.name}' (${profile.protocol.uppercase()})...")
 
-            var warpAcc: WarpAccount? = null
-            if (settings.warpMode != 0) {
-                try {
-                    warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false, localHttpProxyPort = 0)
-                    val mName = if (settings.warpMode == 2) "Full" else "Smart"
-                    VpnStateBus.appendLog("[WARP] Cloudflare WARP chain active ($mName • ${warpAcc.addressV4})")
-                } catch (wEx: Exception) {
-                    VpnStateBus.appendLog("[WARN] Pre-tunnel WARP registration deferred (${wEx.message}); will activate via tunnel.")
-                }
-            }
-
-            val configJson = XrayConfigBuilder.buildConfig(
-                profile = profile,
-                settings = settings,
-                includeTun = true,
-                warpAccount = warpAcc
-            )
+            // Pre-resolve server hostname BEFORE establishing VpnService TUN so carrier DNS / Circular Xray DNS
+            // NEVER deadlocks or returns a poisoned ISP/Shecan/Electro IP!
+            val preResolvedIp = ResilientDnsHttps.resolveServerBootstrapIp(profile.address)
 
             fun establishTunFd(): ParcelFileDescriptor {
                 val b = Builder()
@@ -187,61 +191,199 @@ class SeyyedVpnService : VpnService() {
                     ?: throw IllegalStateException("Android VpnService permission was not granted or establish() returned null")
             }
 
-            var pfd = establishTunFd()
-            vpnInterface = pfd
+            fun startCoreInstance(cfgJson: String): Pair<ParcelFileDescriptor, CoreController> {
+                stopCoreAndInterfaceOnly()
+                val fd = establishTunFd()
+                vpnInterface = fd
 
-            val callback = object : CoreCallbackHandler {
-                override fun startup(): Long {
-                    VpnStateBus.appendLog("[XRAY] Core started")
-                    return 0L
-                }
-
-                override fun shutdown(): Long {
-                    VpnStateBus.appendLog("[XRAY] Core stopped")
-                    return 0L
-                }
-
-                override fun onEmitStatus(code: Long, msg: String?): Long {
-                    if (!msg.isNullOrBlank()) {
-                        VpnStateBus.appendLog("[XRAY] $msg")
+                lateinit var ctrlRef: CoreController
+                val callback = object : CoreCallbackHandler {
+                    override fun startup(): Long {
+                        VpnStateBus.appendLog("[XRAY] Core started")
+                        return 0L
                     }
-                    return 0L
+
+                    override fun shutdown(): Long {
+                        if (coreController === ctrlRef) {
+                            VpnStateBus.appendLog("[XRAY] Core stopped")
+                        }
+                        return 0L
+                    }
+
+                    override fun onEmitStatus(code: Long, msg: String?): Long {
+                        if (!msg.isNullOrBlank() && coreController === ctrlRef) {
+                            VpnStateBus.appendLog("[XRAY] $msg")
+                        }
+                        return 0L
+                    }
                 }
+
+                val ctrl = Libv2ray.newCoreController(callback)
+                ctrlRef = ctrl
+                coreController = ctrl
+                activeController = ctrl
+                ctrl.startLoop(cfgJson, fd.fd)
+                if (!ctrl.isRunning) {
+                    throw IllegalStateException("Xray core did not enter running state")
+                }
+                return fd to ctrl
             }
 
-            var controller = Libv2ray.newCoreController(callback)
-            coreController = controller
-            activeController = controller
+            var pfd: ParcelFileDescriptor
+            var controller: CoreController
 
-            controller.startLoop(configJson, pfd.fd)
-            if (!controller.isRunning) {
-                throw IllegalStateException("Xray core did not enter running state")
-            }
-
-            // If ISP blocked pre-connect WARP registration, register now over the newly opened 127.0.0.1:10809 VLESS proxy and hot-upgrade into WARP!
-            if (settings.warpMode != 0 && warpAcc == null) {
+            if (settings.warpMode == 0) {
+                val directCfg = XrayConfigBuilder.buildConfig(
+                    profile = profile,
+                    settings = settings,
+                    includeTun = true,
+                    warpAccount = null,
+                    preResolvedServerIp = preResolvedIp
+                )
+                val pair = startCoreInstance(directCfg)
+                pfd = pair.first
+                controller = pair.second
+            } else {
+                val hadCachedKey = (vault.warpAccount?.isValid == true)
+                var warpAcc: WarpAccount? = null
                 try {
-                    warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false, localHttpProxyPort = 10809)
-                    val warpCfgJson = XrayConfigBuilder.buildConfig(
+                    warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false, localHttpProxyPort = 0)
+                } catch (wEx: Exception) {
+                    VpnStateBus.appendLog("[WARN] Pre-tunnel WARP registration deferred (${wEx.message}); activating via tunnel.")
+                }
+
+                // If carrier blocked direct WARP registration, bring up direct VLESS first and register over 127.0.0.1:10809
+                if (warpAcc == null) {
+                    val bootstrapDirectCfg = XrayConfigBuilder.buildConfig(
                         profile = profile,
                         settings = settings,
                         includeTun = true,
-                        warpAccount = warpAcc
+                        warpAccount = null,
+                        preResolvedServerIp = preResolvedIp
                     )
-                    try { controller.stopLoop() } catch (_: Exception) {}
-                    try { Thread.sleep(80) } catch (_: InterruptedException) {}
-                    try { pfd.close() } catch (_: Exception) {}
+                    val bootPair = startCoreInstance(bootstrapDirectCfg)
+                    pfd = bootPair.first
+                    controller = bootPair.second
+                    try {
+                        warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false, localHttpProxyPort = 10809)
+                    } catch (postEx: Exception) {
+                        VpnStateBus.appendLog("[WARN] Post-connect WARP registration unavailable (${postEx.message}); keeping direct VPN tunnel.")
+                    }
+                } else {
+                    // Placeholder initialized inside candidate loop below
+                    pfd = ParcelFileDescriptor.dup(java.io.FileDescriptor.out)
+                    pfd.close()
+                    controller = Libv2ray.newCoreController(object : CoreCallbackHandler {
+                        override fun startup() = 0L
+                        override fun shutdown() = 0L
+                        override fun onEmitStatus(code: Long, msg: String?) = 0L
+                    })
+                }
 
-                    pfd = establishTunFd()
-                    vpnInterface = pfd
-                    controller = Libv2ray.newCoreController(callback)
-                    coreController = controller
-                    activeController = controller
-                    controller.startLoop(warpCfgJson, pfd.fd)
+                if (warpAcc != null) {
                     val mName = if (settings.warpMode == 2) "Full" else "Smart"
-                    VpnStateBus.appendLog("[WARP] Cloudflare WARP chain activated via tunnel ($mName • ${warpAcc.addressV4})")
-                } catch (postEx: Exception) {
-                    VpnStateBus.appendLog("[WARN] Post-connect WARP unavailable (${postEx.message}); keeping direct VPN tunnel.")
+                    var warpVerified = false
+                    val candidates = WarpManager.buildCandidateEndpoints(warpAcc, profile, preResolvedIp)
+
+                    for ((idx, ep) in candidates.withIndex()) {
+                        val (epHost, epPort) = ep
+                        if (idx > 0) {
+                            VpnStateBus.appendLog("[WARP] Switching endpoint to $epHost:$epPort for '${profile.name}'...")
+                        }
+                        val warpCfg = XrayConfigBuilder.buildConfig(
+                            profile = profile,
+                            settings = settings,
+                            includeTun = true,
+                            warpAccount = warpAcc,
+                            preResolvedServerIp = preResolvedIp,
+                            overrideWarpHost = epHost,
+                            overrideWarpPort = epPort
+                        )
+                        val pair = startCoreInstance(warpCfg)
+                        pfd = pair.first
+                        controller = pair.second
+
+                        val probeMs = if (idx == 0) 3100 else 2500
+                        if (WarpManager.probeWarpTunnel(10809, probeMs)) {
+                            WarpManager.rememberWorkingEndpoint(profile, epHost, epPort)
+                            VpnStateBus.appendLog("[WARP] Cloudflare WARP chain verified ($mName • ${warpAcc.addressV4} via $epHost:$epPort)")
+                            warpVerified = true
+                            break
+                        }
+                        VpnStateBus.appendLog("[WARN] WARP handshake timed out on $epHost:$epPort via '${profile.name}'.")
+                    }
+
+                    // One-time self-heal in case cached WARP device key was invalidated upstream
+                    if (!warpVerified && hadCachedKey && !didForceRefreshWarpKeySession) {
+                        didForceRefreshWarpKeySession = true
+                        try {
+                            val directCfg = XrayConfigBuilder.buildConfig(
+                                profile = profile,
+                                settings = settings,
+                                includeTun = true,
+                                warpAccount = null,
+                                preResolvedServerIp = preResolvedIp
+                            )
+                            val dPair = startCoreInstance(directCfg)
+                            pfd = dPair.first
+                            controller = dPair.second
+
+                            val refreshedAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = true, localHttpProxyPort = 10809)
+                            val primaryEp = WarpManager.buildCandidateEndpoints(refreshedAcc, profile, preResolvedIp).first()
+                            val retryCfg = XrayConfigBuilder.buildConfig(
+                                profile = profile,
+                                settings = settings,
+                                includeTun = true,
+                                warpAccount = refreshedAcc,
+                                preResolvedServerIp = preResolvedIp,
+                                overrideWarpHost = primaryEp.first,
+                                overrideWarpPort = primaryEp.second
+                            )
+                            val rPair = startCoreInstance(retryCfg)
+                            pfd = rPair.first
+                            controller = rPair.second
+                            if (WarpManager.probeWarpTunnel(10809, 2900)) {
+                                WarpManager.rememberWorkingEndpoint(profile, primaryEp.first, primaryEp.second)
+                                VpnStateBus.appendLog("[WARP] Refreshed WARP key & verified tunnel via ${primaryEp.first}:${primaryEp.second}")
+                                warpVerified = true
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+
+                    // Graceful non-disconnecting fallback if this specific upstream server blocks all WireGuard UDP packets
+                    if (!warpVerified) {
+                        val fallbackDirectCfg = XrayConfigBuilder.buildConfig(
+                            profile = profile,
+                            settings = settings,
+                            includeTun = true,
+                            warpAccount = null,
+                            preResolvedServerIp = preResolvedIp
+                        )
+                        val fbPair = startCoreInstance(fallbackDirectCfg)
+                        pfd = fbPair.first
+                        controller = fbPair.second
+
+                        val directAlive = WarpManager.probeWarpTunnel(10809, 2800)
+                        if (directAlive) {
+                            VpnStateBus.appendLog("[WARN] Server '${profile.name}' blocks WireGuard UDP; preserving direct encrypted connection.")
+                            settings.warpMode = 0
+                            storage.saveSettings(settings)
+                            val notice = if (settings.language == "fa") {
+                                "⚠ این سرور ترافیک UDP وارپ را پشتیبانی نمی‌کند؛ اتصال مستقیم بدون قطعی حفظ شد"
+                            } else {
+                                "⚠ Server blocks WireGuard UDP; direct encrypted connection preserved"
+                            }
+                            VpnStateBus.update { it.copy(warpFallbackNotice = notice) }
+                        } else {
+                            // Outer server itself is unreachable on this carrier (e.g. offline node or IPv6-only node on IPv4-only Wi-Fi);
+                            // keep user's warpMode preference intact and report server unreachable!
+                            throw IllegalStateException(
+                                if (settings.language == "fa") "سرور '${profile.name}' روی اینترنت فعلی در دسترس نیست"
+                                else "Server '${profile.name}' is unreachable on current network"
+                            )
+                        }
+                    }
                 }
             }
 
@@ -267,6 +409,8 @@ class SeyyedVpnService : VpnService() {
             )
 
             startTrafficStatsLoop(profile.name, controller)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             val msg = e.message ?: e.javaClass.simpleName
             VpnStateBus.appendLog("[ERROR] Tunnel start failed: $msg")

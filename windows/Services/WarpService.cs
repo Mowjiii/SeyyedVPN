@@ -38,6 +38,142 @@ public static class WarpService
 {
     private static readonly BigInteger CurveP = (BigInteger.One << 255) - 19;
     private static readonly BigInteger CurveA24 = new(121665);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Host, int Port)> WorkingEndpointCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public static void RememberWorkingEndpoint(ServerProfile profile, string host, int port)
+    {
+        string key = $"{profile.Address}:{profile.Port}".Trim();
+        if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(host) && port > 0)
+        {
+            WorkingEndpointCache[key] = (host.Trim().Trim('[', ']'), port);
+        }
+    }
+
+    public static bool IsLikelyIpv6OnlyServer(ServerProfile profile, string? preResolvedIp)
+    {
+        if (!string.IsNullOrWhiteSpace(preResolvedIp) && preResolvedIp.Contains(':'))
+            return true;
+        if (!string.IsNullOrWhiteSpace(profile.Address) && profile.Address.Contains(':'))
+            return true;
+        if (!string.IsNullOrWhiteSpace(profile.Name) &&
+            profile.Name.Contains("IPV6", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return false;
+    }
+
+    public static List<(string Host, int Port)> BuildCandidateEndpoints(
+        WarpAccountInfo warp,
+        ServerProfile profile,
+        string? preResolvedIp)
+    {
+        var list = new List<(string Host, int Port)>(6);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string h, int p)
+        {
+            string cleanH = (h ?? "").Trim().Trim('[', ']');
+            if (string.IsNullOrEmpty(cleanH) || p <= 0) return;
+            if (cleanH.StartsWith("162.159.192.", StringComparison.Ordinal)) return;
+            if (seen.Add($"{cleanH}|{p}"))
+                list.Add((cleanH, p));
+        }
+
+        string serverKey = $"{profile.Address}:{profile.Port}".Trim();
+        if (WorkingEndpointCache.TryGetValue(serverKey, out var cached))
+            Add(cached.Host, cached.Port);
+
+        string accHost = string.IsNullOrWhiteSpace(warp.EndpointHost) ||
+                         warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal)
+            ? "188.114.98.224"
+            : warp.EndpointHost.Trim().Trim('[', ']');
+        int accPort = warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal) || warp.EndpointPort <= 0
+            ? 500
+            : warp.EndpointPort;
+
+        if (IsLikelyIpv6OnlyServer(profile, preResolvedIp))
+        {
+            // IPv6-only VPSes (e.g. Hetzner Cloud IPv6) have NO outbound IPv4 stack, so IPv4 188.114.98.224 fails immediately;
+            // Cloudflare WARP's official IPv6 endpoints handshake directly over the VPS's native IPv6 interface!
+            Add("2606:4700:d0::a29f:c001", 2408);
+            Add("2606:4700:d0::a29f:c002", 500);
+            Add(accHost, accPort);
+        }
+        else
+        {
+            Add(accHost, accPort);
+            Add("188.114.98.224", 2408);
+            // Fallback in case an IPv4 front relay (e.g. Iran tunnel) forwards to an IPv6-only upstream exit VPS!
+            Add("2606:4700:d0::a29f:c001", 2408);
+        }
+
+        return list.Take(3).ToList();
+    }
+
+    /// <summary>
+    /// Verifies that the active WARP WireGuard-over-VLESS chain actually completes handshake and passes HTTPS traffic.
+    /// Uses domains present in DefaultSmartDomains (gstatic.com & chatgpt.com) so BOTH Smart and Full WARP modes traverse warp-out!
+    /// </summary>
+    public static async Task<bool> ProbeWarpTunnelAsync(int localMixedPort, int timeoutMs = 3400, CancellationToken ct = default)
+    {
+        if (localMixedPort <= 0) return false;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeoutMs);
+
+        try
+        {
+            using var handler = new System.Net.Http.SocketsHttpHandler
+            {
+                Proxy = new System.Net.WebProxy($"http://127.0.0.1:{localMixedPort}"),
+                UseProxy = true,
+                ConnectTimeout = TimeSpan.FromMilliseconds(timeoutMs),
+                PooledConnectionLifetime = TimeSpan.FromSeconds(5)
+            };
+            using var client = new System.Net.Http.HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromMilliseconds(timeoutMs)
+            };
+
+            async Task<bool> CheckTraceAsync()
+            {
+                try
+                {
+                    using var r = await client.GetAsync("https://chatgpt.com/cdn-cgi/trace", cts.Token);
+                    if ((int)r.StatusCode is >= 200 and < 400)
+                    {
+                        string txt = await r.Content.ReadAsStringAsync(cts.Token);
+                        return txt.Contains("warp=on", StringComparison.OrdinalIgnoreCase) ||
+                               txt.Contains("warp=plus", StringComparison.OrdinalIgnoreCase) ||
+                               txt.Contains("fl=", StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+                catch { }
+                return false;
+            }
+
+            async Task<bool> Check204Async()
+            {
+                try
+                {
+                    using var r = await client.GetAsync("https://www.gstatic.com/generate_204", System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                    return (int)r.StatusCode is >= 200 and < 400;
+                }
+                catch { }
+                return false;
+            }
+
+            var t1 = CheckTraceAsync();
+            var t2 = Check204Async();
+            var first = await Task.WhenAny(t1, t2);
+            if (await first) return true;
+            var second = first == t1 ? t2 : t1;
+            return await second;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public static readonly string[] DefaultSmartDomains =
     [

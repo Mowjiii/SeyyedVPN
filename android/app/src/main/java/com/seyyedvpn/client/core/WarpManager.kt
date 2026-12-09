@@ -1,8 +1,11 @@
 package com.seyyedvpn.client.core
 
 import android.util.Base64
+import com.seyyedvpn.client.model.ServerProfile
 import com.seyyedvpn.client.model.WarpAccount
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.math.BigInteger
@@ -12,15 +15,133 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Manages Cloudflare WARP WireGuard X25519 key generation (pure RFC 7748 Curve25519),
  * zero-knowledge registration via SeyyedVPN backend relay (with direct Cloudflare fallback),
- * and Smart/Full WARP domain lists matching Windows 1-to-1.
+ * multi-endpoint IPv4/IPv6 failover, and Smart/Full WARP domain lists matching Windows 1-to-1.
  */
 object WarpManager {
     private val CURVE_P: BigInteger = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19L))
     private val CURVE_A24: BigInteger = BigInteger.valueOf(121665L)
+    private val workingEndpointCache = ConcurrentHashMap<String, Pair<String, Int>>()
+
+    fun rememberWorkingEndpoint(profile: ServerProfile, host: String, port: Int) {
+        val key = "${profile.address.trim()}:${profile.port}".lowercase()
+        val cleanH = host.trim().trim('[', ']')
+        if (key.isNotBlank() && cleanH.isNotBlank() && port > 0) {
+            workingEndpointCache[key] = cleanH to port
+        }
+    }
+
+    fun isLikelyIpv6OnlyServer(profile: ServerProfile, preResolvedIp: String?): Boolean {
+        if (!preResolvedIp.isNullOrBlank() && preResolvedIp.contains(':')) return true
+        if (profile.address.contains(':')) return true
+        if (profile.name.contains("IPV6", ignoreCase = true)) return true
+        return false
+    }
+
+    fun buildCandidateEndpoints(
+        warp: WarpAccount,
+        profile: ServerProfile,
+        preResolvedIp: String?
+    ): List<Pair<String, Int>> {
+        val list = ArrayList<Pair<String, Int>>(5)
+        val seen = HashSet<String>()
+
+        fun add(h: String, p: Int) {
+            val cleanH = h.trim().trim('[', ']')
+            if (cleanH.isEmpty() || p <= 0) return
+            if (cleanH.startsWith("162.159.192.")) return
+            val k = "${cleanH.lowercase()}|$p"
+            if (seen.add(k)) {
+                list.add(cleanH to p)
+            }
+        }
+
+        val serverKey = "${profile.address.trim()}:${profile.port}".lowercase()
+        workingEndpointCache[serverKey]?.let { (ch, cp) -> add(ch, cp) }
+
+        val badV4 = warp.endpointHost.startsWith("162.159.192.")
+        val accHost = if (warp.endpointHost.isBlank() || badV4) "188.114.98.224" else warp.endpointHost.trim().trim('[', ']')
+        val accPort = if (badV4 || warp.endpointPort <= 0) 500 else warp.endpointPort
+
+        if (isLikelyIpv6OnlyServer(profile, preResolvedIp)) {
+            // IPv6-only VPSes (e.g. Hetzner Cloud IPv6) have NO outbound IPv4 interface; use official Cloudflare WARP IPv6 endpoints first!
+            add("2606:4700:d0::a29f:c001", 2408)
+            add("2606:4700:d0::a29f:c002", 500)
+            add(accHost, accPort)
+        } else {
+            add(accHost, accPort)
+            add("188.114.98.224", 2408)
+            // Fallback in case an IPv4 front relay exits on an IPv6-only upstream foreign VPS!
+            add("2606:4700:d0::a29f:c001", 2408)
+        }
+
+        return list.take(3)
+    }
+
+    /**
+     * Verifies live end-to-end WARP WireGuard-over-VLESS reachability via local HTTP proxy 127.0.0.1:10809.
+     * Queries domains in DEFAULT_SMART_DOMAINS (chatgpt.com & gstatic.com) so BOTH Smart and Full WARP modes test warp-out!
+     */
+    suspend fun probeWarpTunnel(localHttpProxyPort: Int = 10809, timeoutMs: Int = 3100): Boolean =
+        withContext(Dispatchers.IO) {
+            if (localHttpProxyPort <= 0) return@withContext false
+            val proxy = java.net.Proxy(
+                java.net.Proxy.Type.HTTP,
+                java.net.InetSocketAddress("127.0.0.1", localHttpProxyPort)
+            )
+
+            fun checkTrace(): Boolean {
+                var c: HttpURLConnection? = null
+                return try {
+                    c = (java.net.URL("https://chatgpt.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection).apply {
+                        connectTimeout = timeoutMs
+                        readTimeout = timeoutMs
+                        instanceFollowRedirects = true
+                    }
+                    if (c.responseCode in 200..399) {
+                        val body = c.inputStream.bufferedReader().use { it.readText() }
+                        body.contains("warp=on", ignoreCase = true) ||
+                            body.contains("warp=plus", ignoreCase = true) ||
+                            body.contains("fl=", ignoreCase = true)
+                    } else false
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    try { c?.disconnect() } catch (_: Exception) {}
+                }
+            }
+
+            fun check204(): Boolean {
+                var c: HttpURLConnection? = null
+                return try {
+                    c = (java.net.URL("https://www.gstatic.com/generate_204").openConnection(proxy) as HttpURLConnection).apply {
+                        connectTimeout = timeoutMs
+                        readTimeout = timeoutMs
+                        instanceFollowRedirects = false
+                    }
+                    c.responseCode in 200..399
+                } catch (_: Exception) {
+                    false
+                } finally {
+                    try { c?.disconnect() } catch (_: Exception) {}
+                }
+            }
+
+            coroutineScope {
+                val d1 = async { checkTrace() }
+                val d2 = async { check204() }
+                if (d1.await()) {
+                    d2.cancel()
+                    true
+                } else {
+                    d2.await()
+                }
+            }
+        }
 
     val DEFAULT_SMART_DOMAINS = listOf(
         // Complete Google & Gemini / AI Studio / NotebookLM / YouTube suite (prevents HTTP/2 & QUIC *.google.com connection coalescing leaks!)

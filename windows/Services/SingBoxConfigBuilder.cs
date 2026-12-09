@@ -20,12 +20,16 @@ public static class SingBoxConfigBuilder
         IReadOnlyList<string>? tunExcludeCidrs = null,
         string? preResolvedServerIp = null,
         string? physicalDnsIp = null,
-        WarpAccountInfo? warpAccount = null)
+        WarpAccountInfo? warpAccount = null,
+        string? overrideWarpEndpointHost = null,
+        int overrideWarpEndpointPort = 0)
     {
-        bool usePreResolvedHost = xrayBridgeSocksPort <= 0
-            && !string.IsNullOrWhiteSpace(preResolvedServerIp)
-            && !string.IsNullOrWhiteSpace(profile.Address)
-            && !System.Net.IPAddress.TryParse(profile.Address.Trim(), out _);
+        string cleanProfileAddr = (profile.Address ?? "").Trim().Trim('[', ']');
+        bool isDomainProfileAddr = xrayBridgeSocksPort <= 0
+            && !string.IsNullOrWhiteSpace(cleanProfileAddr)
+            && !System.Net.IPAddress.TryParse(cleanProfileAddr, out _);
+
+        bool usePreResolvedHost = isDomainProfileAddr && !string.IsNullOrWhiteSpace(preResolvedServerIp);
 
         bool enableWarp = settings.WarpMode != WarpRoutingMode.Off && warpAccount is { IsValid: true };
 
@@ -42,13 +46,19 @@ public static class SingBoxConfigBuilder
 
         if (usePreResolvedHost)
         {
-            proxyOutbound["domain_resolver"] = "dns-hosts";
+            proxyOutbound["domain_resolver"] = new JsonObject
+            {
+                ["server"] = "dns-hosts",
+                ["strategy"] = preResolvedServerIp!.Contains(':') ? "ipv6_only" : "prefer_ipv4"
+            };
         }
-        else if (xrayBridgeSocksPort <= 0 &&
-                 !string.IsNullOrWhiteSpace(profile.Address) &&
-                 !System.Net.IPAddress.TryParse(profile.Address.Trim(), out _))
+        else if (isDomainProfileAddr)
         {
-            proxyOutbound["domain_resolver"] = "dns-direct";
+            proxyOutbound["domain_resolver"] = new JsonObject
+            {
+                ["server"] = "dns-direct",
+                ["strategy"] = "prefer_ipv4"
+            };
         }
 
         var root = new JsonObject
@@ -60,8 +70,8 @@ public static class SingBoxConfigBuilder
             },
             ["dns"] = BuildDns(
                 settings,
-                usePreResolvedHost ? profile.Address.Trim() : null,
-                preResolvedServerIp,
+                isDomainProfileAddr ? cleanProfileAddr : null,
+                usePreResolvedHost ? preResolvedServerIp : null,
                 physicalDnsIp,
                 enableWarp),
             ["inbounds"] = BuildInbounds(settings, tunExcludeCidrs)
@@ -69,7 +79,7 @@ public static class SingBoxConfigBuilder
 
         if (enableWarp && warpAccount != null)
         {
-            root["endpoints"] = BuildWarpEndpoints(warpAccount);
+            root["endpoints"] = BuildWarpEndpoints(warpAccount, overrideWarpEndpointHost, overrideWarpEndpointPort);
         }
 
         root["outbounds"] = new JsonArray
@@ -94,12 +104,22 @@ public static class SingBoxConfigBuilder
         return root.ToJsonString(PrettyJson);
     }
 
-    private static JsonArray BuildWarpEndpoints(WarpAccountInfo warp)
+    private static JsonArray BuildWarpEndpoints(
+        WarpAccountInfo warp,
+        string? overrideEndpointHost = null,
+        int overrideEndpointPort = 0)
     {
-        // Use IPv4-only inside the userspace WireGuard stack matching WindRayTUN (172.19.0.1/30)
-        // so dual-stack AAAA DNS responses never stall SSL handshakes over unrouted IPv6 paths.
-        string v4 = warp.AddressV4.Contains('/') ? warp.AddressV4 : $"{warp.AddressV4}/32";
+        string v4 = warp.AddressV4.Contains('/') ? warp.AddressV4.Trim() : $"{warp.AddressV4.Trim()}/32";
         var addrArr = new JsonArray(v4);
+        var allowedIps = new JsonArray("0.0.0.0/0");
+
+        if (!string.IsNullOrWhiteSpace(warp.AddressV6))
+        {
+            string rawV6 = warp.AddressV6.Trim();
+            string v6 = rawV6.Contains('/') ? rawV6 : $"{rawV6}/128";
+            addrArr.Add(v6);
+            allowedIps.Add("::/0");
+        }
 
         var resArr = new JsonArray();
         if (warp.Reserved is { Length: >= 3 })
@@ -115,20 +135,25 @@ public static class SingBoxConfigBuilder
             resArr.Add(0);
         }
 
-        string epHost = string.IsNullOrWhiteSpace(warp.EndpointHost) ||
-                        warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal)
-            ? "188.114.98.224"
-            : warp.EndpointHost.Trim();
-        int epPort = warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal) || warp.EndpointPort <= 0
-            ? 500
-            : warp.EndpointPort;
+        string epHost = !string.IsNullOrWhiteSpace(overrideEndpointHost)
+            ? overrideEndpointHost.Trim().Trim('[', ']')
+            : (string.IsNullOrWhiteSpace(warp.EndpointHost) ||
+               warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal)
+                ? "188.114.98.224"
+                : warp.EndpointHost.Trim().Trim('[', ']'));
+
+        int epPort = overrideEndpointPort > 0
+            ? overrideEndpointPort
+            : (warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal) || warp.EndpointPort <= 0
+                ? 500
+                : warp.EndpointPort);
 
         var peer = new JsonObject
         {
             ["address"] = epHost,
             ["port"] = epPort,
             ["public_key"] = warp.PeerPublicKey,
-            ["allowed_ips"] = new JsonArray("0.0.0.0/0"),
+            ["allowed_ips"] = allowedIps,
             ["persistent_keepalive_interval"] = 25,
             ["reserved"] = resArr
         };
@@ -147,8 +172,9 @@ public static class SingBoxConfigBuilder
                 ["detour"] = "proxy",
                 ["domain_resolver"] = new JsonObject
                 {
-                    ["server"] = "dns-warp",
-                    ["strategy"] = "ipv4_only"
+                    // Must use dns-remote (detoured via proxy), NEVER dns-warp (self-referential circular deadlock!)
+                    ["server"] = "dns-remote",
+                    ["strategy"] = epHost.Contains(':') ? "prefer_ipv6" : "ipv4_only"
                 }
             }
         };
@@ -211,10 +237,15 @@ public static class SingBoxConfigBuilder
 
         // In TUN mode, NEVER use "type": "local" (Windows svchost Dnscache) because WindRayTUN intercepts
         // svchost's DNS queries and creates a deadlock before the proxy tunnel comes up.
-        // Instead, bind a real UDP DNS socket inside sing-box directly to the physical NIC via auto_detect_interface.
+        // Also reject anti-sanction SNI-proxy DNS (Shecan/Electro) for dns-direct so VPN server domains resolve to real IPs!
+        if (KillSwitchManager.IsAntiSanctionProxyDns(directSetting))
+        {
+            directSetting = "8.8.8.8";
+        }
         if (settings.Mode == ConnectionMode.Tun && directSetting.Equals("local", StringComparison.OrdinalIgnoreCase))
         {
-            directSetting = !string.IsNullOrWhiteSpace(physicalDnsIp) ? physicalDnsIp.Trim() : "8.8.8.8";
+            string candidatePhys = !string.IsNullOrWhiteSpace(physicalDnsIp) ? physicalDnsIp.Trim() : "8.8.8.8";
+            directSetting = KillSwitchManager.IsAntiSanctionProxyDns(candidatePhys) ? "8.8.8.8" : candidatePhys;
         }
 
         JsonObject directDnsObj = directSetting.Equals("local", StringComparison.OrdinalIgnoreCase)
@@ -248,6 +279,14 @@ public static class SingBoxConfigBuilder
             {
                 ["domain"] = new JsonArray(preResolvedHostDomain),
                 ["server"] = "dns-hosts"
+            });
+        }
+        else if (!string.IsNullOrWhiteSpace(preResolvedHostDomain))
+        {
+            rules.Add(new JsonObject
+            {
+                ["domain"] = new JsonArray(preResolvedHostDomain),
+                ["server"] = "dns-direct"
             });
         }
 
@@ -625,16 +664,37 @@ public static class SingBoxConfigBuilder
             }
         };
 
+        List<string>? smartDomainsList = (enableWarp && settings.WarpMode == WarpRoutingMode.Smart)
+            ? WarpService.BuildSmartDomainList(settings.CustomWarpDomains)
+            : null;
+
         if (enableWarp)
         {
-            // Block UDP:443 (HTTP/3 QUIC) when WARP WireGuard-over-VLESS is active so browsers & AI apps
+            // Block UDP:443 (HTTP/3 QUIC) on WARP-routed traffic so browsers & AI apps
             // immediately use clean TCP:443 TLS 1.3 (HTTP/2) without 1350-byte QUIC MTU stalls or connection coalescing leaks.
-            rules.Add(new JsonObject
+            if (settings.WarpMode == WarpRoutingMode.Smart && smartDomainsList is { Count: > 0 })
             {
-                ["network"] = "udp",
-                ["port"] = 443,
-                ["action"] = "reject"
-            });
+                var quicRejectDomains = new JsonArray();
+                foreach (var d in smartDomainsList)
+                    quicRejectDomains.Add(d);
+
+                rules.Add(new JsonObject
+                {
+                    ["network"] = "udp",
+                    ["port"] = 443,
+                    ["domain_suffix"] = quicRejectDomains,
+                    ["action"] = "reject"
+                });
+            }
+            else
+            {
+                rules.Add(new JsonObject
+                {
+                    ["network"] = "udp",
+                    ["port"] = 443,
+                    ["action"] = "reject"
+                });
+            }
         }
 
         if (settings.BypassLan)
@@ -655,10 +715,10 @@ public static class SingBoxConfigBuilder
             });
         }
 
-        if (enableWarp && settings.WarpMode == WarpRoutingMode.Smart)
+        if (enableWarp && settings.WarpMode == WarpRoutingMode.Smart && smartDomainsList is { Count: > 0 })
         {
             var warpDomains = new JsonArray();
-            foreach (var d in WarpService.BuildSmartDomainList(settings.CustomWarpDomains))
+            foreach (var d in smartDomainsList)
                 warpDomains.Add(d);
 
             rules.Add(new JsonObject

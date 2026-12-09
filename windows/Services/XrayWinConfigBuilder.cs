@@ -79,7 +79,10 @@ public static class XrayWinConfigBuilder
             };
         }
 
-        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: !string.IsNullOrWhiteSpace(preResolvedServerIp));
+        string cleanAddr = (p.Address ?? "").Trim().Trim('[', ']');
+        bool isDomainAddr = !string.IsNullOrWhiteSpace(cleanAddr) && !System.Net.IPAddress.TryParse(cleanAddr, out _);
+
+        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr);
         var directOb = new JsonObject
         {
             ["protocol"] = "freedom",
@@ -93,26 +96,39 @@ public static class XrayWinConfigBuilder
             };
         }
 
+        var dnsObj = new JsonObject
+        {
+            ["tag"] = "dns-internal",
+            ["servers"] = new JsonArray("8.8.8.8", "1.1.1.1")
+        };
+        if (!string.IsNullOrWhiteSpace(preResolvedServerIp) && isDomainAddr)
+        {
+            dnsObj["hosts"] = new JsonObject
+            {
+                [cleanAddr] = preResolvedServerIp.Trim()
+            };
+        }
+
         var root = new JsonObject
         {
             ["log"] = new JsonObject { ["loglevel"] = "warning" },
+            ["dns"] = dnsObj,
             ["inbounds"] = new JsonArray { inbound },
-            ["outbounds"] = new JsonArray { proxyOb, directOb }
-        };
-
-        if (!string.IsNullOrWhiteSpace(preResolvedServerIp) &&
-            !string.IsNullOrWhiteSpace(p.Address) &&
-            !System.Net.IPAddress.TryParse(p.Address, out _))
-        {
-            root["dns"] = new JsonObject
+            ["outbounds"] = new JsonArray { proxyOb, directOb },
+            ["routing"] = new JsonObject
             {
-                ["hosts"] = new JsonObject
+                ["domainStrategy"] = "AsIs",
+                ["rules"] = new JsonArray
                 {
-                    [p.Address.Trim()] = preResolvedServerIp.Trim()
-                },
-                ["servers"] = new JsonArray("1.1.1.1", "8.8.8.8")
-            };
-        }
+                    new JsonObject
+                    {
+                        ["type"] = "field",
+                        ["inboundTag"] = new JsonArray("dns-internal"),
+                        ["outboundTag"] = "direct"
+                    }
+                }
+            }
+        };
 
         return root.ToJsonString(PrettyJson);
     }

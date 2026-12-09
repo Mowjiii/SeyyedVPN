@@ -23,7 +23,10 @@ public partial class CoreProcessService : IDisposable
     private Process? _xrayProcess;
     private CancellationTokenSource? _trafficCts;
     private IntPtr _jobHandle = IntPtr.Zero;
-    private bool _intentionalStop;
+    private System.Runtime.CompilerServices.StrongBox<bool>? _activeStopBox;
+
+    public bool LastStartFellBackFromWarp { get; private set; }
+    public string ActiveWarpEndpoint { get; private set; } = "";
 
     public string CoreDir { get; }
     public string SingBoxExePath => Path.Combine(CoreDir, "sing-box.exe");
@@ -171,6 +174,9 @@ public partial class CoreProcessService : IDisposable
         CancellationToken ct = default,
         WarpAccountInfo? warpAccount = null)
     {
+        LastStartFellBackFromWarp = false;
+        ActiveWarpEndpoint = "";
+
         await StopAsync();
 
         if (settings.Mode == ConnectionMode.Tun || IsTunAdapterActive())
@@ -202,8 +208,8 @@ public partial class CoreProcessService : IDisposable
             settings.ClashApiPort = FindFreeLocalPort(15909, exclude: settings.MixedPort);
         }
 
-        // Pre-resolve server IP using anti-sanction DNS in BOTH SystemProxy and TUN modes so ISP/Shecan/Electro DNS
-        // never interferes with server bootstrap, and capture physical NIC/DNS when TUN mode is active.
+        // Pre-resolve server IP using clean global UDP DNS (8.8.8.8/1.1.1.1) in BOTH SystemProxy and TUN modes
+        // so ISP/Shecan/Electro DNS never poisons server bootstrap, and capture physical NIC/DNS for TUN mode.
         string? physNic = null;
         string? physDns = null;
         string? preResolvedIp = null;
@@ -234,8 +240,93 @@ public partial class CoreProcessService : IDisposable
         if (settings.Mode == ConnectionMode.Tun)
         {
             (physNic, physDns) = DetectPhysicalNetworkContext();
+            if (KillSwitchManager.IsAntiSanctionProxyDns(physDns))
+                physDns = "8.8.8.8";
             EmitLog($"[TUN] Physical adapter: '{physNic ?? "auto"}' | Direct DNS ready");
         }
+
+        bool enableWarp = settings.WarpMode != WarpRoutingMode.Off && warpAccount is { IsValid: true };
+        if (!enableWarp || warpAccount == null)
+        {
+            return await LaunchCoreOnceAsync(
+                profile, settings, physNic, physDns, preResolvedIp, tunExcludeCidrs,
+                warpAccount: null, overrideWarpHost: null, overrideWarpPort: 0, ct);
+        }
+
+        var candidates = WarpService.BuildCandidateEndpoints(warpAccount, profile, preResolvedIp);
+        string lastErr = "";
+
+        for (int idx = 0; idx < candidates.Count; idx++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var (epHost, epPort) = candidates[idx];
+            if (idx > 0)
+            {
+                statusCallback?.Invoke($"WARP FAILOVER ({idx + 1}/{candidates.Count})...");
+                EmitLog($"[WARP] Switching endpoint to {epHost}:{epPort} for '{profile.Name}'...");
+            }
+
+            var (started, err) = await LaunchCoreOnceAsync(
+                profile, settings, physNic, physDns, preResolvedIp, tunExcludeCidrs,
+                warpAccount, epHost, epPort, ct);
+
+            if (!started)
+            {
+                lastErr = err;
+                continue;
+            }
+
+            int probeMs = idx == 0 ? 3100 : 2500;
+            bool warpOk = await WarpService.ProbeWarpTunnelAsync(settings.MixedPort, probeMs, ct);
+            if (warpOk)
+            {
+                WarpService.RememberWorkingEndpoint(profile, epHost, epPort);
+                ActiveWarpEndpoint = $"{epHost}:{epPort}";
+                EmitLog($"[WARP] Tunnel verified OK via {epHost}:{epPort}");
+                return (true, "");
+            }
+
+            EmitLog($"[WARN] WARP handshake timed out on {epHost}:{epPort} via '{profile.Name}'.");
+        }
+
+        // All WireGuard UDP endpoints failed handshake. Check if the outer VLESS/VMess server itself is alive directly:
+        // - If direct tunnel passes traffic, this specific server blocks UDP -> preserve direct tunnel & notify user!
+        // - If direct tunnel is ALSO unreachable (server offline or IPv6-only node on IPv4-only ISP), do NOT disable user's WarpMode!
+        ct.ThrowIfCancellationRequested();
+        var (directOk, directErr) = await LaunchCoreOnceAsync(
+            profile, settings, physNic, physDns, preResolvedIp, tunExcludeCidrs,
+            warpAccount: null, overrideWarpHost: null, overrideWarpPort: 0, ct);
+
+        if (directOk)
+        {
+            bool directPassesTraffic = await WarpService.ProbeWarpTunnelAsync(settings.MixedPort, 2800, ct);
+            if (directPassesTraffic)
+            {
+                EmitLog($"[WARN] Server '{profile.Name}' blocks WireGuard UDP; preserved working direct encrypted tunnel.");
+                LastStartFellBackFromWarp = true;
+                return (true, "");
+            }
+
+            await StopAsync();
+            return (false, $"Server '{profile.Name}' is unreachable on current network.");
+        }
+
+        return (false, string.IsNullOrWhiteSpace(directErr) ? lastErr : directErr);
+    }
+
+    private async Task<(bool Ok, string Error)> LaunchCoreOnceAsync(
+        ServerProfile profile,
+        AppSettings settings,
+        string? physNic,
+        string? physDns,
+        string? preResolvedIp,
+        List<string>? tunExcludeCidrs,
+        WarpAccountInfo? warpAccount,
+        string? overrideWarpHost,
+        int overrideWarpPort,
+        CancellationToken ct)
+    {
+        await StopAsync();
 
         int xrayBridgePort = 0;
         string ephemeralXrayCfg = "";
@@ -262,7 +353,9 @@ public partial class CoreProcessService : IDisposable
             tunExcludeCidrs,
             preResolvedIp,
             physDns,
-            warpAccount);
+            warpAccount,
+            overrideWarpHost,
+            overrideWarpPort);
         string ephemeralCfg = Path.Combine(Path.GetTempPath(), $"~svpn_{Guid.NewGuid():N}.tmp");
         await File.WriteAllTextAsync(ephemeralCfg, configJson, Utf8NoBom, ct);
 
@@ -276,7 +369,8 @@ public partial class CoreProcessService : IDisposable
             return (false, checkOutput);
         }
 
-        _intentionalStop = false;
+        var stopBox = new System.Runtime.CompilerServices.StrongBox<bool>(false);
+        _activeStopBox = stopBox;
 
         if (xrayBridgePort > 0 && !string.IsNullOrEmpty(ephemeralXrayCfg))
         {
@@ -355,10 +449,14 @@ public partial class CoreProcessService : IDisposable
             proc.Exited += (_, _) =>
             {
                 readyTcs.TrySetResult(false);
-                bool unexpected = !_intentionalStop;
+                // Per-process stopBox prevents delayed ThreadPool Exited callbacks from an older hot-switched
+                // process from ever triggering an unexpected disconnect on the newly connected session!
+                if (stopBox.Value || !ReferenceEquals(_process, proc))
+                    return;
+
                 int code = 0;
                 try { code = proc.ExitCode; } catch { }
-                ProcessExited?.Invoke(unexpected, code);
+                ProcessExited?.Invoke(true, code);
             };
 
             if (!proc.Start())
@@ -547,7 +645,8 @@ public partial class CoreProcessService : IDisposable
 
     public async Task StopAsync()
     {
-        _intentionalStop = true;
+        if (_activeStopBox != null)
+            _activeStopBox.Value = true;
 
         if (_trafficCts != null)
         {
@@ -602,7 +701,8 @@ public partial class CoreProcessService : IDisposable
 
     public void StopSync()
     {
-        _intentionalStop = true;
+        if (_activeStopBox != null)
+            _activeStopBox.Value = true;
         try { _trafficCts?.Cancel(); } catch { }
 
         var proc = _process;

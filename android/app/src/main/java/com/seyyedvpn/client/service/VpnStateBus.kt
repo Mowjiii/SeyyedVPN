@@ -23,7 +23,8 @@ data class VpnUiSnapshot(
     val sessionBytes: Long = 0L,
     val sparkline: List<Long> = List(36) { 0L },
     val lastError: String = "",
-    val kickedReason: String = ""
+    val kickedReason: String = "",
+    val warpFallbackNotice: String = ""
 )
 
 object VpnStateBus {
