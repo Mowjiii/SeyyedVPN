@@ -3810,13 +3810,24 @@ class MainActivity : Activity() {
             container.addView(qBox)
         }
 
+        val scrollWrap = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(container)
+        }
+
         @Suppress("DEPRECATION")
         val dlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setView(container)
+            .setView(scrollWrap)
             .setCancelable(true)
             .create()
 
-        fun addMenuBtn(title: String, active: Boolean = false, danger: Boolean = false, action: () -> Unit) {
+        fun addMenuBtn(
+            title: String,
+            active: Boolean = false,
+            danger: Boolean = false,
+            emerald: Boolean = false,
+            action: () -> Unit
+        ) {
             val btn = TextView(this).apply {
                 text = title
                 typeface = AppFonts.bold(this@MainActivity)
@@ -3826,12 +3837,14 @@ class MainActivity : Activity() {
                 background = when {
                     active -> makeAccentGradient(12f)
                     danger -> makeRoundedBox("#2A1018", "#EF4444", 12f)
+                    emerald -> makeRoundedBox(if (settings.isLightTheme) "#ECFDF5" else "#122624", "#34D399", 12f)
                     else -> makeRoundedBox(bgInput, borderCol, 12f)
                 }
                 setTextColor(
                     when {
                         active -> Color.WHITE
                         danger -> Color.parseColor("#FB7185")
+                        emerald -> Color.parseColor(if (settings.isLightTheme) "#059669" else "#6EE7B7")
                         else -> Color.parseColor(txtPrimary)
                     }
                 )
@@ -3853,10 +3866,44 @@ class MainActivity : Activity() {
         addMenuBtn(T("MenuSpeed")) { showSpeedTestDialog() }
         addMenuBtn(T("MenuSettings")) { showSettingsDialog() }
         addMenuBtn(T("MenuTutorial")) { showTutorialStep(1) }
+        addMenuBtn(T("MenuCheckUpdate"), emerald = true) { manualCheckForUpdate() }
         addMenuBtn(T("MenuLogout"), danger = true) { performLogout() }
 
         dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dlg.show()
+    }
+
+    private var isCheckingUpdateManual = false
+
+    private fun manualCheckForUpdate() {
+        if (isCheckingUpdateManual) return
+        val isFa = settings.language == "fa"
+        isCheckingUpdateManual = true
+        toast(if (isFa) "در حال بررسی بروزرسانی..." else "Checking for updates...")
+        uiScope.launch {
+            try {
+                val upd = BackendApi.checkUpdate(this@MainActivity)
+                if (upd == null) {
+                    toast(
+                        if (isFa) "خطا در ارتباط با سرور آپدیت؛ اینترنت خود را بررسی کنید"
+                        else "Could not reach update server; check your connection"
+                    )
+                    return@launch
+                }
+                showAnnouncementIfNew(upd.announcements)
+                if (upd.hasUpdate) {
+                    showUpdateModal(upd)
+                } else {
+                    val curVer = BackendApi.getInstalledVersionName(this@MainActivity)
+                    toast(
+                        if (isFa) "✓ برنامه شما به آخرین نسخه (v$curVer) بروز است"
+                        else "✓ You are on the latest version (v$curVer)"
+                    )
+                }
+            } finally {
+                isCheckingUpdateManual = false
+            }
+        }
     }
 
     private fun showSpeedTestDialog(autoStartTarget: ServerProfile? = null) {

@@ -99,6 +99,7 @@ object I18n {
         "MenuSpeed" to ("⏱ سرعت‌سنج دانلود و آپلود" to "⏱ Speedometer Lab"),
         "MenuSettings" to ("⚙ تنظیمات پیشرفته" to "⚙ Preferences"),
         "MenuTutorial" to ("📖 راهنمای برنامه" to "📖 App Tutorial"),
+        "MenuCheckUpdate" to ("🔄 بررسی آپدیت برنامه" to "🔄 Check for Updates"),
         "MenuLogout" to ("⎋ خروج از حساب" to "⎋ Sign Out"),
         "SpeedTitle" to ("⏱ سرعت‌سنج تونل (پینگ، جیتر، دانلود و آپلود)" to "⏱ Tunnel Speedtest (Ping, Jitter, DL & UL)"),
         "DownLabel" to ("دانلود" to "DOWNLOAD"),

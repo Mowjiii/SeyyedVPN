@@ -51,6 +51,7 @@ public static class LocalizationService
         ["MenuSpeedTest"] = ("⏱ سرعت‌سنج دانلود و آپلود", "⏱ Speedometer Lab"),
         ["MenuSettings"] = ("⚙ تنظیمات پیشرفته", "⚙ Preferences"),
         ["MenuTutorial"] = ("📖 راهنمای برنامه", "📖 App Tutorial"),
+        ["MenuCheckUpdate"] = ("🔄 بررسی آپدیت برنامه", "🔄 Check for Updates"),
         ["MenuLogout"] = ("⎋ خروج از حساب", "⎋ Sign Out"),
         ["SpeedModalTitle"] = ("⏱ سرعت‌سنج تونل (پینگ، جیتر، دانلود و آپلود)", "⏱ Tunnel Speedtest (Ping, Jitter, DL & UL)"),
         ["DownloadLabel"] = ("دانلود", "DOWNLOAD"),

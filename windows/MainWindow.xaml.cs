@@ -325,6 +325,8 @@ public partial class MainWindow : Window
         LoginGlobeBackdrop.IsLightMode = _settings.IsLightTheme;
         LiveSpeedGauge.IsLightMode = _settings.IsLightTheme;
         HeroSlideDisconnect.IsLightMode = _settings.IsLightTheme;
+        MenuCheckUpdateBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#6EE7B7");
+        MenuCheckUpdateBtn.BorderBrush = BrushHex(_settings.IsLightTheme ? "#34D399" : "#4D34D399");
         SetLoginTabUi(_loginMode, _signUpStep);
     }
 
@@ -371,6 +373,7 @@ public partial class MainWindow : Window
         MenuSpeedTestBtn.Content = T("MenuSpeedTest");
         MenuSettingsBtn.Content = T("MenuSettings");
         MenuTutorialBtn.Content = T("MenuTutorial");
+        MenuCheckUpdateBtn.Content = T("MenuCheckUpdate");
         MenuLogoutBtn.Content = T("MenuLogout");
 
         SpeedModalTitleText.Text = T("SpeedModalTitle");
@@ -1281,38 +1284,75 @@ public partial class MainWindow : Window
         HighlightActiveTab("Home");
     }
 
-    private async Task CheckRemoteUpdatesAndAnnouncementsAsync()
+    private bool _isCheckingUpdate;
+
+    private async Task CheckRemoteUpdatesAndAnnouncementsAsync(bool manualUserTrigger = false)
     {
-        var res = await _apiClient.CheckUpdateAsync();
-        if (res == null) return;
-
-        Dispatcher.Invoke(() =>
+        if (_isCheckingUpdate) return;
+        _isCheckingUpdate = true;
+        try
         {
-            DisplayLatestAnnouncement(res.Announcements);
-
-            if (res.HasUpdate)
+            if (manualUserTrigger)
             {
-                _pendingUpdate = res;
-                UpdateTitleText.Text = T("UpdateAvailable");
-                UpdateVersionBadge.Text = $"v{res.VersionName}";
-                UpdateChangelogText.Text = _settings.Language == "fa" && !string.IsNullOrWhiteSpace(res.ChangelogFa)
-                    ? res.ChangelogFa
-                    : (string.IsNullOrWhiteSpace(res.ChangelogEn) ? res.ChangelogFa : res.ChangelogEn);
-
-                UpdateForceNotice.Text = T("ForceUpdateMsg");
-                UpdateForceNotice.Visibility = res.IsForce ? Visibility.Visible : Visibility.Collapsed;
-                UpdateLaterBtn.Visibility = res.IsForce ? Visibility.Collapsed : Visibility.Visible;
-                UpdateLaterBtn.Content = T("BtnUpdateLater");
-                UpdateNowBtn.Content = T("BtnUpdateNow");
-                UpdateOverlay.Visibility = Visibility.Visible;
-
-                _trayIcon?.ShowBalloonTip(
-                    3000,
-                    "SeyyedVPN Update",
-                    $"نسخه جدید v{res.VersionName} منتشر شد!",
-                    System.Windows.Forms.ToolTipIcon.Info);
+                ShowToast(_settings.Language == "fa" ? "در حال بررسی بروزرسانی..." : "Checking for updates...");
             }
-        });
+
+            var res = await _apiClient.CheckUpdateAsync();
+            if (res == null)
+            {
+                if (manualUserTrigger)
+                {
+                    ShowToast(_settings.Language == "fa"
+                        ? "خطا در ارتباط با سرور آپدیت؛ اینترنت خود را بررسی کنید"
+                        : "Could not reach update server; check your connection");
+                }
+                return;
+            }
+
+            Dispatcher.Invoke(() =>
+            {
+                DisplayLatestAnnouncement(res.Announcements);
+
+                if (res.HasUpdate)
+                {
+                    _pendingUpdate = res;
+                    UpdateTitleText.Text = T("UpdateAvailable");
+                    UpdateVersionBadge.Text = $"v{res.VersionName}";
+                    UpdateChangelogText.Text = _settings.Language == "fa" && !string.IsNullOrWhiteSpace(res.ChangelogFa)
+                        ? res.ChangelogFa
+                        : (string.IsNullOrWhiteSpace(res.ChangelogEn) ? res.ChangelogFa : res.ChangelogEn);
+
+                    UpdateForceNotice.Text = T("ForceUpdateMsg");
+                    UpdateForceNotice.Visibility = res.IsForce ? Visibility.Visible : Visibility.Collapsed;
+                    UpdateLaterBtn.Visibility = res.IsForce ? Visibility.Collapsed : Visibility.Visible;
+                    UpdateLaterBtn.Content = T("BtnUpdateLater");
+                    UpdateLaterBtn.IsEnabled = true;
+                    UpdateNowBtn.Content = T("BtnUpdateNow");
+                    UpdateNowBtn.IsEnabled = true;
+                    UpdateProgressBar.Visibility = Visibility.Collapsed;
+                    UpdateOverlay.Visibility = Visibility.Visible;
+
+                    if (!manualUserTrigger)
+                    {
+                        _trayIcon?.ShowBalloonTip(
+                            3000,
+                            "SeyyedVPN Update",
+                            $"نسخه جدید v{res.VersionName} منتشر شد!",
+                            System.Windows.Forms.ToolTipIcon.Info);
+                    }
+                }
+                else if (manualUserTrigger)
+                {
+                    ShowToast(_settings.Language == "fa"
+                        ? $"✓ برنامه شما به آخرین نسخه (v{AppSettings.CurrentVersionName}) بروز است"
+                        : $"✓ You are on the latest version (v{AppSettings.CurrentVersionName})");
+                }
+            });
+        }
+        finally
+        {
+            _isCheckingUpdate = false;
+        }
     }
 
     private void DismissOptionalUpdate_Click(object sender, RoutedEventArgs e)
@@ -2690,6 +2730,12 @@ public partial class MainWindow : Window
     {
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
         ShowTutorialStep(1);
+    }
+
+    private async void MenuCheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        await CheckRemoteUpdatesAndAnnouncementsAsync(manualUserTrigger: true);
     }
 
     private async void MenuLogout_Click(object sender, RoutedEventArgs e)

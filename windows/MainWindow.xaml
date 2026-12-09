@@ -1655,8 +1655,9 @@
                                 BorderBrush="#7C5CFC"
                                 BorderThickness="1.3"
                                 Padding="16">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel>
-                                <Grid Margin="0,0,0,12">
+                                <Grid Margin="0,0,0,11">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Ellipse Width="38" Height="38" FlowDirection="LeftToRight" Stroke="#818CF8" StrokeThickness="1.3" Margin="0,0,10,0">
                                             <Ellipse.Fill>
@@ -1763,9 +1764,19 @@
                                         Content="📖 راهنمای برنامه"
                                         Style="{StaticResource FlatActionButton}"
                                         HorizontalContentAlignment="Left"
-                                        Padding="12,9"
-                                        Margin="0,0,0,10"
+                                        Padding="12,8.5"
+                                        Margin="0,0,0,6"
                                         Click="MenuTutorial_Click"/>
+
+                                <Button x:Name="MenuCheckUpdateBtn"
+                                        Content="🔄 بررسی آپدیت برنامه"
+                                        Style="{StaticResource FlatActionButton}"
+                                        HorizontalContentAlignment="Left"
+                                        BorderBrush="#4D34D399"
+                                        Foreground="#6EE7B7"
+                                        Padding="12,8.5"
+                                        Margin="0,0,0,9"
+                                        Click="MenuCheckUpdate_Click"/>
 
                                 <Button x:Name="MenuLogoutBtn"
                                         Content="⎋ خروج از حساب"
@@ -1773,9 +1784,10 @@
                                         HorizontalContentAlignment="Left"
                                         BorderBrush="#EF4444"
                                         Foreground="#FB7185"
-                                        Padding="12,9"
+                                        Padding="12,8.5"
                                         Click="MenuLogout_Click"/>
                             </StackPanel>
+                            </ScrollViewer>
                         </Border>
                     </Grid>
 
