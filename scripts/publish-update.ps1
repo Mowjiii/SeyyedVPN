@@ -218,28 +218,38 @@ if ($OtaToken) {
     }
 
     Write-Host ">>> Pushing Direct Live OTA Update to Windows ($OtaUrl)..."
-    curl.exe -fsS --retry 3 @otaCurlRouting -X POST "$OtaUrl/api/admin/releases" `
-      -H "Authorization: Bearer $OtaToken" `
-      -F "platform=windows" `
-      -F "version_name=$VersionName" `
-      -F "version_code=$VersionCode" `
-      -F "changelog_fa=$ChangelogFa" `
-      -F "changelog_en=$ChangelogEn" `
-      -F "is_force=$forceStr" `
-      -F "binary_file=@$winSetupExe"
+    if ($GhToken) {
+        $winGhUrl = "https://github.com/Mowjiii/SeyyedVPN/releases/download/v$VersionName/$(Split-Path $winSetupExe -Leaf)"
+        curl.exe -fsS --retry 3 @otaCurlRouting -X POST "$OtaUrl/api/admin/releases" `
+          -H "Authorization: Bearer $OtaToken" `
+          -F "platform=windows" -F "version_name=$VersionName" -F "version_code=$VersionCode" `
+          -F "changelog_fa=$ChangelogFa" -F "changelog_en=$ChangelogEn" -F "is_force=$forceStr" `
+          -F "fetch_from_url=$winGhUrl"
+    } else {
+        curl.exe -fsS --retry 3 @otaCurlRouting -X POST "$OtaUrl/api/admin/releases" `
+          -H "Authorization: Bearer $OtaToken" `
+          -F "platform=windows" -F "version_name=$VersionName" -F "version_code=$VersionCode" `
+          -F "changelog_fa=$ChangelogFa" -F "changelog_en=$ChangelogEn" -F "is_force=$forceStr" `
+          -F "binary_file=@$winSetupExe"
+    }
     if ($LASTEXITCODE -ne 0) { throw "Windows OTA upload failed" }
     Write-Host ""
 
     Write-Host ">>> Pushing Direct Live OTA Update to Android ($OtaUrl)..."
-    curl.exe -fsS --retry 3 @otaCurlRouting -X POST "$OtaUrl/api/admin/releases" `
-      -H "Authorization: Bearer $OtaToken" `
-      -F "platform=android" `
-      -F "version_name=$VersionName" `
-      -F "version_code=$VersionCode" `
-      -F "changelog_fa=$ChangelogFa" `
-      -F "changelog_en=$ChangelogEn" `
-      -F "is_force=$forceStr" `
-      -F "binary_file=@$andArm64Apk"
+    if ($GhToken) {
+        $andGhUrl = "https://github.com/Mowjiii/SeyyedVPN/releases/download/v$VersionName/$(Split-Path $andArm64Apk -Leaf)"
+        curl.exe -fsS --retry 3 @otaCurlRouting -X POST "$OtaUrl/api/admin/releases" `
+          -H "Authorization: Bearer $OtaToken" `
+          -F "platform=android" -F "version_name=$VersionName" -F "version_code=$VersionCode" `
+          -F "changelog_fa=$ChangelogFa" -F "changelog_en=$ChangelogEn" -F "is_force=$forceStr" `
+          -F "fetch_from_url=$andGhUrl"
+    } else {
+        curl.exe -fsS --retry 3 @otaCurlRouting -X POST "$OtaUrl/api/admin/releases" `
+          -H "Authorization: Bearer $OtaToken" `
+          -F "platform=android" -F "version_name=$VersionName" -F "version_code=$VersionCode" `
+          -F "changelog_fa=$ChangelogFa" -F "changelog_en=$ChangelogEn" -F "is_force=$forceStr" `
+          -F "binary_file=@$andArm64Apk"
+    }
     if ($LASTEXITCODE -ne 0) { throw "Android OTA upload failed" }
     $ErrorActionPreference = $prevEap
     Write-Host ""
