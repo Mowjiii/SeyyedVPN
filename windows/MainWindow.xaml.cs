@@ -2617,82 +2617,155 @@ public partial class MainWindow : Window
     private async void ConnectBestPing_Click(object sender, RoutedEventArgs e)
     {
         if (_allProfiles.Count == 0) return;
+        bool isFa = _settings.Language == "fa";
         BestPingBtn.IsEnabled = false;
+        BestSpeedBtn.IsEnabled = false;
+        BestPingBtn.Content = isFa ? "⏳ تست پینگ جدید..." : "⏳ Fresh Ping...";
+
         try
         {
-            if (!_allProfiles.Any(p => p.LatencyMs > 0))
+            if (_isSpeedTesting)
             {
-                ShowToast(_settings.Language == "fa" ? "در حال سنجش کمترین پینگ..." : "Measuring lowest latency...");
-                await PingService.PingAllAsync(_allProfiles);
+                _speedTestCts?.Cancel();
+                await Task.Delay(120);
             }
+
+            // Always clear old cached latency values and measure 100% fresh Real Delay (HTTP 204)
+            foreach (var p in _allProfiles)
+                p.LatencyMs = -2;
+            RefreshServerList();
+
+            ShowToast(isFa ? "در حال سنجش پینگ جدید تمام سرورها..." : "Measuring fresh latency across all servers...");
+            await PingService.PingAllAsync(_allProfiles);
+
+            _allProfiles.Sort((a, b) =>
+            {
+                int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
+                return Score(a).CompareTo(Score(b));
+            });
+            RefreshServerList();
 
             var bestPing = _allProfiles
                 .Where(p => p.LatencyMs > 0)
                 .OrderBy(p => p.LatencyMs)
-                .FirstOrDefault() ?? _allProfiles.FirstOrDefault();
+                .FirstOrDefault();
 
-            if (bestPing != null)
+            if (bestPing == null)
             {
-                _allProfiles.Sort((a, b) =>
-                {
-                    int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
-                    return Score(a).CompareTo(Score(b));
-                });
-                RefreshServerList();
-                HighlightActiveTab("Home");
-                await ConnectAsync(bestPing);
+                ShowToast(isFa ? "هیچ سروری پاسخ پینگ نداد؛ اینترنت خود را بررسی کنید" : "No server responded to ping; check your connection");
+                return;
             }
+
+            ShowToast(isFa
+                ? $"⚡ بهترین پینگ جدید: {bestPing.Name} ({bestPing.LatencyMs} ms)"
+                : $"⚡ New Best Ping: {bestPing.Name} ({bestPing.LatencyMs} ms)");
+            HighlightActiveTab("Home");
+            await ConnectAsync(bestPing);
         }
         finally
         {
+            BestPingBtn.Content = T("BestPingConnectBtn");
             BestPingBtn.IsEnabled = true;
+            BestSpeedBtn.IsEnabled = true;
         }
     }
 
     private async void ConnectBestSpeed_Click(object sender, RoutedEventArgs e)
     {
         if (_allProfiles.Count == 0) return;
+        bool isFa = _settings.Language == "fa";
         BestSpeedBtn.IsEnabled = false;
+        BestPingBtn.IsEnabled = false;
+        BestSpeedBtn.Content = isFa ? "⏳ تست سرعت جدید..." : "⏳ Fresh Speed...";
+
         try
         {
-            if (!_allProfiles.Any(p => p.DownMBps > 0))
+            if (_isSpeedTesting)
             {
-                if (!_allProfiles.Any(p => p.LatencyMs > 0))
-                {
-                    ShowToast(_settings.Language == "fa" ? "در حال انتخاب سرورهای کاندید..." : "Pinging candidates...");
-                    await PingService.PingAllAsync(_allProfiles);
-                }
-
-                var topCandidates = _allProfiles
-                    .Where(p => p.LatencyMs > 0)
-                    .OrderBy(p => p.LatencyMs)
-                    .Take(3)
-                    .ToList();
-                if (topCandidates.Count == 0)
-                    topCandidates = _allProfiles.Take(3).ToList();
-
-                PopulateSpeedModalTarget(topCandidates[0]);
-                SpeedTestOverlay.Visibility = Visibility.Visible;
-                await ExecuteSpeedTestQueueAsync(topCandidates, showInlineBanner: false);
-                SpeedTestOverlay.Visibility = Visibility.Collapsed;
+                _speedTestCts?.Cancel();
+                await Task.Delay(120);
             }
 
-            var bestSpeed = _allProfiles
+            // Step 1: Always clear ALL old cached speeds & pings so stale measurements can never win
+            foreach (var p in _allProfiles)
+            {
+                p.DownMBps = 0;
+                p.UpMBps = 0;
+                p.JitterMs = -1;
+                p.LatencyMs = -2;
+            }
+            RefreshServerList();
+
+            InlineSpeedBanner.Visibility = Visibility.Visible;
+            InlineSpeedProgressBar.Value = 12;
+            InlineSpeedStatusText.Text = isFa
+                ? "مرحله ۱/۲: سنجش پینگ جدید برای یافتن سرورهای آنلاین..."
+                : "Step 1/2: Fresh ping scan to find live candidates...";
+            ShowToast(InlineSpeedStatusText.Text);
+
+            await PingService.PingAllAsync(_allProfiles);
+            _allProfiles.Sort((a, b) =>
+            {
+                int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
+                return Score(a).CompareTo(Score(b));
+            });
+            RefreshServerList();
+
+            // Step 2: Fresh live speed test on top 4 responsive servers
+            var topCandidates = _allProfiles
+                .Where(p => p.LatencyMs > 0)
+                .OrderBy(p => p.LatencyMs)
+                .Take(4)
+                .ToList();
+            if (topCandidates.Count == 0)
+                topCandidates = _allProfiles.Take(3).ToList();
+
+            PopulateSpeedModalTarget(topCandidates[0]);
+            SpeedTestOverlay.Visibility = Visibility.Visible;
+            await ExecuteSpeedTestQueueAsync(topCandidates, showInlineBanner: true);
+            bool wasCancelled = _speedTestCts?.IsCancellationRequested == true;
+            SpeedTestOverlay.Visibility = Visibility.Collapsed;
+
+            if (wasCancelled)
+                return;
+
+            var bestSpeed = topCandidates
+                .Where(p => p.DownMBps > 0 || p.UpMBps > 0)
                 .OrderByDescending(p => p.DownMBps)
                 .ThenByDescending(p => p.UpMBps)
                 .ThenBy(p => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue)
-                .FirstOrDefault();
+                .FirstOrDefault()
+                ?? topCandidates.FirstOrDefault(p => p.LatencyMs > 0);
 
-            if (bestSpeed != null)
+            if (bestSpeed == null)
             {
-                RefreshServerList();
-                HighlightActiveTab("Home");
-                await ConnectAsync(bestSpeed);
+                ShowToast(isFa ? "تست سرعت ناموفق بود؛ سروری در دسترس نیست" : "Speed test found no reachable server");
+                return;
             }
+
+            _allProfiles.Sort((a, b) =>
+            {
+                int cmp = b.DownMBps.CompareTo(a.DownMBps);
+                if (cmp != 0) return cmp;
+                int cmpUp = b.UpMBps.CompareTo(a.UpMBps);
+                if (cmpUp != 0) return cmpUp;
+                int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
+                return Score(a).CompareTo(Score(b));
+            });
+            RefreshServerList();
+
+            ShowToast(isFa
+                ? $"🚀 بهترین سرعت جدید: {bestSpeed.Name} (↓ {bestSpeed.DownMBps:F1} MB/s)"
+                : $"🚀 New Best Speed: {bestSpeed.Name} (↓ {bestSpeed.DownMBps:F1} MB/s)");
+            HighlightActiveTab("Home");
+            await ConnectAsync(bestSpeed);
         }
         finally
         {
+            InlineSpeedBanner.Visibility = Visibility.Collapsed;
+            BestSpeedBtn.Content = T("BestSpeedConnectBtn");
             BestSpeedBtn.IsEnabled = true;
+            BestPingBtn.IsEnabled = true;
         }
     }
 
@@ -2762,6 +2835,12 @@ public partial class MainWindow : Window
             return;
         }
         if (_allProfiles.Count == 0) return;
+        foreach (var p in _allProfiles)
+        {
+            p.DownMBps = 0;
+            p.UpMBps = 0;
+            p.JitterMs = -1;
+        }
         var candidates = _allProfiles
             .OrderBy(p => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue)
             .ToList();

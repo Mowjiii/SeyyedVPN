@@ -3297,86 +3297,151 @@ class MainActivity : Activity() {
 
     private fun connectBestByPing() {
         if (allProfiles.isEmpty()) return
+        val isFa = settings.language == "fa"
         bestPingBtn.isEnabled = false
+        bestSpeedBtn.isEnabled = false
+        bestPingBtn.text = if (isFa) "⏳ تست پینگ جدید..." else "⏳ Fresh Ping..."
         uiScope.launch {
             try {
+                speedTestJob?.cancel()
+                isBatchSpeedRunning = false
                 ensureFreshParsedProfiles()
-                if (allProfiles.none { it.latencyMs > 0 }) {
-                    toast(if (settings.language == "fa") "در حال سنجش کمترین پینگ..." else "Measuring lowest latency...")
-                    NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
-                }
+
+                // Always clear old cached latency values and measure 100% fresh Real Delay (HTTP 204)
+                allProfiles.forEach { it.latencyMs = -2 }
+                serverAdapter.notifyDataSetChanged()
+                toast(if (isFa) "در حال سنجش پینگ جدید تمام سرورها..." else "Measuring fresh latency across all servers...")
+
+                NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+
+                allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+                refreshVisibleServers()
+
                 val best = allProfiles.filter { it.latencyMs > 0 }.minByOrNull { it.latencyMs }
-                    ?: allProfiles.firstOrNull()
-                if (best != null) {
-                    allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
-                    refreshVisibleServers()
-                    switchScreen("Home")
-                    requestAndStartVpn(best)
+                if (best == null) {
+                    toast(if (isFa) "هیچ سروری پاسخ پینگ نداد؛ اینترنت خود را بررسی کنید" else "No server responded to ping; check your connection")
+                    return@launch
                 }
+
+                toast(
+                    if (isFa) "⚡ بهترین پینگ جدید: ${best.name} (${best.latencyMs} ms)"
+                    else "⚡ New Best Ping: ${best.name} (${best.latencyMs} ms)"
+                )
+                switchScreen("Home")
+                requestAndStartVpn(best)
             } finally {
+                bestPingBtn.text = T("BestPingBtn")
                 bestPingBtn.isEnabled = true
+                bestSpeedBtn.isEnabled = true
             }
         }
     }
 
     private fun connectBestBySpeed() {
         if (allProfiles.isEmpty()) return
+        val isFa = settings.language == "fa"
         bestSpeedBtn.isEnabled = false
+        bestPingBtn.isEnabled = false
+        bestSpeedBtn.text = if (isFa) "⏳ تست سرعت جدید..." else "⏳ Fresh Speed..."
         uiScope.launch {
             try {
+                speedTestJob?.cancel()
+                isBatchSpeedRunning = false
                 ensureFreshParsedProfiles()
-                if (allProfiles.none { it.downMBps > 0.0 }) {
-                    if (allProfiles.none { it.latencyMs > 0 }) {
-                        toast(if (settings.language == "fa") "در حال انتخاب سرورهای کاندید..." else "Pinging candidate servers...")
-                        NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
-                    }
-                    val top3 = allProfiles
-                        .filter { it.latencyMs > 0 }
-                        .sortedBy { it.latencyMs }
-                        .take(3)
-                        .ifEmpty { allProfiles.take(3) }
 
-                    inlineSpeedBanner.visibility = View.VISIBLE
-                    for ((idx, srv) in top3.withIndex()) {
-                        srv.isSpeedTesting = true
-                        serverAdapter.notifyDataSetChanged()
-                        val prefix = "[${idx + 1}/${top3.size}] "
-                        inlineSpeedText.text = "$prefix${srv.name} — ${T("SpeedPingPhase")}"
-                        inlineSpeedBar.progress = ((idx * 100) / top3.size.coerceAtLeast(1))
-                        val reuseActive = (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == srv.id)
-                        try {
-                            NetworkTester.runSpeedTest(srv, settings, reuseActive) { phase, dl, ul ->
-                                srv.downMBps = kotlin.math.round(dl * 10.0) / 10.0
-                                srv.upMBps = kotlin.math.round(ul * 10.0) / 10.0
-                                inlineSpeedText.text = when (phase) {
-                                    "ping" -> "$prefix${srv.name}: ${srv.latencyText} (Jitter ${srv.jitterText})"
-                                    "down" -> String.format(Locale.US, "%s%s: ↓ %.1f MB/s", prefix, srv.name, dl)
-                                    else -> String.format(Locale.US, "%s%s: ↓ %.1f ↑ %.1f MB/s", prefix, srv.name, dl, ul)
-                                }
-                                serverAdapter.notifyDataSetChanged()
+                // Step 1: Always clear ALL old cached speeds & pings so stale measurements can never win
+                allProfiles.forEach {
+                    it.downMBps = 0.0
+                    it.upMBps = 0.0
+                    it.jitterMs = -1
+                    it.latencyMs = -2
+                }
+                serverAdapter.notifyDataSetChanged()
+
+                inlineSpeedBanner.visibility = View.VISIBLE
+                inlineSpeedBar.progress = 12
+                inlineSpeedText.text = if (isFa) {
+                    "مرحله ۱/۲: سنجش پینگ جدید برای یافتن سرورهای آنلاین..."
+                } else {
+                    "Step 1/2: Fresh ping scan to find live candidates..."
+                }
+                toast(inlineSpeedText.text.toString())
+
+                NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+                allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+                refreshVisibleServers()
+
+                // Step 2: Fresh live speed test on top 4 responsive servers
+                val topCandidates = allProfiles
+                    .filter { it.latencyMs > 0 }
+                    .sortedBy { it.latencyMs }
+                    .take(4)
+                    .ifEmpty { allProfiles.take(3) }
+
+                for ((idx, srv) in topCandidates.withIndex()) {
+                    srv.isSpeedTesting = true
+                    serverAdapter.notifyDataSetChanged()
+                    val prefix = "[${idx + 1}/${topCandidates.size}] "
+                    inlineSpeedText.text = "$prefix${srv.name} — ${T("SpeedPingPhase")}"
+                    inlineSpeedBar.progress = 15 + ((idx * 85) / topCandidates.size.coerceAtLeast(1))
+                    val reuseActive = (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == srv.id)
+                    try {
+                        NetworkTester.runSpeedTest(srv, settings, reuseActive) { phase, dl, ul ->
+                            srv.downMBps = kotlin.math.round(dl * 10.0) / 10.0
+                            srv.upMBps = kotlin.math.round(ul * 10.0) / 10.0
+                            inlineSpeedText.text = when (phase) {
+                                "ping" -> "$prefix${srv.name}: ${srv.latencyText} (Jitter ${srv.jitterText})"
+                                "down" -> String.format(Locale.US, "%s%s: ↓ %.1f MB/s", prefix, srv.name, dl)
+                                else -> String.format(Locale.US, "%s%s: ↓ %.1f ↑ %.1f MB/s", prefix, srv.name, dl, ul)
                             }
-                        } finally {
-                            srv.isSpeedTesting = false
                             serverAdapter.notifyDataSetChanged()
                         }
+                    } finally {
+                        srv.isSpeedTesting = false
+                        serverAdapter.notifyDataSetChanged()
                     }
-                    inlineSpeedBanner.visibility = View.GONE
+                }
+                inlineSpeedBar.progress = 100
+                inlineSpeedBanner.visibility = View.GONE
+
+                val bestSpeed = topCandidates
+                    .filter { it.downMBps > 0.0 || it.upMBps > 0.0 }
+                    .sortedWith(
+                        compareByDescending<ServerProfile> { it.downMBps }
+                            .thenByDescending { it.upMBps }
+                            .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+                    )
+                    .firstOrNull()
+                    ?: topCandidates.firstOrNull { it.latencyMs > 0 }
+
+                if (bestSpeed == null) {
+                    toast(if (isFa) "تست سرعت ناموفق بود؛ سروری در دسترس نیست" else "Speed test found no reachable server")
+                    return@launch
                 }
 
-                val bestSpeed = allProfiles.sortedWith(
+                allProfiles.sortWith(
                     compareByDescending<ServerProfile> { it.downMBps }
                         .thenByDescending { it.upMBps }
                         .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
-                ).firstOrNull()
+                )
+                refreshVisibleServers()
 
-                if (bestSpeed != null) {
-                    refreshVisibleServers()
-                    switchScreen("Home")
-                    requestAndStartVpn(bestSpeed)
-                }
+                toast(
+                    String.format(
+                        Locale.US,
+                        if (isFa) "🚀 بهترین سرعت جدید: %s (↓ %.1f MB/s)"
+                        else "🚀 New Best Speed: %s (↓ %.1f MB/s)",
+                        bestSpeed.name,
+                        bestSpeed.downMBps
+                    )
+                )
+                switchScreen("Home")
+                requestAndStartVpn(bestSpeed)
             } finally {
                 inlineSpeedBanner.visibility = View.GONE
+                bestSpeedBtn.text = T("BestSpeedBtn")
                 bestSpeedBtn.isEnabled = true
+                bestPingBtn.isEnabled = true
             }
         }
     }
@@ -3722,6 +3787,14 @@ class MainActivity : Activity() {
                     ensureFreshParsedProfiles()
                     val activeQueue = queue.map { q ->
                         allProfiles.firstOrNull { it.address == q.address && it.port == q.port && it.name == q.name } ?: q
+                    }
+                    if (activeQueue.size > 1) {
+                        activeQueue.forEach {
+                            it.downMBps = 0.0
+                            it.upMBps = 0.0
+                            it.jitterMs = -1
+                        }
+                        serverAdapter.notifyDataSetChanged()
                     }
                     for ((idx, srv) in activeQueue.withIndex()) {
                         if (activeQueue.size > 1 && srv.latencyMs == 0) {
