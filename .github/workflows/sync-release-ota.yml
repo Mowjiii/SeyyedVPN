@@ -85,7 +85,13 @@ jobs:
           systemctl daemon-reload
           python3 -m py_compile /opt/seyyedvpn/app.py
           systemctl restart seyyedvpn-api.service
-          sleep 1.5
+          for i in $(seq 1 20); do
+            if curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0" >/dev/null 2>&1; then
+              echo "seyyedvpn-api is listening on 127.0.0.1:8787"
+              break
+            fi
+            sleep 1
+          done
           systemctl is-active seyyedvpn-api.service
           REMOTE_EOF
           fi
