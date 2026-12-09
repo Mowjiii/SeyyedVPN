@@ -82,7 +82,7 @@ if (Test-Path $AndSrc) {
 
 # 4. Sync clean source trees into Open-Source Monorepo (windows/ & android/)
 Write-Host ">>> Syncing Windows & Android source trees to monorepo..."
-$robocopyExcludeDirs = @("bin", "obj", "build", ".gradle", ".idea", ".vs", "data", "core")
+$robocopyExcludeDirs = @("bin", "obj", "build", ".gradle", ".idea", ".vs", "data", "core", "Release")
 $robocopyExcludeFiles = @("*.jks", "*.keystore", "keystore.properties", "local.secrets.props", "local.properties", "*.gz", "*.aar", "*.svpn", "*_report.txt")
 
 & robocopy $WinSrc (Join-Path $RepoRoot "windows") /MIR /XD @robocopyExcludeDirs /XF @robocopyExcludeFiles /NFL /NDL /NJH /NJS | Out-Null
@@ -186,7 +186,7 @@ if ($GhToken) {
     }
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    $uploadBase = ($relObj.upload_url -replace '\{\?name,label\}$', '')
+    $uploadBase = "https://uploads.github.com/repos/Mowjiii/SeyyedVPN/releases/$($relObj.id)/assets"
     foreach ($assetPath in @($winSetupExe, $winPortExe, $andArm64Apk, $andUnivApk)) {
         $fname = Split-Path $assetPath -Leaf
         foreach ($ex in $relObj.assets) {
@@ -194,8 +194,9 @@ if ($GhToken) {
                 Invoke-RestMethod -Uri "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases/assets/$($ex.id)" -Headers $ghHeaders -Method Delete | Out-Null
             }
         }
+        $uploadUri = "${uploadBase}?name=${fname}"
         Write-Host "  Uploading GitHub Release asset: $fname..."
-        curl.exe -fsS -X POST "$uploadBase?name=$fname" `
+        curl.exe -fsS -X POST "$uploadUri" `
           -H "Authorization: Bearer $GhToken" `
           -H "Content-Type: application/octet-stream" `
           --data-binary "@$assetPath" | Out-Null
