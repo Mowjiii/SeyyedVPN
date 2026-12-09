@@ -69,11 +69,17 @@ jobs:
             TAR_B64=$(tar -czf - -C "${STAGE_DIR}" . | base64 -w0)
             rm -rf "${STAGE_DIR}"
             PEPPER_B64=$(printf '%s' "${SEYYEDVPN_PEPPER}" | base64 -w0)
+            CL_FA_B64=$(printf '%s' "${CL_FA}" | base64 -w0)
+            CL_EN_B64=$(printf '%s' "${CL_EN}" | base64 -w0)
 
             REMOTE_SCRIPT=$(mktemp)
             cat > "${REMOTE_SCRIPT}" << REMOTE_EOF
           set -e
-          mkdir -p /opt/seyyedvpn/static/flags
+          mkdir -p /opt/seyyedvpn/static/flags /opt/seyyedvpn/downloads
+          # Keep disk clean: prune old release binaries while preserving the 6 newest files
+          ls -1t /opt/seyyedvpn/downloads/SeyyedVPN-* 2>/dev/null | tail -n +7 | xargs -r rm -f || true
+          df -h / | tail -n 1
+
           echo '${TAR_B64}' | base64 -d | tar -xzf - -C /opt/seyyedvpn
           PEPPER_B64='${PEPPER_B64}' python3 - << 'PY_EOF'
           import os, base64, pathlib
@@ -102,6 +108,37 @@ jobs:
             sleep 1
           done
           systemctl is-active seyyedvpn-api.service
+
+          CL_FA_DEC=\$(echo '${CL_FA_B64}' | base64 -d)
+          CL_EN_DEC=\$(echo '${CL_EN_B64}' | base64 -d)
+
+          echo "Downloading Windows & Android v${VER_NAME} binaries directly on VPS..."
+          curl -4 -fL --retry 3 --max-time 180 "${BASE_GH}/${WIN_NAME}" -o "/tmp/${WIN_NAME}"
+          curl -4 -fL --retry 3 --max-time 180 "${BASE_GH}/${AND_NAME}" -o "/tmp/${AND_NAME}"
+
+          echo "Registering Windows & Android v${VER_NAME} (code ${VER_CODE}) directly via localhost:8787..."
+          curl -4 -fsS --max-time 60 -X POST "http://127.0.0.1:8787/api/admin/releases" \
+            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+            -F "platform=windows" \
+            -F "version_name=${VER_NAME}" \
+            -F "version_code=${VER_CODE}" \
+            -F "changelog_fa=\${CL_FA_DEC}" \
+            -F "changelog_en=\${CL_EN_DEC}" \
+            -F "is_force=${IS_FORCE}" \
+            -F "binary_file=@/tmp/${WIN_NAME}"
+          echo ""
+
+          curl -4 -fsS --max-time 60 -X POST "http://127.0.0.1:8787/api/admin/releases" \
+            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+            -F "platform=android" \
+            -F "version_name=${VER_NAME}" \
+            -F "version_code=${VER_CODE}" \
+            -F "changelog_fa=\${CL_FA_DEC}" \
+            -F "changelog_en=\${CL_EN_DEC}" \
+            -F "is_force=${IS_FORCE}" \
+            -F "binary_file=@/tmp/${AND_NAME}"
+          echo ""
+          rm -f "/tmp/${WIN_NAME}" "/tmp/${AND_NAME}"
           REMOTE_EOF
 
             for attempt in 1 2 3; do
@@ -112,6 +149,30 @@ jobs:
               sleep 4
             done
             rm -f "${REMOTE_SCRIPT}"
+          else
+            echo "Pushing Windows OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
+            curl -4 -fsS --max-time 90 -X POST "${API}/api/admin/releases" \
+              -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+              -F "platform=windows" \
+              -F "version_name=${VER_NAME}" \
+              -F "version_code=${VER_CODE}" \
+              -F "changelog_fa=${CL_FA}" \
+              -F "changelog_en=${CL_EN}" \
+              -F "is_force=${IS_FORCE}" \
+              -F "fetch_from_url=${BASE_GH}/${WIN_NAME}"
+            echo ""
+
+            echo "Pushing Android OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
+            curl -4 -fsS --max-time 90 -X POST "${API}/api/admin/releases" \
+              -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+              -F "platform=android" \
+              -F "version_name=${VER_NAME}" \
+              -F "version_code=${VER_CODE}" \
+              -F "changelog_fa=${CL_FA}" \
+              -F "changelog_en=${CL_EN}" \
+              -F "is_force=${IS_FORCE}" \
+              -F "fetch_from_url=${BASE_GH}/${AND_NAME}"
+            echo ""
           fi
 
           echo "Syncing live PasarGuard servers into api.itcenter.blog Server Catalog..."
@@ -121,30 +182,6 @@ jobs:
           else
             echo "Warning: PasarGuard sync timed out; keeping existing server catalog intact."
           fi
-
-          echo "Pushing Windows OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
-          curl -4 -fsS --max-time 60 -X POST "${API}/api/admin/releases" \
-            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
-            -F "platform=windows" \
-            -F "version_name=${VER_NAME}" \
-            -F "version_code=${VER_CODE}" \
-            -F "changelog_fa=${CL_FA}" \
-            -F "changelog_en=${CL_EN}" \
-            -F "is_force=${IS_FORCE}" \
-            -F "fetch_from_url=${BASE_GH}/${WIN_NAME}"
-          echo ""
-
-          echo "Pushing Android OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
-          curl -4 -fsS --max-time 60 -X POST "${API}/api/admin/releases" \
-            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
-            -F "platform=android" \
-            -F "version_name=${VER_NAME}" \
-            -F "version_code=${VER_CODE}" \
-            -F "changelog_fa=${CL_FA}" \
-            -F "changelog_en=${CL_EN}" \
-            -F "is_force=${IS_FORCE}" \
-            -F "fetch_from_url=${BASE_GH}/${AND_NAME}"
-          echo ""
 
           echo "=== VERIFYING LIVE OTA & ADMIN PANEL ==="
           WIN_JSON=$(curl -4 -fsS "${API}/api/v1/client/update-check?platform=windows&version_code=0")
