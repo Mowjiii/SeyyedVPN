@@ -154,8 +154,6 @@ public partial class MainWindow : Window
             LoginGateOverlay.Visibility = Visibility.Collapsed;
             UpdateAccountQuotaUi();
             _heartbeatTimer.Start();
-            if (!_settings.TutorialCompleted)
-                ShowTutorialStep(1);
         }
         else
         {
@@ -172,6 +170,17 @@ public partial class MainWindow : Window
         UpdateActiveServerHeroUi();
         HighlightActiveTab("Home");
 
+        SizeChanged += (_, _) =>
+        {
+            if (TutorialOverlay.Visibility == Visibility.Visible)
+                PositionTutorialSpotlight();
+        };
+        TutorialOverlay.SizeChanged += (_, _) =>
+        {
+            if (TutorialOverlay.Visibility == Visibility.Visible)
+                PositionTutorialSpotlight();
+        };
+
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
     }
@@ -179,6 +188,15 @@ public partial class MainWindow : Window
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         RenderSparkline();
+
+        bool isRenderShot = App.LaunchArgs.Any(a => a.Equals("--rendershot", StringComparison.OrdinalIgnoreCase));
+        if (isRenderShot)
+            return;
+
+        if (!string.IsNullOrWhiteSpace(_vault.SessionToken) && !_settings.SpotlightTourDone)
+        {
+            _ = Dispatcher.BeginInvoke(() => ShowTutorialStep(1), DispatcherPriority.Loaded);
+        }
 
         // Handle seyyedvpn://auth/SVPN-XXXX-XXXX protocol deep link on Windows
         string? deepArg = App.LaunchArgs.FirstOrDefault(a => a.StartsWith("seyyedvpn://", StringComparison.OrdinalIgnoreCase));
@@ -227,6 +245,8 @@ public partial class MainWindow : Window
         _settings.Language = _settings.Language == "fa" ? "en" : "fa";
         _storage.SaveSettings(_settings);
         ApplyLocalization();
+        if (TutorialOverlay.Visibility == Visibility.Visible)
+            ShowTutorialStep(_tutorialStep);
     }
 
     private void ToggleTheme_Click(object sender, RoutedEventArgs e)
@@ -237,6 +257,8 @@ public partial class MainWindow : Window
         UpdateHeroConnectionStateUi();
         UpdateModePillsUi();
         UpdateWarpPillsUi();
+        if (TutorialOverlay.Visibility == Visibility.Visible)
+            ShowTutorialStep(_tutorialStep);
     }
 
     private void ApplyThemePalette()
@@ -497,8 +519,8 @@ public partial class MainWindow : Window
         LoginGateOverlay.Visibility = Visibility.Collapsed;
         _heartbeatTimer.Start();
 
-        if (!_settings.TutorialCompleted)
-            ShowTutorialStep(1);
+        if (!_settings.SpotlightTourDone)
+            _ = Dispatcher.BeginInvoke(() => ShowTutorialStep(1), DispatcherPriority.Loaded);
 
         ShowToast(_settings.Language == "fa" ? "خوش آمدید! سرورهای شما رمزگشایی و بارگذاری شدند." : "Welcome! Encrypted servers loaded.");
         _ = Task.Run(async () => await PingService.PingAllAsync(_allProfiles.Where(p => p.LatencyMs == -1)));
@@ -578,6 +600,7 @@ public partial class MainWindow : Window
         _speedTestCts?.Cancel();
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
         SpeedTestOverlay.Visibility = Visibility.Collapsed;
+        TutorialOverlay.Visibility = Visibility.Collapsed;
 
         await DisconnectAsync(userInitiated: true);
         _vault.SessionToken = "";
@@ -710,44 +733,333 @@ public partial class MainWindow : Window
 
     #region Onboarding Tutorial (Item 2) & In-App Updater / Announcements (Item 5)
 
+    private const int TotalTutorialSteps = 7;
+
     private void OpenTutorial_Click(object sender, RoutedEventArgs e) => ShowTutorialStep(1);
 
     private void ShowTutorialStep(int step)
     {
-        _tutorialStep = Math.Clamp(step, 1, 4);
-        TutorialStepCounter.Text = $"{_tutorialStep} / 4";
-        TutorialStepIcon.Text = _tutorialStep switch
+        _tutorialStep = Math.Clamp(step, 1, TotalTutorialSteps);
+        bool isFa = _settings.Language == "fa";
+
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        SpeedTestOverlay.Visibility = Visibility.Collapsed;
+        TutorialOverlay.Visibility = Visibility.Collapsed;
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+
+        if (_tutorialStep == 6)
         {
-            1 => "⚡",
-            2 => "🚀",
-            3 => "🔒",
-            _ => "🛡"
+            HighlightActiveTab("Servers");
+            RefreshServerList();
+        }
+        else
+        {
+            HighlightActiveTab("Home");
+        }
+
+        var (accentHex, badgeBgHex, icon, titleFa, bodyFa, titleEn, bodyEn) = _tutorialStep switch
+        {
+            1 => ("#A78BFA", "#267C5CFC", "👤",
+                  "وضعیت اشتراک و همگام‌سازی",
+                  "در این کارت نام کاربری، روزهای باقی‌مانده و حجم مصرف‌شده نمایش داده می‌شود. هر زمان سرور جدیدی اضافه شد، با زدن دکمه ↻ اشتراک و سرورهای خود را آنی بروزرسانی کنید.",
+                  "Account Quota & Instant Sync",
+                  "View your username, remaining days, and used traffic at a glance. Tap the ↻ button anytime to sync fresh servers and subscription updates instantly."),
+            2 => ("#34D399", "#2410B981", "⚡",
+                  "دکمه پاور اتصال یک‌کلیده",
+                  "با یک کلیک روی دکمه پاور، تونل رمزنگاری‌شده به کشور انتخابی متصل می‌شود. رنگ حلقه وضعیت اتصال را نشان می‌دهد (نقره‌ای: قطع، بنفش چرخان: در حال اتصال، سبز زمردی: متصل).",
+                  "One-Tap Smart Power Ring",
+                  "Click the central power ring to connect or disconnect your encrypted tunnel. The ring glows silver when idle, spins violet while connecting, and shines emerald when secure."),
+            3 => ("#38BDF8", "#240284C7", "🛡",
+                  "حالت شبکه (TUN / Proxy) و کیل‌سوئیچ",
+                  "حالت TUN تمام برنامه‌ها و بازی‌ها را از تونل عبور می‌دهد و حالت Proxy مخصوص مرورگر است. با فعال کردن «کیل‌سوئیچ»، در صورت قطع ناگهانی VPN، اینترنت قفل می‌شود تا آی‌پی واقعی شما لو نرود.",
+                  "TUN / Proxy Mode & Kill Switch",
+                  "TUN Mode routes all apps and games through the VPN, while System Proxy covers browsers. Enable Kill Switch to lock traffic if the VPN drops so your real IP never leaks."),
+            4 => ("#FBBF24", "#26F59E0B", "☁",
+                  "سپر ضدتحریم Cloudflare WARP",
+                  "اگر سایتی (مثل ChatGPT، جمینای، اسپاتیفای یا دیسکورد) با آی‌پی سرور مشکل داشت، حالت «هوشمند» را روشن کنید تا سایت‌های حساس با آی‌پی تمیز کلودفلر باز شوند، یا «وارپ کامل» را برای عبور کل ترافیک بزنید.",
+                  "Cloudflare WARP Anti-Block Chain",
+                  "If sites like ChatGPT, Gemini, Reddit, or Spotify block datacenter VPN IPs, switch WARP to 'Smart' to route sensitive sites via a clean Cloudflare IP, or 'Full' for all traffic."),
+            5 => ("#818CF8", "#266366F1", "📡",
+                  "انتخاب کشور و تست پینگ زنده",
+                  "با کلیک روی این نوار، لیست کشورها باز می‌شود. همچنین قبل یا بعد از اتصال، هر زمان روی کپسول بنفش «تست پینگ» کلیک کنید، پینگ واقعی لحظه‌ای تونل دقیقاً مثل v2rayN تست و بروزرسانی می‌شود.",
+                  "Country Picker & Live Tunnel Ping",
+                  "Click this bar to open the server list. Before or after connecting, click the purple Ping capsule anytime to measure real live HTTP tunnel latency on demand."),
+            6 => ("#2DD4BF", "#2414B8A6", "🚀",
+                  "یافتن سریع‌ترین سرور با یک کلیک",
+                  "با «⚡ اتصال بهترین پینگ» یا «🚀 اتصال بهترین سرعت»، برنامه هوشمندانه تمام کشورها را اسکن کرده و به بهترین سرور متصل می‌شود. با دکمه‌های «پینگ» و «سرعت» هم می‌توانید تک‌تک یا همه سرورها را تست کنید.",
+                  "Auto-Connect Best Ping & Speed",
+                  "Click 'Best Ping' or 'Best Speed' to automatically benchmark and connect to the fastest server, or use the Ping & Speed buttons to test servers individually or in batch."),
+            _ => ("#C084FC", "#269333EA", "☰",
+                  "منوی امکانات، ساب دیگران و تنظیمات",
+                  "از منوی سه خط بالا به بخش «ساب دیگران» (افزودن لینک اشتراک خارجی)، «سرعت‌سنج گرافیکی»، «گزارش اتصال»، «تنظیمات پیشرفته» و اجرای دوباره همین «راهنمای برنامه» دسترسی دارید.",
+                  "Full Menu, External Subs & Settings",
+                  "Open the ☰ menu anytime for External Subscriptions, the Speedometer Studio, Connection Logs, Advanced Settings (custom WARP domains, DNS, ports), and replaying this tutorial.")
         };
-        TutorialTitleText.Text = T($"Tut{_tutorialStep}Title");
-        TutorialBodyText.Text = T($"Tut{_tutorialStep}Body");
-        TutorialNextBtn.Content = _tutorialStep < 4 ? T("TutNext") : T("TutDone");
+
+        var accentBrush = BrushHex(accentHex);
+        var badgeBgBrush = BrushHex(badgeBgHex);
+        var accentColor = (Color)ColorConverter.ConvertFromString(accentHex);
+        var cardBg = BrushHex(_settings.IsLightTheme ? "#FFFFFF" : "#13182A");
+
+        TutorialDimPath.Fill = BrushHex(_settings.IsLightTheme ? "#BC0B1020" : "#D4030610");
+        TutorialPopupCard.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        TutorialPopupCard.Background = cardBg;
+        TutorialPopupCard.BorderBrush = accentBrush;
+        TutorialArrowUp.Background = cardBg;
+        TutorialArrowUp.BorderBrush = accentBrush;
+        TutorialArrowDown.Background = cardBg;
+        TutorialArrowDown.BorderBrush = accentBrush;
+
+        TutorialSpotRing.BorderBrush = accentBrush;
+        TutorialSpotGlow.Color = accentColor;
+        TutorialDashedHalo.Stroke = new SolidColorBrush(Color.FromArgb(180, accentColor.R, accentColor.G, accentColor.B));
+
+        TutorialStepPill.Background = badgeBgBrush;
+        TutorialStepPill.BorderBrush = new SolidColorBrush(Color.FromArgb(135, accentColor.R, accentColor.G, accentColor.B));
+        TutorialStepCounter.Foreground = accentBrush;
+        TutorialStepCounter.Text = isFa
+            ? $"گام {ToPersianDigits(_tutorialStep)} از {ToPersianDigits(TotalTutorialSteps)}"
+            : $"Step {_tutorialStep} of {TotalTutorialSteps}";
+
+        TutorialIconBox.Background = badgeBgBrush;
+        TutorialIconBox.BorderBrush = new SolidColorBrush(Color.FromArgb(160, accentColor.R, accentColor.G, accentColor.B));
+        TutorialStepIcon.Foreground = accentBrush;
+        TutorialStepIcon.Text = icon;
+        TutorialTitleText.Text = isFa ? titleFa : titleEn;
+        TutorialBodyText.Text = isFa ? bodyFa : bodyEn;
+
+        TutorialSkipBtn.Content = isFa ? "رد کردن ✕" : "Skip ✕";
+        TutorialPrevBtn.Content = isFa ? "قبلی" : "Prev";
+        TutorialPrevBtn.Visibility = _tutorialStep > 1 ? Visibility.Visible : Visibility.Collapsed;
+        TutorialNextBtn.Content = _tutorialStep < TotalTutorialSteps
+            ? (isFa ? "بعدی ←" : "Next →")
+            : (isFa ? "شروع استفاده ✓" : "Get Started ✓");
+
+        TutorialDotsPanel.Children.Clear();
+        for (int i = 1; i <= TotalTutorialSteps; i++)
+        {
+            bool active = i == _tutorialStep;
+            TutorialDotsPanel.Children.Add(new Border
+            {
+                Width = active ? 18 : 6.5,
+                Height = 6.5,
+                CornerRadius = new CornerRadius(3.5),
+                Margin = new Thickness(0, 0, 4.5, 0),
+                Background = active
+                    ? accentBrush
+                    : BrushHex(_settings.IsLightTheme ? "#CBD5E1" : "#303956")
+            });
+        }
+
         TutorialOverlay.Visibility = Visibility.Visible;
+        UpdateLayout();
+        PositionTutorialSpotlight();
+    }
+
+    private static string ToPersianDigits(int value)
+    {
+        char[] map = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+        var s = value.ToString();
+        var chars = new char[s.Length];
+        for (int i = 0; i < s.Length; i++)
+            chars[i] = char.IsDigit(s[i]) ? map[s[i] - '0'] : s[i];
+        return new string(chars);
+    }
+
+    private Rect GetElementBoundsInTutorialOverlay(FrameworkElement el)
+    {
+        if (el.ActualWidth <= 0 || el.ActualHeight <= 0)
+            return Rect.Empty;
+        var gt = el.TransformToVisual(TutorialOverlay);
+        return gt.TransformBounds(new Rect(0, 0, el.ActualWidth, el.ActualHeight));
+    }
+
+    private void PositionTutorialSpotlight()
+    {
+        if (TutorialOverlay.Visibility != Visibility.Visible)
+            return;
+
+        double ow = TutorialOverlay.ActualWidth;
+        double oh = TutorialOverlay.ActualHeight;
+        if (ow <= 10 || oh <= 10)
+            return;
+
+        bool isCircle = false;
+        double cornerRadius = 18;
+        double pad = 5;
+        Rect targetBounds;
+        double arrowTargetX;
+
+        switch (_tutorialStep)
+        {
+            case 1:
+                targetBounds = GetElementBoundsInTutorialOverlay(HomeAccountCard);
+                cornerRadius = 20;
+                pad = 5;
+                arrowTargetX = targetBounds.Left + targetBounds.Width / 2.0;
+                break;
+            case 2:
+                targetBounds = GetElementBoundsInTutorialOverlay(PowerOuterRing);
+                isCircle = true;
+                pad = 14;
+                arrowTargetX = targetBounds.Left + targetBounds.Width / 2.0;
+                break;
+            case 3:
+                targetBounds = GetElementBoundsInTutorialOverlay(HomeModeFirewallRow);
+                cornerRadius = 16;
+                pad = 5;
+                arrowTargetX = targetBounds.Left + targetBounds.Width / 2.0;
+                break;
+            case 4:
+                targetBounds = GetElementBoundsInTutorialOverlay(HomeWarpBar);
+                cornerRadius = 17;
+                pad = 5;
+                arrowTargetX = targetBounds.Left + targetBounds.Width / 2.0;
+                break;
+            case 5:
+                targetBounds = GetElementBoundsInTutorialOverlay(HomeServerSelectorCard);
+                cornerRadius = 22;
+                pad = 5;
+                var pingBounds = GetElementBoundsInTutorialOverlay(HomeLivePingPill);
+                arrowTargetX = !pingBounds.IsEmpty
+                    ? (pingBounds.Left + pingBounds.Width / 2.0)
+                    : (targetBounds.Left + targetBounds.Width / 2.0);
+                break;
+            case 6:
+                var rBest = GetElementBoundsInTutorialOverlay(ServersBestConnectRow);
+                var rSearch = GetElementBoundsInTutorialOverlay(ServersSearchToolbar);
+                if (!rBest.IsEmpty && !rSearch.IsEmpty)
+                {
+                    rBest.Union(rSearch);
+                    targetBounds = rBest;
+                }
+                else
+                {
+                    targetBounds = !rBest.IsEmpty ? rBest : rSearch;
+                }
+                cornerRadius = 16;
+                pad = 6;
+                arrowTargetX = targetBounds.Left + targetBounds.Width / 2.0;
+                break;
+            default:
+                targetBounds = GetElementBoundsInTutorialOverlay(HomeMenuBtn);
+                cornerRadius = 14;
+                pad = 5;
+                arrowTargetX = targetBounds.Left + targetBounds.Width / 2.0;
+                break;
+        }
+
+        if (targetBounds.IsEmpty || targetBounds.Width <= 0 || targetBounds.Height <= 0)
+            return;
+
+        var spotRect = new Rect(
+            Math.Max(4, targetBounds.Left - pad),
+            Math.Max(4, targetBounds.Top - pad),
+            Math.Min(ow - 8, targetBounds.Width + pad * 2),
+            Math.Min(oh - 8, targetBounds.Height + pad * 2));
+
+        if (isCircle)
+        {
+            double d = Math.Max(spotRect.Width, spotRect.Height);
+            double cx = spotRect.Left + spotRect.Width / 2.0;
+            double cy = spotRect.Top + spotRect.Height / 2.0;
+            spotRect = new Rect(cx - d / 2.0, cy - d / 2.0, d, d);
+            cornerRadius = d / 2.0;
+        }
+
+        // 1. Cutout Geometry on Dark Dimmer Backdrop
+        var fullGeom = new RectangleGeometry(new Rect(0, 0, ow, oh));
+        Geometry spotGeom = isCircle
+            ? new EllipseGeometry(spotRect)
+            : new RectangleGeometry(spotRect, cornerRadius, cornerRadius);
+        TutorialDimPath.Data = new CombinedGeometry(GeometryCombineMode.Exclude, fullGeom, spotGeom);
+
+        // 2. Inner Neon Ring
+        TutorialSpotRing.Width = spotRect.Width;
+        TutorialSpotRing.Height = spotRect.Height;
+        TutorialSpotRing.CornerRadius = new CornerRadius(cornerRadius);
+        Canvas.SetLeft(TutorialSpotRing, spotRect.Left);
+        Canvas.SetTop(TutorialSpotRing, spotRect.Top);
+
+        // 3. Outer Dashed Halo (+5px around spotlight)
+        double haloPad = 5.5;
+        double haloW = spotRect.Width + haloPad * 2;
+        double haloH = spotRect.Height + haloPad * 2;
+        double haloRadius = isCircle ? haloW / 2.0 : cornerRadius + haloPad;
+        TutorialDashedHalo.Width = haloW;
+        TutorialDashedHalo.Height = haloH;
+        TutorialDashedHalo.RadiusX = haloRadius;
+        TutorialDashedHalo.RadiusY = haloRadius;
+        Canvas.SetLeft(TutorialDashedHalo, spotRect.Left - haloPad);
+        Canvas.SetTop(TutorialDashedHalo, spotRect.Top - haloPad);
+
+        // 4. Floating Pop-up Card + Directional Pointer Arrow
+        double cardW = Math.Min(384, ow - 24);
+        TutorialPopupContainer.Width = cardW;
+        TutorialPopupContainer.Measure(new System.Windows.Size(cardW, double.PositiveInfinity));
+        double cardH = TutorialPopupContainer.DesiredSize.Height;
+
+        double spaceBelow = oh - spotRect.Bottom - 14;
+        double spaceAbove = spotRect.Top - 14;
+        bool placeBelow = spaceBelow >= cardH + 6 || spaceBelow >= spaceAbove;
+
+        double cardLeft = Math.Clamp(
+            spotRect.Left + spotRect.Width / 2.0 - cardW / 2.0,
+            12,
+            Math.Max(12, ow - cardW - 12));
+
+        double cardTop = placeBelow
+            ? Math.Min(Math.Max(12, oh - cardH - 10), spotRect.Bottom + 10)
+            : Math.Max(10, spotRect.Top - cardH - 10);
+
+        double arrowX = Math.Clamp(arrowTargetX - cardLeft - 7.5, 22, cardW - 37);
+        if (placeBelow)
+        {
+            TutorialArrowUp.Visibility = Visibility.Visible;
+            TutorialArrowDown.Visibility = Visibility.Collapsed;
+            TutorialArrowUp.Margin = new Thickness(arrowX, 1, 0, 0);
+        }
+        else
+        {
+            TutorialArrowUp.Visibility = Visibility.Collapsed;
+            TutorialArrowDown.Visibility = Visibility.Visible;
+            TutorialArrowDown.Margin = new Thickness(arrowX, 0, 0, 1);
+        }
+
+        Canvas.SetLeft(TutorialPopupContainer, cardLeft);
+        Canvas.SetTop(TutorialPopupContainer, cardTop);
+    }
+
+    private void PrevTutorialStep_Click(object sender, RoutedEventArgs e)
+    {
+        if (_tutorialStep > 1)
+            ShowTutorialStep(_tutorialStep - 1);
     }
 
     private void NextTutorialStep_Click(object sender, RoutedEventArgs e)
     {
-        if (_tutorialStep < 4)
+        if (_tutorialStep < TotalTutorialSteps)
         {
             ShowTutorialStep(_tutorialStep + 1);
         }
         else
         {
-            _settings.TutorialCompleted = true;
-            _storage.SaveSettings(_settings);
-            TutorialOverlay.Visibility = Visibility.Collapsed;
+            FinishSpotlightTour();
         }
     }
 
     private void SkipTutorial_Click(object sender, RoutedEventArgs e)
     {
+        FinishSpotlightTour();
+    }
+
+    private void FinishSpotlightTour()
+    {
         _settings.TutorialCompleted = true;
+        _settings.SpotlightTourDone = true;
         _storage.SaveSettings(_settings);
         TutorialOverlay.Visibility = Visibility.Collapsed;
+        HighlightActiveTab("Home");
     }
 
     private async Task CheckRemoteUpdatesAndAnnouncementsAsync()
@@ -2690,6 +3002,25 @@ public partial class MainWindow : Window
             SpeedTestProgressBar.Value = 72;
             SpeedQueueBadgeText.Text = "1/5";
             SpeedStatusText.Text = "[1/5] در حال سنجش سرعت دانلود...";
+        }
+        else if (viewMode.StartsWith("tour", StringComparison.OrdinalIgnoreCase))
+        {
+            string digits = new string(viewMode.Where(char.IsDigit).ToArray());
+            int step = int.TryParse(digits, out int parsed) ? parsed : 1;
+            if (viewMode.Contains("light", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.IsLightTheme = true;
+                ApplyThemePalette();
+            }
+            if (viewMode.Contains("en", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.Language = "en";
+                ApplyLocalization();
+            }
+            UpdateLayout();
+            ShowTutorialStep(step);
+            UpdateLayout();
+            PositionTutorialSpotlight();
         }
     }
 

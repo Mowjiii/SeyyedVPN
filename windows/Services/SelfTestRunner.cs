@@ -169,8 +169,9 @@ public static class SelfTestRunner
         try
         {
             var win = new MainWindow();
-            win.LoadPreviewSampleForScreenshot(false, viewMode);
             win.Show();
+            win.UpdateLayout();
+            win.LoadPreviewSampleForScreenshot(false, viewMode);
             win.UpdateLayout();
 
             // Pump dispatcher briefly so layout and bindings settle

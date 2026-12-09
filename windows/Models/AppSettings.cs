@@ -15,12 +15,13 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 261;
-    public const string CurrentVersionName = "2.6.1";
+    public const int CurrentVersionCode = 270;
+    public const string CurrentVersionName = "2.7.0";
 
     public string Language { get; set; } = "fa"; // "fa" or "en"
     public bool IsLightTheme { get; set; } = false;
     public bool TutorialCompleted { get; set; } = false;
+    public bool SpotlightTourDone { get; set; } = false;
     public string DeviceId { get; set; } = Guid.NewGuid().ToString("N");
     public int DismissedAnnouncementId { get; set; } = 0;
 
@@ -43,6 +44,7 @@ public class AppSettings
     public bool SystemProxyWasDirty { get; set; } = false;
     public bool KillSwitchWasArmed { get; set; } = false;
 }
+
 
 
 

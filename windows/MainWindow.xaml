@@ -63,7 +63,8 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Style="{StaticResource IconChromeBtn}"
+                                <Button x:Name="HomeMenuBtn"
+                                        Style="{StaticResource IconChromeBtn}"
                                         Width="36" Height="36"
                                         Background="{DynamicResource ThemeBgCard}"
                                         BorderBrush="{DynamicResource ThemeBorder}"
@@ -294,7 +295,7 @@
 
                             <!-- 2. Giant Circular Power Button with Concentric Radar Rings -->
                             <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <Grid Width="186" Height="186" HorizontalAlignment="Center" FlowDirection="LeftToRight">
+                                <Grid x:Name="PowerRingGrid" Width="186" Height="186" HorizontalAlignment="Center" FlowDirection="LeftToRight">
                                     <!-- Outer Radar Guide Rings -->
                                     <Ellipse Width="184" Height="184" Stroke="#1F818CF8" StrokeThickness="1"/>
                                     <Ellipse Width="154" Height="154" Stroke="#2E818CF8" StrokeThickness="1"/>
@@ -447,7 +448,7 @@
                             </Border>
 
                             <!-- 4. Compact Mode (Proxy / TUN) & Firewall Strip -->
-                            <Grid Grid.Row="3">
+                            <Grid x:Name="HomeModeFirewallRow" Grid.Row="3">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="8"/>
@@ -530,7 +531,8 @@
                             </Grid>
 
                             <!-- 5. Cloudflare WARP Chain Bar (Off | Smart WARP | Full WARP) -->
-                            <Border Grid.Row="4"
+                            <Border x:Name="HomeWarpBar"
+                                    Grid.Row="4"
                                     Margin="0,7,0,0"
                                     Background="{DynamicResource ThemeBgCard}"
                                     BorderBrush="{DynamicResource ThemeBorder}"
@@ -611,7 +613,8 @@
                         </Grid>
 
                         <!-- BOTTOM FROSTED SERVER SELECTOR PILL + LIVE INTERACTIVE PING CAPSULE -->
-                        <Border Grid.Row="5"
+                        <Border x:Name="HomeServerSelectorCard"
+                                Grid.Row="5"
                                 Margin="20,4,20,16"
                                 CornerRadius="20"
                                 Background="{DynamicResource ThemeBgCardElevated}"
@@ -887,7 +890,7 @@
                         </Border>
 
                         <!-- Smart Connect Bar: Best by Ping | Best by Speed -->
-                        <Grid Grid.Row="2" Margin="16,0,16,7">
+                        <Grid x:Name="ServersBestConnectRow" Grid.Row="2" Margin="16,0,16,7">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="8"/>
@@ -914,7 +917,7 @@
                         </Grid>
 
                         <!-- Search Box + Ping All + Speedometer Studio Trigger -->
-                        <StackPanel Grid.Row="3" Margin="16,0,16,6">
+                        <StackPanel x:Name="ServersSearchToolbar" Grid.Row="3" Margin="16,0,16,6">
                             <Border x:Name="InlineSpeedBanner"
                                     CornerRadius="11"
                                     Background="#224F46E5"
@@ -1854,31 +1857,184 @@
                     </Grid>
 
                     <!-- ===================================================================== -->
-                    <!-- INTERACTIVE ONBOARDING TUTORIAL                                       -->
+                    <!-- 7-STEP SPOTLIGHT COACH-MARK POP-UP TOUR                               -->
                     <!-- ===================================================================== -->
                     <Grid x:Name="TutorialOverlay"
-                          Background="{DynamicResource ThemeOverlayBg}"
+                          FlowDirection="LeftToRight"
+                          Background="#01000000"
                           Visibility="Collapsed">
-                        <Border VerticalAlignment="Center"
-                                Margin="24"
-                                CornerRadius="22"
-                                Background="{DynamicResource ThemeBgCard}"
-                                BorderBrush="#7C5CFC"
-                                BorderThickness="1.5"
-                                Padding="22">
-                            <StackPanel>
-                                <Border Width="54" Height="54" CornerRadius="27" Background="#247C5CFC" BorderBrush="#818CF8" BorderThickness="1.2" HorizontalAlignment="Center" Margin="0,0,0,12">
-                                    <TextBlock x:Name="TutorialStepIcon" Text="⚡" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Path x:Name="TutorialDimPath"
+                              Fill="#CE030610"
+                              IsHitTestVisible="False"/>
+
+                        <Canvas x:Name="TutorialCanvas">
+                            <!-- Outer Dashed Halo Ring -->
+                            <Rectangle x:Name="TutorialDashedHalo"
+                                       Stroke="#88A78BFA"
+                                       StrokeThickness="1.5"
+                                       StrokeDashArray="4 2.6"
+                                       Opacity="0.85"
+                                       IsHitTestVisible="False"/>
+
+                            <!-- Inner Glowing Neon Spotlight Ring -->
+                            <Border x:Name="TutorialSpotRing"
+                                    BorderBrush="#A78BFA"
+                                    BorderThickness="2.2"
+                                    Background="Transparent"
+                                    IsHitTestVisible="False">
+                                <Border.Effect>
+                                    <DropShadowEffect x:Name="TutorialSpotGlow"
+                                                      Color="#A78BFA"
+                                                      BlurRadius="22"
+                                                      ShadowDepth="0"
+                                                      Opacity="0.78"/>
+                                </Border.Effect>
+                            </Border>
+
+                            <!-- Floating Coach-Mark Pop-up Card + Directional Speech-Bubble Pointer -->
+                            <Grid x:Name="TutorialPopupContainer" Width="382">
+                                <Border x:Name="TutorialArrowUp"
+                                        Width="15" Height="15"
+                                        VerticalAlignment="Top"
+                                        HorizontalAlignment="Left"
+                                        Margin="44,1,0,0"
+                                        Background="#13182A"
+                                        BorderBrush="#A78BFA"
+                                        BorderThickness="1.5,1.5,0,0"
+                                        RenderTransformOrigin="0.5,0.5"
+                                        Panel.ZIndex="4">
+                                    <Border.RenderTransform>
+                                        <RotateTransform Angle="45"/>
+                                    </Border.RenderTransform>
                                 </Border>
-                                <TextBlock x:Name="TutorialStepCounter" Text="1 / 4" FlowDirection="LeftToRight" Foreground="#A78BFA" FontSize="11.5" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,0,0,6"/>
-                                <TextBlock x:Name="TutorialTitleText" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="15.5" FontWeight="ExtraBold" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                <TextBlock x:Name="TutorialBodyText" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="12.5" LineHeight="21" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,18"/>
-                                <Grid>
-                                    <Button Content="رد کردن / Skip" Style="{StaticResource IconChromeBtn}" HorizontalAlignment="Left" Click="SkipTutorial_Click"/>
-                                    <Button x:Name="TutorialNextBtn" Content="بعدی" Style="{StaticResource GoldPrimaryButton}" HorizontalAlignment="Right" Click="NextTutorialStep_Click"/>
-                                </Grid>
-                            </StackPanel>
-                        </Border>
+
+                                <Border x:Name="TutorialPopupCard"
+                                        Margin="0,8,0,8"
+                                        CornerRadius="20"
+                                        Background="#13182A"
+                                        BorderBrush="#A78BFA"
+                                        BorderThickness="1.5"
+                                        Padding="17,15">
+                                    <Border.Effect>
+                                        <DropShadowEffect Color="#000000"
+                                                          BlurRadius="28"
+                                                          ShadowDepth="8"
+                                                          Opacity="0.68"/>
+                                    </Border.Effect>
+                                    <StackPanel>
+                                        <!-- Top Row: Step Counter Pill + Skip Button -->
+                                        <Grid Margin="0,0,0,11">
+                                            <Border x:Name="TutorialStepPill"
+                                                    HorizontalAlignment="Left"
+                                                    CornerRadius="10"
+                                                    Background="#267C5CFC"
+                                                    BorderBrush="#66A78BFA"
+                                                    BorderThickness="1"
+                                                    Padding="10,3.5">
+                                                <TextBlock x:Name="TutorialStepCounter"
+                                                           Text="گام ۱ از ۷"
+                                                           Foreground="#C4B5FD"
+                                                           FontSize="10.8"
+                                                           FontWeight="ExtraBold"/>
+                                            </Border>
+
+                                            <Button x:Name="TutorialSkipBtn"
+                                                    Content="رد کردن ✕"
+                                                    HorizontalAlignment="Right"
+                                                    Style="{StaticResource FlatActionButton}"
+                                                    Padding="9,3.5"
+                                                    FontSize="10.8"
+                                                    Click="SkipTutorial_Click"/>
+                                        </Grid>
+
+                                        <!-- Icon Badge + Title -->
+                                        <Grid Margin="0,0,0,9">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="11"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border x:Name="TutorialIconBox"
+                                                    Grid.Column="0"
+                                                    Width="40" Height="40"
+                                                    CornerRadius="12"
+                                                    Background="#267C5CFC"
+                                                    BorderBrush="#88A78BFA"
+                                                    BorderThickness="1.2">
+                                                <TextBlock x:Name="TutorialStepIcon"
+                                                           Text="👤"
+                                                           FontSize="18"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock x:Name="TutorialTitleText"
+                                                       Grid.Column="2"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                       FontSize="14.2"
+                                                       FontWeight="ExtraBold"
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="Wrap"/>
+                                        </Grid>
+
+                                        <!-- Body Explanation -->
+                                        <TextBlock x:Name="TutorialBodyText"
+                                                   Foreground="{DynamicResource ThemeTextSecondary}"
+                                                   FontSize="12.1"
+                                                   LineHeight="20.5"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,0,0,14"/>
+
+                                        <!-- Footer: Dynamic Progress Dots + Prev / Next Buttons -->
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel x:Name="TutorialDotsPanel"
+                                                        Grid.Column="0"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center"
+                                                        HorizontalAlignment="Left"/>
+
+                                            <StackPanel Grid.Column="1"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center">
+                                                <Button x:Name="TutorialPrevBtn"
+                                                        Content="قبلی"
+                                                        Style="{StaticResource FlatActionButton}"
+                                                        Padding="11,6.5"
+                                                        FontSize="11.3"
+                                                        Margin="0,0,7,0"
+                                                        Click="PrevTutorialStep_Click"/>
+                                                <Button x:Name="TutorialNextBtn"
+                                                        Content="بعدی ←"
+                                                        Style="{StaticResource GoldPrimaryButton}"
+                                                        Padding="14,6.5"
+                                                        FontSize="11.5"
+                                                        Click="NextTutorialStep_Click"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="TutorialArrowDown"
+                                        Width="15" Height="15"
+                                        VerticalAlignment="Bottom"
+                                        HorizontalAlignment="Left"
+                                        Margin="44,0,0,1"
+                                        Background="#13182A"
+                                        BorderBrush="#A78BFA"
+                                        BorderThickness="0,0,1.5,1.5"
+                                        RenderTransformOrigin="0.5,0.5"
+                                        Panel.ZIndex="4"
+                                        Visibility="Collapsed">
+                                    <Border.RenderTransform>
+                                        <RotateTransform Angle="45"/>
+                                    </Border.RenderTransform>
+                                </Border>
+                            </Grid>
+                        </Canvas>
                     </Grid>
 
                     <!-- ===================================================================== -->

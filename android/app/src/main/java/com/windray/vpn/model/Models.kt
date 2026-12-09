@@ -203,6 +203,7 @@ data class AppSettings(
     var language: String = "fa", // "fa" or "en"
     var isLightTheme: Boolean = false,
     var tutorialDone: Boolean = false,
+    var spotlightTourDone: Boolean = false,
     var deviceId: String = UUID.randomUUID().toString().replace("-", ""),
     var dismissedAnnId: Int = 0,
     var bypassLan: Boolean = true,

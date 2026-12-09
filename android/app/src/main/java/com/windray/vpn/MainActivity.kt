@@ -5,7 +5,12 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.net.VpnService
@@ -113,7 +118,32 @@ class MainActivity : Activity() {
     private lateinit var rootStack: FrameLayout
     private lateinit var globeView: CyberGlobeView
     private lateinit var mainContentStack: FrameLayout
+    private lateinit var tutorialOverlay: FrameLayout
     private lateinit var loginOverlay: FrameLayout
+
+    // 7-Step Interactive Spotlight Tour Views & Targets
+    private lateinit var tutorialBackdropView: SpotlightBackdropView
+    private lateinit var tutorialPopupCard: LinearLayout
+    private lateinit var tutorialPointerView: SpotlightPointerView
+    private lateinit var tutorialStepBadge: TextView
+    private lateinit var tutorialSkipBtn: TextView
+    private lateinit var tutorialIconBox: FrameLayout
+    private lateinit var tutorialIconText: TextView
+    private lateinit var tutorialTitleText: TextView
+    private lateinit var tutorialBodyText: TextView
+    private lateinit var tutorialDotsRow: LinearLayout
+    private lateinit var tutorialPrevBtn: TextView
+    private lateinit var tutorialNextBtn: TextView
+    private var isTutorialOpen = false
+    private var activeTutorialStep = 1
+
+    private lateinit var tourMenuBtn: View
+    private lateinit var tourAccCard: View
+    private lateinit var tourQuickRow: View
+    private lateinit var tourWarpRow: View
+    private lateinit var tourServerSelector: View
+    private lateinit var tourServersActionBar: View
+    private lateinit var tourServersSearchRow: View
 
     // Screen 1: Home Views
     private lateinit var homeContainer: LinearLayout
@@ -256,6 +286,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (isTutorialOpen && ::tutorialOverlay.isInitialized && tutorialOverlay.visibility == View.VISIBLE) {
+            if (activeTutorialStep > 1) showTutorialStep(activeTutorialStep - 1)
+            else finishSpotlightTour()
+            return
+        }
         if (vault.sessionToken.isNotBlank() && currentScreen != "Home") {
             switchScreen("Home")
             return
@@ -327,9 +362,11 @@ class MainActivity : Activity() {
         mainContentStack.addView(subsContainer)
         mainContentStack.addView(logsContainer)
 
+        tutorialOverlay = buildTutorialOverlay()
         loginOverlay = buildLoginOverlay()
 
         rootStack.addView(mainContentStack)
+        rootStack.addView(tutorialOverlay)
         rootStack.addView(loginOverlay)
 
         loginOverlay.visibility = if (vault.sessionToken.isBlank()) View.VISIBLE else View.GONE
@@ -337,6 +374,9 @@ class MainActivity : Activity() {
         rootStack.setOnApplyWindowInsetsListener { v, insets ->
             @Suppress("DEPRECATION")
             v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+            if (isTutorialOpen) {
+                tutorialOverlay.post { positionTutorialSpotlight() }
+            }
             insets
         }
 
@@ -350,8 +390,12 @@ class MainActivity : Activity() {
         switchScreen(currentScreen)
         applySnapshotToHero(latestSnapshot)
 
-        if (vault.sessionToken.isNotBlank() && !settings.tutorialDone) {
-            showTutorialStep(1)
+        if (vault.sessionToken.isNotBlank()) {
+            if (isTutorialOpen) {
+                showTutorialStep(activeTutorialStep)
+            } else if (!settings.spotlightTourDone) {
+                showTutorialStep(1)
+            }
         }
     }
 
@@ -375,6 +419,7 @@ class MainActivity : Activity() {
             setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
             setOnClickListener { showHamburgerMenuDialog() }
         }
+        tourMenuBtn = menuBtn
         header.addView(menuBtn)
 
         val logoImg = ImageView(this).apply {
@@ -427,6 +472,7 @@ class MainActivity : Activity() {
                 topMargin = dp(9f)
             }
         }
+        tourAccCard = homeAccCard
         val accTopRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -668,6 +714,7 @@ class MainActivity : Activity() {
                 bottomMargin = dp(10f)
             }
         }
+        tourQuickRow = quickRow
         val splitPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -709,6 +756,7 @@ class MainActivity : Activity() {
                 bottomMargin = dp(8f)
             }
         }
+        tourWarpRow = warpRow
         warpRow.addView(makeLabel(T("WarpTitle"), 11f, "#F59E0B", bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = dp(8f)
@@ -754,6 +802,7 @@ class MainActivity : Activity() {
             setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
             setOnClickListener { switchScreen("Servers") }
         }
+        tourServerSelector = serverSelector
         activeFlagView = CountryFlagView(this).apply {
             isCircular = false
             layoutParams = LinearLayout.LayoutParams(dp(46f), dp(31f)).apply { marginEnd = dp(12f) }
@@ -1055,6 +1104,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(16f), 0, dp(16f), dp(7f))
         }
+        tourServersActionBar = actionBar
         bestPingBtn = TextView(this).apply {
             text = T("BestPingBtn")
             typeface = AppFonts.bold(this@MainActivity)
@@ -1106,6 +1156,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16f), 0, dp(16f), dp(6f))
         }
+        tourServersSearchRow = searchRow
         searchBox = EditText(this).apply {
             hint = T("SearchHint")
             typeface = AppFonts.regular(this@MainActivity)
@@ -1485,7 +1536,7 @@ class MainActivity : Activity() {
         applySyncResult(res)
         loginPassInput.setText("")
         loginOverlay.visibility = View.GONE
-        if (!settings.tutorialDone) {
+        if (!settings.spotlightTourDone) {
             showTutorialStep(1)
         }
         uiScope.launch {
@@ -1534,6 +1585,8 @@ class MainActivity : Activity() {
 
     private fun performLogout() {
         speedTestJob?.cancel()
+        isTutorialOpen = false
+        if (::tutorialOverlay.isInitialized) tutorialOverlay.visibility = View.GONE
         stopVpnService()
         vault.sessionToken = ""
         vault.account = null
@@ -1635,27 +1688,632 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================== TUTORIAL & IN-APP UPDATER ====================
+    // ==================== 7-STEP INTERACTIVE SPOTLIGHT COACH-MARK POP-UP TOUR & UPDATER ====================
 
-    private fun showTutorialStep(step: Int) {
-        val s = step.coerceIn(1, 4)
-        @Suppress("DEPRECATION")
-        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle(T("Tut${s}T"))
-            .setMessage(T("Tut${s}B"))
-            .setCancelable(false)
-            .setNeutralButton("Skip") { _, _ ->
-                settings.tutorialDone = true
-                storage.saveSettings(settings)
-            }
-            .setPositiveButton(if (s < 4) "Next ($s/4)" else "Done!") { _, _ ->
-                if (s < 4) showTutorialStep(s + 1)
-                else {
-                    settings.tutorialDone = true
-                    storage.saveSettings(settings)
+    private data class SpotlightStepMeta(
+        val accentHex: String,
+        val badgeBgHex: String,
+        val icon: String,
+        val titleFa: String,
+        val bodyFa: String,
+        val titleEn: String,
+        val bodyEn: String
+    )
+
+    private fun buildTutorialOverlay(): FrameLayout {
+        val isFa = settings.language == "fa"
+        val overlay = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob ->
+                if (isTutorialOpen && (r - l != or2 - ol || b - t != ob - ot)) {
+                    post { positionTutorialSpotlight() }
                 }
             }
-            .show()
+        }
+
+        tutorialBackdropView = SpotlightBackdropView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        overlay.addView(tutorialBackdropView)
+
+        tutorialPopupCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(17f), dp(15f), dp(17f), dp(15f))
+            elevation = dpF(14f)
+            isClickable = true
+        }
+
+        // Top Row: Step Badge Pill + Skip Button
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(11f) }
+        }
+        tutorialStepBadge = makeLabel("گام ۱ از ۷", 10.8f, "#A78BFA", bold = true).apply {
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+        }
+        val topSpacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        }
+        tutorialSkipBtn = makeChip(if (isFa) "رد کردن ✕" else "Skip ✕", bgInput, borderCol, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
+            setPadding(dp(10f), dp(4.5f), dp(10f), dp(4.5f))
+            setOnClickListener { finishSpotlightTour() }
+        }
+        topRow.addView(tutorialStepBadge)
+        topRow.addView(topSpacer)
+        topRow.addView(tutorialSkipBtn)
+        tutorialPopupCard.addView(topRow)
+
+        // Icon Badge + Title Row
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(9f) }
+        }
+        tutorialIconBox = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(40f)).apply {
+                marginEnd = dp(11f)
+            }
+        }
+        tutorialIconText = makeLabel("👤", 18f, "#A78BFA", bold = true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
+        }
+        tutorialIconBox.addView(tutorialIconText)
+        tutorialTitleText = makeLabel("", 14.2f, txtPrimary, bold = true).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleRow.addView(tutorialIconBox)
+        titleRow.addView(tutorialTitleText)
+        tutorialPopupCard.addView(titleRow)
+
+        // Body Description
+        tutorialBodyText = makeLabel("", 12.1f, txtSecondary, bold = false).apply {
+            gravity = Gravity.START
+            setLineSpacing(dpF(3.5f), 1.05f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(14f) }
+        }
+        tutorialPopupCard.addView(tutorialBodyText)
+
+        // Footer Row: Dynamic Progress Dots + Prev / Next Buttons
+        val footerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        tutorialDotsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        tutorialPrevBtn = makeChip(if (isFa) "قبلی" else "Prev", bgInput, borderCol, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.3f)
+            setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(7f) }
+            setOnClickListener {
+                if (activeTutorialStep > 1) showTutorialStep(activeTutorialStep - 1)
+            }
+        }
+        tutorialNextBtn = TextView(this).apply {
+            text = if (isFa) "بعدی ←" else "Next →"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(11f)
+            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+            setOnClickListener {
+                if (activeTutorialStep < 7) showTutorialStep(activeTutorialStep + 1)
+                else finishSpotlightTour()
+            }
+        }
+        footerRow.addView(tutorialDotsRow)
+        footerRow.addView(tutorialPrevBtn)
+        footerRow.addView(tutorialNextBtn)
+        tutorialPopupCard.addView(footerRow)
+
+        overlay.addView(
+            tutorialPopupCard,
+            FrameLayout.LayoutParams(dp(340f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.LEFT)
+        )
+
+        tutorialPointerView = SpotlightPointerView(this).apply {
+            elevation = dpF(14f)
+            translationZ = dpF(1f)
+            layoutParams = FrameLayout.LayoutParams(dp(20f), dp(12f), Gravity.TOP or Gravity.LEFT)
+        }
+        overlay.addView(tutorialPointerView)
+
+        return overlay
+    }
+
+    private fun toPersianDigits(num: Int): String {
+        val map = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
+        return num.toString().map { ch -> if (ch in '0'..'9') map[ch - '0'] else ch }.joinToString("")
+    }
+
+    private fun showTutorialStep(step: Int) {
+        if (!::tutorialOverlay.isInitialized) return
+        val total = 7
+        activeTutorialStep = step.coerceIn(1, total)
+        isTutorialOpen = true
+        val isFa = settings.language == "fa"
+
+        if (activeTutorialStep == 6) {
+            switchScreen("Servers")
+        } else {
+            switchScreen("Home")
+        }
+
+        val meta = when (activeTutorialStep) {
+            1 -> SpotlightStepMeta(
+                "#A78BFA", "#267C5CFC", "👤",
+                "وضعیت اشتراک و همگام‌سازی",
+                "در این کارت نام کاربری، روزهای باقی‌مانده و حجم مصرف‌شده نمایش داده می‌شود. هر زمان سرور جدیدی اضافه شد، با زدن دکمه ↻ اشتراک و سرورهای خود را آنی بروزرسانی کنید.",
+                "Account Quota & Instant Sync",
+                "View your username, remaining days, and used traffic at a glance. Tap the ↻ button anytime to sync fresh servers and subscription updates instantly."
+            )
+            2 -> SpotlightStepMeta(
+                "#34D399", "#2410B981", "⚡",
+                "دکمه پاور اتصال یک‌کلیده",
+                "با یک لمس روی دکمه پاور، تونل رمزنگاری‌شده به کشور انتخابی متصل می‌شود. رنگ حلقه وضعیت اتصال را نشان می‌دهد (نقره‌ای: قطع، بنفش چرخان: در حال اتصال، سبز زمردی: متصل).",
+                "One-Tap Smart Power Ring",
+                "Tap the central power ring to connect or disconnect your encrypted tunnel. The ring glows silver when idle, spins violet while connecting, and shines emerald when secure."
+            )
+            3 -> SpotlightStepMeta(
+                "#38BDF8", "#240284C7", "🛡",
+                "عبور مستقیم (.ir) و کیل‌سوئیچ ضد نشت",
+                "با روشن بودن «عبور مستقیم .ir»، سایت‌ها و بانک‌های داخلی بدون افت سرعت باز می‌شوند. همچنین «کیل‌سوئیچ» در صورت قطع لحظه‌ای VPN مانع لو رفتن آی‌پی واقعی شما می‌شود.",
+                "Direct .ir Split-Tunnel & Kill Switch",
+                "Keep '.ir Direct' enabled so domestic websites and banking apps open directly at full speed, and arm Kill Switch to prevent any real IP leak if the tunnel drops."
+            )
+            4 -> SpotlightStepMeta(
+                "#FBBF24", "#26F59E0B", "☁",
+                "سپر ضدتحریم Cloudflare WARP",
+                "اگر سایتی (مثل ChatGPT، جمینای، اسپاتیفای یا دیسکورد) با آی‌پی سرور مشکل داشت، حالت «هوشمند» را روشن کنید تا سایت‌های حساس با آی‌پی تمیز کلودفلر باز شوند، یا «وارپ کامل» را برای عبور کل ترافیک بزنید.",
+                "Cloudflare WARP Anti-Block Chain",
+                "If sites like ChatGPT, Gemini, Reddit, or Spotify block datacenter VPN IPs, switch WARP to 'Smart' to route sensitive sites via a clean Cloudflare IP, or 'Full' for all traffic."
+            )
+            5 -> SpotlightStepMeta(
+                "#818CF8", "#266366F1", "📡",
+                "انتخاب کشور و تست پینگ زنده",
+                "با لمس این نوار، لیست کشورها باز می‌شود. همچنین قبل یا بعد از اتصال، هر زمان روی کپسول بنفش «تست پینگ» بزنید، پینگ واقعی لحظه‌ای تونل دقیقاً مثل v2rayNG تست و بروزرسانی می‌شود.",
+                "Country Picker & Live Tunnel Ping",
+                "Tap this bar to open the server list. Before or after connecting, tap the purple Ping capsule anytime to measure real live HTTP tunnel latency on demand."
+            )
+            6 -> SpotlightStepMeta(
+                "#2DD4BF", "#2414B8A6", "🚀",
+                "یافتن سریع‌ترین سرور با یک لمس",
+                "با «⚡ اتصال بهترین پینگ» یا «🚀 اتصال بهترین سرعت»، برنامه هوشمندانه تمام کشورها را اسکن کرده و به بهترین سرور متصل می‌شود. با دکمه‌های «پینگ» و «سرعت» هم می‌توانید تک‌تک یا همه سرورها را تست کنید.",
+                "Auto-Connect Best Ping & Speed",
+                "Tap 'Best Ping' or 'Best Speed' to automatically benchmark and connect to the fastest server, or use the Ping & Speed buttons to test servers individually or in batch."
+            )
+            else -> SpotlightStepMeta(
+                "#C084FC", "#269333EA", "☰",
+                "منوی امکانات، ساب دیگران و تنظیمات",
+                "از منوی سه خط بالا به بخش «ساب دیگران» (افزودن لینک اشتراک خارجی)، «سرعت‌سنج گرافیکی»، «گزارش اتصال»، «تنظیمات پیشرفته» و اجرای دوباره همین «راهنمای برنامه» دسترسی دارید.",
+                "Full Menu, External Subs & Settings",
+                "Open the ☰ menu anytime for External Subscriptions, the Speedometer Studio, Connection Logs, Advanced Settings (custom WARP domains, DNS, MTU), and replaying this tutorial."
+            )
+        }
+
+        val accentInt = Color.parseColor(meta.accentHex)
+        val cardBgHex = if (settings.isLightTheme) "#FFFFFF" else "#13182A"
+        val cardBgInt = Color.parseColor(cardBgHex)
+        val strokePx = dpF(1.5f).toInt().coerceAtLeast(2)
+
+        tutorialBackdropView.accentColor = accentInt
+        tutorialBackdropView.dimColor = Color.parseColor(if (settings.isLightTheme) "#BC0B1020" else "#D4030610")
+
+        tutorialPopupCard.layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        tutorialPopupCard.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(20f)
+            setColor(cardBgInt)
+            setStroke(strokePx, accentInt)
+        }
+
+        tutorialPointerView.fillColor = cardBgInt
+        tutorialPointerView.strokeColor = accentInt
+
+        val semiAccentBorder = Color.argb(145, Color.red(accentInt), Color.green(accentInt), Color.blue(accentInt))
+        tutorialStepBadge.text = if (isFa) {
+            "گام ${toPersianDigits(activeTutorialStep)} از ${toPersianDigits(total)}"
+        } else {
+            "Step $activeTutorialStep of $total"
+        }
+        tutorialStepBadge.setTextColor(accentInt)
+        tutorialStepBadge.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(10f)
+            setColor(Color.parseColor(meta.badgeBgHex))
+            setStroke(dp(1f), semiAccentBorder)
+        }
+
+        tutorialIconBox.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(12f)
+            setColor(Color.parseColor(meta.badgeBgHex))
+            setStroke(dp(1.2f), semiAccentBorder)
+        }
+        tutorialIconText.text = meta.icon
+        tutorialIconText.setTextColor(accentInt)
+        tutorialTitleText.text = if (isFa) meta.titleFa else meta.titleEn
+        tutorialBodyText.text = if (isFa) meta.bodyFa else meta.bodyEn
+
+        tutorialSkipBtn.text = if (isFa) "رد کردن ✕" else "Skip ✕"
+        tutorialPrevBtn.text = if (isFa) "قبلی" else "Prev"
+        tutorialPrevBtn.visibility = if (activeTutorialStep > 1) View.VISIBLE else View.GONE
+        tutorialNextBtn.text = if (activeTutorialStep < total) {
+            if (isFa) "بعدی ←" else "Next →"
+        } else {
+            if (isFa) "شروع استفاده ✓" else "Get Started ✓"
+        }
+
+        tutorialDotsRow.removeAllViews()
+        val inactiveDotCol = Color.parseColor(if (settings.isLightTheme) "#CBD5E1" else "#303956")
+        for (i in 1..total) {
+            val active = (i == activeTutorialStep)
+            val dot = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpF(3.5f)
+                    setColor(if (active) accentInt else inactiveDotCol)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    if (active) dp(18f) else dp(6.5f),
+                    dp(6.5f)
+                ).apply { marginEnd = dp(4.5f) }
+            }
+            tutorialDotsRow.addView(dot)
+        }
+
+        tutorialOverlay.visibility = View.VISIBLE
+        tutorialOverlay.post { positionTutorialSpotlight() }
+    }
+
+    private fun getBoundsInTutorialOverlay(target: View): RectF {
+        if (target.width <= 0 || target.height <= 0) return RectF()
+        val ovLoc = IntArray(2)
+        val tgLoc = IntArray(2)
+        tutorialOverlay.getLocationInWindow(ovLoc)
+        target.getLocationInWindow(tgLoc)
+        val l = (tgLoc[0] - ovLoc[0]).toFloat()
+        val t = (tgLoc[1] - ovLoc[1]).toFloat()
+        return RectF(l, t, l + target.width, t + target.height)
+    }
+
+    private fun positionTutorialSpotlight() {
+        if (!isTutorialOpen || !::tutorialOverlay.isInitialized || tutorialOverlay.visibility != View.VISIBLE) return
+        val ow = tutorialOverlay.width
+        val oh = tutorialOverlay.height
+        if (ow <= 10 || oh <= 10) {
+            tutorialOverlay.post { positionTutorialSpotlight() }
+            return
+        }
+
+        var isCircle = false
+        var cornerPx = dpF(18f)
+        var pad = dpF(5f)
+        val rawBounds: RectF
+        val arrowTargetX: Float
+
+        when (activeTutorialStep) {
+            1 -> {
+                rawBounds = getBoundsInTutorialOverlay(tourAccCard)
+                cornerPx = dpF(19f)
+                pad = dpF(5f)
+                arrowTargetX = rawBounds.centerX()
+            }
+            2 -> {
+                val pwr = getBoundsInTutorialOverlay(powerButtonView)
+                if (pwr.isEmpty) {
+                    tutorialOverlay.post { positionTutorialSpotlight() }
+                    return
+                }
+                val r = dpF(76f)
+                rawBounds = RectF(pwr.centerX() - r, pwr.centerY() - r, pwr.centerX() + r, pwr.centerY() + r)
+                isCircle = true
+                pad = 0f
+                cornerPx = r
+                arrowTargetX = rawBounds.centerX()
+            }
+            3 -> {
+                rawBounds = getBoundsInTutorialOverlay(tourQuickRow)
+                cornerPx = dpF(15f)
+                pad = dpF(5f)
+                arrowTargetX = rawBounds.centerX()
+            }
+            4 -> {
+                rawBounds = getBoundsInTutorialOverlay(tourWarpRow)
+                cornerPx = dpF(16f)
+                pad = dpF(5f)
+                arrowTargetX = rawBounds.centerX()
+            }
+            5 -> {
+                rawBounds = getBoundsInTutorialOverlay(tourServerSelector)
+                cornerPx = dpF(22f)
+                pad = dpF(5f)
+                val pingB = getBoundsInTutorialOverlay(homeLivePingPill)
+                arrowTargetX = if (!pingB.isEmpty) pingB.centerX() else rawBounds.centerX()
+            }
+            6 -> {
+                val r1 = getBoundsInTutorialOverlay(tourServersActionBar)
+                val r2 = getBoundsInTutorialOverlay(tourServersSearchRow)
+                if (r1.isEmpty && r2.isEmpty) {
+                    tutorialOverlay.post { positionTutorialSpotlight() }
+                    return
+                }
+                val union = RectF()
+                if (!r1.isEmpty) union.union(r1)
+                if (!r2.isEmpty) union.union(r2)
+                // Inset horizontal padding (16dp) of actionBar/searchRow so ring wraps the buttons tightly
+                union.left += dpF(16f)
+                union.right -= dpF(16f)
+                union.bottom -= dpF(4f)
+                rawBounds = union
+                cornerPx = dpF(16f)
+                pad = dpF(6f)
+                arrowTargetX = rawBounds.centerX()
+            }
+            else -> {
+                rawBounds = getBoundsInTutorialOverlay(tourMenuBtn)
+                cornerPx = dpF(14f)
+                pad = dpF(5f)
+                arrowTargetX = rawBounds.centerX()
+            }
+        }
+
+        if (rawBounds.isEmpty || rawBounds.width() <= 0f || rawBounds.height() <= 0f) {
+            tutorialOverlay.post { positionTutorialSpotlight() }
+            return
+        }
+
+        val spotRect = RectF(
+            (rawBounds.left - pad).coerceAtLeast(dpF(4f)),
+            (rawBounds.top - pad).coerceAtLeast(dpF(4f)),
+            (rawBounds.right + pad).coerceAtMost(ow - dpF(4f)),
+            (rawBounds.bottom + pad).coerceAtMost(oh - dpF(4f))
+        )
+
+        tutorialBackdropView.spotRect.set(spotRect)
+        tutorialBackdropView.isCircle = isCircle
+        tutorialBackdropView.cornerPx = cornerPx
+        tutorialBackdropView.invalidate()
+
+        val cardW = (ow - dp(24f)).coerceAtMost(dp(384f)).coerceAtLeast(dp(260f))
+        tutorialPopupCard.measure(
+            View.MeasureSpec.makeMeasureSpec(cardW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(oh, View.MeasureSpec.AT_MOST)
+        )
+        val cardH = tutorialPopupCard.measuredHeight
+
+        val gapPx = dp(12f)
+        val spaceBelow = oh - spotRect.bottom.toInt() - dp(14f)
+        val spaceAbove = spotRect.top.toInt() - dp(14f)
+        val placeBelow = spaceBelow >= cardH + dp(6f) || spaceBelow >= spaceAbove
+
+        val maxLeft = (ow - cardW - dp(12f)).coerceAtLeast(dp(12f))
+        val cardLeft = (spotRect.centerX().toInt() - cardW / 2).coerceIn(dp(12f), maxLeft)
+        val cardTop = if (placeBelow) {
+            (spotRect.bottom.toInt() + gapPx).coerceAtMost((oh - cardH - dp(10f)).coerceAtLeast(dp(10f)))
+        } else {
+            (spotRect.top.toInt() - cardH - gapPx).coerceAtLeast(dp(10f))
+        }
+
+        tutorialPopupCard.layoutParams = FrameLayout.LayoutParams(
+            cardW,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.LEFT
+        ).apply {
+            leftMargin = cardLeft
+            topMargin = cardTop
+        }
+
+        val ptrW = dp(20f)
+        val ptrH = dp(12f)
+        val ptrLeft = (arrowTargetX.toInt() - ptrW / 2).coerceIn(
+            cardLeft + dp(20f),
+            (cardLeft + cardW - dp(20f) - ptrW).coerceAtLeast(cardLeft + dp(20f))
+        )
+        val ptrTop = if (placeBelow) {
+            cardTop - ptrH + dp(2f)
+        } else {
+            cardTop + cardH - dp(2f)
+        }
+
+        tutorialPointerView.pointingUp = placeBelow
+        tutorialPointerView.layoutParams = FrameLayout.LayoutParams(
+            ptrW,
+            ptrH,
+            Gravity.TOP or Gravity.LEFT
+        ).apply {
+            leftMargin = ptrLeft
+            topMargin = ptrTop
+        }
+        tutorialPointerView.invalidate()
+    }
+
+    private fun finishSpotlightTour() {
+        isTutorialOpen = false
+        settings.tutorialDone = true
+        settings.spotlightTourDone = true
+        storage.saveSettings(settings)
+        if (::tutorialOverlay.isInitialized) {
+            tutorialOverlay.visibility = View.GONE
+        }
+        if (currentScreen != "Home") {
+            switchScreen("Home")
+        }
+    }
+
+    private inner class SpotlightBackdropView(context: android.content.Context) : View(context) {
+        val spotRect = RectF()
+        var isCircle = false
+        var cornerPx = dpF(18f)
+        var accentColor = Color.parseColor("#A78BFA")
+        var dimColor = Color.parseColor("#D4030610")
+
+        private val fullPath = Path()
+        private val spotPath = Path()
+        private val haloRect = RectF()
+
+        private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dpF(8.5f)
+        }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dpF(2.2f)
+        }
+        private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dpF(1.5f)
+            pathEffect = DashPathEffect(floatArrayOf(dpF(5.5f), dpF(3.6f)), 0f)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            dimPaint.color = dimColor
+            if (spotRect.isEmpty) {
+                canvas.drawRect(0f, 0f, w, h, dimPaint)
+                return
+            }
+
+            fullPath.reset()
+            fullPath.addRect(0f, 0f, w, h, Path.Direction.CW)
+            spotPath.reset()
+            if (isCircle) {
+                spotPath.addCircle(spotRect.centerX(), spotRect.centerY(), spotRect.width() / 2f, Path.Direction.CW)
+            } else {
+                spotPath.addRoundRect(spotRect, cornerPx, cornerPx, Path.Direction.CW)
+            }
+            fullPath.op(spotPath, Path.Op.DIFFERENCE)
+            canvas.drawPath(fullPath, dimPaint)
+
+            glowPaint.color = Color.argb(48, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+            ringPaint.color = accentColor
+            haloPaint.color = Color.argb(185, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
+
+            val haloPad = dpF(5.5f)
+            haloRect.set(
+                spotRect.left - haloPad,
+                spotRect.top - haloPad,
+                spotRect.right + haloPad,
+                spotRect.bottom + haloPad
+            )
+
+            if (isCircle) {
+                val r = spotRect.width() / 2f
+                canvas.drawCircle(spotRect.centerX(), spotRect.centerY(), r, glowPaint)
+                canvas.drawCircle(spotRect.centerX(), spotRect.centerY(), r, ringPaint)
+                canvas.drawCircle(haloRect.centerX(), haloRect.centerY(), haloRect.width() / 2f, haloPaint)
+            } else {
+                canvas.drawRoundRect(spotRect, cornerPx, cornerPx, glowPaint)
+                canvas.drawRoundRect(spotRect, cornerPx, cornerPx, ringPaint)
+                val hr = cornerPx + haloPad
+                canvas.drawRoundRect(haloRect, hr, hr, haloPaint)
+            }
+        }
+    }
+
+    private inner class SpotlightPointerView(context: android.content.Context) : View(context) {
+        var pointingUp = true
+        var fillColor = Color.parseColor("#13182A")
+        var strokeColor = Color.parseColor("#A78BFA")
+
+        private val fillPath = Path()
+        private val strokePath = Path()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dpF(1.5f)
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            fillPaint.color = fillColor
+            strokePaint.color = strokeColor
+
+            val seam = dpF(2.2f)
+            val inset = dpF(0.8f)
+
+            fillPath.reset()
+            strokePath.reset()
+            if (pointingUp) {
+                fillPath.moveTo(0f, h)
+                fillPath.lineTo(0f, h - seam)
+                fillPath.lineTo(w / 2f, inset)
+                fillPath.lineTo(w, h - seam)
+                fillPath.lineTo(w, h)
+                fillPath.close()
+
+                strokePath.moveTo(inset, h - seam)
+                strokePath.lineTo(w / 2f, inset)
+                strokePath.lineTo(w - inset, h - seam)
+            } else {
+                fillPath.moveTo(0f, 0f)
+                fillPath.lineTo(w, 0f)
+                fillPath.lineTo(w, seam)
+                fillPath.lineTo(w / 2f, h - inset)
+                fillPath.lineTo(0f, seam)
+                fillPath.close()
+
+                strokePath.moveTo(inset, seam)
+                strokePath.lineTo(w / 2f, h - inset)
+                strokePath.lineTo(w - inset, seam)
+            }
+
+            canvas.drawPath(fillPath, fillPaint)
+            canvas.drawPath(strokePath, strokePaint)
+        }
     }
 
     private fun showUpdateModal(upd: UpdateCheckInfo) {
