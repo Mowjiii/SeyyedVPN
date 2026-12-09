@@ -224,11 +224,23 @@ if ($GhToken) {
         }
         $uploadUri = "${uploadBase}?name=${fname}"
         Write-Host "  Uploading GitHub Release asset: $fname..."
-        curl.exe -fsS --retry 3 @ghCurlProxy -X POST "$uploadUri" `
-          -H "Authorization: Bearer $GhToken" `
-          -H "Content-Type: application/octet-stream" `
-          --data-binary "@$assetPath" | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Failed uploading $fname to GitHub Release" }
+        $uploadedOk = $false
+        for ($try = 1; $try -le 4; $try++) {
+            $curRel = Invoke-RestMethod -Uri "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases/$($relObj.id)" -Headers $ghHeaders -Method Get
+            foreach ($ex in $curRel.assets) {
+                if ($ex.name -eq $fname) {
+                    Invoke-RestMethod -Uri "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases/assets/$($ex.id)" -Headers $ghHeaders -Method Delete | Out-Null
+                }
+            }
+            curl.exe -fsS --http1.1 --retry 3 --retry-all-errors @ghCurlProxy -X POST "$uploadUri" `
+              -H "Authorization: Bearer $GhToken" `
+              -H "Content-Type: application/octet-stream" `
+              --data-binary "@$assetPath" | Out-Null
+            if ($LASTEXITCODE -eq 0) { $uploadedOk = $true; break }
+            Write-Host "  Retry $try/4 for $fname..."
+            Start-Sleep -Seconds 3
+        }
+        if (-not $uploadedOk) { throw "Failed uploading $fname to GitHub Release" }
     }
     $ErrorActionPreference = $prevEap
 }
