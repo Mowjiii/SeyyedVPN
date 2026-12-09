@@ -1,0 +1,480 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+using WindRay.Models;
+
+namespace WindRay.Services;
+
+public static class SingBoxConfigBuilder
+{
+    private static readonly JsonSerializerOptions PrettyJson = new()
+    {
+        WriteIndented = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+    };
+
+    public static string BuildConfigJson(ServerProfile profile, AppSettings settings, int xrayBridgeSocksPort = 0)
+    {
+        JsonObject proxyOutbound = xrayBridgeSocksPort > 0
+            ? new JsonObject
+            {
+                ["type"] = "socks",
+                ["tag"] = "proxy",
+                ["server"] = "127.0.0.1",
+                ["server_port"] = xrayBridgeSocksPort,
+                ["version"] = "5"
+            }
+            : BuildProxyOutbound(profile);
+
+        var root = new JsonObject
+        {
+            ["log"] = new JsonObject
+            {
+                ["level"] = "info",
+                ["timestamp"] = true
+            },
+            ["dns"] = BuildDns(settings),
+            ["inbounds"] = BuildInbounds(settings),
+            ["outbounds"] = new JsonArray
+            {
+                proxyOutbound,
+                new JsonObject
+                {
+                    ["type"] = "direct",
+                    ["tag"] = "direct"
+                }
+            },
+            ["route"] = BuildRoute(settings),
+            ["experimental"] = new JsonObject
+            {
+                ["clash_api"] = new JsonObject
+                {
+                    ["external_controller"] = $"127.0.0.1:{settings.ClashApiPort}"
+                }
+            }
+        };
+
+        return root.ToJsonString(PrettyJson);
+    }
+
+    public static string BuildBatchDelayTestConfig(IReadOnlyList<ServerProfile> profiles, int clashApiPort)
+    {
+        var outbounds = new JsonArray();
+        for (int i = 0; i < profiles.Count; i++)
+        {
+            var ob = BuildProxyOutbound(profiles[i]);
+            ob["tag"] = $"node_{i}";
+            outbounds.Add(ob);
+        }
+        outbounds.Add(new JsonObject
+        {
+            ["type"] = "direct",
+            ["tag"] = "direct"
+        });
+
+        var root = new JsonObject
+        {
+            ["log"] = new JsonObject { ["level"] = "error" },
+            ["dns"] = new JsonObject
+            {
+                ["servers"] = new JsonArray
+                {
+                    new JsonObject { ["type"] = "local", ["tag"] = "dns-direct" }
+                },
+                ["final"] = "dns-direct"
+            },
+            ["outbounds"] = outbounds,
+            ["route"] = new JsonObject
+            {
+                ["default_domain_resolver"] = "dns-direct",
+                ["auto_detect_interface"] = true,
+                ["final"] = "direct"
+            },
+            ["experimental"] = new JsonObject
+            {
+                ["clash_api"] = new JsonObject
+                {
+                    ["external_controller"] = $"127.0.0.1:{clashApiPort}"
+                }
+            }
+        };
+
+        return root.ToJsonString(PrettyJson);
+    }
+
+    private static JsonObject BuildDns(AppSettings settings)
+    {
+        string remoteServer = string.IsNullOrWhiteSpace(settings.RemoteDns) ? "8.8.8.8" : settings.RemoteDns.Trim();
+        string directSetting = string.IsNullOrWhiteSpace(settings.DirectDns) ? "local" : settings.DirectDns.Trim();
+
+        JsonObject directDnsObj = directSetting.Equals("local", StringComparison.OrdinalIgnoreCase)
+            ? new JsonObject
+            {
+                ["type"] = "local",
+                ["tag"] = "dns-direct"
+            }
+            : new JsonObject
+            {
+                ["type"] = "udp",
+                ["tag"] = "dns-direct",
+                ["server"] = directSetting
+            };
+
+        var servers = new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "tcp",
+                ["tag"] = "dns-remote",
+                ["server"] = remoteServer,
+                ["detour"] = "proxy"
+            },
+            directDnsObj
+        };
+
+        var rules = new JsonArray();
+        if (settings.BypassIran)
+        {
+            rules.Add(new JsonObject
+            {
+                ["domain_suffix"] = new JsonArray(".ir", "digikala.com", "snapp.ir", "aparat.com"),
+                ["server"] = "dns-direct"
+            });
+        }
+
+        var dns = new JsonObject
+        {
+            ["servers"] = servers,
+            ["final"] = "dns-remote"
+        };
+
+        if (rules.Count > 0)
+            dns["rules"] = rules;
+
+        return dns;
+    }
+
+    private static JsonArray BuildInbounds(AppSettings settings)
+    {
+        var inbounds = new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "mixed",
+                ["tag"] = "mixed-in",
+                ["listen"] = "127.0.0.1",
+                ["listen_port"] = settings.MixedPort
+            }
+        };
+
+        if (settings.Mode == ConnectionMode.Tun)
+        {
+            inbounds.Add(new JsonObject
+            {
+                ["type"] = "tun",
+                ["tag"] = "tun-in",
+                ["interface_name"] = "WindRayTUN",
+                ["address"] = new JsonArray("172.19.0.1/30"),
+                ["mtu"] = settings.TunMtu is >= 1280 and <= 9000 ? settings.TunMtu : 1400,
+                ["auto_route"] = true,
+                ["strict_route"] = true,
+                ["stack"] = string.IsNullOrWhiteSpace(settings.TunStack) ? "mixed" : settings.TunStack
+            });
+        }
+
+        return inbounds;
+    }
+
+    private static JsonObject BuildProxyOutbound(ServerProfile p)
+    {
+        string proto = p.Protocol.ToLowerInvariant();
+        var ob = new JsonObject
+        {
+            ["type"] = proto,
+            ["tag"] = "proxy",
+            ["server"] = p.Address,
+            ["server_port"] = p.Port
+        };
+
+        switch (proto)
+        {
+            case "vless":
+                ob["uuid"] = p.UuidOrPassword;
+                if (!string.IsNullOrWhiteSpace(p.Flow) && p.Network == "tcp" && p.Security is "tls" or "reality")
+                    ob["flow"] = p.Flow;
+                ob["packet_encoding"] = "xudp";
+                ApplyTls(ob, p);
+                ApplyTransport(ob, p);
+                break;
+
+            case "vmess":
+                ob["uuid"] = p.UuidOrPassword;
+                ob["security"] = string.IsNullOrWhiteSpace(p.Method) || p.Method == "none" ? "auto" : p.Method;
+                ob["alter_id"] = p.AlterId;
+                ob["packet_encoding"] = "xudp";
+                ApplyTls(ob, p);
+                ApplyTransport(ob, p);
+                break;
+
+            case "trojan":
+                ob["password"] = p.UuidOrPassword;
+                ApplyTls(ob, p);
+                ApplyTransport(ob, p);
+                break;
+
+            case "shadowsocks":
+                ob["method"] = string.IsNullOrWhiteSpace(p.Method) ? "aes-256-gcm" : p.Method;
+                ob["password"] = p.UuidOrPassword;
+                break;
+
+            case "hysteria2":
+                ob["password"] = p.UuidOrPassword;
+                if (!string.IsNullOrWhiteSpace(p.ObfsType))
+                {
+                    ob["obfs"] = new JsonObject
+                    {
+                        ["type"] = p.ObfsType,
+                        ["password"] = p.ObfsPassword ?? ""
+                    };
+                }
+                ApplyTls(ob, p, forceTls: true);
+                break;
+
+            case "tuic":
+                ob["uuid"] = p.UuidOrPassword;
+                ob["password"] = p.SecondaryPassword ?? "";
+                ob["congestion_control"] = string.IsNullOrWhiteSpace(p.CongestionControl) ? "bbr" : p.CongestionControl;
+                ApplyTls(ob, p, forceTls: true);
+                break;
+        }
+
+        return ob;
+    }
+
+    private static void ApplyTls(JsonObject ob, ServerProfile p, bool forceTls = false)
+    {
+        string sec = p.Security.ToLowerInvariant();
+        if (!forceTls && sec is not ("tls" or "reality"))
+            return;
+
+        var tls = new JsonObject
+        {
+            ["enabled"] = true,
+            ["server_name"] = string.IsNullOrWhiteSpace(p.Sni) ? p.Address : p.Sni,
+            ["insecure"] = p.AllowInsecure
+        };
+
+        if (!string.IsNullOrWhiteSpace(p.Alpn))
+        {
+            var alpnArr = new JsonArray();
+            foreach (var item in p.Alpn.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                alpnArr.Add(item);
+            if (alpnArr.Count > 0)
+                tls["alpn"] = alpnArr;
+        }
+
+        // Apply uTLS fingerprint for TCP/WS/gRPC/HTTP protocols (not QUIC hysteria2/tuic)
+        string proto = p.Protocol.ToLowerInvariant();
+        if (proto is not ("hysteria2" or "tuic"))
+        {
+            string fp = NormalizeFingerprint(p.Fingerprint);
+            if (sec == "reality" || !string.IsNullOrWhiteSpace(fp))
+            {
+                tls["utls"] = new JsonObject
+                {
+                    ["enabled"] = true,
+                    ["fingerprint"] = string.IsNullOrWhiteSpace(fp) ? "chrome" : fp
+                };
+            }
+        }
+
+        if (sec == "reality")
+        {
+            tls["reality"] = new JsonObject
+            {
+                ["enabled"] = true,
+                ["public_key"] = p.RealityPublicKey ?? "",
+                ["short_id"] = p.RealityShortId ?? ""
+            };
+        }
+
+        ob["tls"] = tls;
+    }
+
+    private static void ApplyTransport(JsonObject ob, ServerProfile p)
+    {
+        string net = p.Network.ToLowerInvariant();
+        switch (net)
+        {
+            case "ws":
+            {
+                var (cleanPath, earlyData) = ExtractWsEarlyData(p.Path);
+                var tr = new JsonObject
+                {
+                    ["type"] = "ws",
+                    ["path"] = cleanPath
+                };
+                string host = !string.IsNullOrWhiteSpace(p.HostHeader) ? p.HostHeader : p.Sni;
+                if (!string.IsNullOrWhiteSpace(host))
+                {
+                    tr["headers"] = new JsonObject
+                    {
+                        ["Host"] = host
+                    };
+                }
+                if (earlyData > 0)
+                {
+                    tr["max_early_data"] = earlyData;
+                    tr["early_data_header_name"] = "Sec-WebSocket-Protocol";
+                }
+                ob["transport"] = tr;
+                break;
+            }
+
+            case "grpc":
+            {
+                var tr = new JsonObject
+                {
+                    ["type"] = "grpc"
+                };
+                if (!string.IsNullOrWhiteSpace(p.ServiceName))
+                    tr["service_name"] = p.ServiceName;
+                ob["transport"] = tr;
+                break;
+            }
+
+            case "httpupgrade":
+            {
+                var tr = new JsonObject
+                {
+                    ["type"] = "httpupgrade",
+                    ["path"] = string.IsNullOrWhiteSpace(p.Path) ? "/" : p.Path
+                };
+                if (!string.IsNullOrWhiteSpace(p.HostHeader))
+                    tr["host"] = p.HostHeader;
+                ob["transport"] = tr;
+                break;
+            }
+
+            case "http":
+            case "tcp-http":
+            {
+                var tr = new JsonObject
+                {
+                    ["type"] = "http",
+                    ["path"] = string.IsNullOrWhiteSpace(p.Path) ? "/" : p.Path
+                };
+                if (!string.IsNullOrWhiteSpace(p.HostHeader))
+                {
+                    var hosts = new JsonArray();
+                    foreach (var h in p.HostHeader.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        hosts.Add(h);
+                    if (hosts.Count > 0)
+                        tr["host"] = hosts;
+                }
+                ob["transport"] = tr;
+                break;
+            }
+        }
+    }
+
+    private static (string CleanPath, int EarlyData) ExtractWsEarlyData(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            return ("/", 0);
+
+        string path = rawPath.Trim();
+        if (!path.StartsWith('/'))
+            path = "/" + path;
+
+        int edIdx = path.IndexOf("ed=", StringComparison.OrdinalIgnoreCase);
+        if (edIdx < 0)
+            return (path, 0);
+
+        // Extract ?ed=2048 or &ed=2048
+        int qIdx = path.IndexOf('?');
+        if (qIdx < 0)
+            return (path, 0);
+
+        string basePart = path[..qIdx];
+        if (string.IsNullOrEmpty(basePart)) basePart = "/";
+        string queryPart = path[(qIdx + 1)..];
+
+        int earlyData = 0;
+        var keptParams = new List<string>();
+        foreach (var kv in queryPart.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (kv.StartsWith("ed=", StringComparison.OrdinalIgnoreCase))
+            {
+                int.TryParse(kv[3..], out earlyData);
+            }
+            else
+            {
+                keptParams.Add(kv);
+            }
+        }
+
+        string finalPath = keptParams.Count > 0
+            ? $"{basePart}?{string.Join("&", keptParams)}"
+            : basePart;
+
+        return (finalPath, earlyData);
+    }
+
+    private static string NormalizeFingerprint(string? fp)
+    {
+        string f = (fp ?? "chrome").Trim().ToLowerInvariant();
+        return f switch
+        {
+            "chrome" or "firefox" or "edge" or "safari" or "360" or "qq" or "ios" or "android" or "random" or "randomized" => f,
+            _ => "chrome"
+        };
+    }
+
+    private static JsonObject BuildRoute(AppSettings settings)
+    {
+        var rules = new JsonArray
+        {
+            new JsonObject
+            {
+                ["process_name"] = new JsonArray("xray.exe", "SeyyedVPN.exe"),
+                ["outbound"] = "direct"
+            },
+            new JsonObject
+            {
+                ["action"] = "sniff"
+            },
+            new JsonObject
+            {
+                ["protocol"] = "dns",
+                ["action"] = "hijack-dns"
+            }
+        };
+
+        if (settings.BypassLan)
+        {
+            rules.Add(new JsonObject
+            {
+                ["ip_is_private"] = true,
+                ["outbound"] = "direct"
+            });
+        }
+
+        if (settings.BypassIran)
+        {
+            rules.Add(new JsonObject
+            {
+                ["domain_suffix"] = new JsonArray(".ir", "digikala.com", "snapp.ir", "aparat.com", "shaparak.ir"),
+                ["outbound"] = "direct"
+            });
+        }
+
+        return new JsonObject
+        {
+            ["default_domain_resolver"] = "dns-direct",
+            ["auto_detect_interface"] = true,
+            ["final"] = "proxy",
+            ["rules"] = rules
+        };
+    }
+}

@@ -1,0 +1,2401 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using WindRay.Models;
+using WindRay.Services;
+using Application = System.Windows.Application;
+using Brushes = System.Windows.Media.Brushes;
+using Button = System.Windows.Controls.Button;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
+using Color = System.Windows.Media.Color;
+using ColorConverter = System.Windows.Media.ColorConverter;
+using Cursors = System.Windows.Input.Cursors;
+using MessageBox = System.Windows.MessageBox;
+using Point = System.Windows.Point;
+
+namespace WindRay;
+
+public partial class MainWindow : Window
+{
+    private readonly StorageService _storage;
+    private readonly SubscriptionService _subService;
+    private readonly CoreProcessService _coreService;
+    private readonly BackendApiClient _apiClient;
+
+    private AppSettings _settings;
+    private EncryptedVaultData _vault;
+
+    private readonly List<ServerProfile> _allProfiles = [];
+    private readonly ObservableCollection<ServerProfile> _visibleProfiles = [];
+    private readonly ObservableCollection<SubscriptionItem> _externalSubs = [];
+
+    private ServerProfile? _selectedProfile;
+    private ServerProfile? _connectedProfile;
+    private bool _isConnected;
+    private bool _isConnecting;
+    private bool _favoritesOnlyTab;
+    private bool _ipMasked;
+    private string _currentPublicIp = "---.---.---.---";
+
+    // Login state machine: "user", "sub", "code"
+    private string _loginMode = "user";
+    private string _subPendingStage = ""; // "", "register", "unlock"
+    private bool _codeNeedsCredentials;
+
+    // Tutorial & Update state
+    private int _tutorialStep = 1;
+    private UpdateCheckDto? _pendingUpdate;
+    private int _activeAnnouncementId;
+
+    private DateTime _connectedSince;
+    private long _sessionTotalBytes;
+    private readonly Queue<double> _speedHistory = new();
+    private const int MaxSparklinePoints = 38;
+
+    private readonly DispatcherTimer _uiClockTimer;
+    private readonly DispatcherTimer _heartbeatTimer;
+    private bool _heartbeatBusy;
+    private string _activeTabName = "All";
+    private CancellationTokenSource? _speedTestCts;
+    private bool _isSpeedTesting;
+    private CancellationTokenSource? _toastCts;
+    private CancellationTokenSource? _connectCts;
+    private Storyboard? _spinnerStoryboard;
+    private Storyboard? _pulseStoryboard;
+
+    // System Tray
+    private System.Windows.Forms.NotifyIcon? _trayIcon;
+    private System.Drawing.Icon? _iconDisconnected;
+    private System.Drawing.Icon? _iconConnecting;
+    private System.Drawing.Icon? _iconConnected;
+    private System.Windows.Forms.ToolStripMenuItem? _trayConnectItem;
+    private bool _isExplicitExit;
+
+    private readonly Queue<string> _logBuffer = new();
+    private const int MaxLogLines = 300;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+
+        _storage = new StorageService();
+        _subService = new SubscriptionService();
+        _coreService = new CoreProcessService(_storage.BaseDataDir);
+        _apiClient = new BackendApiClient();
+
+        _settings = _storage.LoadSettings();
+        _vault = _storage.LoadVault();
+
+        if (string.IsNullOrWhiteSpace(_settings.DeviceId))
+        {
+            _settings.DeviceId = Guid.NewGuid().ToString("N");
+            _storage.SaveSettings(_settings);
+        }
+
+        // Crash recovery cleanup
+        if (_settings.SystemProxyWasDirty)
+        {
+            SystemProxyManager.DisableSystemProxy();
+            _settings.SystemProxyWasDirty = false;
+        }
+        if (_settings.KillSwitchWasArmed)
+        {
+            KillSwitchManager.DisableFirewallLockSync();
+            _settings.KillSwitchWasArmed = false;
+        }
+        if (_settings.Mode == ConnectionMode.Tun && !AdminHelper.IsAdministrator())
+            _settings.Mode = ConnectionMode.SystemProxy;
+        if (_settings.KillSwitchEnabled && !AdminHelper.IsAdministrator())
+            _settings.KillSwitchEnabled = false;
+        _storage.SaveSettings(_settings);
+
+        AdminBadge.Visibility = AdminHelper.IsAdministrator() ? Visibility.Visible : Visibility.Collapsed;
+
+        ServersListBox.ItemsSource = _visibleProfiles;
+        SubsListBox.ItemsSource = _externalSubs;
+
+        foreach (var es in _vault.ExternalSubscriptions)
+            _externalSubs.Add(es);
+
+        RebuildCombinedProfiles();
+
+        _coreService.LogReceived += OnCoreLogReceived;
+        _coreService.TrafficUpdated += OnCoreTrafficUpdated;
+        _coreService.ProcessExited += OnCoreProcessExited;
+
+        for (int i = 0; i < MaxSparklinePoints; i++)
+            _speedHistory.Enqueue(0);
+
+        _uiClockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _uiClockTimer.Tick += UiClockTimer_Tick;
+
+        _heartbeatTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _heartbeatTimer.Tick += HeartbeatTimer_Tick;
+
+        InitializeAnimations();
+        InitializeSystemTray();
+
+        ApplyThemePalette();
+        ApplyLocalization();
+        SetLoginTabUi("user");
+
+        // Check if already logged in inside encrypted vault
+        if (!string.IsNullOrWhiteSpace(_vault.SessionToken))
+        {
+            LoginGateOverlay.Visibility = Visibility.Collapsed;
+            UpdateAccountQuotaUi();
+            _heartbeatTimer.Start();
+            if (!_settings.TutorialCompleted)
+                ShowTutorialStep(1);
+        }
+        else
+        {
+            LoginGateOverlay.Visibility = Visibility.Visible;
+        }
+
+        _selectedProfile = _allProfiles.FirstOrDefault(p => p.Id == _settings.SelectedServerId)
+                           ?? _allProfiles.FirstOrDefault();
+
+        RefreshServerList();
+        UpdateModePillsUi();
+        UpdateFirewallUi();
+        UpdateActiveServerHeroUi();
+        HighlightActiveTab("Home");
+
+        Loaded += MainWindow_Loaded;
+        Closing += MainWindow_Closing;
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        RenderSparkline();
+
+        // Handle seyyedvpn://auth/SVPN-XXXX-XXXX protocol deep link on Windows
+        string? deepArg = App.LaunchArgs.FirstOrDefault(a => a.StartsWith("seyyedvpn://", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(deepArg) && string.IsNullOrWhiteSpace(_vault.SessionToken))
+        {
+            string code = deepArg.TrimEnd('/').Split('/').LastOrDefault() ?? "";
+            if (!string.IsNullOrWhiteSpace(code))
+            {
+                SetLoginTabUi("code");
+                LoginCodeBox.Text = Uri.UnescapeDataString(code);
+            }
+        }
+
+        // Check in-app update & announcements from https://api.itcenter.blog
+        _ = CheckRemoteUpdatesAndAnnouncementsAsync();
+
+        // Refresh encrypted session with PasarGuard live
+        if (!string.IsNullOrWhiteSpace(_vault.SessionToken))
+        {
+            _ = RefreshSessionSilentAsync();
+        }
+
+        _ = Task.Run(async () =>
+        {
+            string ip = await PingService.FetchDirectPublicIpAsync();
+            if (!_isConnected && !_isConnecting)
+            {
+                _currentPublicIp = ip;
+                Dispatcher.Invoke(UpdateIpDisplay);
+            }
+        });
+
+        bool forceAutoConnect = App.LaunchArgs.Any(a => a.Equals("--autoconnect", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(_vault.SessionToken) && (_settings.AutoConnectOnStartup || forceAutoConnect) && _selectedProfile != null)
+        {
+            await ConnectAsync(_selectedProfile);
+        }
+    }
+
+    #region Bilingual (FA/EN) & Dual Theme (#000000 / #14213D / #FCA311 / #E5E5E5 / #FFFFFF)
+
+    private string T(string key) => LocalizationService.Get(key, _settings.Language);
+
+    private void ToggleLanguage_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.Language = _settings.Language == "fa" ? "en" : "fa";
+        _storage.SaveSettings(_settings);
+        ApplyLocalization();
+    }
+
+    private void ToggleTheme_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.IsLightTheme = !_settings.IsLightTheme;
+        _storage.SaveSettings(_settings);
+        ApplyThemePalette();
+        UpdateHeroConnectionStateUi();
+        UpdateModePillsUi();
+    }
+
+    private void ApplyThemePalette()
+    {
+        var res = Application.Current.Resources;
+        if (_settings.IsLightTheme)
+        {
+            res["ThemeBgCanvas"] = BrushHex("#F4F5F8");
+            res["ThemeBgCard"] = BrushHex("#FFFFFF");
+            res["ThemeBgCardElevated"] = BrushHex("#FFFFFF");
+            res["ThemeBgInput"] = BrushHex("#ECEFF6");
+            res["ThemeBgRow"] = BrushHex("#FFFFFF");
+            res["ThemeBgRowHover"] = BrushHex("#F1EFFF");
+            res["ThemeBgRowSelected"] = BrushHex("#E7E4FF");
+            res["ThemeBorder"] = BrushHex("#DCE0EC");
+            res["ThemeTextPrimary"] = BrushHex("#0F172A");
+            res["ThemeTextSecondary"] = BrushHex("#334155");
+            res["ThemeTextMuted"] = BrushHex("#64748B");
+            res["ThemeOverlayBg"] = BrushHex("#EAF4F5F8");
+            ThemeToggleBtn.Content = "🌙";
+        }
+        else
+        {
+            res["ThemeBgCanvas"] = BrushHex("#090B12");
+            res["ThemeBgCard"] = BrushHex("#131724");
+            res["ThemeBgCardElevated"] = BrushHex("#181D2E");
+            res["ThemeBgInput"] = BrushHex("#0D101A");
+            res["ThemeBgRow"] = BrushHex("#131724");
+            res["ThemeBgRowHover"] = BrushHex("#1B2136");
+            res["ThemeBgRowSelected"] = BrushHex("#212844");
+            res["ThemeBorder"] = BrushHex("#262D42");
+            res["ThemeTextPrimary"] = BrushHex("#F4F6FB");
+            res["ThemeTextSecondary"] = BrushHex("#C8D0E4");
+            res["ThemeTextMuted"] = BrushHex("#7C87A4");
+            res["ThemeOverlayBg"] = BrushHex("#EC06080E");
+            ThemeToggleBtn.Content = "☀";
+        }
+        GlobeBackdrop.IsLightMode = _settings.IsLightTheme;
+        LoginGlobeBackdrop.IsLightMode = _settings.IsLightTheme;
+        LiveSpeedGauge.IsLightMode = _settings.IsLightTheme;
+        HeroSlideDisconnect.IsLightMode = _settings.IsLightTheme;
+        SetLoginTabUi(_loginMode);
+    }
+
+    private void ApplyLocalization()
+    {
+        bool isFa = _settings.Language == "fa";
+        MainFlowGrid.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        AllLocTitleStack.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        LangToggleBtn.Content = isFa ? "EN" : "FA";
+
+        CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
+
+        ConnectingTimeCaption.Text = T("ConnectingTimeLabel");
+        FirewallLabelText.Text = $"🛡 {T("Firewall")}";
+        ModeProxyText.Text = T("SystemProxy");
+        ModeTunText.Text = isFa ? "حالت TUN" : "TUN VPN";
+
+        AllLocTitle1.Text = T("AllTitlePart1");
+        AllLocTitle2.Text = T("AllTitlePart2");
+        HeroSlideDisconnect.LabelText = T("DisconnectBtn");
+        BestPingBtn.Content = T("BestPingConnectBtn");
+        BestSpeedBtn.Content = T("BestSpeedConnectBtn");
+        PingAllBtn.Content = T("PingAllShort");
+        SpeedTestBtn.Content = T("SpeedStudioShort");
+        SearchPlaceholder.Text = T("SearchHint");
+        UpdateAllSubsBtn.Content = T("UpdateExtSubs");
+        AddExtSubBtn.Content = T("AddExtSub");
+
+        HamburgerDrawerCard.HorizontalAlignment = isFa
+            ? System.Windows.HorizontalAlignment.Right
+            : System.Windows.HorizontalAlignment.Left;
+        MenuHeaderSubtitle.Text = $"{T("MenuTitle")} • v{AppSettings.CurrentVersionName} ({AppSettings.CurrentVersionCode})";
+        MenuHomeBtn.Content = isFa ? "🏠 صفحه اصلی اتصال" : "🏠 Home Connection";
+        MenuServersBtn.Content = T("MenuServers");
+        MenuExtSubsBtn.Content = T("MenuExtSubs");
+        MenuLogsBtn.Content = T("MenuLogs");
+        MenuSpeedTestBtn.Content = T("MenuSpeedTest");
+        MenuSettingsBtn.Content = T("MenuSettings");
+        MenuTutorialBtn.Content = T("MenuTutorial");
+        MenuLogoutBtn.Content = T("MenuLogout");
+
+        SpeedModalTitleText.Text = T("SpeedModalTitle");
+        SpeedJitterLabelText.Text = $"〰 {T("JitterLabel")}";
+        SpeedDownLabelText.Text = T("DownloadLabel");
+        SpeedUpLabelText.Text = T("UploadLabel");
+        if (!_isSpeedTesting)
+            SpeedStatusText.Text = T("SpeedIdleHint");
+        RunSingleSpeedBtn.Content = _isSpeedTesting ? T("StopSpeedBtn") : T("BtnTestSelected");
+        RunBatchSpeedBtn.Content = T("SpeedAllBtn");
+
+        SettingsHeaderTitle.Text = T("SettingsTitle");
+        SetBypassLanChk.Content = T("BypassLan");
+        SetBypassIranChk.Content = T("BypassIran");
+        SetMinimizeTrayChk.Content = T("MinToTray");
+        SetAutoConnectChk.Content = T("AutoConnect");
+        EmergencyResetBtn.Content = T("EmergencyReset");
+        SaveSettingsBtn.Content = T("Save");
+        CancelSettingsBtn.Content = T("Cancel");
+
+        LoginSubtitleText.Text = T("LoginTitle");
+        LoginTabUserBtn.Content = T("LoginModeUser");
+        LoginTabSubBtn.Content = T("LoginModeSub");
+        LoginTabCodeBtn.Content = T("LoginModeCode");
+        LoginUserLabel.Text = T("Username");
+        LoginPassLabel.Text = T("Password");
+        LoginSubUrlLabel.Text = T("SubUrlLabel");
+        LoginCodeLabel.Text = T("CodeLabel");
+        UpdateLoginButtonLabel();
+
+        UpdateHeroConnectionStateUi();
+        UpdateActiveServerHeroUi();
+        UpdateAccountQuotaUi();
+        if (TutorialOverlay.Visibility == Visibility.Visible)
+            ShowTutorialStep(_tutorialStep);
+    }
+
+    private static SolidColorBrush BrushHex(string hex)
+        => new((Color)ColorConverter.ConvertFromString(hex));
+
+    #endregion
+
+    #region 3-Mode Authentication Gate (Credentials / Sub Link / Dedicated Code)
+
+    private void LoginTabUser_Click(object sender, RoutedEventArgs e) => SetLoginTabUi("user");
+    private void LoginTabSub_Click(object sender, RoutedEventArgs e) => SetLoginTabUi("sub");
+    private void LoginTabCode_Click(object sender, RoutedEventArgs e) => SetLoginTabUi("code");
+
+    private void SetLoginTabUi(string mode)
+    {
+        _loginMode = mode;
+        _subPendingStage = "";
+        _codeNeedsCredentials = false;
+        LoginErrorText.Visibility = Visibility.Collapsed;
+        LoginPromptBanner.Visibility = Visibility.Collapsed;
+
+        void StyleTab(Button b, bool active)
+        {
+            b.Background = active ? (System.Windows.Media.Brush)FindResource("BrandAccentGradient") : Brushes.Transparent;
+            b.Foreground = active ? Brushes.White : (_settings.IsLightTheme ? BrushHex("#0F172A") : BrushHex("#CBD5E1"));
+        }
+
+        StyleTab(LoginTabUserBtn, mode == "user");
+        StyleTab(LoginTabSubBtn, mode == "sub");
+        StyleTab(LoginTabCodeBtn, mode == "code");
+
+        LoginSubUrlGroup.Visibility = mode == "sub" ? Visibility.Visible : Visibility.Collapsed;
+        LoginCodeGroup.Visibility = mode == "code" ? Visibility.Visible : Visibility.Collapsed;
+        LoginCredentialsGroup.Visibility = mode == "user" ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateLoginButtonLabel();
+    }
+
+    private void UpdateLoginButtonLabel()
+    {
+        if (_loginMode == "user")
+            LoginSubmitBtn.Content = T("BtnLogin");
+        else if (_loginMode == "sub" && string.IsNullOrEmpty(_subPendingStage))
+            LoginSubmitBtn.Content = T("BtnContinue");
+        else if (_loginMode == "code" && !_codeNeedsCredentials)
+            LoginSubmitBtn.Content = T("BtnContinue");
+        else
+            LoginSubmitBtn.Content = T("BtnCreateBind");
+    }
+
+    private async void LoginSubmit_Click(object sender, RoutedEventArgs e)
+    {
+        LoginErrorText.Visibility = Visibility.Collapsed;
+        LoginSubmitBtn.IsEnabled = false;
+
+        try
+        {
+            if (_loginMode == "user")
+            {
+                string u = LoginUsernameBox.Text.Trim();
+                string p = LoginPasswordBox.Password;
+                if (string.IsNullOrWhiteSpace(u) || string.IsNullOrWhiteSpace(p))
+                    throw new InvalidOperationException(_settings.Language == "fa" ? "نام کاربری و رمز عبور را وارد کنید" : "Enter username and password");
+
+                var sync = await _apiClient.LoginAsync(u, p, _settings.DeviceId);
+                CompleteLoginSuccess(sync);
+            }
+            else if (_loginMode == "sub")
+            {
+                string subUrl = LoginSubUrlBox.Text.Trim();
+                if (string.IsNullOrWhiteSpace(subUrl))
+                    throw new InvalidOperationException(_settings.Language == "fa" ? "لینک اشتراک (ساب) را وارد کنید" : "Enter subscription URL");
+
+                if (string.IsNullOrEmpty(_subPendingStage))
+                {
+                    using var doc = await _apiClient.InspectSubAsync(subUrl);
+                    string action = doc.RootElement.GetProperty("action").GetString() ?? "";
+                    string msgKey = _settings.Language == "fa" ? "message_fa" : "message_en";
+                    string msg = doc.RootElement.TryGetProperty(msgKey, out var m) ? (m.GetString() ?? "") : "";
+
+                    _subPendingStage = action == "CREATE_CREDENTIALS" ? "register" : "unlock";
+                    LoginPromptText.Text = msg;
+                    LoginPromptBanner.Visibility = Visibility.Visible;
+                    LoginCredentialsGroup.Visibility = Visibility.Visible;
+                    UpdateLoginButtonLabel();
+                }
+                else
+                {
+                    string u = LoginUsernameBox.Text.Trim();
+                    string p = LoginPasswordBox.Password;
+                    var sync = await _apiClient.CompleteSubAuthAsync(subUrl, _subPendingStage, u, p, _settings.DeviceId);
+                    CompleteLoginSuccess(sync);
+                }
+            }
+            else if (_loginMode == "code")
+            {
+                string code = LoginCodeBox.Text.Trim();
+                if (string.IsNullOrWhiteSpace(code))
+                    throw new InvalidOperationException(_settings.Language == "fa" ? "کد یا لینک اختصاصی را وارد کنید" : "Enter dedicated access code");
+
+                string? u = _codeNeedsCredentials ? LoginUsernameBox.Text.Trim() : null;
+                string? p = _codeNeedsCredentials ? LoginPasswordBox.Password : null;
+
+                using var doc = await _apiClient.AuthWithCodeRawAsync(code, u, p, _settings.DeviceId);
+                if (doc.RootElement.TryGetProperty("action", out var act) && act.GetString() == "CREATE_CREDENTIALS")
+                {
+                    _codeNeedsCredentials = true;
+                    string msgKey = _settings.Language == "fa" ? "message_fa" : "message_en";
+                    LoginPromptText.Text = doc.RootElement.TryGetProperty(msgKey, out var m) ? m.GetString() : "";
+                    LoginPromptBanner.Visibility = Visibility.Visible;
+                    LoginCredentialsGroup.Visibility = Visibility.Visible;
+                    UpdateLoginButtonLabel();
+                }
+                else
+                {
+                    var sync = BackendApiClient.DeserializeSync(doc.RootElement.GetRawText());
+                    CompleteLoginSuccess(sync);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            LoginErrorText.Text = ex.Message;
+            LoginErrorText.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            LoginSubmitBtn.IsEnabled = true;
+        }
+    }
+
+    private void CompleteLoginSuccess(SyncResultDto sync)
+    {
+        ApplySyncedPayload(sync);
+        LoginPasswordBox.Clear();
+        LoginGateOverlay.Visibility = Visibility.Collapsed;
+        _heartbeatTimer.Start();
+
+        if (!_settings.TutorialCompleted)
+            ShowTutorialStep(1);
+
+        ShowToast(_settings.Language == "fa" ? "خوش آمدید! سرورهای شما رمزگشایی و بارگذاری شدند." : "Welcome! Encrypted servers loaded.");
+        _ = Task.Run(async () => await PingService.PingAllAsync(_allProfiles.Where(p => p.LatencyMs == -1)));
+    }
+
+    private async void SyncAccount_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken)) return;
+        ShowToast(_settings.Language == "fa" ? "در حال همگام‌سازی اشتراک..." : "Syncing account...");
+        await RefreshSessionSilentAsync(notifyToast: true);
+    }
+
+    private async Task RefreshSessionSilentAsync(bool notifyToast = false)
+    {
+        try
+        {
+            var sync = await _apiClient.SyncSessionAsync(_vault.SessionToken, _settings.DeviceId);
+            ApplySyncedPayload(sync);
+            if (notifyToast)
+                ShowToast(_settings.Language == "fa" ? "اشتراک و سرورها بروزرسانی شد" : "Account & servers synced");
+        }
+        catch (Exception ex)
+        {
+            if (ex.Message.Contains("expired", StringComparison.OrdinalIgnoreCase) ||
+                ex.Message.Contains("revoked", StringComparison.OrdinalIgnoreCase) ||
+                ex.Message.Contains("منقضی", StringComparison.OrdinalIgnoreCase))
+            {
+                await PerformLogoutAsync();
+            }
+            else if (notifyToast)
+            {
+                ShowToast(ex.Message);
+            }
+        }
+    }
+
+    private void ApplySyncedPayload(SyncResultDto sync)
+    {
+        var favKeys = _vault.AccountProfiles
+            .Where(p => p.IsFavorite)
+            .Select(p => $"{p.Address}:{p.Port}:{p.Protocol}")
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(sync.SessionToken))
+            _vault.SessionToken = sync.SessionToken;
+        _vault.Account = sync.Account;
+
+        var freshLocked = BackendApiClient.DecryptAndParseLockedServers(
+            sync.EncryptedPayload,
+            _vault.SessionToken,
+            _settings.DeviceId,
+            "SeyyedVPN");
+
+        foreach (var p in freshLocked)
+        {
+            if (favKeys.Contains($"{p.Address}:{p.Port}:{p.Protocol}"))
+                p.IsFavorite = true;
+        }
+
+        _vault.AccountProfiles = freshLocked;
+        _storage.SaveVault(_vault);
+
+        RebuildCombinedProfiles();
+        UpdateAccountQuotaUi();
+        RefreshServerList();
+        DisplayLatestAnnouncement(sync.Announcements);
+    }
+
+    private async void Logout_Click(object sender, RoutedEventArgs e)
+    {
+        await PerformLogoutAsync();
+    }
+
+    private async Task PerformLogoutAsync()
+    {
+        _heartbeatTimer.Stop();
+        _speedTestCts?.Cancel();
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        SpeedTestOverlay.Visibility = Visibility.Collapsed;
+
+        await DisconnectAsync(userInitiated: true);
+        _vault.SessionToken = "";
+        _vault.Account = null;
+        _vault.AccountProfiles.Clear();
+        _storage.SaveVault(_vault);
+
+        RebuildCombinedProfiles();
+        RefreshServerList();
+        SetLoginTabUi("user");
+        LoginGateOverlay.Visibility = Visibility.Visible;
+    }
+
+    private async void HeartbeatTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_heartbeatBusy || string.IsNullOrWhiteSpace(_vault.SessionToken))
+            return;
+
+        _heartbeatBusy = true;
+        try
+        {
+            var (shouldKick, reasonFa, reasonEn) = await _apiClient.CheckHeartbeatAsync(_vault.SessionToken, _settings.DeviceId);
+            if (shouldKick && !string.IsNullOrWhiteSpace(_vault.SessionToken))
+            {
+                string msg = _settings.Language == "fa"
+                    ? (string.IsNullOrWhiteSpace(reasonFa) ? "حساب کاربری شما توسط مدیریت مسدود شد و اتصال قطع گردید." : reasonFa)
+                    : (string.IsNullOrWhiteSpace(reasonEn) ? "Your account was suspended by admin and VPN disconnected." : reasonEn);
+
+                AppendLog($"[SECURITY] Live session revoked by server: {msg}");
+                await PerformLogoutAsync();
+
+                LoginErrorText.Text = msg;
+                LoginErrorText.Visibility = Visibility.Visible;
+                RestoreFromTray();
+
+                _trayIcon?.ShowBalloonTip(
+                    4000,
+                    "SeyyedVPN",
+                    msg,
+                    System.Windows.Forms.ToolTipIcon.Warning);
+            }
+        }
+        catch { }
+        finally
+        {
+            _heartbeatBusy = false;
+        }
+    }
+
+    private void UpdateAccountQuotaUi()
+    {
+        var acc = _vault.Account;
+        bool isFa = _settings.Language == "fa";
+
+        if (acc == null)
+        {
+            AccountUserText.Text = "—";
+            AccountQuotaText.Text = "0.00 GB / ∞";
+            HomeAccountQuotaText.Text = "0.00 GB / ∞";
+            HomeAccountPctText.Text = "";
+            AccountExpiryBadge.Text = isFa ? "نامحدود" : "Unlimited";
+            AccountQuotaBar.Value = 0;
+            HomeAccountQuotaBar.Value = 0;
+            return;
+        }
+
+        AccountUserText.Text = string.IsNullOrWhiteSpace(acc.AppUsername) ? acc.PgUsername : acc.AppUsername;
+
+        if (acc.TotalBytes > 0)
+        {
+            string qStr = $"{SubscriptionItem.FormatBytes(acc.UsedBytes)} / {SubscriptionItem.FormatBytes(acc.TotalBytes)}";
+            double pct = Math.Clamp((double)acc.UsedBytes / acc.TotalBytes * 100.0, 0, 100);
+            AccountQuotaText.Text = qStr;
+            HomeAccountQuotaText.Text = qStr;
+            HomeAccountPctText.Text = $"{(int)Math.Round(pct)}%";
+            AccountQuotaBar.Value = pct;
+            HomeAccountQuotaBar.Value = pct;
+
+            var barBrush = pct >= 90 ? BrushHex("#FF5C5C") : (pct >= 75 ? BrushHex("#FF9E2C") : BrushHex("#4CD08A"));
+            HomeAccountQuotaBar.Foreground = barBrush;
+            AccountQuotaBar.Foreground = barBrush;
+        }
+        else
+        {
+            string qStr = isFa
+                ? $"{SubscriptionItem.FormatBytes(acc.UsedBytes)} / نامحدود"
+                : $"{SubscriptionItem.FormatBytes(acc.UsedBytes)} / Unlimited";
+            AccountQuotaText.Text = qStr;
+            HomeAccountQuotaText.Text = qStr;
+            HomeAccountPctText.Text = "∞";
+            AccountQuotaBar.Value = 18;
+            HomeAccountQuotaBar.Value = 18;
+            HomeAccountQuotaBar.Foreground = BrushHex("#4CD08A");
+            AccountQuotaBar.Foreground = BrushHex("#4CD08A");
+        }
+
+        if (acc.ExpireUnix > 0)
+        {
+            var diff = DateTimeOffset.FromUnixTimeSeconds(acc.ExpireUnix).LocalDateTime - DateTime.Now;
+            if (diff.TotalSeconds <= 0)
+            {
+                AccountExpiryBadge.Text = T("Expired");
+                AccountExpiryBadge.Foreground = BrushHex("#FF5C5C");
+                AccountExpiryPill.Background = BrushHex("#24FF5C5C");
+                AccountExpiryPill.BorderBrush = BrushHex("#66FF5C5C");
+                HomeAccDot.Fill = BrushHex("#FF5C5C");
+            }
+            else
+            {
+                int days = (int)Math.Ceiling(diff.TotalDays);
+                AccountExpiryBadge.Text = isFa ? $"{days} روز باقی‌مانده" : $"{days} days left";
+                bool low = days <= 5;
+                AccountExpiryBadge.Foreground = BrushHex(low ? "#FF9E2C" : "#4CD08A");
+                AccountExpiryPill.Background = BrushHex(low ? "#24FF9E2C" : "#1E4CD08A");
+                AccountExpiryPill.BorderBrush = BrushHex(low ? "#66FF9E2C" : "#554CD08A");
+                HomeAccDot.Fill = BrushHex(low ? "#FF9E2C" : "#4CD08A");
+            }
+        }
+        else
+        {
+            AccountExpiryBadge.Text = T("QuotaUnlimited");
+            AccountExpiryBadge.Foreground = BrushHex("#4CD08A");
+            AccountExpiryPill.Background = BrushHex("#1E4CD08A");
+            AccountExpiryPill.BorderBrush = BrushHex("#554CD08A");
+            HomeAccDot.Fill = BrushHex("#4CD08A");
+        }
+    }
+
+    #endregion
+
+    #region Onboarding Tutorial (Item 2) & In-App Updater / Announcements (Item 5)
+
+    private void OpenTutorial_Click(object sender, RoutedEventArgs e) => ShowTutorialStep(1);
+
+    private void ShowTutorialStep(int step)
+    {
+        _tutorialStep = Math.Clamp(step, 1, 4);
+        TutorialStepCounter.Text = $"{_tutorialStep} / 4";
+        TutorialStepIcon.Text = _tutorialStep switch
+        {
+            1 => "⚡",
+            2 => "🚀",
+            3 => "🔒",
+            _ => "🛡"
+        };
+        TutorialTitleText.Text = T($"Tut{_tutorialStep}Title");
+        TutorialBodyText.Text = T($"Tut{_tutorialStep}Body");
+        TutorialNextBtn.Content = _tutorialStep < 4 ? T("TutNext") : T("TutDone");
+        TutorialOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void NextTutorialStep_Click(object sender, RoutedEventArgs e)
+    {
+        if (_tutorialStep < 4)
+        {
+            ShowTutorialStep(_tutorialStep + 1);
+        }
+        else
+        {
+            _settings.TutorialCompleted = true;
+            _storage.SaveSettings(_settings);
+            TutorialOverlay.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void SkipTutorial_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.TutorialCompleted = true;
+        _storage.SaveSettings(_settings);
+        TutorialOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task CheckRemoteUpdatesAndAnnouncementsAsync()
+    {
+        var res = await _apiClient.CheckUpdateAsync();
+        if (res == null) return;
+
+        Dispatcher.Invoke(() =>
+        {
+            DisplayLatestAnnouncement(res.Announcements);
+
+            if (res.HasUpdate)
+            {
+                _pendingUpdate = res;
+                UpdateTitleText.Text = T("UpdateAvailable");
+                UpdateVersionBadge.Text = $"v{res.VersionName}";
+                UpdateChangelogText.Text = _settings.Language == "fa" && !string.IsNullOrWhiteSpace(res.ChangelogFa)
+                    ? res.ChangelogFa
+                    : (string.IsNullOrWhiteSpace(res.ChangelogEn) ? res.ChangelogFa : res.ChangelogEn);
+
+                UpdateForceNotice.Text = T("ForceUpdateMsg");
+                UpdateForceNotice.Visibility = res.IsForce ? Visibility.Visible : Visibility.Collapsed;
+                UpdateLaterBtn.Visibility = res.IsForce ? Visibility.Collapsed : Visibility.Visible;
+                UpdateLaterBtn.Content = T("BtnUpdateLater");
+                UpdateNowBtn.Content = T("BtnUpdateNow");
+                UpdateOverlay.Visibility = Visibility.Visible;
+
+                _trayIcon?.ShowBalloonTip(
+                    3000,
+                    "SeyyedVPN Update",
+                    $"نسخه جدید v{res.VersionName} منتشر شد!",
+                    System.Windows.Forms.ToolTipIcon.Info);
+            }
+        });
+    }
+
+    private void DismissOptionalUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate is { IsForce: true }) return;
+        UpdateOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private async void DownloadAndInstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingUpdate == null || string.IsNullOrWhiteSpace(_pendingUpdate.DownloadUrl)) return;
+
+        UpdateNowBtn.IsEnabled = false;
+        UpdateLaterBtn.IsEnabled = false;
+        UpdateProgressBar.Value = 0;
+        UpdateProgressBar.Visibility = Visibility.Visible;
+
+        try
+        {
+            string exeFile = await _apiClient.DownloadUpdateBinaryAsync(_pendingUpdate.DownloadUrl, pct =>
+            {
+                Dispatcher.BeginInvoke(() => UpdateProgressBar.Value = pct);
+            });
+
+            string? currentExe = Environment.ProcessPath;
+            string fileNameLower = System.IO.Path.GetFileName(exeFile).ToLowerInvariant();
+            bool isSetupInstaller = fileNameLower.Contains("setup") || fileNameLower.Contains("install");
+
+            if (!isSetupInstaller && !string.IsNullOrWhiteSpace(currentExe) && System.IO.File.Exists(currentExe))
+            {
+                // True in-place self-replacement: waits for current SeyyedVPN.exe to exit, overwrites it cleanly, and relaunches!
+                string batPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"svpn_upd_{Guid.NewGuid():N}.cmd");
+                string script = $"""
+                    @echo off
+                    chcp 65001 >nul
+                    ping 127.0.0.1 -n 3 >nul
+                    :retry
+                    copy /y "{exeFile}" "{currentExe}" >nul 2>&1
+                    if errorlevel 1 (
+                        ping 127.0.0.1 -n 2 >nul
+                        goto retry
+                    )
+                    del /f /q "{exeFile}" >nul 2>&1
+                    start "" "{currentExe}"
+                    del /f /q "%~f0" >nul 2>&1
+                    """;
+                await System.IO.File.WriteAllTextAsync(batPath, script, new System.Text.UTF8Encoding(false));
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = $"/c \"\"{batPath}\"\"",
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                });
+            }
+            else
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exeFile,
+                    Arguments = "/SILENT /LAUNCH",
+                    UseShellExecute = true
+                });
+            }
+            ExitApplicationCleanly();
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Update failed: {ex.Message}");
+            UpdateNowBtn.IsEnabled = true;
+            if (!_pendingUpdate.IsForce) UpdateLaterBtn.IsEnabled = true;
+        }
+    }
+
+    private void DisplayLatestAnnouncement(List<AnnouncementDto>? list)
+    {
+        if (list == null || list.Count == 0) return;
+        var top = list[0];
+        if (top.Id <= _settings.DismissedAnnouncementId) return;
+
+        _activeAnnouncementId = top.Id;
+        bool isFa = _settings.Language == "fa";
+        AnnTitleText.Text = isFa || string.IsNullOrWhiteSpace(top.TitleEn) ? top.TitleFa : top.TitleEn;
+        AnnBodyText.Text = isFa || string.IsNullOrWhiteSpace(top.BodyEn) ? top.BodyFa : top.BodyEn;
+        AnnouncementBanner.Visibility = Visibility.Visible;
+    }
+
+    private void DismissAnnouncement_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.DismissedAnnouncementId = _activeAnnouncementId;
+        _storage.SaveSettings(_settings);
+        AnnouncementBanner.Visibility = Visibility.Collapsed;
+    }
+
+    #endregion
+
+    #region External 3rd-Party Subscriptions (Item 8 — Locked Inside Vault)
+
+    private void RebuildCombinedProfiles()
+    {
+        string? prevSelKey = _selectedProfile != null ? $"{_selectedProfile.Address}:{_selectedProfile.Port}:{_selectedProfile.Protocol}" : null;
+        string? prevConnKey = _connectedProfile != null ? $"{_connectedProfile.Address}:{_connectedProfile.Port}:{_connectedProfile.Protocol}" : null;
+
+        _allProfiles.Clear();
+        _allProfiles.AddRange(_vault.AccountProfiles);
+        _allProfiles.AddRange(_vault.ExternalProfiles);
+
+        CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
+
+        if (prevConnKey != null && _isConnected)
+        {
+            _connectedProfile = _allProfiles.FirstOrDefault(p => $"{p.Address}:{p.Port}:{p.Protocol}".Equals(prevConnKey, StringComparison.OrdinalIgnoreCase));
+            foreach (var p in _allProfiles)
+                p.IsActive = (_connectedProfile != null && p.Id == _connectedProfile.Id);
+        }
+
+        if (prevSelKey != null)
+            _selectedProfile = _allProfiles.FirstOrDefault(p => $"{p.Address}:{p.Port}:{p.Protocol}".Equals(prevSelKey, StringComparison.OrdinalIgnoreCase)) ?? _allProfiles.FirstOrDefault();
+        else
+            _selectedProfile = _allProfiles.FirstOrDefault(p => p.Id == _settings.SelectedServerId) ?? _allProfiles.FirstOrDefault();
+
+        UpdateActiveServerHeroUi();
+    }
+
+    private void OpenExtSubModal_Click(object sender, RoutedEventArgs e)
+    {
+        ExtSubNameBox.Text = "";
+        ExtSubUrlBox.Text = "";
+        ExtSubModalOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void CloseExtSubModal_Click(object sender, RoutedEventArgs e)
+    {
+        ExtSubModalOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private async void ConfirmExtSub_Click(object sender, RoutedEventArgs e)
+    {
+        string url = ExtSubUrlBox.Text.Trim();
+        string name = ExtSubNameBox.Text.Trim();
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowToast(_settings.Language == "fa" ? "لینک ساب معتبر (https://...) وارد کنید" : "Enter valid https:// subscription URL");
+            return;
+        }
+
+        ConfirmExtSubBtn.IsEnabled = false;
+        try
+        {
+            var sub = new SubscriptionItem
+            {
+                Name = string.IsNullOrWhiteSpace(name) ? $"ExtSub {_externalSubs.Count + 1}" : name,
+                Url = url
+            };
+            var fetched = await _subService.FetchSubscriptionAsync(sub);
+            foreach (var p in fetched)
+            {
+                p.RawUri = ""; // Lock external subscription configs too!
+                p.IsLocked = true;
+                p.SubscriptionId = sub.Id;
+                p.GroupName = sub.Name;
+            }
+
+            _externalSubs.Add(sub);
+            _vault.ExternalSubscriptions = _externalSubs.ToList();
+            _vault.ExternalProfiles.AddRange(fetched);
+            _storage.SaveVault(_vault);
+
+            RebuildCombinedProfiles();
+            RefreshServerList();
+            ExtSubModalOverlay.Visibility = Visibility.Collapsed;
+            ShowToast($"{sub.Name}: {fetched.Count} locked servers added");
+
+            _ = Task.Run(async () => await PingService.PingAllAsync(fetched));
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+        }
+        finally
+        {
+            ConfirmExtSubBtn.IsEnabled = true;
+        }
+    }
+
+    private async void UpdateAllSubs_Click(object sender, RoutedEventArgs e)
+    {
+        if (_externalSubs.Count == 0)
+        {
+            ShowToast(_settings.Language == "fa" ? "ساب خارجی اضافه نشده است" : "No external subscriptions");
+            return;
+        }
+
+        UpdateAllSubsBtn.IsEnabled = false;
+        try
+        {
+            foreach (var sub in _externalSubs.ToList())
+            {
+                try
+                {
+                    var fetched = await _subService.FetchSubscriptionAsync(sub);
+                    foreach (var p in fetched) { p.RawUri = ""; p.IsLocked = true; p.SubscriptionId = sub.Id; p.GroupName = sub.Name; }
+                    _vault.ExternalProfiles.RemoveAll(p => p.SubscriptionId == sub.Id);
+                    _vault.ExternalProfiles.AddRange(fetched);
+                }
+                catch { }
+            }
+            _vault.ExternalSubscriptions = _externalSubs.ToList();
+            _storage.SaveVault(_vault);
+            RebuildCombinedProfiles();
+            RefreshServerList();
+            ShowToast(_settings.Language == "fa" ? "تمامی ساب‌ها بروزرسانی شدند" : "External subscriptions updated");
+        }
+        finally
+        {
+            UpdateAllSubsBtn.IsEnabled = true;
+        }
+    }
+
+    private async void RefreshSingleSub_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not SubscriptionItem sub) return;
+        try
+        {
+            var fetched = await _subService.FetchSubscriptionAsync(sub);
+            foreach (var p in fetched) { p.RawUri = ""; p.IsLocked = true; p.SubscriptionId = sub.Id; p.GroupName = sub.Name; }
+            _vault.ExternalProfiles.RemoveAll(p => p.SubscriptionId == sub.Id);
+            _vault.ExternalProfiles.AddRange(fetched);
+            _vault.ExternalSubscriptions = _externalSubs.ToList();
+            _storage.SaveVault(_vault);
+            RebuildCombinedProfiles();
+            RefreshServerList();
+            ShowToast($"{sub.Name} ({fetched.Count})");
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+        }
+    }
+
+    private void DeleteSub_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not SubscriptionItem sub) return;
+        _externalSubs.Remove(sub);
+        _vault.ExternalSubscriptions = _externalSubs.ToList();
+        _vault.ExternalProfiles.RemoveAll(p => p.SubscriptionId == sub.Id);
+        _storage.SaveVault(_vault);
+        RebuildCombinedProfiles();
+        RefreshServerList();
+    }
+
+    #endregion
+
+    #region Connection Engine, Animations & System Tray
+
+    private void InitializeAnimations()
+    {
+        // Spinner rotation
+        var spinAnim = new DoubleAnimation(0, 360, new Duration(TimeSpan.FromSeconds(0.95)))
+        {
+            RepeatBehavior = RepeatBehavior.Forever
+        };
+        _spinnerStoryboard = new Storyboard();
+        Storyboard.SetTarget(spinAnim, ConnectingSpinner);
+        Storyboard.SetTargetProperty(spinAnim, new PropertyPath("(UIElement.RenderTransform).(RotateTransform.Angle)"));
+        _spinnerStoryboard.Children.Add(spinAnim);
+
+        // Expanding Gold Radar Pulse Ring
+        var scaleX = new DoubleAnimation(1.0, 1.32, new Duration(TimeSpan.FromSeconds(1.5))) { RepeatBehavior = RepeatBehavior.Forever };
+        var scaleY = new DoubleAnimation(1.0, 1.32, new Duration(TimeSpan.FromSeconds(1.5))) { RepeatBehavior = RepeatBehavior.Forever };
+        var fade = new DoubleAnimation(0.65, 0.0, new Duration(TimeSpan.FromSeconds(1.5))) { RepeatBehavior = RepeatBehavior.Forever };
+
+        _pulseStoryboard = new Storyboard();
+        Storyboard.SetTarget(scaleX, PulseRing1);
+        Storyboard.SetTargetProperty(scaleX, new PropertyPath("(UIElement.RenderTransform).(ScaleTransform.ScaleX)"));
+        Storyboard.SetTarget(scaleY, PulseRing1);
+        Storyboard.SetTargetProperty(scaleY, new PropertyPath("(UIElement.RenderTransform).(ScaleTransform.ScaleY)"));
+        Storyboard.SetTarget(fade, PulseRing1);
+        Storyboard.SetTargetProperty(fade, new PropertyPath("Opacity"));
+        _pulseStoryboard.Children.Add(scaleX);
+        _pulseStoryboard.Children.Add(scaleY);
+        _pulseStoryboard.Children.Add(fade);
+    }
+
+    private void InitializeSystemTray()
+    {
+        _iconDisconnected = TrayIconHelper.CreateStatusIcon(
+            System.Drawing.Color.FromArgb(229, 229, 229),
+            System.Drawing.Color.FromArgb(20, 33, 61),
+            System.Drawing.Color.FromArgb(0, 0, 0));
+
+        _iconConnecting = TrayIconHelper.CreateStatusIcon(
+            System.Drawing.Color.FromArgb(252, 163, 17),
+            System.Drawing.Color.FromArgb(28, 45, 82),
+            System.Drawing.Color.FromArgb(0, 0, 0));
+
+        _iconConnected = TrayIconHelper.CreateStatusIcon(
+            System.Drawing.Color.FromArgb(252, 163, 17),
+            System.Drawing.Color.FromArgb(20, 33, 61),
+            System.Drawing.Color.FromArgb(10, 18, 34));
+
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        _trayConnectItem = new System.Windows.Forms.ToolStripMenuItem("Connect / Disconnect", null, (_, _) =>
+            Dispatcher.Invoke(() => PowerButton_Click(this, new RoutedEventArgs())));
+        menu.Items.Add(_trayConnectItem);
+        menu.Items.Add("Open SeyyedVPN", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("Quit SeyyedVPN", null, (_, _) => Dispatcher.Invoke(ExitApplicationCleanly));
+
+        _trayIcon = new System.Windows.Forms.NotifyIcon
+        {
+            Icon = _iconDisconnected,
+            Text = "SeyyedVPN",
+            Visible = true,
+            ContextMenuStrip = menu
+        };
+        _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private void UpdateTrayStatus()
+    {
+        if (_trayIcon == null) return;
+        _trayIcon.Icon = _isConnecting ? _iconConnecting : (_isConnected ? _iconConnected : _iconDisconnected);
+        _trayIcon.Text = _isConnected ? "SeyyedVPN - Connected" : "SeyyedVPN - Disconnected";
+    }
+
+    private async void PowerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isConnecting)
+        {
+            _connectCts?.Cancel();
+            await DisconnectAsync(userInitiated: true);
+            return;
+        }
+
+        if (_isConnected)
+        {
+            // If user picked a DIFFERENT country in Server List and returned to Home Screen, switch connection seamlessly!
+            if (_selectedProfile != null && _connectedProfile != null && _selectedProfile.Id != _connectedProfile.Id)
+            {
+                var nextTarget = _selectedProfile;
+                await DisconnectAsync(userInitiated: false);
+                await ConnectAsync(nextTarget);
+                return;
+            }
+            await DisconnectAsync(userInitiated: true);
+        }
+        else
+        {
+            _selectedProfile ??= _visibleProfiles.FirstOrDefault() ?? _allProfiles.FirstOrDefault();
+            if (_selectedProfile == null)
+            {
+                ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
+                return;
+            }
+            await ConnectAsync(_selectedProfile);
+        }
+    }
+
+    private async Task ConnectAsync(ServerProfile profile)
+    {
+        if (_isConnecting) return;
+
+        if (_settings.Mode == ConnectionMode.Tun && !AdminHelper.IsAdministrator())
+        {
+            PromptElevationForFeature(ConnectionMode.Tun, _settings.KillSwitchEnabled, reconnectAfter: true);
+            return;
+        }
+
+        if (_isConnected)
+        {
+            await DisconnectAsync(userInitiated: false);
+        }
+
+        _selectedProfile = profile;
+        _connectedProfile = profile;
+        _settings.SelectedServerId = profile.Id;
+        _storage.SaveSettings(_settings);
+
+        foreach (var p in _allProfiles)
+            p.IsActive = (p.Id == profile.Id);
+
+        _isConnecting = true;
+        _isConnected = false;
+        UpdateHeroConnectionStateUi();
+        UpdateActiveServerHeroUi();
+        UpdateTrayStatus();
+
+        AppendLog($"[SEYYEDVPN] Connecting to '{profile.Name}' ({profile.ProtocolBadge} • {_settings.Mode})...");
+
+        _connectCts?.Cancel();
+        _connectCts = new CancellationTokenSource();
+        var ct = _connectCts.Token;
+
+        List<System.Net.IPAddress> serverIps = [];
+        if (_settings.KillSwitchEnabled && _settings.Mode == ConnectionMode.SystemProxy && AdminHelper.IsAdministrator())
+        {
+            serverIps = await KillSwitchManager.ResolveServerIpsAsync(profile.Address);
+        }
+
+        var (ok, err) = await _coreService.StartAsync(
+            profile,
+            _settings,
+            statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
+            ct);
+
+        if (!ok || ct.IsCancellationRequested)
+        {
+            _isConnecting = false;
+            _isConnected = false;
+            _connectedProfile = null;
+            foreach (var p in _allProfiles) p.IsActive = false;
+            UpdateHeroConnectionStateUi();
+            UpdateTrayStatus();
+            if (!ct.IsCancellationRequested)
+            {
+                ShowToast(_settings.Language == "fa" ? "اتصال برقرار نشد" : "Connection failed");
+                AppendLog($"[ERROR] {err}");
+            }
+            return;
+        }
+
+        if (_settings.Mode == ConnectionMode.SystemProxy)
+        {
+            SystemProxyManager.EnableSystemProxy(_settings.MixedPort);
+            _settings.SystemProxyWasDirty = true;
+
+            if (_settings.KillSwitchEnabled && AdminHelper.IsAdministrator())
+            {
+                await KillSwitchManager.EnableFirewallLockAsync(serverIps);
+                _settings.KillSwitchWasArmed = true;
+                KillSwitchLockBanner.Visibility = Visibility.Collapsed;
+            }
+        }
+        else
+        {
+            SystemProxyManager.DisableSystemProxy();
+            _settings.SystemProxyWasDirty = false;
+            if (KillSwitchManager.IsLocked)
+                await KillSwitchManager.DisableFirewallLockAsync();
+        }
+
+        _storage.SaveSettings(_settings);
+
+        _isConnecting = false;
+        _isConnected = true;
+        _connectedSince = DateTime.Now;
+        _sessionTotalBytes = 0;
+        _uiClockTimer.Start();
+
+        UpdateHeroConnectionStateUi();
+        UpdateActiveServerHeroUi();
+        UpdateTrayStatus();
+        ShowToast($"{T("Connected")}: {profile.Name}");
+
+        _ = VerifyActiveTunnelBackgroundAsync(profile);
+    }
+
+    private async Task VerifyActiveTunnelBackgroundAsync(ServerProfile profile)
+    {
+        await Task.Delay(700);
+        if (!_isConnected) return;
+        var (alive, delayMs, exitIp) = await PingService.VerifyTunnelAndGetIpAsync(_settings.MixedPort);
+        Dispatcher.Invoke(() =>
+        {
+            if (!_isConnected) return;
+            if (alive)
+            {
+                profile.LatencyMs = delayMs;
+                if (!string.IsNullOrWhiteSpace(exitIp))
+                    _currentPublicIp = exitIp;
+                UpdateIpDisplay();
+                UpdateActiveServerHeroUi();
+                AppendLog($"[TUNNEL] Verified OK ({delayMs} ms)");
+            }
+        });
+    }
+
+    private async Task DisconnectAsync(bool userInitiated)
+    {
+        _uiClockTimer.Stop();
+        _isConnecting = false;
+        _isConnected = false;
+        _connectedProfile = null;
+
+        SystemProxyManager.DisableSystemProxy();
+        _settings.SystemProxyWasDirty = false;
+
+        await _coreService.StopAsync();
+
+        if (userInitiated && KillSwitchManager.IsLocked)
+        {
+            await KillSwitchManager.DisableFirewallLockAsync();
+            _settings.KillSwitchWasArmed = false;
+            KillSwitchLockBanner.Visibility = Visibility.Collapsed;
+        }
+
+        _storage.SaveSettings(_settings);
+        foreach (var p in _allProfiles) p.IsActive = false;
+
+        DownSpeedText.Text = "0.0 KB/s";
+        UpSpeedText.Text = "0.0 KB/s";
+        TimerText.Text = "00:00:00";
+
+        UpdateHeroConnectionStateUi();
+        UpdateTrayStatus();
+    }
+
+    private void OnCoreProcessExited(bool wasUnexpected, int exitCode)
+    {
+        if (!wasUnexpected) return;
+        Dispatcher.BeginInvoke(async () =>
+        {
+            _uiClockTimer.Stop();
+            _isConnected = false;
+            _isConnecting = false;
+            _connectedProfile = null;
+            SystemProxyManager.DisableSystemProxy();
+            foreach (var p in _allProfiles) p.IsActive = false;
+
+            if (_settings.KillSwitchEnabled && AdminHelper.IsAdministrator())
+            {
+                await KillSwitchManager.EnableFirewallLockAsync(null);
+                _settings.KillSwitchWasArmed = true;
+                KillSwitchLockBanner.Visibility = Visibility.Visible;
+            }
+            _storage.SaveSettings(_settings);
+            UpdateHeroConnectionStateUi();
+            UpdateTrayStatus();
+        });
+    }
+
+    private async void SelectProxyMode_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_settings.Mode == ConnectionMode.SystemProxy) return;
+        _settings.Mode = ConnectionMode.SystemProxy;
+        _storage.SaveSettings(_settings);
+        UpdateModePillsUi();
+        if (_isConnected && _selectedProfile != null)
+            await ConnectAsync(_selectedProfile);
+    }
+
+    private async void SelectTunMode_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_settings.Mode == ConnectionMode.Tun) return;
+        if (!AdminHelper.IsAdministrator())
+        {
+            PromptElevationForFeature(ConnectionMode.Tun, _settings.KillSwitchEnabled, reconnectAfter: _isConnected);
+            return;
+        }
+        _settings.Mode = ConnectionMode.Tun;
+        _storage.SaveSettings(_settings);
+        UpdateModePillsUi();
+        if (_isConnected && _selectedProfile != null)
+            await ConnectAsync(_selectedProfile);
+    }
+
+    private async void FirewallToggle_Click(object sender, MouseButtonEventArgs e)
+    {
+        bool next = !_settings.KillSwitchEnabled;
+        if (next && !AdminHelper.IsAdministrator())
+        {
+            PromptElevationForFeature(_settings.Mode, true, _isConnected);
+            return;
+        }
+        _settings.KillSwitchEnabled = next;
+        _storage.SaveSettings(_settings);
+        UpdateFirewallUi();
+        if (!next)
+        {
+            await KillSwitchManager.DisableFirewallLockAsync();
+            KillSwitchLockBanner.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void UnlockFirewallBanner_Click(object sender, RoutedEventArgs e)
+    {
+        await KillSwitchManager.DisableFirewallLockAsync();
+        _settings.KillSwitchWasArmed = false;
+        _storage.SaveSettings(_settings);
+        KillSwitchLockBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private void PromptElevationForFeature(ConnectionMode desiredMode, bool enableKillSwitch, bool reconnectAfter)
+    {
+        var ans = MessageBox.Show(
+            this,
+            "حالت TUN و فایروال Kill Switch نیاز به دسترسی Administrator ویندوز دارند.\n\nآیا برنامه با دسترسی Administrator اجرا شود؟",
+            "SeyyedVPN — Administrator",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information);
+
+        if (ans != MessageBoxResult.Yes) return;
+        var prevM = _settings.Mode;
+        var prevK = _settings.KillSwitchEnabled;
+        _settings.Mode = desiredMode;
+        _settings.KillSwitchEnabled = enableKillSwitch;
+        _storage.SaveSettings(_settings);
+
+        string args = "--elevated" + (reconnectAfter ? " --autoconnect" : "");
+        if (AdminHelper.RestartAsAdmin(args))
+            ExitApplicationCleanly();
+        else
+        {
+            _settings.Mode = prevM;
+            _settings.KillSwitchEnabled = prevK;
+            _storage.SaveSettings(_settings);
+        }
+    }
+
+    #endregion
+
+    #region Visual State, Traffic Sparkline, Search & Preferences
+
+    private void UpdateHeroConnectionStateUi()
+    {
+        GlobeBackdrop.IsConnected = _isConnected;
+
+        if (_isConnecting)
+        {
+            StatusDot.Fill = BrushHex("#A78BFA");
+            TimerHudPill.BorderBrush = BrushHex("#66818CF8");
+            SecuritySubText.Text = T("Connecting");
+            SecuritySubText.Foreground = BrushHex("#A78BFA");
+            StatusText.Text = T("Connecting");
+            StatusText.Foreground = BrushHex("#A78BFA");
+            PowerOuterRing.Stroke = BrushHex("#4F46E5");
+            PulseRing1.Stroke = BrushHex("#8B5CF6");
+            ConnectingSpinner.Visibility = Visibility.Visible;
+            _spinnerStoryboard?.Begin();
+            _pulseStoryboard?.Begin();
+        }
+        else if (_isConnected)
+        {
+            StatusDot.Fill = BrushHex("#4CD08A");
+            TimerHudPill.BorderBrush = BrushHex("#664CD08A");
+            SecuritySubText.Text = $"🛡 {T("BrandSub")}";
+            SecuritySubText.Foreground = BrushHex("#4CD08A");
+            if (_connectedProfile != null && _selectedProfile != null && _selectedProfile.Id != _connectedProfile.Id)
+            {
+                StatusText.Text = _settings.Language == "fa"
+                    ? $"تغییر اتصال به {_selectedProfile.Name}"
+                    : $"Tap to switch to {_selectedProfile.Name}";
+                StatusText.Foreground = BrushHex("#818CF8");
+            }
+            else
+            {
+                StatusText.Text = T("Connected");
+                StatusText.Foreground = BrushHex("#4CD08A");
+            }
+            PowerOuterRing.Stroke = BrushHex("#4CD08A");
+            PulseRing1.Stroke = BrushHex("#4CD08A");
+            ConnectingSpinner.Visibility = Visibility.Collapsed;
+            _spinnerStoryboard?.Stop();
+            _pulseStoryboard?.Begin();
+        }
+        else
+        {
+            StatusDot.Fill = BrushHex("#64748B");
+            TimerHudPill.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
+            SecuritySubText.Text = T("ReadySub");
+            SecuritySubText.Foreground = (SolidColorBrush)FindResource("ThemeTextMuted");
+            StatusText.Text = T("Disconnected");
+            StatusText.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
+            PowerOuterRing.Stroke = BrushHex("#283B5E");
+            ConnectingSpinner.Visibility = Visibility.Collapsed;
+            PulseRing1.Opacity = 0;
+            if (string.IsNullOrWhiteSpace(TimerText.Text))
+                TimerText.Text = "00:00:00";
+            _spinnerStoryboard?.Stop();
+            _pulseStoryboard?.Stop();
+        }
+
+        UpdateConnectedServerCardUi();
+    }
+
+    private void UpdateConnectedServerCardUi()
+    {
+        var activeConn = _connectedProfile ?? (_isConnected ? _selectedProfile : null);
+        if (!_isConnected || activeConn == null)
+        {
+            ConnectedServerHeroCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ConnectedServerHeroCard.Visibility = Visibility.Visible;
+        ConnHeroFlag.CountryCode = activeConn.CountryCode;
+        ConnHeroNameText.Text = activeConn.Name;
+        string shownIp = _ipMasked ? "•••.•••.•••.•••" : _currentPublicIp;
+        ConnHeroIpText.Text = $"🌐 {shownIp}";
+        ConnHeroSignal.LatencyMs = activeConn.LatencyMs > 0 ? activeConn.LatencyMs : 120;
+        ConnHeroPingText.Text = activeConn.LatencyMs > 0 ? $"{activeConn.LatencyMs} ms" : "ONLINE";
+        ConnHeroDownText.Text = DownSpeedText.Text;
+        ConnHeroUpText.Text = UpSpeedText.Text;
+    }
+
+    private void UpdateModePillsUi()
+    {
+        var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        var secText = (SolidColorBrush)FindResource("ThemeTextSecondary");
+        if (_settings.Mode == ConnectionMode.Tun)
+        {
+            ModeTunPill.Background = accentGrad;
+            ModeTunText.Foreground = Brushes.White;
+            ModeProxyPill.Background = Brushes.Transparent;
+            ModeProxyText.Foreground = secText;
+        }
+        else
+        {
+            ModeProxyPill.Background = accentGrad;
+            ModeProxyText.Foreground = Brushes.White;
+            ModeTunPill.Background = Brushes.Transparent;
+            ModeTunText.Foreground = secText;
+        }
+    }
+
+    private void UpdateFirewallUi()
+    {
+        if (_settings.KillSwitchEnabled)
+        {
+            FirewallSwitchBg.Background = BrushHex("#22C55E");
+            FirewallSwitchKnob.Fill = Brushes.White;
+            FirewallSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+        }
+        else
+        {
+            FirewallSwitchBg.Background = BrushHex("#223354");
+            FirewallSwitchKnob.Fill = BrushHex("#CBD5E1");
+            FirewallSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+        }
+    }
+
+    private void UpdateActiveServerHeroUi()
+    {
+        if (_selectedProfile == null)
+        {
+            ActiveFlagBadge.CountryCode = "GL";
+            ActiveSignalBars.LatencyMs = -1;
+            ActiveServerNameText.Text = T("NoLocation");
+            ActiveServerMetaText.Text = T("SelectBelow");
+            UpdateConnectedServerCardUi();
+            return;
+        }
+
+        ActiveFlagBadge.CountryCode = _selectedProfile.CountryCode;
+        ActiveSignalBars.LatencyMs = _selectedProfile.LatencyMs;
+        ActiveServerNameText.Text = _selectedProfile.Name;
+        string pingPart = _selectedProfile.LatencyMs > 0 ? $"{_selectedProfile.LatencyMs} ms • " : "";
+        ActiveServerMetaText.Text = $"{pingPart}🔒 {_selectedProfile.ProtocolBadge}";
+        UpdateConnectedServerCardUi();
+    }
+
+    private void UpdateIpDisplay()
+    {
+        PublicIpText.Text = _ipMasked ? "•••.•••.•••.•••" : _currentPublicIp;
+        UpdateConnectedServerCardUi();
+    }
+    private void IpBadge_Click(object sender, MouseButtonEventArgs e) { _ipMasked = !_ipMasked; UpdateIpDisplay(); }
+
+    private void OnCoreTrafficUpdated(long upBps, long downBps)
+    {
+        _sessionTotalBytes += (upBps + downBps);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isConnected) return;
+            DownSpeedText.Text = $"{SubscriptionItem.FormatBytes(downBps)}/s";
+            UpSpeedText.Text = $"{SubscriptionItem.FormatBytes(upBps)}/s";
+            TotalTrafficText.Text = SubscriptionItem.FormatBytes(_sessionTotalBytes);
+            ConnHeroDownText.Text = DownSpeedText.Text;
+            ConnHeroUpText.Text = UpSpeedText.Text;
+
+            _speedHistory.Enqueue(downBps);
+            while (_speedHistory.Count > MaxSparklinePoints) _speedHistory.Dequeue();
+            RenderSparkline();
+        });
+    }
+
+    private void RenderSparkline()
+    {
+        double w = SparklineCanvas.ActualWidth > 10 ? SparklineCanvas.ActualWidth : 400;
+        double h = SparklineCanvas.ActualHeight > 10 ? SparklineCanvas.ActualHeight : 46;
+        var vals = _speedHistory.ToArray();
+        if (vals.Length < 2) return;
+
+        double maxV = Math.Max(32 * 1024, vals.Max());
+        var pts = new PointCollection(vals.Length);
+        double stepX = w / (vals.Length - 1);
+        for (int i = 0; i < vals.Length; i++)
+        {
+            double r = Math.Clamp(vals[i] / maxV, 0, 1);
+            pts.Add(new Point(i * stepX, h - 3 - r * (h - 8)));
+        }
+        TrafficSparkline.Points = pts;
+    }
+
+    private void UiClockTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!_isConnected) return;
+        var el = DateTime.Now - _connectedSince;
+        TimerText.Text = $"{(int)el.TotalHours:D2}:{el.Minutes:D2}:{el.Seconds:D2}";
+    }
+
+    private void OnCoreLogReceived(string line) => Dispatcher.BeginInvoke(() => AppendLog(line));
+
+    private void AppendLog(string line)
+    {
+        string stamped = line.StartsWith('[') ? $"{DateTime.Now:HH:mm:ss} {line}" : line;
+        _logBuffer.Enqueue(stamped);
+        while (_logBuffer.Count > MaxLogLines) _logBuffer.Dequeue();
+        if (LogsPanel.Visibility == Visibility.Visible)
+        {
+            LogsTextBox.Text = string.Join(Environment.NewLine, _logBuffer);
+            LogsTextBox.ScrollToEnd();
+        }
+    }
+
+    private void RefreshServerList()
+    {
+        string q = (SearchBox?.Text ?? "").Trim();
+        if (SearchPlaceholder != null)
+            SearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
+
+        var query = _allProfiles.AsEnumerable();
+        if (_favoritesOnlyTab) query = query.Where(p => p.IsFavorite);
+        if (!string.IsNullOrEmpty(q))
+        {
+            query = query.Where(p =>
+                p.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                p.CountryDisplay.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                p.Protocol.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                p.GroupName.Contains(q, StringComparison.OrdinalIgnoreCase));
+        }
+
+        _visibleProfiles.Clear();
+        foreach (var item in query) _visibleProfiles.Add(item);
+        if (_selectedProfile != null && _visibleProfiles.Contains(_selectedProfile))
+            ServersListBox.SelectedItem = _selectedProfile;
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshServerList();
+
+    private void HighlightActiveTab(string tab)
+    {
+        _activeTabName = tab;
+        var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        void SetBtn(Button b, bool active)
+        {
+            b.Background = active ? accentGrad : (SolidColorBrush)FindResource("ThemeBgCardElevated");
+            b.Foreground = active ? Brushes.White : (SolidColorBrush)FindResource("ThemeTextPrimary");
+            b.BorderBrush = active ? BrushHex("#818CF8") : (SolidColorBrush)FindResource("ThemeBorder");
+        }
+
+        SetBtn(TabFavBtn, _favoritesOnlyTab);
+        SetBtn(MenuHomeBtn, tab == "Home");
+        SetBtn(MenuServersBtn, tab is "All" or "Fav" or "Servers");
+        SetBtn(MenuExtSubsBtn, tab == "Subs");
+        SetBtn(MenuLogsBtn, tab == "Logs");
+
+        HomeViewGrid.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
+        LocationsPanel.Visibility = tab is "All" or "Fav" or "Servers" ? Visibility.Visible : Visibility.Collapsed;
+        SubscriptionsPanel.Visibility = tab == "Subs" ? Visibility.Visible : Visibility.Collapsed;
+        LogsPanel.Visibility = tab == "Logs" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (LocationsPanel.Visibility == Visibility.Visible)
+            UpdateConnectedServerCardUi();
+
+        if (tab == "Logs")
+        {
+            LogsTextBox.Text = string.Join(Environment.NewLine, _logBuffer);
+            LogsTextBox.ScrollToEnd();
+        }
+    }
+
+    private void OpenServerList_Click(object sender, MouseButtonEventArgs e)
+    {
+        HighlightActiveTab("Servers");
+        RefreshServerList();
+    }
+
+    private void BackToHome_Click(object sender, RoutedEventArgs e) => HighlightActiveTab("Home");
+
+    private void AccountPill_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        => SyncAccount_Click(sender, new RoutedEventArgs());
+
+    private void ToggleFavFilter_Click(object sender, RoutedEventArgs e)
+    {
+        _favoritesOnlyTab = !_favoritesOnlyTab;
+        HighlightActiveTab("Servers");
+        RefreshServerList();
+    }
+
+    private async void HeroSlideDisconnect_SlideCompleted(object? sender, EventArgs e)
+    {
+        await DisconnectAsync(userInitiated: true);
+    }
+
+    private async void DisconnectFromHeroCard_Click(object sender, MouseButtonEventArgs e)
+    {
+        await DisconnectAsync(userInitiated: true);
+    }
+
+    private void TabAll_Click(object sender, RoutedEventArgs e) { _favoritesOnlyTab = false; HighlightActiveTab("Servers"); RefreshServerList(); }
+    private void TabFav_Click(object sender, RoutedEventArgs e) { _favoritesOnlyTab = true; HighlightActiveTab("Fav"); RefreshServerList(); }
+    private void TabSubs_Click(object sender, RoutedEventArgs e) => HighlightActiveTab("Subs");
+    private void TabLogs_Click(object sender, RoutedEventArgs e) => HighlightActiveTab("Logs");
+
+    // ==================== HAMBURGER MENU (☰) HANDLERS ====================
+    private void OpenHamburgerMenu_Click(object sender, RoutedEventArgs e)
+    {
+        HighlightActiveTab(_activeTabName);
+        HamburgerMenuOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void CloseHamburgerMenu_Click(object sender, RoutedEventArgs e)
+        => HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+
+    private void HamburgerBackdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, HamburgerMenuOverlay))
+            HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void MenuHome_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        HighlightActiveTab("Home");
+    }
+
+    private void MenuServers_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        _favoritesOnlyTab = false;
+        HighlightActiveTab("Servers");
+        RefreshServerList();
+    }
+
+    private void MenuExtSubs_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        HighlightActiveTab("Subs");
+    }
+
+    private void MenuLogs_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        HighlightActiveTab("Logs");
+    }
+
+    private void MenuSpeedTest_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        OpenSpeedTestModal_Click(sender, e);
+    }
+
+    private void MenuSettings_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        OpenSettings_Click(sender, e);
+    }
+
+    private void MenuTutorial_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        ShowTutorialStep(1);
+    }
+
+    private async void MenuLogout_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        await PerformLogoutAsync();
+    }
+
+    // ==================== SERVER LIST ACTIONS: SELECT & RETURN, BEST PING, BEST SPEED, SPEEDOMETER LAB ====================
+    private void ServerItemCard_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        // Ignore clicks on embedded action buttons (Favorite ★ or Speedometer ⏱)
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep != null && !ReferenceEquals(dep, sender))
+        {
+            if (dep is ButtonBase) return;
+            dep = VisualTreeHelper.GetParent(dep);
+        }
+
+        if ((sender as FrameworkElement)?.DataContext is not ServerProfile p) return;
+
+        _selectedProfile = p;
+        _settings.SelectedServerId = p.Id;
+        _storage.SaveSettings(_settings);
+        ServersListBox.SelectedItem = p;
+        UpdateActiveServerHeroUi();
+        UpdateHeroConnectionStateUi();
+
+        // Navigate back to Home Screen WITHOUT auto-connecting so user connects via main Power Button!
+        HighlightActiveTab("Home");
+    }
+
+    private async void RowSpeedTest_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not ServerProfile p) return;
+        if (_isSpeedTesting)
+        {
+            _speedTestCts?.Cancel();
+            await Task.Delay(120);
+        }
+        _selectedProfile = p;
+        PopulateSpeedModalTarget(p);
+        SpeedTestOverlay.Visibility = Visibility.Visible;
+        await ExecuteSpeedTestQueueAsync([p], showInlineBanner: false);
+    }
+
+    private async void ConnectBestPing_Click(object sender, RoutedEventArgs e)
+    {
+        if (_allProfiles.Count == 0) return;
+        BestPingBtn.IsEnabled = false;
+        try
+        {
+            if (!_allProfiles.Any(p => p.LatencyMs > 0))
+            {
+                ShowToast(_settings.Language == "fa" ? "در حال سنجش کمترین پینگ..." : "Measuring lowest latency...");
+                await PingService.PingAllAsync(_allProfiles);
+            }
+
+            var bestPing = _allProfiles
+                .Where(p => p.LatencyMs > 0)
+                .OrderBy(p => p.LatencyMs)
+                .FirstOrDefault() ?? _allProfiles.FirstOrDefault();
+
+            if (bestPing != null)
+            {
+                _allProfiles.Sort((a, b) =>
+                {
+                    int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
+                    return Score(a).CompareTo(Score(b));
+                });
+                RefreshServerList();
+                HighlightActiveTab("Home");
+                await ConnectAsync(bestPing);
+            }
+        }
+        finally
+        {
+            BestPingBtn.IsEnabled = true;
+        }
+    }
+
+    private async void ConnectBestSpeed_Click(object sender, RoutedEventArgs e)
+    {
+        if (_allProfiles.Count == 0) return;
+        BestSpeedBtn.IsEnabled = false;
+        try
+        {
+            if (!_allProfiles.Any(p => p.DownMBps > 0))
+            {
+                if (!_allProfiles.Any(p => p.LatencyMs > 0))
+                {
+                    ShowToast(_settings.Language == "fa" ? "در حال انتخاب سرورهای کاندید..." : "Pinging candidates...");
+                    await PingService.PingAllAsync(_allProfiles);
+                }
+
+                var topCandidates = _allProfiles
+                    .Where(p => p.LatencyMs > 0)
+                    .OrderBy(p => p.LatencyMs)
+                    .Take(3)
+                    .ToList();
+                if (topCandidates.Count == 0)
+                    topCandidates = _allProfiles.Take(3).ToList();
+
+                PopulateSpeedModalTarget(topCandidates[0]);
+                SpeedTestOverlay.Visibility = Visibility.Visible;
+                await ExecuteSpeedTestQueueAsync(topCandidates, showInlineBanner: false);
+                SpeedTestOverlay.Visibility = Visibility.Collapsed;
+            }
+
+            var bestSpeed = _allProfiles
+                .OrderByDescending(p => p.DownMBps)
+                .ThenByDescending(p => p.UpMBps)
+                .ThenBy(p => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue)
+                .FirstOrDefault();
+
+            if (bestSpeed != null)
+            {
+                RefreshServerList();
+                HighlightActiveTab("Home");
+                await ConnectAsync(bestSpeed);
+            }
+        }
+        finally
+        {
+            BestSpeedBtn.IsEnabled = true;
+        }
+    }
+
+    private void OpenSpeedTestModal_Click(object sender, RoutedEventArgs e)
+    {
+        var target = _selectedProfile ?? _visibleProfiles.FirstOrDefault() ?? _allProfiles.FirstOrDefault();
+        if (target == null)
+        {
+            ShowToast(_settings.Language == "fa" ? "ابتدا یک سرور انتخاب کنید" : "Select a server first");
+            return;
+        }
+        _selectedProfile = target;
+        PopulateSpeedModalTarget(target);
+        if (!_isSpeedTesting)
+        {
+            SpeedTestProgressBar.Value = 0;
+            SpeedStatusText.Text = T("SpeedIdleHint");
+            SpeedQueueBadgeText.Text = target.HasSpeedBadge ? "TESTED" : "READY";
+            LiveSpeedGauge.Phase = target.HasSpeedBadge ? "done" : "idle";
+            LiveSpeedGauge.PhaseLabel = target.HasSpeedBadge ? "PEAK DL" : "READY";
+            LiveSpeedGauge.SpeedMBps = target.HasSpeedBadge ? target.DownMBps : 0.0;
+        }
+        SpeedTestOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void PopulateSpeedModalTarget(ServerProfile target)
+    {
+        SpeedTargetFlag.CountryCode = target.CountryCode;
+        SpeedTargetNameText.Text = target.Name;
+        SpeedTargetMetaText.Text = target.TransportSummary;
+        SpeedTargetPingText.Text = target.LatencyText;
+        SpeedTargetJitterText.Text = target.JitterText;
+        UpdateSpeedGaugeNumbers(target.DownMBps, target.UpMBps);
+    }
+
+    private void UpdateSpeedGaugeNumbers(double downMBps, double upMBps)
+    {
+        SpeedDownValueText.Text = $"{downMBps:F1} MB/s";
+        SpeedDownSubText.Text = $"{downMBps * 8.0:F1} Mbps";
+        SpeedUpValueText.Text = $"{upMBps:F1} MB/s";
+        SpeedUpSubText.Text = $"{upMBps * 8.0:F1} Mbps";
+    }
+
+    private void CloseSpeedTestModal_Click(object sender, RoutedEventArgs e)
+    {
+        _speedTestCts?.Cancel();
+        SpeedTestOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private async void RunSelectedSpeedTest_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isSpeedTesting)
+        {
+            _speedTestCts?.Cancel();
+            return;
+        }
+        var target = _selectedProfile ?? _visibleProfiles.FirstOrDefault() ?? _allProfiles.FirstOrDefault();
+        if (target == null) return;
+        await ExecuteSpeedTestQueueAsync([target], showInlineBanner: false);
+    }
+
+    private async void RunAllServersSpeedModal_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isSpeedTesting)
+        {
+            _speedTestCts?.Cancel();
+            return;
+        }
+        if (_allProfiles.Count == 0) return;
+        var candidates = _allProfiles
+            .OrderBy(p => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue)
+            .ToList();
+        await ExecuteSpeedTestQueueAsync(candidates, showInlineBanner: true);
+    }
+
+    private async Task ExecuteSpeedTestQueueAsync(List<ServerProfile> queue, bool showInlineBanner = true)
+    {
+        _isSpeedTesting = true;
+        RunSingleSpeedBtn.Content = T("StopSpeedBtn");
+        RunBatchSpeedBtn.IsEnabled = false;
+        if (showInlineBanner)
+            InlineSpeedBanner.Visibility = Visibility.Visible;
+
+        _speedTestCts?.Cancel();
+        _speedTestCts = new CancellationTokenSource();
+        var ct = _speedTestCts.Token;
+
+        try
+        {
+            for (int i = 0; i < queue.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var srv = queue[i];
+                srv.IsSpeedTesting = true;
+                string prefix = queue.Count > 1 ? $"[{i + 1}/{queue.Count}] " : "";
+
+                try
+                {
+                    if (queue.Count > 1 && srv.LatencyMs == 0)
+                    {
+                        // Skip already-known dead/Timeout servers in batch speed mode
+                        continue;
+                    }
+
+                    PopulateSpeedModalTarget(srv);
+                    UpdateSpeedGaugeNumbers(0, 0);
+                    LiveSpeedGauge.ResetScale();
+                    LiveSpeedGauge.Phase = "ping";
+                    LiveSpeedGauge.PhaseLabel = "PING & JITTER";
+                    LiveSpeedGauge.SpeedMBps = 0;
+                    SpeedQueueBadgeText.Text = queue.Count > 1 ? $"{i + 1}/{queue.Count}" : "TESTING";
+                    SpeedTestProgressBar.Value = 8;
+                    SpeedStatusText.Text = prefix + T("SpeedPhasePing");
+                    InlineSpeedStatusText.Text = $"{prefix}{srv.Name} — {T("SpeedPhasePing")}";
+                    InlineSpeedProgressBar.Value = (int)(((double)i / Math.Max(1, queue.Count)) * 100);
+
+                    int reusePort = (_isConnected && _connectedProfile?.Id == srv.Id) ? _settings.MixedPort : 0;
+
+                    var (down, up) = await PingService.RunSpeedTestAsync(
+                        srv,
+                        reusePort,
+                        (phase, dl, ul) =>
+                        {
+                            Dispatcher.BeginInvoke(() =>
+                            {
+                                SpeedTargetPingText.Text = srv.LatencyText;
+                                SpeedTargetJitterText.Text = srv.JitterText;
+                                srv.DownMBps = Math.Round(dl, 1);
+                                srv.UpMBps = Math.Round(ul, 1);
+                                UpdateSpeedGaugeNumbers(dl, ul);
+
+                                if (phase == "ping")
+                                {
+                                    LiveSpeedGauge.Phase = "ping";
+                                    LiveSpeedGauge.PhaseLabel = srv.LatencyMs > 0
+                                        ? $"{srv.LatencyMs} ms • J {srv.JitterText}"
+                                        : "PING & JITTER";
+                                    LiveSpeedGauge.SpeedMBps = 0;
+                                    SpeedStatusText.Text = prefix + T("SpeedPhasePing");
+                                    InlineSpeedStatusText.Text = $"{prefix}{srv.Name}: {srv.LatencyText} (Jitter {srv.JitterText})";
+                                    SpeedTestProgressBar.Value = 16;
+                                }
+                                else if (phase == "down")
+                                {
+                                    LiveSpeedGauge.Phase = "down";
+                                    LiveSpeedGauge.PhaseLabel = "↓ DOWNLOAD";
+                                    LiveSpeedGauge.SpeedMBps = dl;
+                                    string msg = $"{prefix}{srv.Name}: ↓ {dl:F1} MB/s";
+                                    SpeedStatusText.Text = prefix + T("SpeedPhaseDown");
+                                    InlineSpeedStatusText.Text = msg;
+                                    SpeedTestProgressBar.Value = Math.Min(56, 20 + dl * 3.0);
+                                }
+                                else if (phase == "up")
+                                {
+                                    LiveSpeedGauge.Phase = "up";
+                                    LiveSpeedGauge.PhaseLabel = "↑ UPLOAD";
+                                    LiveSpeedGauge.SpeedMBps = ul;
+                                    string msg = $"{prefix}{srv.Name}: ↓ {dl:F1} ↑ {ul:F1} MB/s";
+                                    SpeedStatusText.Text = prefix + T("SpeedPhaseUp");
+                                    InlineSpeedStatusText.Text = msg;
+                                    SpeedTestProgressBar.Value = Math.Min(95, 58 + ul * 5.0);
+                                }
+                                else if (phase == "done")
+                                {
+                                    LiveSpeedGauge.Phase = "done";
+                                    LiveSpeedGauge.PhaseLabel = "✓ PEAK DL";
+                                    LiveSpeedGauge.SpeedMBps = dl;
+                                    SpeedQueueBadgeText.Text = "DONE ✓";
+                                    SpeedStatusText.Text = prefix + T("SpeedPhaseDone");
+                                    SpeedTestProgressBar.Value = 100;
+                                    UpdateActiveServerHeroUi();
+                                }
+                            });
+                        },
+                        ct);
+
+                    AppendLog($"[SPEEDTEST] {srv.Name}: Ping {srv.LatencyText} (Jitter {srv.JitterText}) | ↓ {down:F1} MB/s | ↑ {up:F1} MB/s");
+                }
+                finally
+                {
+                    srv.IsSpeedTesting = false;
+                }
+            }
+
+            if (queue.Count > 1)
+            {
+                _allProfiles.Sort((a, b) =>
+                {
+                    int cmp = b.DownMBps.CompareTo(a.DownMBps);
+                    if (cmp != 0) return cmp;
+                    int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
+                    return Score(a).CompareTo(Score(b));
+                });
+                RefreshServerList();
+            }
+
+            InlineSpeedProgressBar.Value = 100;
+            InlineSpeedStatusText.Text = T("SpeedPhaseDone");
+            SpeedTestProgressBar.Value = 100;
+            SpeedStatusText.Text = T("SpeedPhaseDone");
+        }
+        catch (OperationCanceledException)
+        {
+            LiveSpeedGauge.Phase = "idle";
+            LiveSpeedGauge.PhaseLabel = "STOPPED";
+            LiveSpeedGauge.SpeedMBps = 0;
+            SpeedQueueBadgeText.Text = "IDLE";
+            SpeedStatusText.Text = T("SpeedIdleHint");
+            SpeedTestProgressBar.Value = 0;
+        }
+        finally
+        {
+            foreach (var p in queue) p.IsSpeedTesting = false;
+            _isSpeedTesting = false;
+            RunSingleSpeedBtn.Content = T("BtnTestSelected");
+            InlineSpeedBanner.Visibility = Visibility.Collapsed;
+            RunSingleSpeedBtn.IsEnabled = true;
+            RunBatchSpeedBtn.IsEnabled = true;
+        }
+    }
+
+    private void ToggleFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is ServerProfile p)
+        {
+            p.IsFavorite = !p.IsFavorite;
+            _storage.SaveVault(_vault);
+            if (_favoritesOnlyTab) RefreshServerList();
+        }
+    }
+
+    private async void PingAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_allProfiles.Count == 0) return;
+        PingAllBtn.IsEnabled = false;
+        ShowToast(_settings.Language == "fa" ? "در حال تست پینگ سرورها..." : "Testing server latency...");
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_vault.SessionToken) &&
+                _allProfiles.Any(p => p.IsLocked && p.Protocol == "vless" && p.Method == "auto" && p.Security == "none"))
+            {
+                await RefreshSessionSilentAsync();
+            }
+
+            await PingService.PingAllAsync(_allProfiles);
+            _allProfiles.Sort((a, b) =>
+            {
+                int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
+                return Score(a).CompareTo(Score(b));
+            });
+            RefreshServerList();
+            UpdateActiveServerHeroUi();
+            ShowToast(_settings.Language == "fa" ? "سریع‌ترین سرورها مرتب شدند" : "Sorted fastest first");
+        }
+        finally
+        {
+            PingAllBtn.IsEnabled = true;
+        }
+    }
+
+    private async void TestActiveTunnel_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_isConnected || _selectedProfile == null) return;
+        var (alive, delay, ip) = await PingService.VerifyTunnelAndGetIpAsync(_settings.MixedPort);
+        if (alive)
+        {
+            _selectedProfile.LatencyMs = delay;
+            if (!string.IsNullOrWhiteSpace(ip)) _currentPublicIp = ip;
+            UpdateIpDisplay();
+            UpdateActiveServerHeroUi();
+            ShowToast($"OK: {delay} ms • IP: {_currentPublicIp}");
+        }
+        else
+        {
+            ShowToast("Timeout");
+        }
+    }
+
+    private void ClearLogs_Click(object sender, RoutedEventArgs e)
+    {
+        _logBuffer.Clear();
+        LogsTextBox.Clear();
+    }
+
+    private void OpenSettings_Click(object sender, RoutedEventArgs e)
+    {
+        SetMixedPortBox.Text = _settings.MixedPort.ToString();
+        SetRemoteDnsBox.Text = _settings.RemoteDns;
+        SetBypassLanChk.IsChecked = _settings.BypassLan;
+        SetBypassIranChk.IsChecked = _settings.BypassIran;
+        SetMinimizeTrayChk.IsChecked = _settings.MinimizeToTrayOnClose;
+        SetAutoConnectChk.IsChecked = _settings.AutoConnectOnStartup;
+        SettingsOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void CloseSettings_Click(object sender, RoutedEventArgs e) => SettingsOverlay.Visibility = Visibility.Collapsed;
+
+    private async void SaveSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (int.TryParse(SetMixedPortBox.Text.Trim(), out int port) && port is > 1024 and < 65530)
+            _settings.MixedPort = port;
+        _settings.RemoteDns = string.IsNullOrWhiteSpace(SetRemoteDnsBox.Text) ? "8.8.8.8" : SetRemoteDnsBox.Text.Trim();
+        _settings.BypassLan = SetBypassLanChk.IsChecked == true;
+        _settings.BypassIran = SetBypassIranChk.IsChecked == true;
+        _settings.MinimizeToTrayOnClose = SetMinimizeTrayChk.IsChecked == true;
+        _settings.AutoConnectOnStartup = SetAutoConnectChk.IsChecked == true;
+        _storage.SaveSettings(_settings);
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+        ShowToast(_settings.Language == "fa" ? "تنظیمات ذخیره شد" : "Saved");
+
+        if (_isConnected && _selectedProfile != null)
+            await ConnectAsync(_selectedProfile);
+    }
+
+    private async void EmergencyReset_Click(object sender, RoutedEventArgs e)
+    {
+        await DisconnectAsync(userInitiated: true);
+        SystemProxyManager.DisableSystemProxy();
+        await KillSwitchManager.DisableFirewallLockAsync();
+        _settings.KillSwitchEnabled = false;
+        _storage.SaveSettings(_settings);
+        UpdateFirewallUi();
+        KillSwitchLockBanner.Visibility = Visibility.Collapsed;
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+        ShowToast(_settings.Language == "fa" ? "پراکسی و فایروال ویندوز بازنشانی شد" : "Network reset complete");
+    }
+
+    private void HeroHeader_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ButtonState != MouseButtonState.Pressed) return;
+        if (IsInteractiveElement(e.OriginalSource as DependencyObject)) return;
+        try { DragMove(); } catch { }
+    }
+
+    private static bool IsInteractiveElement(DependencyObject? source)
+    {
+        while (source != null)
+        {
+            if (source is ButtonBase or System.Windows.Controls.TextBox or PasswordBox)
+                return true;
+            if (source is FrameworkElement fe && fe.Cursor == Cursors.Hand)
+                return true;
+            source = VisualTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+
+    private void MinimizeWindow_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void CloseWindow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settings.MinimizeToTrayOnClose)
+            Hide();
+        else
+            ExitApplicationCleanly();
+    }
+
+    private void MainWindow_Closing(object? sender, CancelEventArgs e)
+    {
+        if (!_isExplicitExit && _settings.MinimizeToTrayOnClose)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        CleanupBeforeShutdownSync();
+    }
+
+    private void ExitApplicationCleanly()
+    {
+        _isExplicitExit = true;
+        CleanupBeforeShutdownSync();
+        Application.Current.Shutdown();
+    }
+
+    private void CleanupBeforeShutdownSync()
+    {
+        try
+        {
+            _uiClockTimer.Stop();
+            _heartbeatTimer.Stop();
+            _speedTestCts?.Cancel();
+            SystemProxyManager.DisableSystemProxy();
+            KillSwitchManager.DisableFirewallLockSync();
+            _coreService.Dispose();
+            _settings.SystemProxyWasDirty = false;
+            _settings.KillSwitchWasArmed = false;
+            _storage.SaveSettings(_settings);
+
+            if (_trayIcon != null)
+            {
+                _trayIcon.Visible = false;
+                _trayIcon.Dispose();
+                _trayIcon = null;
+            }
+            _iconDisconnected?.Dispose();
+            _iconConnecting?.Dispose();
+            _iconConnected?.Dispose();
+        }
+        catch { }
+    }
+
+    private async void ShowToast(string message)
+    {
+        _toastCts?.Cancel();
+        _toastCts = new CancellationTokenSource();
+        var ct = _toastCts.Token;
+        ToastText.Text = message;
+        ToastBanner.Visibility = Visibility.Visible;
+        try
+        {
+            await Task.Delay(2800, ct);
+            ToastBanner.Visibility = Visibility.Collapsed;
+        }
+        catch { }
+    }
+
+    internal void LoadPreviewSampleForScreenshot(bool lightMode = false, string viewMode = "dashboard")
+    {
+        _settings.IsLightTheme = lightMode;
+        _settings.Language = "fa";
+        ApplyThemePalette();
+        ApplyLocalization();
+
+        LoginGateOverlay.Visibility = Visibility.Collapsed;
+        _vault.Account = new AccountQuotaInfo
+        {
+            AppUsername = "mowjiii",
+            PgUsername = "18911",
+            UsedBytes = 18L * 1024 * 1024 * 1024,
+            TotalBytes = 80L * 1024 * 1024 * 1024,
+            ExpireUnix = DateTimeOffset.Now.AddDays(27).ToUnixTimeSeconds()
+        };
+        UpdateAccountQuotaUi();
+
+        var demo = new[]
+        {
+            new ServerProfile { Name = "TR-1", CountryCode = "TR", Protocol = "vless", Network = "tcp", Security = "reality", LatencyMs = 64, JitterMs = 4, DownMBps = 14.8, UpMBps = 6.2, IsActive = true, IsFavorite = true },
+            new ServerProfile { Name = "DE-1", CountryCode = "DE", Protocol = "vless", Network = "tcp-http", Security = "none", LatencyMs = 158, JitterMs = 7, DownMBps = 11.4, UpMBps = 4.9, IsFavorite = true },
+            new ServerProfile { Name = "DE-2", CountryCode = "DE", Protocol = "vless", Network = "tcp-http", Security = "none", LatencyMs = 172, JitterMs = 8 },
+            new ServerProfile { Name = "ES-1", CountryCode = "ES", Protocol = "vless", Network = "tcp", Security = "reality", LatencyMs = 189 },
+            new ServerProfile { Name = "US-1", CountryCode = "US", Protocol = "vless", Network = "tcp", Security = "reality", LatencyMs = 235 },
+            new ServerProfile { Name = "IR-1", CountryCode = "IR", Protocol = "vless", Network = "ws", Security = "tls", LatencyMs = 148 }
+        };
+        _allProfiles.Clear();
+        _allProfiles.AddRange(demo);
+        CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
+        _selectedProfile = demo[0];
+        _connectedProfile = demo[0];
+        _isConnected = true;
+        _settings.KillSwitchEnabled = true;
+        _settings.Mode = ConnectionMode.Tun;
+        _currentPublicIp = "185.220.101.48";
+        TimerText.Text = "00:24:15";
+        DownSpeedText.Text = "19.4 MB/s";
+        UpSpeedText.Text = "3.2 MB/s";
+        TotalTrafficText.Text = "612.8 MB";
+
+        _speedHistory.Clear();
+        double[] wave = [3, 5, 4, 9, 13, 10, 16, 20, 17, 25, 22, 28, 31, 24, 19, 27, 35, 32, 39, 34, 29, 33, 42, 46, 40, 44, 49, 43, 48, 52, 47, 55, 51, 58, 54, 62, 59, 64];
+        foreach (var v in wave) _speedHistory.Enqueue(v * 1024 * 256);
+
+        UpdateHeroConnectionStateUi();
+        UpdateModePillsUi();
+        UpdateFirewallUi();
+        UpdateActiveServerHeroUi();
+        UpdateIpDisplay();
+        RefreshServerList();
+        RenderSparkline();
+
+        if (viewMode.Equals("servers_light", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.IsLightTheme = true;
+            ApplyThemePalette();
+        }
+
+        if (viewMode.Equals("servers", StringComparison.OrdinalIgnoreCase) ||
+            viewMode.Equals("servers_light", StringComparison.OrdinalIgnoreCase))
+        {
+            HighlightActiveTab("Servers");
+        }
+        else if (viewMode.Equals("login", StringComparison.OrdinalIgnoreCase))
+        {
+            LoginGateOverlay.Visibility = Visibility.Visible;
+        }
+        else if (viewMode.Equals("subs", StringComparison.OrdinalIgnoreCase))
+        {
+            _externalSubs.Clear();
+            _externalSubs.Add(new SubscriptionItem
+            {
+                Name = "legend",
+                ServerCount = 9,
+                LastUpdated = DateTime.Now,
+                DownloadBytes = 407L * 1024 * 1024,
+                TotalBytes = 25L * 1024 * 1024 * 1024,
+                ExpireUnix = DateTimeOffset.Now.AddDays(30).ToUnixTimeSeconds()
+            });
+            HighlightActiveTab("Subs");
+        }
+        else if (viewMode.Equals("menu", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenHamburgerMenu_Click(this, new RoutedEventArgs());
+        }
+        else if (viewMode.Equals("speedtest", StringComparison.OrdinalIgnoreCase))
+        {
+            OpenSpeedTestModal_Click(this, new RoutedEventArgs());
+            LiveSpeedGauge.Phase = "down";
+            LiveSpeedGauge.PhaseLabel = "↓ DOWNLOAD";
+            LiveSpeedGauge.SnapImmediate(21.4);
+            SpeedTestProgressBar.Value = 72;
+            SpeedQueueBadgeText.Text = "1/5";
+            SpeedStatusText.Text = "[1/5] در حال سنجش سرعت دانلود...";
+        }
+    }
+
+    internal void ForceCleanDisposeForTest()
+    {
+        _isExplicitExit = true;
+        if (_trayIcon != null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+        Close();
+    }
+
+    #endregion
+}

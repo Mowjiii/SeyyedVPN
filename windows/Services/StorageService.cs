@@ -1,0 +1,280 @@
+using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using WindRay.Models;
+
+namespace WindRay.Services;
+
+public class EncryptedVaultData
+{
+    public string SessionToken { get; set; } = "";
+    public AccountQuotaInfo? Account { get; set; }
+    public List<ServerProfile> AccountProfiles { get; set; } = [];
+    public List<SubscriptionItem> ExternalSubscriptions { get; set; } = [];
+    public List<ServerProfile> ExternalProfiles { get; set; } = [];
+}
+
+public class StorageService
+{
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = false,
+        PropertyNameCaseInsensitive = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+    };
+
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
+
+    public string BaseDataDir { get; }
+    public static bool IsInstalledEdition => CheckIsInstalledMode();
+    private string SettingsPath => Path.Combine(BaseDataDir, "settings_v2.json");
+    private string VaultPath => Path.Combine(BaseDataDir, "vault.svpn");
+
+    public StorageService()
+    {
+        BaseDataDir = ResolveWritableDataDirectory();
+        Directory.CreateDirectory(BaseDataDir);
+        _ = ResolveAndEnsureSingBoxBinary();
+        _ = ResolveAndEnsureXrayBinary();
+
+        // Clean up any old unencrypted v1 files so no raw links ever stay on disk
+        TryDeleteLegacyPlaintext("profiles.json");
+        TryDeleteLegacyPlaintext("subscriptions.json");
+        TryDeleteLegacyPlaintext("active_config.json");
+    }
+
+    private static bool CheckIsInstalledMode()
+    {
+        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+        if (File.Exists(Path.Combine(baseDir, "installed.mode")))
+            return true;
+
+        string pf1 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string pf2 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        if ((!string.IsNullOrEmpty(pf1) && baseDir.StartsWith(pf1, StringComparison.OrdinalIgnoreCase)) ||
+            (!string.IsNullOrEmpty(pf2) && baseDir.StartsWith(pf2, StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        return false;
+    }
+
+    public static string ResolveWritableDataDirectory()
+    {
+        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+        if (!CheckIsInstalledMode())
+        {
+            try
+            {
+                string portableData = Path.Combine(baseDir, "data");
+                Directory.CreateDirectory(portableData);
+                string probe = Path.Combine(portableData, ".write_test");
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+                return portableData;
+            }
+            catch
+            {
+                // Directory is read-only; fall back cleanly to LocalApplicationData
+            }
+        }
+
+        string appData = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "SeyyedVPN",
+            "data");
+        Directory.CreateDirectory(appData);
+        return appData;
+    }
+
+    public static string ResolveAndEnsureSingBoxBinary() => ResolveAndEnsureCoreBinary("sing-box.exe", "sing-box.gz");
+
+    public static string ResolveAndEnsureXrayBinary() => ResolveAndEnsureCoreBinary("xray.exe", "xray.gz");
+
+    private static string ResolveAndEnsureCoreBinary(string exeName, string gzSuffix)
+    {
+        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+        string localCoreExe = Path.Combine(baseDir, "core", exeName);
+        if (File.Exists(localCoreExe))
+            return localCoreExe;
+
+        string targetDir;
+        if (!CheckIsInstalledMode())
+        {
+            try
+            {
+                string portableCore = Path.Combine(baseDir, "core");
+                Directory.CreateDirectory(portableCore);
+                string probe = Path.Combine(portableCore, ".probe");
+                File.WriteAllText(probe, "1");
+                File.Delete(probe);
+                targetDir = portableCore;
+            }
+            catch
+            {
+                targetDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "SeyyedVPN",
+                    "core");
+            }
+        }
+        else
+        {
+            targetDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "SeyyedVPN",
+                "core");
+        }
+
+        Directory.CreateDirectory(targetDir);
+        string targetExe = Path.Combine(targetDir, exeName);
+        if (File.Exists(targetExe))
+            return targetExe;
+
+        try
+        {
+            var asm = typeof(StorageService).Assembly;
+            string? resName = asm.GetManifestResourceNames()
+                .FirstOrDefault(n => n.EndsWith(gzSuffix, StringComparison.OrdinalIgnoreCase));
+            if (resName != null)
+            {
+                using var resStream = asm.GetManifestResourceStream(resName);
+                if (resStream != null)
+                {
+                    string tmpOut = targetExe + ".tmp";
+                    using (var gz = new GZipStream(resStream, CompressionMode.Decompress))
+                    using (var fs = File.Create(tmpOut))
+                    {
+                        gz.CopyTo(fs);
+                    }
+                    File.Move(tmpOut, targetExe, overwrite: true);
+                    return targetExe;
+                }
+            }
+        }
+        catch { }
+
+        return targetExe;
+    }
+
+    private void TryDeleteLegacyPlaintext(string fileName)
+    {
+        try
+        {
+            string p = Path.Combine(BaseDataDir, fileName);
+            if (File.Exists(p)) File.Delete(p);
+        }
+        catch { }
+    }
+
+    public AppSettings LoadSettings()
+    {
+        try
+        {
+            if (!File.Exists(SettingsPath)) return new AppSettings();
+            string json = File.ReadAllText(SettingsPath, Utf8NoBom);
+            return JsonSerializer.Deserialize<AppSettings>(json, JsonOpts) ?? new AppSettings();
+        }
+        catch
+        {
+            return new AppSettings();
+        }
+    }
+
+    public void SaveSettings(AppSettings settings)
+    {
+        try
+        {
+            string tmp = SettingsPath + ".tmp";
+            string json = JsonSerializer.Serialize(settings, JsonOpts);
+            File.WriteAllText(tmp, json, Utf8NoBom);
+            File.Move(tmp, SettingsPath, overwrite: true);
+        }
+        catch { }
+    }
+
+    public EncryptedVaultData LoadVault()
+    {
+        try
+        {
+            if (!File.Exists(VaultPath)) return new EncryptedVaultData();
+            byte[] blob = File.ReadAllBytes(VaultPath);
+            if (blob.Length < 28) return new EncryptedVaultData();
+
+            byte[] key = DeriveMachineKey();
+            ReadOnlySpan<byte> nonce = blob.AsSpan(0, 12);
+            ReadOnlySpan<byte> tag = blob.AsSpan(blob.Length - 16, 16);
+            ReadOnlySpan<byte> ct = blob.AsSpan(12, blob.Length - 28);
+
+            byte[] plain = new byte[ct.Length];
+            using (var aes = new AesGcm(key, 16))
+            {
+                aes.Decrypt(nonce, ct, tag, plain);
+            }
+
+            var vault = JsonSerializer.Deserialize<EncryptedVaultData>(plain, JsonOpts) ?? new EncryptedVaultData();
+            vault.AccountProfiles.RemoveAll(p => CountryDetector.IsDummyInfoProfile(p.Name, p.Address, p.Port));
+            vault.ExternalProfiles.RemoveAll(p => CountryDetector.IsDummyInfoProfile(p.Name, p.Address, p.Port));
+            foreach (var p in vault.AccountProfiles)
+            {
+                var fromRemark = CountryDetector.DetectAndClean(p.Name, "").CountryCode;
+                if (fromRemark != "GL")
+                    p.CountryCode = fromRemark;
+                else if (string.IsNullOrWhiteSpace(p.CountryCode) || p.CountryCode == "GL")
+                    p.CountryCode = CountryDetector.DetectAndClean(p.Name, p.Address).CountryCode;
+            }
+            foreach (var p in vault.ExternalProfiles)
+            {
+                var fromRemark = CountryDetector.DetectAndClean(p.Name, "").CountryCode;
+                if (fromRemark != "GL")
+                    p.CountryCode = fromRemark;
+                else if (string.IsNullOrWhiteSpace(p.CountryCode) || p.CountryCode == "GL")
+                    p.CountryCode = CountryDetector.DetectAndClean(p.Name, p.Address).CountryCode;
+            }
+            return vault;
+        }
+        catch
+        {
+            return new EncryptedVaultData();
+        }
+    }
+
+    public void SaveVault(EncryptedVaultData vault)
+    {
+        try
+        {
+            // Enforce RawUri wipe on all stored profiles before encrypting
+            foreach (var p in vault.AccountProfiles) { p.RawUri = ""; p.IsLocked = true; }
+            foreach (var p in vault.ExternalProfiles) { p.RawUri = ""; p.IsLocked = true; }
+
+            byte[] plain = JsonSerializer.SerializeToUtf8Bytes(vault, JsonOpts);
+            byte[] key = DeriveMachineKey();
+            byte[] nonce = RandomNumberGenerator.GetBytes(12);
+            byte[] ct = new byte[plain.Length];
+            byte[] tag = new byte[16];
+
+            using (var aes = new AesGcm(key, 16))
+            {
+                aes.Encrypt(nonce, plain, ct, tag);
+            }
+
+            byte[] outBlob = new byte[12 + ct.Length + 16];
+            Buffer.BlockCopy(nonce, 0, outBlob, 0, 12);
+            Buffer.BlockCopy(ct, 0, outBlob, 12, ct.Length);
+            Buffer.BlockCopy(tag, 0, outBlob, 12 + ct.Length, 16);
+
+            string tmp = VaultPath + ".tmp";
+            File.WriteAllBytes(tmp, outBlob);
+            File.Move(tmp, VaultPath, overwrite: true);
+        }
+        catch { }
+    }
+
+    private static byte[] DeriveMachineKey()
+    {
+        string seed = $"SeyyedVPN_WinLocalVault_2026:{Environment.MachineName}:{Environment.UserName}";
+        return SHA256.HashData(Encoding.UTF8.GetBytes(seed));
+    }
+}

@@ -1,0 +1,34 @@
+# Build outputs
+**/bin/
+**/obj/
+**/build/
+**/.gradle/
+**/.vs/
+**/.idea/
+**/captures/
+**/local.properties
+
+# Private signing keys & compile-time secrets (NEVER commit!)
+*.jks
+*.keystore
+*.p12
+*.pfx
+**/keystore.properties
+**/local.secrets.props
+**/.env
+**/.ota_secrets.json
+
+# Runtime user vaults, logs, and temporary reports
+**/data/
+*.svpn
+*settings_v2.json
+*selftest_report.txt
+*verifydata_report.txt
+*.err.txt
+*.tmp
+
+# Heavy prebuilt core binaries (fetched automatically in CI & local build scripts)
+windows/core/*.exe
+windows/Assets/*.gz
+android/app/libs/*.aar
+releases/

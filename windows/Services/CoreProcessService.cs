@@ -1,0 +1,630 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using WindRay.Models;
+
+namespace WindRay.Services;
+
+public partial class CoreProcessService : IDisposable
+{
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
+    private static readonly HttpClient LocalHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
+    private static readonly Regex AnsiRegex = MyAnsiRegex();
+
+    private Process? _process;
+    private Process? _xrayProcess;
+    private CancellationTokenSource? _trafficCts;
+    private IntPtr _jobHandle = IntPtr.Zero;
+    private bool _intentionalStop;
+
+    public string CoreDir { get; }
+    public string SingBoxExePath => Path.Combine(CoreDir, "sing-box.exe");
+    public string XrayExePath => StorageService.ResolveAndEnsureXrayBinary();
+    public string ActiveConfigPath { get; }
+
+    public bool IsRunning => _process is { HasExited: false };
+
+    public event Action<string>? LogReceived;
+    public event Action<long, long>? TrafficUpdated; // (upBytesPerSec, downBytesPerSec)
+    public event Action<bool, int>? ProcessExited;   // (wasUnexpected, exitCode)
+
+    public CoreProcessService(string dataDir)
+    {
+        string resolvedExe = StorageService.ResolveAndEnsureSingBoxBinary();
+        CoreDir = Path.GetDirectoryName(resolvedExe) ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "core");
+        Directory.CreateDirectory(CoreDir);
+        ActiveConfigPath = Path.Combine(dataDir, "active_config.json");
+        InitializeJobObject();
+    }
+
+    public bool CoreExists()
+    {
+        if (File.Exists(SingBoxExePath)) return true;
+        string extracted = StorageService.ResolveAndEnsureSingBoxBinary();
+        if (File.Exists(extracted)) return true;
+
+        // Check nearby project / release folders before ever attempting network download
+        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+        string[] localCandidates =
+        [
+            Path.GetFullPath(Path.Combine(baseDir, "..", "core", "sing-box.exe")),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "core", "sing-box.exe")),
+            Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "Release", "core", "sing-box.exe"))
+        ];
+
+        foreach (var candidate in localCandidates)
+        {
+            if (File.Exists(candidate))
+            {
+                try
+                {
+                    File.Copy(candidate, SingBoxExePath, overwrite: true);
+                    return true;
+                }
+                catch { }
+            }
+        }
+
+        return false;
+    }
+
+    public async Task<(bool Ok, string Error)> EnsureCoreBinaryAsync(Action<string>? statusCallback = null, CancellationToken ct = default)
+    {
+        if (CoreExists()) return (true, "");
+
+        try
+        {
+            statusCallback?.Invoke("DOWNLOADING CORE...");
+            using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("WindRay/1.0");
+
+            string apiJson = await client.GetStringAsync("https://api.github.com/repos/SagerNet/sing-box/releases/latest", ct);
+            using var doc = JsonDocument.Parse(apiJson);
+            string? downloadUrl = null;
+
+            if (doc.RootElement.TryGetProperty("assets", out var assets))
+            {
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    string name = asset.GetProperty("name").GetString() ?? "";
+                    if (name.Contains("windows-amd64.zip", StringComparison.OrdinalIgnoreCase) &&
+                        !name.Contains("legacy", StringComparison.OrdinalIgnoreCase))
+                    {
+                        downloadUrl = asset.GetProperty("browser_download_url").GetString();
+                        break;
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(downloadUrl))
+                return (false, "Could not locate windows-amd64 asset in latest sing-box release.");
+
+            string zipPath = Path.Combine(CoreDir, "sing-box-dl.zip");
+            string extractDir = Path.Combine(CoreDir, "tmp_extract");
+
+            using (var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+            {
+                resp.EnsureSuccessStatusCode();
+                long total = resp.Content.Headers.ContentLength ?? -1;
+                await using var netStream = await resp.Content.ReadAsStreamAsync(ct);
+                await using var fs = File.Create(zipPath);
+                byte[] buffer = new byte[65536];
+                long readTotal = 0;
+                int lastPct = -1;
+                int read;
+                while ((read = await netStream.ReadAsync(buffer, ct)) > 0)
+                {
+                    await fs.WriteAsync(buffer.AsMemory(0, read), ct);
+                    readTotal += read;
+                    if (total > 0)
+                    {
+                        int pct = (int)((readTotal * 100) / total);
+                        if (pct >= lastPct + 5)
+                        {
+                            lastPct = pct;
+                            statusCallback?.Invoke($"DOWNLOADING CORE {pct}%...");
+                        }
+                    }
+                }
+            }
+
+            statusCallback?.Invoke("EXTRACTING CORE...");
+            if (Directory.Exists(extractDir)) Directory.Delete(extractDir, true);
+            ZipFile.ExtractToDirectory(zipPath, extractDir, overwriteFiles: true);
+
+            var exeFile = Directory.GetFiles(extractDir, "sing-box.exe", SearchOption.AllDirectories).FirstOrDefault();
+            if (exeFile == null)
+                return (false, "sing-box.exe was not found inside archive.");
+
+            File.Copy(exeFile, SingBoxExePath, overwrite: true);
+            try
+            {
+                File.Delete(zipPath);
+                Directory.Delete(extractDir, true);
+            }
+            catch { }
+
+            return (true, "");
+        }
+        catch (OperationCanceledException)
+        {
+            return (false, "Connection cancelled.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Core download failed: {ex.Message}");
+        }
+    }
+
+    public async Task<(bool Ok, string Error)> StartAsync(
+        ServerProfile profile,
+        AppSettings settings,
+        Action<string>? statusCallback = null,
+        CancellationToken ct = default)
+    {
+        await StopAsync();
+
+        if (!CoreExists())
+        {
+            var (dlOk, dlErr) = await EnsureCoreBinaryAsync(msg =>
+            {
+                statusCallback?.Invoke(msg);
+                EmitLog($"[CORE] {msg}");
+            }, ct);
+            if (!dlOk) return (false, dlErr);
+        }
+
+        statusCallback?.Invoke("STARTING TUNNEL...");
+
+        // Auto-avoid port conflict if another client (e.g. v2rayN on 10808) is already listening
+        if (!IsLocalPortAvailable(settings.MixedPort))
+        {
+            int oldPort = settings.MixedPort;
+            settings.MixedPort = FindFreeLocalPort(15808);
+            EmitLog($"[PORT] Port {oldPort} was occupied by another app; switched MixedPort to {settings.MixedPort}.");
+        }
+        if (!IsLocalPortAvailable(settings.ClashApiPort) || settings.ClashApiPort == settings.MixedPort)
+        {
+            settings.ClashApiPort = FindFreeLocalPort(15909, exclude: settings.MixedPort);
+        }
+
+        int xrayBridgePort = 0;
+        string ephemeralXrayCfg = "";
+        if (XrayWinConfigBuilder.IsXrayProtocol(profile) && File.Exists(XrayExePath))
+        {
+            xrayBridgePort = FindFreeLocalPort(16100, exclude: settings.MixedPort);
+            if (xrayBridgePort == settings.ClashApiPort)
+                xrayBridgePort = FindFreeLocalPort(16200, exclude: settings.ClashApiPort);
+
+            string xrayJson = XrayWinConfigBuilder.BuildSingleBridgeConfig(profile, xrayBridgePort, socksWithUdp: true);
+            ephemeralXrayCfg = Path.Combine(Path.GetTempPath(), $"~svpn_xr_{Guid.NewGuid():N}.json");
+            await File.WriteAllTextAsync(ephemeralXrayCfg, xrayJson, Utf8NoBom, ct);
+        }
+
+        string configJson = SingBoxConfigBuilder.BuildConfigJson(profile, settings, xrayBridgePort);
+        string ephemeralCfg = Path.Combine(Path.GetTempPath(), $"~svpn_{Guid.NewGuid():N}.tmp");
+        await File.WriteAllTextAsync(ephemeralCfg, configJson, Utf8NoBom);
+
+        // Validate config before running
+        var (checkOk, checkOutput) = await ValidateConfigAsync(ephemeralCfg);
+        if (!checkOk)
+        {
+            SecureWipeFile(ephemeralCfg);
+            if (!string.IsNullOrEmpty(ephemeralXrayCfg)) SecureWipeFile(ephemeralXrayCfg);
+            EmitLog($"[ERROR] Config validation failed: {checkOutput}");
+            return (false, checkOutput);
+        }
+
+        _intentionalStop = false;
+
+        if (xrayBridgePort > 0 && !string.IsNullOrEmpty(ephemeralXrayCfg))
+        {
+            var xPsi = new ProcessStartInfo
+            {
+                FileName = XrayExePath,
+                Arguments = $"run -c \"{ephemeralXrayCfg}\"",
+                WorkingDirectory = Path.GetDirectoryName(XrayExePath) ?? CoreDir,
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            var xProc = new Process { StartInfo = xPsi };
+            xProc.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[XRAY] " + e.Data); };
+            xProc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[XRAY] " + e.Data); };
+            if (!xProc.Start())
+            {
+                SecureWipeFile(ephemeralXrayCfg);
+                SecureWipeFile(ephemeralCfg);
+                return (false, "Failed to start Xray core.");
+            }
+            AssignToJob(xProc.Handle);
+            xProc.BeginOutputReadLine();
+            xProc.BeginErrorReadLine();
+            _xrayProcess = xProc;
+            await Task.Delay(260, ct);
+            SecureWipeFile(ephemeralXrayCfg);
+            if (xProc.HasExited)
+            {
+                SecureWipeFile(ephemeralCfg);
+                return (false, $"Xray core exited early (code {xProc.ExitCode}).");
+            }
+        }
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = SingBoxExePath,
+            Arguments = $"run -c \"{ephemeralCfg}\"",
+            WorkingDirectory = CoreDir,
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+
+        try
+        {
+            var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            proc.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog(e.Data); };
+            proc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog(e.Data); };
+            proc.Exited += (_, _) =>
+            {
+                bool unexpected = !_intentionalStop;
+                int code = 0;
+                try { code = proc.ExitCode; } catch { }
+                ProcessExited?.Invoke(unexpected, code);
+            };
+
+            if (!proc.Start())
+            {
+                SecureWipeFile(ephemeralCfg);
+                return (false, "Failed to start sing-box process.");
+            }
+
+            AssignToJob(proc.Handle);
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            _process = proc;
+
+            // Wait briefly for sing-box to load config into memory, then immediately zero-wipe & delete temp config file!
+            await Task.Delay(550, ct);
+            SecureWipeFile(ephemeralCfg);
+
+            if (proc.HasExited)
+            {
+                return (false, $"Core exited immediately (code {proc.ExitCode}). Check Diagnostics tab.");
+            }
+
+            StartTrafficMonitor(settings.ClashApiPort);
+            return (true, "");
+        }
+        catch (Exception ex)
+        {
+            SecureWipeFile(ephemeralCfg);
+            return (false, ex.Message);
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        _intentionalStop = true;
+
+        if (_trafficCts != null)
+        {
+            await _trafficCts.CancelAsync();
+            _trafficCts.Dispose();
+            _trafficCts = null;
+        }
+
+        var proc = _process;
+        _process = null;
+        if (proc != null)
+        {
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    proc.Kill(entireProcessTree: true);
+                    await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
+                }
+            }
+            catch { }
+            finally { proc.Dispose(); }
+        }
+
+        var xProc = _xrayProcess;
+        _xrayProcess = null;
+        if (xProc != null)
+        {
+            try
+            {
+                if (!xProc.HasExited)
+                {
+                    xProc.Kill(entireProcessTree: true);
+                    await xProc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
+                }
+            }
+            catch { }
+            finally { xProc.Dispose(); }
+        }
+    }
+
+    public void StopSync()
+    {
+        _intentionalStop = true;
+        try { _trafficCts?.Cancel(); } catch { }
+
+        var proc = _process;
+        _process = null;
+        if (proc != null)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); }
+            catch { }
+            finally { proc.Dispose(); }
+        }
+
+        var xProc = _xrayProcess;
+        _xrayProcess = null;
+        if (xProc != null)
+        {
+            try { if (!xProc.HasExited) xProc.Kill(entireProcessTree: true); }
+            catch { }
+            finally { xProc.Dispose(); }
+        }
+    }
+
+    private async Task<(bool Ok, string Output)> ValidateConfigAsync(string cfgPath)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = SingBoxExePath,
+                Arguments = $"check -c \"{cfgPath}\"",
+                WorkingDirectory = CoreDir,
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardErrorEncoding = Encoding.UTF8,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            using var proc = Process.Start(psi);
+            if (proc == null) return (false, "Could not run config check.");
+            string stdErr = await proc.StandardError.ReadToEndAsync();
+            string stdOut = await proc.StandardOutput.ReadToEndAsync();
+            await proc.WaitForExitAsync();
+
+            string combined = RedactAddresses(CleanAnsi($"{stdOut} {stdErr}".Trim()));
+            return (proc.ExitCode == 0, combined);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    private static void SecureWipeFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                long len = new FileInfo(path).Length;
+                if (len > 0 && len < 1024 * 1024)
+                    File.WriteAllBytes(path, new byte[len]);
+                File.Delete(path);
+            }
+        }
+        catch { }
+    }
+
+    private void StartTrafficMonitor(int clashPort)
+    {
+        _trafficCts = new CancellationTokenSource();
+        var ct = _trafficCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            string url = $"http://127.0.0.1:{clashPort}/traffic";
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                    using var resp = await LocalHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                    resp.EnsureSuccessStatusCode();
+
+                    await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+                    using var reader = new StreamReader(stream, Encoding.UTF8);
+
+                    while (!ct.IsCancellationRequested)
+                    {
+                        string? line = await reader.ReadLineAsync(ct);
+                        if (line == null) break;
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+
+                        using var doc = JsonDocument.Parse(line);
+                        long up = doc.RootElement.TryGetProperty("up", out var u) ? u.GetInt64() : 0;
+                        long down = doc.RootElement.TryGetProperty("down", out var d) ? d.GetInt64() : 0;
+                        TrafficUpdated?.Invoke(up, down);
+                    }
+                }
+                catch
+                {
+                    if (ct.IsCancellationRequested) break;
+                    try { await Task.Delay(1000, ct); } catch { break; }
+                }
+            }
+        }, ct);
+    }
+
+    private void EmitLog(string raw)
+    {
+        string cleaned = RedactAddresses(CleanAnsi(raw));
+        if (!string.IsNullOrWhiteSpace(cleaned))
+            LogReceived?.Invoke(cleaned);
+    }
+
+    private static string CleanAnsi(string text)
+        => string.IsNullOrEmpty(text) ? "" : AnsiRegex.Replace(text, "");
+
+    private static string RedactAddresses(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        // Mask non-local IPv4 addresses and domain:port endpoints so server endpoints cannot be extracted from logs
+        return IpPortRedactRegex().Replace(text, m =>
+        {
+            string v = m.Value;
+            return v.StartsWith("127.0.0.1") || v.StartsWith("172.19.") ? v : "[LOCKED-NODE]";
+        });
+    }
+
+    [GeneratedRegex(@"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)(?::\d+)?\b|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}:\d+")]
+    private static partial Regex IpPortRedactRegex();
+
+    private static bool IsLocalPortAvailable(int port)
+    {
+        try
+        {
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, port);
+            listener.Start();
+            listener.Stop();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static int FindFreeLocalPort(int preferredStart, int exclude = -1)
+    {
+        for (int p = preferredStart; p < preferredStart + 100; p++)
+        {
+            if (p != exclude && IsLocalPortAvailable(p))
+                return p;
+        }
+
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        int freePort = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return freePort;
+    }
+
+    [GeneratedRegex(@"\x1B\[[0-9;]*[a-zA-Z]")]
+    private static partial Regex MyAnsiRegex();
+
+    #region Windows Job Object (Auto-kill child process on parent exit/crash)
+
+    private void InitializeJobObject()
+    {
+        try
+        {
+            _jobHandle = CreateJobObject(IntPtr.Zero, null);
+            if (_jobHandle == IntPtr.Zero) return;
+
+            var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            {
+                BasicLimitInformation = new JOBOBJECT_BASIC_LIMIT_INFORMATION
+                {
+                    LimitFlags = 0x2000 // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                }
+            };
+
+            int length = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
+            IntPtr ptr = Marshal.AllocHGlobal(length);
+            try
+            {
+                Marshal.StructureToPtr(info, ptr, false);
+                SetInformationJobObject(_jobHandle, 9, ptr, (uint)length);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+        catch
+        {
+            // Non-fatal fallback
+        }
+    }
+
+    private void AssignToJob(IntPtr processHandle)
+    {
+        if (_jobHandle != IntPtr.Zero && processHandle != IntPtr.Zero)
+        {
+            try { AssignProcessToJobObject(_jobHandle, processHandle); } catch { }
+        }
+    }
+
+    public void Dispose()
+    {
+        StopSync();
+        if (_jobHandle != IntPtr.Zero)
+        {
+            CloseHandle(_jobHandle);
+            _jobHandle = IntPtr.Zero;
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string? lpName);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetInformationJobObject(IntPtr hJob, int JobObjectInfoClass, IntPtr lpJobObjectInfo, uint cbJobObjectInfoLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IO_COUNTERS
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    #endregion
+}

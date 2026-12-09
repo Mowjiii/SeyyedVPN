@@ -1,0 +1,239 @@
+﻿param(
+    [string]$VersionName = "",
+    [int]$VersionCode = 0,
+    [string]$ChangelogFa = "بهبود عملکرد، سرعت و پایداری اتصال",
+    [string]$ChangelogEn = "Performance, speed, and connection stability improvements",
+    [switch]$ForceUpdate
+)
+
+$ErrorActionPreference = "Stop"
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$ScratchRoot = Split-Path -Parent $RepoRoot
+$WinSrc = Join-Path $ScratchRoot "WindRay"
+$AndSrc = Join-Path $ScratchRoot "WindRay-Android"
+$RelDir = Join-Path $ScratchRoot "SeyyedVPN-Release"
+
+# 1. Load local gitignored deploy credentials (or environment variables)
+$SecretsFile = Join-Path $ScratchRoot "SeyyedVPN-Backend\.ota_secrets.json"
+$LocalSecrets = if (Test-Path $SecretsFile) { Get-Content $SecretsFile -Raw | ConvertFrom-Json } else { $null }
+$GhToken = if ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN } elseif ($LocalSecrets -and $LocalSecrets.github_token) { $LocalSecrets.github_token } else { "" }
+$OtaToken = if ($env:OTA_DEPLOY_TOKEN) { $env:OTA_DEPLOY_TOKEN } elseif ($LocalSecrets -and $LocalSecrets.ota_deploy_token) { $LocalSecrets.ota_deploy_token } else { "" }
+$OtaUrl = if ($env:OTA_API_URL) { $env:OTA_API_URL.TrimEnd('/') } else { "https://api.itcenter.blog" }
+
+# 2. Auto-detect or auto-increment version code so update ALWAYS sits cleanly over previous build
+if ($VersionCode -le 0) {
+    $liveMax = 0
+    foreach ($plat in @("windows", "android")) {
+        try {
+            $chk = Invoke-RestMethod "$OtaUrl/api/v1/client/update-check?platform=$plat&version_code=0" -TimeoutSec 10
+            if ($chk.version_code -gt $liveMax) { $liveMax = [int]$chk.version_code }
+        } catch { }
+    }
+    $gradleTxt = Get-Content (Join-Path $AndSrc "app\build.gradle.kts") -Raw
+    $curCode = if ($gradleTxt -match 'versionCode\s*=\s*(\d+)') { [int]$Matches[1] } else { 251 }
+    $VersionCode = [Math]::Max($curCode, $liveMax + 1)
+}
+if ([string]::IsNullOrWhiteSpace($VersionName)) {
+    $maj = [Math]::Floor($VersionCode / 100)
+    $min = [Math]::Floor(($VersionCode % 100) / 10)
+    $pat = $VersionCode % 10
+    $VersionName = "$maj.$min.$pat"
+}
+
+Write-Host ">>> Preparing Unified Release v$VersionName (code $VersionCode) | Force=$($ForceUpdate.IsPresent) <<<" -ForegroundColor Cyan
+
+# 3. Stamp version across BOTH Windows & Android sources
+foreach ($rootWin in @($WinSrc)) {
+    if (Test-Path $rootWin) {
+        (Get-Content "$rootWin\WindRay.csproj" -Raw) `
+          -replace '<Version>[^<]+</Version>', "<Version>$VersionName</Version>" `
+          -replace '<AssemblyVersion>[^<]+</AssemblyVersion>', "<AssemblyVersion>$VersionName.0</AssemblyVersion>" `
+          -replace '<FileVersion>[^<]+</FileVersion>', "<FileVersion>$VersionName.$VersionCode</FileVersion>" |
+          Set-Content "$rootWin\WindRay.csproj" -Encoding UTF8
+
+        (Get-Content "$rootWin\Models\AppSettings.cs" -Raw) `
+          -replace 'CurrentVersionCode\s*=\s*\d+;', "CurrentVersionCode = $VersionCode;" `
+          -replace 'CurrentVersionName\s*=\s*"[^"]+";', "CurrentVersionName = `"$VersionName`";" |
+          Set-Content "$rootWin\Models\AppSettings.cs" -Encoding UTF8
+
+        (Get-Content "$rootWin\InstallerSrc\SetupProgram.cs" -Raw) `
+          -replace 'AssemblyVersion\("[^"]+"\)', "AssemblyVersion(`"$VersionName.$VersionCode`")" `
+          -replace 'AssemblyFileVersion\("[^"]+"\)', "AssemblyFileVersion(`"$VersionName.$VersionCode`")" `
+          -replace 'AppVersion\s*=\s*"[^"]+";', "AppVersion = `"$VersionName`";" |
+          Set-Content "$rootWin\InstallerSrc\SetupProgram.cs" -Encoding UTF8
+
+        (Get-Content "$rootWin\InstallerSrc\UninstallProgram.cs" -Raw) `
+          -replace 'AssemblyVersion\("[^"]+"\)', "AssemblyVersion(`"$VersionName.$VersionCode`")" |
+          Set-Content "$rootWin\InstallerSrc\UninstallProgram.cs" -Encoding UTF8
+    }
+}
+
+if (Test-Path $AndSrc) {
+    (Get-Content "$AndSrc\app\build.gradle.kts" -Raw) `
+      -replace 'versionCode\s*=\s*\d+', "versionCode = $VersionCode" `
+      -replace 'versionName\s*=\s*"[^"]+"', "versionName = `"$VersionName`"" |
+      Set-Content "$AndSrc\app\build.gradle.kts" -Encoding UTF8
+
+    (Get-Content "$AndSrc\app\src\main\java\com\windray\vpn\core\StorageAndNetwork.kt" -Raw) `
+      -replace 'CURRENT_VERSION_CODE\s*=\s*\d+', "CURRENT_VERSION_CODE = $VersionCode" `
+      -replace 'CURRENT_VERSION_NAME\s*=\s*"[^"]+"', "CURRENT_VERSION_NAME = `"$VersionName`"" |
+      Set-Content "$AndSrc\app\src\main\java\com\windray\vpn\core\StorageAndNetwork.kt" -Encoding UTF8
+}
+
+# 4. Sync clean source trees into Open-Source Monorepo (windows/ & android/)
+Write-Host ">>> Syncing Windows & Android source trees to monorepo..."
+$robocopyExcludeDirs = @("bin", "obj", "build", ".gradle", ".idea", ".vs", "data", "core")
+$robocopyExcludeFiles = @("*.jks", "*.keystore", "keystore.properties", "local.secrets.props", "local.properties", "*.gz", "*.aar", "*.svpn", "*_report.txt")
+
+& robocopy $WinSrc (Join-Path $RepoRoot "windows") /MIR /XD @robocopyExcludeDirs /XF @robocopyExcludeFiles /NFL /NDL /NJH /NJS | Out-Null
+& robocopy $AndSrc (Join-Path $RepoRoot "android") /MIR /XD @robocopyExcludeDirs /XF @robocopyExcludeFiles /NFL /NDL /NJH /NJS | Out-Null
+
+# 5. Build Windows Setup + Portable locally
+Write-Host ">>> Building Windows Setup & Single-File Portable v$VersionName..."
+New-Item -ItemType Directory -Force "$RelDir\Windows\Installer","$RelDir\Windows\Portable","$RelDir\Android" | Out-Null
+Remove-Item "$RelDir\Windows\Installer\*","$RelDir\Windows\Portable\*","$RelDir\Android\*" -Force -ErrorAction SilentlyContinue
+
+$portStage = "$env:TEMP\svpn_pub_port"
+if (Test-Path $portStage) { Remove-Item $portStage -Recurse -Force }
+dotnet publish "$WinSrc\WindRay.csproj" -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true -p:EmbedCore=true -p:DebugType=none `
+  -o $portStage -nologo
+$winPortExe = "$RelDir\Windows\Portable\SeyyedVPN-Portable-v$VersionName-code$VersionCode.exe"
+Copy-Item "$portStage\SeyyedVPN.exe" $winPortExe -Force
+
+$instStage = "$env:TEMP\svpn_pub_inst"
+if (Test-Path $instStage) { Remove-Item $instStage -Recurse -Force }
+dotnet publish "$WinSrc\WindRay.csproj" -c Release -r win-x64 --self-contained true `
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true -p:EmbedCore=false -p:DebugType=none `
+  -o $instStage -nologo
+Remove-Item "$instStage\*.pdb","$instStage\*.xml" -Force -ErrorAction SilentlyContinue
+
+$csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+& $csc /nologo /target:winexe /optimize+ "/win32icon:$WinSrc\Assets\seyyedvpn.ico" "/out:$instStage\Uninstall.exe" "$WinSrc\InstallerSrc\UninstallProgram.cs"
+$payloadZip = "$env:TEMP\svpn_pub_payload.zip"
+if (Test-Path $payloadZip) { Remove-Item $payloadZip -Force }
+Compress-Archive -Path "$instStage\*" -DestinationPath $payloadZip -CompressionLevel Optimal -Force
+
+$setupStub = "$env:TEMP\svpn_pub_stub.exe"
+& $csc /nologo /target:winexe /optimize+ "/win32icon:$WinSrc\Assets\seyyedvpn.ico" "/resource:$WinSrc\Assets\logo_192.png,logo.png" /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/out:$setupStub" "$WinSrc\InstallerSrc\SetupProgram.cs"
+
+$winSetupExe = "$RelDir\Windows\Installer\SeyyedVPN-Setup-v$VersionName-code$VersionCode.exe"
+$stubBytes = [IO.File]::ReadAllBytes($setupStub)
+$zipBytes = [IO.File]::ReadAllBytes($payloadZip)
+$lenBytes = [BitConverter]::GetBytes([Int64]$zipBytes.LongLength)
+$magicBytes = [Text.Encoding]::ASCII.GetBytes("SVPNPKG1")
+$fs = [IO.File]::Create($winSetupExe)
+try {
+    $fs.Write($stubBytes, 0, $stubBytes.Length)
+    $fs.Write($zipBytes, 0, $zipBytes.Length)
+    $fs.Write($lenBytes, 0, 8)
+    $fs.Write($magicBytes, 0, 8)
+} finally { $fs.Close() }
+Remove-Item $portStage,$instStage,$payloadZip,$setupStub -Recurse -Force -ErrorAction SilentlyContinue
+
+# 6. Build Signed Android APKs locally
+Write-Host ">>> Building Android Signed Release APKs v$VersionName..."
+$env:JAVA_HOME = "C:\Users\Mowjiii\.jdks\jdk-17.0.17+10"
+$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+$proxyArgs = @("-Dhttp.proxyHost=", "-Dhttps.proxyHost=")
+if (Get-NetTCPConnection -LocalPort 15808 -State Listen -ErrorAction SilentlyContinue) {
+    $proxyArgs = @("-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort=15808", "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=15808")
+} elseif (Get-NetTCPConnection -LocalPort 10808 -State Listen -ErrorAction SilentlyContinue) {
+    $proxyArgs = @("-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort=10808", "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=10808")
+}
+Push-Location $AndSrc
+& .\gradlew.bat assembleRelease --no-daemon @proxyArgs
+Pop-Location
+
+$andArm64Apk = "$RelDir\Android\SeyyedVPN-Android-arm64-v$VersionName-code$VersionCode.apk"
+$andUnivApk = "$RelDir\Android\SeyyedVPN-Android-universal-v$VersionName-code$VersionCode.apk"
+Copy-Item "$AndSrc\app\build\outputs\apk\release\app-arm64-v8a-release.apk" $andArm64Apk -Force
+Copy-Item "$AndSrc\app\build\outputs\apk\release\app-universal-release.apk" $andUnivApk -Force
+
+# 7. Commit & Push Open-Source Code to GitHub (with [skip-ota] so CI doesn't duplicate local OTA push)
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+Push-Location $RepoRoot
+git add -A
+git update-index --chmod=+x android/gradlew 2>$null
+$status = git status --porcelain
+if ($status) {
+    git commit -m "Release v$VersionName (code $VersionCode): $ChangelogEn [skip-ota]"
+}
+git push -u origin main
+if ($LASTEXITCODE -ne 0) { Pop-Location; throw "git push failed with code $LASTEXITCODE" }
+Pop-Location
+$ErrorActionPreference = $prevEap
+
+# 8. Publish GitHub Release & Attach All 4 Binaries
+if ($GhToken) {
+    Write-Host ">>> Publishing GitHub Release v$VersionName..."
+    $ghHeaders = @{ Authorization = "Bearer $GhToken"; Accept = "application/vnd.github+json"; "User-Agent" = "SeyyedVPN-Publisher" }
+    $tag = "v$VersionName"
+    try {
+        $relObj = Invoke-RestMethod -Uri "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases/tags/$tag" -Headers $ghHeaders -Method Get
+    } catch {
+        $relBody = @{
+            tag_name   = $tag
+            name       = "SeyyedVPN v$VersionName (Build $VersionCode)"
+            body       = "### 🇮🇷 تغییرات نسخه $VersionName (کد `$VersionCode`)\n$ChangelogFa\n\n### 🌐 Release Notes\n$ChangelogEn"
+            draft      = $false
+            prerelease = $false
+        } | ConvertTo-Json
+        $relObj = Invoke-RestMethod -Uri "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases" -Headers $ghHeaders -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($relBody)) -ContentType "application/json; charset=utf-8"
+    }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $uploadBase = ($relObj.upload_url -replace '\{\?name,label\}$', '')
+    foreach ($assetPath in @($winSetupExe, $winPortExe, $andArm64Apk, $andUnivApk)) {
+        $fname = Split-Path $assetPath -Leaf
+        foreach ($ex in $relObj.assets) {
+            if ($ex.name -eq $fname) {
+                Invoke-RestMethod -Uri "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases/assets/$($ex.id)" -Headers $ghHeaders -Method Delete | Out-Null
+            }
+        }
+        Write-Host "  Uploading GitHub Release asset: $fname..."
+        curl.exe -fsS -X POST "$uploadBase?name=$fname" `
+          -H "Authorization: Bearer $GhToken" `
+          -H "Content-Type: application/octet-stream" `
+          --data-binary "@$assetPath" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Failed uploading $fname to GitHub Release" }
+    }
+    $ErrorActionPreference = $prevEap
+}
+
+# 9. Directly Push Live In-App OTA Update to BOTH Windows & Android!
+if ($OtaToken) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $forceStr = if ($ForceUpdate.IsPresent) { "true" } else { "false" }
+    Write-Host ">>> Pushing Direct Live OTA Update to Windows ($OtaUrl)..."
+    curl.exe -fsS -X POST "$OtaUrl/api/admin/releases" `
+      -H "Authorization: Bearer $OtaToken" `
+      -F "platform=windows" `
+      -F "version_name=$VersionName" `
+      -F "version_code=$VersionCode" `
+      -F "changelog_fa=$ChangelogFa" `
+      -F "changelog_en=$ChangelogEn" `
+      -F "is_force=$forceStr" `
+      -F "binary_file=@$winSetupExe"
+    if ($LASTEXITCODE -ne 0) { throw "Windows OTA upload failed" }
+    Write-Host ""
+
+    Write-Host ">>> Pushing Direct Live OTA Update to Android ($OtaUrl)..."
+    curl.exe -fsS -X POST "$OtaUrl/api/admin/releases" `
+      -H "Authorization: Bearer $OtaToken" `
+      -F "platform=android" `
+      -F "version_name=$VersionName" `
+      -F "version_code=$VersionCode" `
+      -F "changelog_fa=$ChangelogFa" `
+      -F "changelog_en=$ChangelogEn" `
+      -F "is_force=$forceStr" `
+      -F "binary_file=@$andArm64Apk"
+    if ($LASTEXITCODE -ne 0) { throw "Android OTA upload failed" }
+    $ErrorActionPreference = $prevEap
+    Write-Host ""
+    Write-Host ">>> SUCCESS: v$VersionName (code $VersionCode) is LIVE on GitHub & Direct OTA for Windows and Android! <<<" -ForegroundColor Green
+}

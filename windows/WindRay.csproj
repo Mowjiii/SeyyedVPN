@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <Import Project="local.secrets.props" Condition="Exists('local.secrets.props')" />
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>SeyyedVPN</AssemblyName>
+    <RootNamespace>WindRay</RootNamespace>
+    <ApplicationIcon>Assets\seyyedvpn.ico</ApplicationIcon>
+    <Version>2.5.1</Version>
+    <AssemblyVersion>2.5.1.0</AssemblyVersion>
+    <FileVersion>2.5.1.251</FileVersion>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <Authors>SeyyedVPN</Authors>
+    <Product>SeyyedVPN Client</Product>
+    <Description>SeyyedVPN Open-Source Secure Client for Windows</Description>
+    <SeyyedVpnPepper Condition="'$(SeyyedVpnPepper)' == '' And '$(SEYYEDVPN_PEPPER)' != ''">$(SEYYEDVPN_PEPPER)</SeyyedVpnPepper>
+    <SeyyedVpnPepper Condition="'$(SeyyedVpnPepper)' == ''">OPEN_SOURCE_DEV_PEPPER</SeyyedVpnPepper>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="SeyyedVpnPepper" Value="$(SeyyedVpnPepper)" />
+    <Compile Remove="InstallerSrc\**" />
+    <Resource Include="Assets\seyyedvpn.ico" />
+    <Resource Include="Assets\logo_192.png" />
+    <Resource Include="Assets\Flags\*.png" />
+    <Resource Include="Assets\Fonts\Vazirmatn-Regular.ttf" />
+    <Resource Include="Assets\Fonts\Vazirmatn-Medium.ttf" />
+    <Resource Include="Assets\Fonts\Vazirmatn-Bold.ttf" />
+    <Resource Include="Assets\Fonts\Vazirmatn-ExtraBold.ttf" />
+    <EmbeddedResource Include="Assets\sing-box.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\sing-box.gz')" />
+    <EmbeddedResource Include="Assets\xray.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\xray.gz')" />
+    <None Include="core\sing-box.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\sing-box.exe')" />
+    <None Include="core\xray.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\xray.exe')" />
+  </ItemGroup>
+
+</Project>

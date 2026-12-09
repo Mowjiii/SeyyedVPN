@@ -1,0 +1,2870 @@
+package com.windray.vpn
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.windray.vpn.core.BackendApi
+import com.windray.vpn.core.CountryDetector
+import com.windray.vpn.core.NetworkTester
+import com.windray.vpn.core.StorageManager
+import com.windray.vpn.core.SubscriptionFetcher
+import com.windray.vpn.core.SyncPayloadResult
+import com.windray.vpn.core.VaultData
+import com.windray.vpn.model.AnnouncementItem
+import com.windray.vpn.model.AppSettings
+import com.windray.vpn.model.ServerProfile
+import com.windray.vpn.model.SubscriptionItem
+import com.windray.vpn.model.UpdateCheckInfo
+import com.windray.vpn.service.TunnelState
+import com.windray.vpn.service.VpnStateBus
+import com.windray.vpn.service.VpnUiSnapshot
+import com.windray.vpn.service.WindRayVpnService
+import com.windray.vpn.ui.AppFonts
+import com.windray.vpn.ui.CountryFlagView
+import com.windray.vpn.ui.CyberGlobeView
+import com.windray.vpn.ui.I18n
+import com.windray.vpn.ui.PowerRingButtonView
+import com.windray.vpn.ui.SignalBarsView
+import com.windray.vpn.ui.SlideToDisconnectView
+import com.windray.vpn.ui.SpeedGaugeView
+import com.windray.vpn.ui.dp
+import com.windray.vpn.ui.dpF
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+class MainActivity : Activity() {
+
+    companion object {
+        private const val REQ_VPN_PERMISSION = 2001
+        private const val REQ_NOTIF_PERMISSION = 2002
+    }
+
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var storage: StorageManager
+    private lateinit var settings: AppSettings
+    private lateinit var vault: VaultData
+
+    private val allProfiles = mutableListOf<ServerProfile>()
+    private val visibleProfiles = mutableListOf<ServerProfile>()
+
+    private var selectedProfile: ServerProfile? = null
+    private var currentScreen = "Home" // "Home", "Servers", "Subs", "Logs"
+    private var favFilterOnly = false
+    private var searchQuery = ""
+    private var ipMasked = false
+    private var publicIp = "---.---.---.---"
+    private var latestSnapshot = VpnUiSnapshot()
+
+    // Login State
+    private var loginMode = "user"
+    private var subPendingMode = ""
+    private var codeNeedsSetup = false
+
+    // cc_ui_lab (Code Cloude · KINETICS · UI LAB) Obsidian + Cobalt-Violet + Emerald Palette
+    private val bgCanvas get() = if (settings.isLightTheme) "#F4F5F8" else "#090B12"
+    private val bgCard get() = if (settings.isLightTheme) "#FFFFFF" else "#131724"
+    private val bgCardElevated get() = if (settings.isLightTheme) "#FFFFFF" else "#181D2E"
+    private val bgInput get() = if (settings.isLightTheme) "#ECEFF6" else "#0D101A"
+    private val borderCol get() = if (settings.isLightTheme) "#DCE0EC" else "#262D42"
+    private val txtPrimary get() = if (settings.isLightTheme) "#0F172A" else "#F4F6FB"
+    private val txtSecondary get() = if (settings.isLightTheme) "#334155" else "#C8D0E4"
+    private val txtMuted get() = if (settings.isLightTheme) "#64748B" else "#7C87A4"
+
+    // Root & Backdrop
+    private lateinit var rootStack: FrameLayout
+    private lateinit var globeView: CyberGlobeView
+    private lateinit var mainContentStack: FrameLayout
+    private lateinit var loginOverlay: FrameLayout
+
+    // Screen 1: Home Views
+    private lateinit var homeContainer: LinearLayout
+    private lateinit var langBtn: TextView
+    private lateinit var themeBtn: TextView
+    private lateinit var homeAccDot: View
+    private lateinit var accountPillUserText: TextView
+    private lateinit var accountExpPillBox: LinearLayout
+    private lateinit var accountPillExpText: TextView
+    private lateinit var homeQuotaText: TextView
+    private lateinit var homeQuotaPctText: TextView
+    private lateinit var homeQuotaFillView: View
+    private var homeQuotaPctValue: Int = 15
+    private var homeQuotaColorHex: String = "#4CD08A"
+    private lateinit var annBanner: LinearLayout
+    private lateinit var annTitleView: TextView
+    private lateinit var annBodyView: TextView
+    private var activeAnnId = 0
+
+    private lateinit var timerHudPill: FrameLayout
+    private lateinit var timerTextView: TextView
+    private lateinit var statusDotView: View
+    private lateinit var securitySubTextView: TextView
+    private lateinit var powerButtonView: PowerRingButtonView
+    private lateinit var statusTextView: TextView
+    private lateinit var publicIpText: TextView
+    private lateinit var downSpeedText: TextView
+    private lateinit var upSpeedText: TextView
+    private lateinit var bypassIrSwitchBg: FrameLayout
+    private lateinit var bypassIrSwitchKnob: View
+    private lateinit var activeFlagView: CountryFlagView
+    private lateinit var activeNameText: TextView
+    private lateinit var activeSignalView: SignalBarsView
+    private lateinit var activeMetaText: TextView
+    private lateinit var sessionTrafficText: TextView
+
+    // Screen 2: Server List Views + Connected Hero Card
+    private lateinit var locationsContainer: LinearLayout
+    private lateinit var favFilterBtn: TextView
+    private lateinit var connectedHeroCard: LinearLayout
+    private lateinit var connHeroFlag: CountryFlagView
+    private lateinit var connHeroName: TextView
+    private lateinit var connHeroIp: TextView
+    private lateinit var connHeroDown: TextView
+    private lateinit var connHeroSignal: SignalBarsView
+    private lateinit var connHeroPing: TextView
+    private lateinit var connHeroUp: TextView
+    private lateinit var slideDisconnectView: SlideToDisconnectView
+
+    private lateinit var bestPingBtn: TextView
+    private lateinit var bestSpeedBtn: TextView
+    private lateinit var pingAllBtn: TextView
+    private lateinit var speedAllBtn: TextView
+    private lateinit var inlineSpeedBanner: LinearLayout
+    private lateinit var inlineSpeedText: TextView
+    private lateinit var inlineSpeedBar: ProgressBar
+    private lateinit var searchBox: EditText
+    private lateinit var serversListView: ListView
+    private lateinit var serverAdapter: ServerListAdapter
+
+    // Screen 3 & 4: External Subs & Diagnostics
+    private lateinit var subsContainer: LinearLayout
+    private lateinit var subsListView: ListView
+    private lateinit var subsAdapter: SubListAdapter
+
+    private lateinit var logsContainer: LinearLayout
+    private lateinit var logsTextView: TextView
+    private lateinit var logsScrollView: ScrollView
+
+    // Login Views
+    private lateinit var loginTabUser: TextView
+    private lateinit var loginTabSub: TextView
+    private lateinit var loginTabCode: TextView
+    private lateinit var loginSubUrlInput: EditText
+    private lateinit var loginCodeInput: EditText
+    private lateinit var loginHintText: TextView
+    private lateinit var loginCredsBox: LinearLayout
+    private lateinit var loginUserInput: EditText
+    private lateinit var loginPassInput: EditText
+    private lateinit var loginSubmitBtn: TextView
+
+    private var clockJob: Job? = null
+    private var speedTestJob: Job? = null
+    private var initialSyncJob: Job? = null
+    private var isBatchSpeedRunning = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        storage = StorageManager(this)
+        settings = storage.loadSettings()
+        vault = storage.loadVault()
+
+        rebuildCombinedProfiles()
+        selectedProfile = allProfiles.firstOrNull { it.id == settings.selectedServerId }
+            ?: allProfiles.firstOrNull()
+
+        WindRayVpnService.ensureCoreInitialized(this)
+
+        rebuildEntireScreen()
+        requestNotifPermissionIfNeeded()
+
+        observeVpnState()
+        startClockTicker()
+        handleDeepLink(intent)
+
+        uiScope.launch {
+            val upd = BackendApi.checkUpdate(this@MainActivity)
+            if (upd != null) {
+                showAnnouncementIfNew(upd.announcements)
+                if (upd.hasUpdate) showUpdateModal(upd)
+            }
+        }
+
+        if (vault.sessionToken.isNotBlank()) {
+            initialSyncJob = uiScope.launch { syncAccountSilent(notifyUser = false) }
+        }
+
+        uiScope.launch {
+            val ip = NetworkTester.fetchPublicIp(viaLocalHttpProxy = false)
+            if (latestSnapshot.state == TunnelState.DISCONNECTED) {
+                publicIp = ip
+                updateIpText()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (vault.sessionToken.isNotBlank() && currentScreen != "Home") {
+            switchScreen("Home")
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
+    }
+
+    private fun handleDeepLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme.equals("seyyedvpn", true)) {
+            val code = uri.lastPathSegment.orEmpty()
+            if (code.isNotBlank() && vault.sessionToken.isBlank()) {
+                setLoginModeUi("code")
+                loginCodeInput.setText(code)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        speedTestJob?.cancel()
+        clockJob?.cancel()
+        uiScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun T(key: String) = I18n.t(key, settings.language)
+
+    private fun requestNotifPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERMISSION)
+            }
+        }
+    }
+
+    // ==================== BUILD ENTIRE CYBER REDESIGNED SCREEN ====================
+
+    private fun rebuildEntireScreen() {
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.parseColor(bgCanvas)
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.parseColor(bgCanvas)
+
+        val isFa = settings.language == "fa"
+
+        rootStack = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
+
+        globeView = CyberGlobeView(this).apply {
+            isLightMode = settings.isLightTheme
+            isConnected = (latestSnapshot.state == TunnelState.CONNECTED)
+        }
+        rootStack.addView(globeView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        mainContentStack = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        homeContainer = buildHomeScreen()
+        locationsContainer = buildLocationsScreen()
+        subsContainer = buildSubsScreen()
+        logsContainer = buildLogsScreen()
+
+        mainContentStack.addView(homeContainer)
+        mainContentStack.addView(locationsContainer)
+        mainContentStack.addView(subsContainer)
+        mainContentStack.addView(logsContainer)
+
+        loginOverlay = buildLoginOverlay()
+
+        rootStack.addView(mainContentStack)
+        rootStack.addView(loginOverlay)
+
+        loginOverlay.visibility = if (vault.sessionToken.isBlank()) View.VISIBLE else View.GONE
+
+        rootStack.setOnApplyWindowInsetsListener { v, insets ->
+            @Suppress("DEPRECATION")
+            v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
+            insets
+        }
+
+        setContentView(rootStack)
+
+        refreshVisibleServers()
+        updateBypassSwitchUi()
+        updateActiveHeroCard()
+        updateAccountPillUi()
+        switchScreen(currentScreen)
+        applySnapshotToHero(latestSnapshot)
+
+        if (vault.sessionToken.isNotBlank() && !settings.tutorialDone) {
+            showTutorialStep(1)
+        }
+    }
+
+    // ==================== SCREEN 1: FULL-SCREEN CYBER HOME ====================
+
+    private fun buildHomeScreen(): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setPadding(dp(18f), dp(12f), dp(18f), dp(16f))
+        }
+
+        // Top Minimalist Header (LTR layout for chrome consistency; NO Premium button)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+
+        val menuBtn = makeChip("☰", bgCard, borderCol, txtPrimary).apply {
+            setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
+            setOnClickListener { showHamburgerMenuDialog() }
+        }
+        header.addView(menuBtn)
+
+        val logoImg = ImageView(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setImageResource(R.drawable.seyyed_logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(dp(28f), dp(28f)).apply {
+                marginStart = dp(9f)
+                marginEnd = dp(6f)
+            }
+        }
+        header.addView(logoImg)
+
+        val brandRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        brandRow.addView(makeLabel("SEYYED", 15f, txtPrimary, bold = true))
+        brandRow.addView(makeLabel("VPN", 15f, "#818CF8", bold = true))
+        header.addView(brandRow)
+
+        langBtn = makeChip(if (settings.language == "fa") "EN" else "FA", bgCard, borderCol, txtSecondary).apply {
+            setPadding(dp(9f), dp(6f), dp(9f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
+            setOnClickListener {
+                settings.language = if (settings.language == "fa") "en" else "fa"
+                storage.saveSettings(settings)
+                CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
+                rebuildEntireScreen()
+            }
+        }
+        themeBtn = makeChip(if (settings.isLightTheme) "🌙" else "☀", bgCard, borderCol, "#A78BFA").apply {
+            setPadding(dp(9f), dp(6f), dp(9f), dp(6f))
+            setOnClickListener {
+                settings.isLightTheme = !settings.isLightTheme
+                storage.saveSettings(settings)
+                rebuildEntireScreen()
+            }
+        }
+        header.addView(langBtn)
+        header.addView(themeBtn)
+        root.addView(header)
+
+        // Dedicated Readable Account Telemetry Card Directly Below Header
+        val homeAccCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(13f), dp(9f), dp(13f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(9f)
+            }
+        }
+        val accTopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6f))
+        }
+        homeAccDot = View(this).apply {
+            background = makeCircle("#4CD08A")
+            layoutParams = LinearLayout.LayoutParams(dp(7.5f), dp(7.5f)).apply { marginEnd = dp(7f) }
+        }
+        accTopRow.addView(homeAccDot)
+
+        accountPillUserText = makeLabel("user", 13f, txtPrimary, bold = true).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        accTopRow.addView(accountPillUserText)
+
+        accountExpPillBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = makeRoundedBox("#1E4CD08A", "#554CD08A", 9f)
+            setPadding(dp(8f), dp(2.5f), dp(8f), dp(2.5f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6f)
+                marginEnd = dp(6f)
+            }
+        }
+        accountPillExpText = makeLabel("", 10.5f, "#4CD08A", bold = true)
+        accountExpPillBox.addView(accountPillExpText)
+        accTopRow.addView(accountExpPillBox)
+
+        accTopRow.addView(makeChip("↻", bgInput, borderCol, "#A78BFA").apply {
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            setOnClickListener { uiScope.launch { syncAccountSilent(notifyUser = true) } }
+        })
+        homeAccCard.addView(accTopRow)
+
+        val accQuotaRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(0, 0, 0, dp(4f))
+        }
+        homeQuotaText = makeLabel("0.00 GB / ∞", 11f, txtSecondary, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        homeQuotaPctText = makeLabel("", 10.5f, txtMuted, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        accQuotaRow.addView(homeQuotaText)
+        accQuotaRow.addView(homeQuotaPctText)
+        homeAccCard.addView(accQuotaRow)
+
+        val meterTrack = FrameLayout(this).apply {
+            background = makeRoundedBox(bgInput, bgInput, 3f)
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5f))
+        }
+        homeQuotaFillView = View(this).apply {
+            background = makeRoundedBox("#4CD08A", "#4CD08A", 3f)
+            layoutParams = FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        }
+        meterTrack.addView(homeQuotaFillView)
+        meterTrack.post {
+            val w = (meterTrack.width * (homeQuotaPctValue / 100f)).toInt().coerceAtLeast(dp(4f))
+            homeQuotaFillView.background = makeRoundedBox(homeQuotaColorHex, homeQuotaColorHex, 3f)
+            homeQuotaFillView.layoutParams = FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        }
+        homeAccCard.addView(meterTrack)
+        root.addView(homeAccCard)
+
+        // Announcement Banner
+        annBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox("#264F46E5", "#7C5CFC", 12f)
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8f)
+            }
+        }
+        val annCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        annTitleView = makeLabel("", 11.5f, "#A78BFA", bold = true)
+        annBodyView = makeLabel("", 11f, txtPrimary)
+        annCol.addView(annTitleView)
+        annCol.addView(annBodyView)
+        annBanner.addView(annCol)
+        annBanner.addView(makeChip("✕", bgCard, borderCol, "#A78BFA").apply {
+            setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
+            setOnClickListener {
+                settings.dismissedAnnId = activeAnnId
+                storage.saveSettings(settings)
+                annBanner.visibility = View.GONE
+            }
+        })
+        root.addView(annBanner)
+
+        // Upper-Center Distinctive Chronograph HUD Timer + Security Status (Dead-Centered!)
+        val timerBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(12f), 0, dp(4f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        timerBlock.addView(makeLabel(T("ConnectingTime"), 11.2f, txtMuted, bold = true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+
+        timerHudPill = FrameLayout(this).apply {
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(20f), dp(5f), dp(20f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(5f)
+                bottomMargin = dp(6f)
+            }
+        }
+        timerTextView = makeLabel("00:00:00", 36f, txtPrimary, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            letterSpacing = 0.06f
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        }
+        timerHudPill.addView(timerTextView)
+        timerBlock.addView(timerHudPill)
+
+        val secRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        statusDotView = View(this).apply {
+            background = makeCircle("#64748B")
+            layoutParams = LinearLayout.LayoutParams(dp(8f), dp(8f)).apply { marginEnd = dp(6f) }
+        }
+        securitySubTextView = makeLabel(T("ReadyConn"), 12f, txtMuted, bold = true).apply {
+            gravity = Gravity.CENTER
+        }
+        secRow.addView(statusDotView)
+        secRow.addView(securitySubTextView)
+        timerBlock.addView(secRow)
+        root.addView(timerBlock)
+
+        // Flexible Center Area: Giant Glowing Cyber Power Button + Centered Status + Centered Exit IP
+        val centerArea = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        powerButtonView = PowerRingButtonView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(186f), dp(186f))
+            setOnClickListener { onPowerButtonClicked() }
+        }
+        centerArea.addView(powerButtonView)
+
+        statusTextView = makeLabel(T("Disconnected"), 16f, txtSecondary, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4f), 0, dp(2f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        centerArea.addView(statusTextView)
+
+        publicIpText = makeLabel("🌐 ---.---.---.---", 12f, txtMuted, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(10f), dp(2f), dp(10f), dp(4f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setOnClickListener { ipMasked = !ipMasked; updateIpText() }
+        }
+        centerArea.addView(publicIpText)
+        root.addView(centerArea)
+
+        // Symmetric Dual Download / Upload Frosted Card
+        val speedCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(if (settings.isLightTheme) "#FFFFFF" else "#88101A2D", borderCol, 16f)
+            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(9f)
+            }
+        }
+
+        val dlGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        dlGroup.addView(makeChip("↓", "#1F22C55E", "#1F22C55E", "#22C55E").apply {
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) }
+        })
+        val dlCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        dlCol.addView(makeLabel("Download", 10.5f, txtMuted))
+        downSpeedText = makeLabel("0.0 KB/s", 13f, txtPrimary, bold = true)
+        dlCol.addView(downSpeedText)
+        dlGroup.addView(dlCol)
+
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor(borderCol))
+            layoutParams = LinearLayout.LayoutParams(dp(1f), dp(28f))
+        }
+
+        val ulGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        ulGroup.addView(makeChip("↑", "#247C5CFC", "#247C5CFC", "#A78BFA").apply {
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) }
+        })
+        val ulCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        ulCol.addView(makeLabel("Upload", 10.5f, txtMuted))
+        upSpeedText = makeLabel("0.0 KB/s", 13f, txtPrimary, bold = true)
+        ulCol.addView(upSpeedText)
+        ulGroup.addView(ulCol)
+
+        speedCard.addView(dlGroup)
+        speedCard.addView(divider)
+        speedCard.addView(ulGroup)
+        root.addView(speedCard)
+
+        // Compact Split-Tunnel (.ir) + Kill Switch Strip
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val splitPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
+            setOnClickListener { toggleBypassIranQuick() }
+        }
+        splitPill.addView(makeLabel(T("BypassIr"), 11f, txtPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        bypassIrSwitchBg = FrameLayout(this).apply {
+            background = makeRoundedBox("#223354", "#223354", 9f)
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(18f))
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
+        }
+        bypassIrSwitchKnob = View(this).apply {
+            background = makeCircle("#CBD5E1")
+            layoutParams = FrameLayout.LayoutParams(dp(14f), dp(14f), Gravity.START or Gravity.CENTER_VERTICAL)
+        }
+        bypassIrSwitchBg.addView(bypassIrSwitchKnob)
+        splitPill.addView(bypassIrSwitchBg)
+        quickRow.addView(splitPill)
+
+        quickRow.addView(makeChip(T("KillSwitch"), bgCard, borderCol, txtPrimary).apply {
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            setOnClickListener { openAndroidSystemKillSwitch() }
+        })
+        root.addView(quickRow)
+
+        // Bottom Frosted Server Selector Pill (Opens Full-Screen Server List!)
+        val serverSelector = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgCardElevated, "#4D818CF8", 20f)
+            setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
+            setOnClickListener { switchScreen("Servers") }
+        }
+        activeFlagView = CountryFlagView(this).apply {
+            isCircular = false
+            layoutParams = LinearLayout.LayoutParams(dp(46f), dp(31f)).apply { marginEnd = dp(12f) }
+        }
+        serverSelector.addView(activeFlagView)
+
+        val srvInfoCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        activeNameText = makeLabel(T("NoLocation"), 13.5f, txtPrimary, bold = true).apply {
+            gravity = Gravity.START
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        val srvSubRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(3f)
+            }
+        }
+        activeSignalView = SignalBarsView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(16f), dp(12f)).apply { marginEnd = dp(8f) }
+        }
+        activeMetaText = makeLabel(T("SelectBelow"), 10.8f, txtMuted, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.START
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        srvSubRow.addView(activeSignalView)
+        srvSubRow.addView(activeMetaText)
+        srvInfoCol.addView(activeNameText)
+        srvInfoCol.addView(srvSubRow)
+        serverSelector.addView(srvInfoCol)
+
+        sessionTrafficText = makeLabel("\u20660.0 MB\u2069", 10.5f, txtMuted, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setPadding(dp(8f), 0, dp(10f), 0)
+        }
+        serverSelector.addView(sessionTrafficText)
+
+        val arrowCircle = TextView(this).apply {
+            text = "›"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(16f)
+            layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f))
+        }
+        serverSelector.addView(arrowCircle)
+        root.addView(serverSelector)
+
+        return root
+    }
+
+    // ==================== SCREEN 2: FULL-SCREEN SERVER LIST + CONNECTED HERO CARD ====================
+
+    private fun buildLocationsScreen(): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        // Top Header Bar (LTR layout)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(16f), dp(12f), dp(16f), dp(10f))
+        }
+        header.addView(makeChip("←", bgCardElevated, borderCol, txtPrimary).apply {
+            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+            setOnClickListener { switchScreen("Home") }
+        })
+
+        val titleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutDirection = if (settings.language == "fa") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleBox.addView(makeLabel(T("AllTitle1"), 16f, txtPrimary, bold = true))
+        titleBox.addView(makeLabel(T("AllTitle2"), 16f, "#818CF8", bold = true))
+        header.addView(titleBox)
+
+        favFilterBtn = makeChip("★", bgCardElevated, borderCol, txtPrimary).apply {
+            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
+            setOnClickListener {
+                favFilterOnly = !favFilterOnly
+                updateFavFilterButtonUi()
+                refreshVisibleServers()
+            }
+        }
+        header.addView(favFilterBtn)
+        header.addView(makeChip("⚙", bgCardElevated, borderCol, txtPrimary).apply {
+            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            setOnClickListener { showSettingsDialog() }
+        })
+        root.addView(header)
+
+        // PINNED CONNECTED SERVER HERO CARD (Matches Screenshot 3!)
+        connectedHeroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCardElevated, "#4D7C5CFC", 22f)
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16f), 0, dp(16f), dp(10f))
+            }
+        }
+        val chTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12f))
+        }
+        connHeroFlag = CountryFlagView(this).apply {
+            isCircular = false
+            layoutParams = LinearLayout.LayoutParams(dp(48f), dp(32f)).apply { marginEnd = dp(12f) }
+        }
+        chTop.addView(connHeroFlag)
+
+        val chNameCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8f)
+            }
+        }
+        connHeroName = makeLabel("Server", 15f, txtPrimary, bold = true).apply {
+            gravity = Gravity.START
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        connHeroIp = makeLabel("\u2066🌐 Secured Node\u2069", 11.2f, txtMuted).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+            }
+        }
+        chNameCol.addView(connHeroName)
+        chNameCol.addView(connHeroIp)
+        chTop.addView(chNameCol)
+
+        chTop.addView(makeChip("● ONLINE", "#1F4CD08A", "#4CD08A", "#4CD08A").apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+        })
+        connectedHeroCard.addView(chTop)
+
+        // 3-Column Centered Metrics Row: Download | Ping | Upload (Centered cleanly away from dividers!)
+        val chMetrics = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(0, 0, 0, dp(12f))
+        }
+        val mCol1 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(dp(4f), 0, dp(4f), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        mCol1.addView(makeLabel("↙ Download", 10.2f, txtMuted).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        connHeroDown = makeLabel("0.0 KB/s", 12.8f, txtPrimary, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+            }
+        }
+        mCol1.addView(connHeroDown)
+
+        val mDiv1 = View(this).apply {
+            setBackgroundColor(Color.parseColor(borderCol))
+            layoutParams = LinearLayout.LayoutParams(dp(1f), dp(26f))
+        }
+
+        val mCol2 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(dp(4f), 0, dp(4f), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val pingHdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        connHeroSignal = SignalBarsView(this).apply {
+            latencyMs = 120
+            layoutParams = LinearLayout.LayoutParams(dp(15f), dp(11f)).apply { marginEnd = dp(5f) }
+        }
+        pingHdr.addView(connHeroSignal)
+        pingHdr.addView(makeLabel("Ping", 10.2f, txtMuted).apply { gravity = Gravity.CENTER })
+        mCol2.addView(pingHdr)
+        connHeroPing = makeLabel("— ms", 12.8f, "#4CD08A", bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+            }
+        }
+        mCol2.addView(connHeroPing)
+
+        val mDiv2 = View(this).apply {
+            setBackgroundColor(Color.parseColor(borderCol))
+            layoutParams = LinearLayout.LayoutParams(dp(1f), dp(26f))
+        }
+
+        val mCol3 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(dp(4f), 0, dp(4f), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        mCol3.addView(makeLabel("↗ Upload", 10.2f, txtMuted).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+        connHeroUp = makeLabel("0.0 KB/s", 12.8f, txtPrimary, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+            }
+        }
+        mCol3.addView(connHeroUp)
+
+        chMetrics.addView(mCol1); chMetrics.addView(mDiv1); chMetrics.addView(mCol2); chMetrics.addView(mDiv2); chMetrics.addView(mCol3)
+        connectedHeroCard.addView(chMetrics)
+
+        // Interactive Bidirectional Slide-to-Disconnect Track (cc_ui_lab .fx-slide-to-unlock)
+        slideDisconnectView = SlideToDisconnectView(this).apply {
+            labelText = T("Disconnect")
+            isLightMode = settings.isLightTheme
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46f))
+            onSlideCompleted = { stopVpnService() }
+        }
+        connectedHeroCard.addView(slideDisconnectView)
+        root.addView(connectedHeroCard)
+
+        // Smart Connect Bar: Best by Ping | Best by Speed
+        val actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(16f), 0, dp(16f), dp(7f))
+        }
+        bestPingBtn = TextView(this).apply {
+            text = T("BestPingBtn")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+            gravity = Gravity.CENTER
+            background = makeEmeraldGradient(13f)
+            setPadding(dp(8f), dp(9f), dp(8f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
+            setOnClickListener { connectBestByPing() }
+        }
+        bestSpeedBtn = TextView(this).apply {
+            text = T("BestSpeedBtn")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(13f)
+            setPadding(dp(8f), dp(9f), dp(8f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { connectBestBySpeed() }
+        }
+        actionBar.addView(bestPingBtn)
+        actionBar.addView(bestSpeedBtn)
+        root.addView(actionBar)
+
+        // Live Inline Speed Test Progress Banner
+        inlineSpeedBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox("#224F46E5", "#6D4AFF", 11f)
+            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16f), 0, dp(16f), dp(6f))
+            }
+        }
+        inlineSpeedText = makeLabel("", 11f, "#A78BFA", bold = true)
+        inlineSpeedBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progress = 0
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4f)).apply { topMargin = dp(4f) }
+        }
+        inlineSpeedBanner.addView(inlineSpeedText)
+        inlineSpeedBanner.addView(inlineSpeedBar)
+        root.addView(inlineSpeedBanner)
+
+        // Search Box + Ping All + Speedometer Studio Row
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), 0, dp(16f), dp(6f))
+        }
+        searchBox = EditText(this).apply {
+            hint = T("SearchHint")
+            typeface = AppFonts.regular(this@MainActivity)
+            setHintTextColor(Color.parseColor(txtMuted))
+            setTextColor(Color.parseColor(txtPrimary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            isSingleLine = true
+            background = makeRoundedBox(bgInput, borderCol, 12f)
+            setPadding(dp(12f), dp(8.5f), dp(12f), dp(8.5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6f)
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    searchQuery = s?.toString()?.trim().orEmpty()
+                    refreshVisibleServers()
+                }
+            })
+        }
+        pingAllBtn = makeChip(T("PingShort"), bgCardElevated, borderCol, txtPrimary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5f) }
+            setOnClickListener { pingAllAndSort() }
+        }
+        speedAllBtn = makeChip(T("SpeedShort"), bgCardElevated, "#666D4AFF", txtPrimary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+            setOnClickListener { showSpeedTestDialog() }
+        }
+        searchRow.addView(searchBox)
+        searchRow.addView(pingAllBtn)
+        searchRow.addView(speedAllBtn)
+        root.addView(searchRow)
+
+        serverAdapter = ServerListAdapter()
+        serversListView = ListView(this).apply {
+            divider = null
+            dividerHeight = dp(8f)
+            setPadding(dp(16f), dp(4f), dp(16f), dp(16f))
+            clipToPadding = false
+            adapter = serverAdapter
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        root.addView(serversListView)
+
+        return root
+    }
+
+    // ==================== SCREEN 3 & 4: EXTERNAL SUBS & DIAGNOSTICS ====================
+
+    private fun buildSubsScreen(): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), dp(12f), dp(16f), dp(8f))
+        }
+        hdr.addView(makeChip(T("BackHome"), bgCardElevated, borderCol, txtPrimary).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) }
+            setOnClickListener { switchScreen("Home") }
+        })
+        hdr.addView(makeChip(T("UpdateAll"), bgCardElevated, borderCol, txtPrimary).apply {
+            setOnClickListener { updateAllExtSubs() }
+        })
+        hdr.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, dp(1f), 1f) })
+        hdr.addView(TextView(this).apply {
+            text = T("AddExtSub")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            background = makeAccentGradient(11f)
+            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+            setOnClickListener { showAddExtSubDialog() }
+        })
+        root.addView(hdr)
+
+        subsAdapter = SubListAdapter()
+        subsListView = ListView(this).apply {
+            divider = null
+            dividerHeight = dp(8f)
+            setPadding(dp(16f), dp(6f), dp(16f), dp(16f))
+            clipToPadding = false
+            adapter = subsAdapter
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        root.addView(subsListView)
+        return root
+    }
+
+    private fun buildLogsScreen(): LinearLayout {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), dp(12f), dp(16f), dp(8f))
+        }
+        hdr.addView(makeChip(T("BackHome"), bgCardElevated, borderCol, txtPrimary).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) }
+            setOnClickListener { switchScreen("Home") }
+        })
+        hdr.addView(TextView(this).apply {
+            text = "🩺 Test Tunnel"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            background = makeAccentGradient(11f)
+            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) }
+            setOnClickListener { verifyActiveTunnelNow() }
+        })
+        hdr.addView(makeChip("Clear", bgCardElevated, borderCol, txtPrimary).apply {
+            setOnClickListener { VpnStateBus.clearLogs() }
+        })
+        root.addView(hdr)
+
+        logsTextView = makeLabel("", 11f, "#A78BFA").apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+        }
+        logsScrollView = ScrollView(this).apply {
+            background = makeRoundedBox(bgInput, borderCol, 14f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                setMargins(dp(16f), dp(4f), dp(16f), dp(16f))
+            }
+            addView(logsTextView)
+        }
+        root.addView(logsScrollView)
+        return root
+    }
+
+    // ==================== FULL-SCREEN CYBER 3-MODE LOGIN OVERLAY ====================
+
+    private fun buildLoginOverlay(): FrameLayout {
+        val frame = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        frame.addView(CyberGlobeView(this).apply { isLightMode = settings.isLightTheme })
+
+        val sv = ScrollView(this).apply {
+            isFillViewport = true
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(22f), dp(18f), dp(22f), dp(24f))
+        }
+
+        val topTools = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        topTools.addView(makeChip("FA / EN", bgCard, borderCol, "#A78BFA").apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
+            setOnClickListener {
+                settings.language = if (settings.language == "fa") "en" else "fa"
+                storage.saveSettings(settings)
+                rebuildEntireScreen()
+            }
+        })
+        topTools.addView(makeChip("🌓", bgCard, borderCol, "#A78BFA").apply {
+            setOnClickListener {
+                settings.isLightTheme = !settings.isLightTheme
+                storage.saveSettings(settings)
+                rebuildEntireScreen()
+            }
+        })
+        box.addView(topTools)
+
+        // Glowing Logo Ring
+        val logoRing = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox("#14818CF8", "#8B5CF6", 48f)
+            setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+            layoutParams = LinearLayout.LayoutParams(dp(96f), dp(96f)).apply { topMargin = dp(18f); bottomMargin = dp(10f) }
+        }
+        logoRing.addView(ImageView(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setImageResource(R.drawable.seyyed_logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        })
+        box.addView(logoRing)
+
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        brand.addView(makeLabel("SEYYED", 23f, txtPrimary, bold = true))
+        brand.addView(makeLabel("VPN", 23f, "#818CF8", bold = true))
+        box.addView(brand)
+
+        box.addView(makeLabel(T("LoginSub"), 13f, txtMuted).apply {
+            setPadding(0, dp(3f), 0, dp(18f))
+        })
+
+        // 3 Segmented Mode Tabs
+        val modeBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = makeRoundedBox(bgCard, borderCol, 14f)
+            setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14f)
+            }
+        }
+        loginTabUser = makeChip(T("ModeUser"), bgCard, bgCard, txtPrimary).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { setLoginModeUi("user") }
+        }
+        loginTabSub = makeChip(T("ModeSub"), bgCard, bgCard, txtPrimary).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { setLoginModeUi("sub") }
+        }
+        loginTabCode = makeChip(T("ModeCode"), bgCard, bgCard, txtPrimary).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { setLoginModeUi("code") }
+        }
+        modeBar.addView(loginTabUser); modeBar.addView(loginTabSub); modeBar.addView(loginTabCode)
+        box.addView(modeBar)
+
+        val formCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, "#4D818CF8", 20f)
+            setPadding(dp(18f), dp(18f), dp(18f), dp(18f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        loginSubUrlInput = makeEdit(T("SubUrlLabel"), ltr = true).apply { visibility = View.GONE }
+        loginCodeInput = makeEdit(T("CodeLabel"), ltr = true).apply { visibility = View.GONE }
+        formCard.addView(loginSubUrlInput)
+        formCard.addView(loginCodeInput)
+
+        loginHintText = makeLabel("", 11.5f, "#C4B5FD").apply {
+            background = makeRoundedBox("#246366F1", "#818CF8", 11f)
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8f); bottomMargin = dp(8f)
+            }
+        }
+        formCard.addView(loginHintText)
+
+        loginCredsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        loginUserInput = makeEdit(T("Username"), ltr = true)
+        loginPassInput = makeEdit(T("Password"), ltr = true, password = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) }
+        }
+        loginCredsBox.addView(loginUserInput)
+        loginCredsBox.addView(loginPassInput)
+        formCard.addView(loginCredsBox)
+
+        loginSubmitBtn = TextView(this).apply {
+            text = T("BtnLogin")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(13f)
+            setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(16f)
+            }
+            setOnClickListener { submitLoginFlow() }
+        }
+        formCard.addView(loginSubmitBtn)
+        box.addView(formCard)
+
+        sv.addView(box)
+        frame.addView(sv)
+        setLoginModeUi(loginMode)
+        return frame
+    }
+
+    private fun setLoginModeUi(mode: String) {
+        loginMode = mode
+        subPendingMode = ""
+        codeNeedsSetup = false
+        loginHintText.visibility = View.GONE
+
+        fun styleBtn(b: TextView, active: Boolean) {
+            b.background = if (active) makeAccentGradient(10f) else makeRoundedBox(bgCard, bgCard, 10f)
+            b.setTextColor(if (active) Color.WHITE else Color.parseColor(txtPrimary))
+        }
+
+        styleBtn(loginTabUser, mode == "user")
+        styleBtn(loginTabSub, mode == "sub")
+        styleBtn(loginTabCode, mode == "code")
+
+        loginSubUrlInput.visibility = if (mode == "sub") View.VISIBLE else View.GONE
+        loginCodeInput.visibility = if (mode == "code") View.VISIBLE else View.GONE
+        loginCredsBox.visibility = if (mode == "user") View.VISIBLE else View.GONE
+
+        loginSubmitBtn.text = if (mode == "user") T("BtnLogin") else T("BtnVerify")
+    }
+
+    private fun submitLoginFlow() {
+        loginSubmitBtn.isEnabled = false
+        uiScope.launch {
+            try {
+                when (loginMode) {
+                    "user" -> {
+                        val u = loginUserInput.text?.toString()?.trim().orEmpty()
+                        val p = loginPassInput.text?.toString().orEmpty()
+                        if (u.isBlank() || p.isBlank()) throw IllegalStateException("Enter username & password")
+                        val res = BackendApi.login(u, p, settings.deviceId)
+                        onLoginCompleted(res)
+                    }
+                    "sub" -> {
+                        val url = loginSubUrlInput.text?.toString()?.trim().orEmpty()
+                        if (url.isBlank()) throw IllegalStateException("Enter subscription URL")
+                        if (subPendingMode.isEmpty()) {
+                            val obj = BackendApi.inspectSub(url)
+                            val act = obj.optString("action")
+                            subPendingMode = if (act == "CREATE_CREDENTIALS") "register" else "unlock"
+                            val msg = if (settings.language == "fa") obj.optString("message_fa") else obj.optString("message_en")
+                            loginHintText.text = msg
+                            loginHintText.visibility = View.VISIBLE
+                            loginCredsBox.visibility = View.VISIBLE
+                            loginSubmitBtn.text = T("BtnSaveBind")
+                        } else {
+                            val u = loginUserInput.text?.toString()?.trim().orEmpty()
+                            val p = loginPassInput.text?.toString().orEmpty()
+                            val res = BackendApi.completeSub(url, subPendingMode, u, p, settings.deviceId)
+                            onLoginCompleted(res)
+                        }
+                    }
+                    "code" -> {
+                        val code = loginCodeInput.text?.toString()?.trim().orEmpty()
+                        if (code.isBlank()) throw IllegalStateException("Enter access code")
+                        val u = if (codeNeedsSetup) loginUserInput.text?.toString()?.trim() else null
+                        val p = if (codeNeedsSetup) loginPassInput.text?.toString() else null
+                        val raw = BackendApi.authCodeRaw(code, u, p, settings.deviceId)
+                        if (raw.optString("action") == "CREATE_CREDENTIALS") {
+                            codeNeedsSetup = true
+                            val msg = if (settings.language == "fa") raw.optString("message_fa") else raw.optString("message_en")
+                            loginHintText.text = msg
+                            loginHintText.visibility = View.VISIBLE
+                            loginCredsBox.visibility = View.VISIBLE
+                            loginSubmitBtn.text = T("BtnSaveBind")
+                        } else {
+                            val res = BackendApi.parseSyncObject(raw, settings.deviceId)
+                            onLoginCompleted(res)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                toast(e.message ?: "Login error")
+            } finally {
+                loginSubmitBtn.isEnabled = true
+            }
+        }
+    }
+
+    private fun onLoginCompleted(res: SyncPayloadResult) {
+        applySyncResult(res)
+        loginPassInput.setText("")
+        loginOverlay.visibility = View.GONE
+        if (!settings.tutorialDone) {
+            showTutorialStep(1)
+        }
+        uiScope.launch {
+            val untested = allProfiles.filter { it.latencyMs == -1 }
+            if (untested.isNotEmpty()) {
+                NetworkTester.pingAll(untested, settings) { serverAdapter.notifyDataSetChanged(); updateActiveHeroCard() }
+            }
+        }
+    }
+
+    private suspend fun syncAccountSilent(notifyUser: Boolean) {
+        try {
+            val res = BackendApi.syncSession(vault.sessionToken, settings.deviceId)
+            applySyncResult(res)
+            if (notifyUser) toast(if (settings.language == "fa") "اشتراک همگام‌سازی شد" else "Account synced")
+        } catch (e: Exception) {
+            val m = e.message.orEmpty()
+            if (m.contains("expired", true) || m.contains("revoked", true) || m.contains("منقضی")) {
+                performLogout()
+            } else if (notifyUser) {
+                toast(m)
+            }
+        }
+    }
+
+    private fun applySyncResult(res: SyncPayloadResult) {
+        val favSet = vault.accountProfiles
+            .filter { it.isFavorite }
+            .map { "${it.address}:${it.port}:${it.protocol}".lowercase() }
+            .toSet()
+        if (res.sessionToken.isNotBlank()) vault.sessionToken = res.sessionToken
+        vault.account = res.account
+        res.lockedProfiles.forEach {
+            if (favSet.contains("${it.address}:${it.port}:${it.protocol}".lowercase())) {
+                it.isFavorite = true
+            }
+        }
+        vault.accountProfiles = res.lockedProfiles.toMutableList()
+        storage.saveVault(vault)
+
+        rebuildCombinedProfiles()
+        updateAccountPillUi()
+        refreshVisibleServers()
+        showAnnouncementIfNew(res.announcements)
+    }
+
+    private fun performLogout() {
+        speedTestJob?.cancel()
+        stopVpnService()
+        vault.sessionToken = ""
+        vault.account = null
+        vault.accountProfiles.clear()
+        storage.saveVault(vault)
+        rebuildCombinedProfiles()
+        refreshVisibleServers()
+        setLoginModeUi("user")
+        loginOverlay.visibility = View.VISIBLE
+    }
+
+    private fun rebuildCombinedProfiles() {
+        val prevKey = selectedProfile?.let { "${it.address}:${it.port}:${it.protocol}".lowercase() }
+        allProfiles.clear()
+        allProfiles.addAll(vault.accountProfiles)
+        allProfiles.addAll(vault.externalProfiles)
+        CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
+
+        selectedProfile = if (prevKey != null) {
+            allProfiles.firstOrNull { "${it.address}:${it.port}:${it.protocol}".lowercase() == prevKey }
+                ?: allProfiles.firstOrNull()
+        } else {
+            allProfiles.firstOrNull { it.id == settings.selectedServerId } ?: allProfiles.firstOrNull()
+        }
+    }
+
+    private fun updateAccountPillUi() {
+        if (!::accountPillUserText.isInitialized) return
+        val acc = vault.account
+        val isFa = settings.language == "fa"
+        if (acc == null) {
+            accountPillUserText.text = "—"
+            accountPillExpText.text = T("UnlimitedLong")
+            homeQuotaText.text = "0.00 GB / ∞"
+            homeQuotaPctText.text = ""
+            homeQuotaPctValue = 0
+            return
+        }
+        accountPillUserText.text = acc.appUsername.ifBlank { acc.pgUsername }
+
+        if (acc.totalBytes > 0L) {
+            val pct = ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+            homeQuotaText.text = "${SubscriptionItem.formatBytes(acc.usedBytes)} / ${SubscriptionItem.formatBytes(acc.totalBytes)}"
+            homeQuotaPctText.text = "$pct%"
+            homeQuotaPctValue = pct
+            homeQuotaColorHex = when {
+                pct >= 90 -> "#FF5C5C"
+                pct >= 75 -> "#FF9E2C"
+                else -> "#4CD08A"
+            }
+        } else {
+            homeQuotaText.text = if (isFa) {
+                "${SubscriptionItem.formatBytes(acc.usedBytes)} / نامحدود"
+            } else {
+                "${SubscriptionItem.formatBytes(acc.usedBytes)} / Unlimited"
+            }
+            homeQuotaPctText.text = "∞"
+            homeQuotaPctValue = 16
+            homeQuotaColorHex = "#4CD08A"
+        }
+
+        val trackParent = homeQuotaFillView.parent as? View
+        if (trackParent != null && trackParent.width > 0) {
+            val w = (trackParent.width * (homeQuotaPctValue / 100f)).toInt().coerceAtLeast(dp(4f))
+            homeQuotaFillView.background = makeRoundedBox(homeQuotaColorHex, homeQuotaColorHex, 3f)
+            homeQuotaFillView.layoutParams = FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        } else {
+            homeQuotaFillView.post {
+                val tp = homeQuotaFillView.parent as? View ?: return@post
+                if (tp.width > 0) {
+                    val w = (tp.width * (homeQuotaPctValue / 100f)).toInt().coerceAtLeast(dp(4f))
+                    homeQuotaFillView.background = makeRoundedBox(homeQuotaColorHex, homeQuotaColorHex, 3f)
+                    homeQuotaFillView.layoutParams = FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+                }
+            }
+        }
+
+        if (acc.expireUnix > 0L) {
+            val diff = (acc.expireUnix * 1000L) - System.currentTimeMillis()
+            if (diff <= 0L) {
+                accountPillExpText.text = T("ExpiredLong")
+                accountPillExpText.setTextColor(Color.parseColor("#FF5C5C"))
+                accountExpPillBox.background = makeRoundedBox("#24FF5C5C", "#66FF5C5C", 9f)
+                homeAccDot.background = makeCircle("#FF5C5C")
+            } else {
+                val days = ((diff / (1000L * 3600L * 24L)) + 1L).toInt()
+                accountPillExpText.text = "$days ${T("DaysLeftLong")}"
+                val low = days <= 5
+                val fg = if (low) "#FF9E2C" else "#4CD08A"
+                accountPillExpText.setTextColor(Color.parseColor(fg))
+                accountExpPillBox.background = makeRoundedBox(if (low) "#24FF9E2C" else "#1E4CD08A", if (low) "#66FF9E2C" else "#554CD08A", 9f)
+                homeAccDot.background = makeCircle(fg)
+            }
+        } else {
+            accountPillExpText.text = T("UnlimitedLong")
+            accountPillExpText.setTextColor(Color.parseColor("#4CD08A"))
+            accountExpPillBox.background = makeRoundedBox("#1E4CD08A", "#554CD08A", 9f)
+            homeAccDot.background = makeCircle("#4CD08A")
+        }
+    }
+
+    // ==================== TUTORIAL & IN-APP UPDATER ====================
+
+    private fun showTutorialStep(step: Int) {
+        val s = step.coerceIn(1, 4)
+        @Suppress("DEPRECATION")
+        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle(T("Tut${s}T"))
+            .setMessage(T("Tut${s}B"))
+            .setCancelable(false)
+            .setNeutralButton("Skip") { _, _ ->
+                settings.tutorialDone = true
+                storage.saveSettings(settings)
+            }
+            .setPositiveButton(if (s < 4) "Next ($s/4)" else "Done!") { _, _ ->
+                if (s < 4) showTutorialStep(s + 1)
+                else {
+                    settings.tutorialDone = true
+                    storage.saveSettings(settings)
+                }
+            }
+            .show()
+    }
+
+    private fun showUpdateModal(upd: UpdateCheckInfo) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#131724"))
+            setPadding(dp(18f), dp(16f), dp(18f), dp(12f))
+        }
+        val notes = if (settings.language == "fa" && upd.changelogFa.isNotBlank()) upd.changelogFa else upd.changelogEn.ifBlank { upd.changelogFa }
+        container.addView(makeLabel("v${upd.versionName}", 14f, "#A78BFA", bold = true))
+        container.addView(makeLabel(notes, 12.5f, "#FFFFFF").apply { setPadding(0, dp(6f), 0, dp(10f)) })
+        if (upd.isForce) {
+            container.addView(makeLabel(T("ForceUpdate"), 11.5f, "#FCA5A5", bold = true).apply { setPadding(0, 0, 0, dp(10f)) })
+        }
+
+        @Suppress("DEPRECATION")
+        val builder = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle(T("UpdateTitle"))
+            .setView(container)
+            .setCancelable(!upd.isForce)
+            .setPositiveButton(T("UpdateNow"), null)
+
+        if (!upd.isForce) builder.setNegativeButton(T("UpdateLater"), null)
+
+        val dialog = builder.create()
+        dialog.setOnShowListener {
+            val btn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            btn?.setOnClickListener {
+                try {
+                    val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(browserIntent)
+                    if (!upd.isForce) dialog.dismiss()
+                } catch (e: Exception) {
+                    toast("Error: ${e.message}")
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showAnnouncementIfNew(list: List<AnnouncementItem>) {
+        if (list.isEmpty()) return
+        val top = list.first()
+        if (top.id <= settings.dismissedAnnId) return
+        activeAnnId = top.id
+        val isFa = settings.language == "fa"
+        annTitleView.text = if (isFa || top.titleEn.isBlank()) top.titleFa else top.titleEn
+        annBodyView.text = if (isFa || top.bodyEn.isBlank()) top.bodyFa else top.bodyEn
+        annBanner.visibility = View.VISIBLE
+    }
+
+    // ==================== EXTERNAL SUBSCRIPTIONS ====================
+
+    private fun showAddExtSubDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#101A2D"))
+            setPadding(dp(18f), dp(16f), dp(18f), dp(10f))
+        }
+        val nameIn = makeEdit("Name (Optional)")
+        val urlIn = makeEdit("https://...", ltr = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) }
+        }
+        box.addView(nameIn); box.addView(urlIn)
+
+        @Suppress("DEPRECATION")
+        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle(T("AddExtSub"))
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Import") { _, _ ->
+                val url = urlIn.text?.toString()?.trim().orEmpty()
+                val nm = nameIn.text?.toString()?.trim().orEmpty()
+                if (url.startsWith("http", true)) {
+                    uiScope.launch {
+                        try {
+                            val sub = SubscriptionItem(name = nm.ifBlank { "ExtSub ${vault.externalSubs.size + 1}" }, url = url)
+                            val fetched = SubscriptionFetcher.fetch(sub)
+                            vault.externalSubs.add(sub)
+                            vault.externalProfiles.addAll(fetched)
+                            storage.saveVault(vault)
+                            rebuildCombinedProfiles()
+                            subsAdapter.notifyDataSetChanged()
+                            refreshVisibleServers()
+                            toast("Added ${fetched.size} locked servers")
+                        } catch (e: Exception) {
+                            toast("Error: ${e.message}")
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun updateAllExtSubs() {
+        if (vault.externalSubs.isEmpty()) return
+        uiScope.launch {
+            for (s in vault.externalSubs.toList()) {
+                try {
+                    val fetched = SubscriptionFetcher.fetch(s)
+                    vault.externalProfiles.removeAll { it.subscriptionId == s.id }
+                    vault.externalProfiles.addAll(fetched)
+                } catch (_: Exception) {}
+            }
+            storage.saveVault(vault)
+            rebuildCombinedProfiles()
+            subsAdapter.notifyDataSetChanged()
+            refreshVisibleServers()
+            toast("Updated")
+        }
+    }
+
+    // ==================== VPN STATE OBSERVERS & LIVE HEARTBEAT KICK ====================
+
+    private fun observeVpnState() {
+        uiScope.launch {
+            VpnStateBus.snapshot.collect { snap ->
+                val prev = latestSnapshot.state
+                latestSnapshot = snap
+                applySnapshotToHero(snap)
+                if (snap.kickedReason.isNotBlank()) {
+                    val reason = snap.kickedReason
+                    VpnStateBus.update { it.copy(kickedReason = "") }
+                    handleServerKickOnUi(reason)
+                    return@collect
+                }
+                if (snap.state == TunnelState.CONNECTED && prev != TunnelState.CONNECTED) {
+                    verifyActiveTunnelBackground()
+                }
+                serverAdapter.notifyDataSetChanged()
+            }
+        }
+        uiScope.launch {
+            VpnStateBus.logs.collect { lines ->
+                logsTextView.text = lines.joinToString("\n")
+                if (currentScreen == "Logs") logsScrollView.post { logsScrollView.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+    }
+
+    private fun handleServerKickOnUi(reason: String) {
+        performLogout()
+        loginHintText.text = reason
+        loginHintText.visibility = View.VISIBLE
+        Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+    }
+
+    private fun applySnapshotToHero(snap: VpnUiSnapshot) {
+        if (!::powerButtonView.isInitialized) return
+        powerButtonView.tunnelState = snap.state
+        globeView.isConnected = (snap.state == TunnelState.CONNECTED)
+
+        when (snap.state) {
+            TunnelState.CONNECTING -> {
+                statusDotView.background = makeCircle("#A78BFA")
+                timerHudPill.background = makeRoundedBox(bgCard, "#66818CF8", 16f)
+                securitySubTextView.text = T("Connecting")
+                securitySubTextView.setTextColor(Color.parseColor("#A78BFA"))
+                statusTextView.text = T("Connecting")
+                statusTextView.setTextColor(Color.parseColor("#A78BFA"))
+            }
+            TunnelState.CONNECTED -> {
+                statusDotView.background = makeCircle("#4CD08A")
+                timerHudPill.background = makeRoundedBox(bgCard, "#664CD08A", 16f)
+                securitySubTextView.text = T("SecuredConn")
+                securitySubTextView.setTextColor(Color.parseColor("#4CD08A"))
+                val sel = selectedProfile
+                if (sel != null && snap.activeServerId.isNotBlank() && sel.id != snap.activeServerId) {
+                    statusTextView.text = if (settings.language == "fa") {
+                        "تغییر اتصال به ${sel.name}"
+                    } else {
+                        "Tap to switch to ${sel.name}"
+                    }
+                    statusTextView.setTextColor(Color.parseColor("#818CF8"))
+                } else {
+                    statusTextView.text = T("Connected")
+                    statusTextView.setTextColor(Color.parseColor("#4CD08A"))
+                }
+                downSpeedText.text = "${SubscriptionItem.formatBytes(snap.downBps)}/s"
+                upSpeedText.text = "${SubscriptionItem.formatBytes(snap.upBps)}/s"
+                sessionTrafficText.text = "\u2066${SubscriptionItem.formatBytes(snap.sessionBytes)}\u2069"
+            }
+            TunnelState.DISCONNECTED -> {
+                statusDotView.background = makeCircle("#64748B")
+                timerHudPill.background = makeRoundedBox(bgCard, borderCol, 16f)
+                securitySubTextView.text = T("ReadyConn")
+                securitySubTextView.setTextColor(Color.parseColor(txtMuted))
+                statusTextView.text = T("Disconnected")
+                statusTextView.setTextColor(Color.parseColor(txtSecondary))
+                timerTextView.text = "00:00:00"
+                downSpeedText.text = "0.0 KB/s"
+                upSpeedText.text = "0.0 KB/s"
+            }
+        }
+        updateConnectedHeroCard()
+    }
+
+    private fun updateConnectedHeroCard() {
+        if (!::connectedHeroCard.isInitialized) return
+        val activeSrv = allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: selectedProfile
+        if (latestSnapshot.state != TunnelState.CONNECTED || activeSrv == null) {
+            connectedHeroCard.visibility = View.GONE
+            return
+        }
+        connectedHeroCard.visibility = View.VISIBLE
+        connHeroFlag.countryCode = activeSrv.countryCode
+        connHeroName.text = activeSrv.name
+        connHeroIp.text = "\u2066🌐 ${if (ipMasked) "•••.•••.•••.•••" else publicIp}\u2069"
+        connHeroSignal.latencyMs = if (activeSrv.latencyMs > 0) activeSrv.latencyMs else 120
+        connHeroPing.text = if (activeSrv.latencyMs > 0) "${activeSrv.latencyMs} ms" else "ONLINE"
+        connHeroDown.text = "${SubscriptionItem.formatBytes(latestSnapshot.downBps)}/s"
+        connHeroUp.text = "${SubscriptionItem.formatBytes(latestSnapshot.upBps)}/s"
+    }
+
+    private fun startClockTicker() {
+        clockJob = uiScope.launch {
+            var idleTick = 0
+            while (isActive) {
+                delay(1000L)
+                if (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.connectedSinceMs > 0L) {
+                    val sec = ((System.currentTimeMillis() - latestSnapshot.connectedSinceMs) / 1000L).coerceAtLeast(0L)
+                    val h = sec / 3600L; val m = (sec % 3600L) / 60L; val s = sec % 60L
+                    timerTextView.text = String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+                } else if (latestSnapshot.state == TunnelState.DISCONNECTED && vault.sessionToken.isNotBlank()) {
+                    idleTick++
+                    if (idleTick % 6 == 0) {
+                        val hb = BackendApi.checkHeartbeat(vault.sessionToken, settings.deviceId)
+                        if (hb.shouldKick && vault.sessionToken.isNotBlank()) {
+                            val reason = if (settings.language == "fa") {
+                                hb.reasonFa.ifBlank { "حساب کاربری شما توسط مدیریت مسدود شد." }
+                            } else {
+                                hb.reasonEn.ifBlank { "Account suspended by admin." }
+                            }
+                            handleServerKickOnUi(reason)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onPowerButtonClicked() {
+        if (latestSnapshot.state == TunnelState.CONNECTED) {
+            val sel = selectedProfile
+            if (sel != null && latestSnapshot.activeServerId.isNotBlank() && sel.id != latestSnapshot.activeServerId) {
+                uiScope.launch {
+                    ensureFreshParsedProfiles()
+                    val refreshed = allProfiles.firstOrNull { it.address == sel.address && it.port == sel.port && it.name == sel.name } ?: sel
+                    requestAndStartVpn(refreshed)
+                }
+                return
+            }
+            stopVpnService()
+            return
+        }
+        if (latestSnapshot.state == TunnelState.CONNECTING) {
+            stopVpnService()
+            return
+        }
+        if (selectedProfile == null) selectedProfile = visibleProfiles.firstOrNull() ?: allProfiles.firstOrNull()
+        val p = selectedProfile ?: run { toast("Sync account first"); return }
+        uiScope.launch {
+            ensureFreshParsedProfiles()
+            val refreshed = allProfiles.firstOrNull { it.address == p.address && it.port == p.port && it.name == p.name } ?: p
+            requestAndStartVpn(refreshed)
+        }
+    }
+
+    private fun requestAndStartVpn(profile: ServerProfile) {
+        selectedProfile = profile
+        settings.selectedServerId = profile.id
+        storage.saveSettings(settings)
+        updateActiveHeroCard()
+
+        val prepareIntent = VpnService.prepare(this)
+        if (prepareIntent != null) {
+            @Suppress("DEPRECATION")
+            startActivityForResult(prepareIntent, REQ_VPN_PERMISSION)
+        } else {
+            launchVpnService(profile.id)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_VPN_PERMISSION && resultCode == RESULT_OK) {
+            selectedProfile?.let { launchVpnService(it.id) }
+        }
+    }
+
+    private fun launchVpnService(serverId: String) {
+        val intent = Intent(this, WindRayVpnService::class.java).apply {
+            action = WindRayVpnService.ACTION_CONNECT
+            putExtra(WindRayVpnService.EXTRA_SERVER_ID, serverId)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+    }
+
+    private fun stopVpnService() {
+        startService(Intent(this, WindRayVpnService::class.java).apply { action = WindRayVpnService.ACTION_DISCONNECT })
+    }
+
+    private fun verifyActiveTunnelBackground() {
+        uiScope.launch {
+            delay(900L)
+            if (latestSnapshot.state != TunnelState.CONNECTED) return@launch
+            val delayMs = withContext(Dispatchers.IO) { WindRayVpnService.measureActiveDelayMs() }
+            if (delayMs > 0) {
+                selectedProfile?.latencyMs = delayMs.toInt()
+                updateActiveHeroCard()
+                serverAdapter.notifyDataSetChanged()
+            }
+            val exitIp = NetworkTester.fetchPublicIp(viaLocalHttpProxy = true)
+            if (!exitIp.startsWith("---")) { publicIp = exitIp; updateIpText() }
+        }
+    }
+
+    private fun verifyActiveTunnelNow() {
+        if (latestSnapshot.state != TunnelState.CONNECTED) return
+        uiScope.launch {
+            val delayMs = withContext(Dispatchers.IO) { WindRayVpnService.measureActiveDelayMs() }
+            val exitIp = NetworkTester.fetchPublicIp(viaLocalHttpProxy = true)
+            if (!exitIp.startsWith("---")) { publicIp = exitIp; updateIpText() }
+            if (delayMs > 0) toast("OK: $delayMs ms • IP: $publicIp") else toast("Timeout")
+        }
+    }
+
+    private fun toggleBypassIranQuick() {
+        settings.bypassIran = !settings.bypassIran
+        storage.saveSettings(settings)
+        updateBypassSwitchUi()
+        if (latestSnapshot.state == TunnelState.CONNECTED && selectedProfile != null) {
+            launchVpnService(selectedProfile!!.id)
+        }
+    }
+
+    private fun openAndroidSystemKillSwitch() {
+        try {
+            toast("Enable Always-on VPN & Block connections without VPN for SeyyedVPN")
+            startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+        } catch (_: Exception) {}
+    }
+
+    // ==================== PING ALL, BEST LINK & INDIVIDUAL / BATCH SPEED TEST ====================
+
+    private suspend fun ensureFreshParsedProfiles() {
+        if (initialSyncJob?.isActive == true) {
+            try { initialSyncJob?.join() } catch (_: Exception) {}
+        }
+        if (vault.sessionToken.isNotBlank() &&
+            vault.accountProfiles.any {
+                (it.protocol == "vless" && (it.method == "auto" || it.method == "none") && it.security == "none") ||
+                (it.method.startsWith("mlkem", ignoreCase = true) && it.network != "tcp-http")
+            }) {
+            syncAccountSilent(notifyUser = false)
+        }
+        if (vault.externalSubs.isNotEmpty() &&
+            vault.externalProfiles.any { it.method.startsWith("mlkem", ignoreCase = true) && it.network != "tcp-http" }) {
+            for (s in vault.externalSubs.toList()) {
+                try {
+                    val fetched = SubscriptionFetcher.fetch(s)
+                    vault.externalProfiles.removeAll { it.subscriptionId == s.id }
+                    vault.externalProfiles.addAll(fetched)
+                } catch (_: Exception) {}
+            }
+            storage.saveVault(vault)
+            rebuildCombinedProfiles()
+            refreshVisibleServers()
+        }
+    }
+
+    private fun pingAllAndSort() {
+        if (allProfiles.isEmpty()) return
+        serverAdapter.notifyDataSetChanged()
+        toast(if (settings.language == "fa") "در حال سنجش پینگ واقعی همه سرورها..." else "Measuring Real Delay (HTTP 204)...")
+        uiScope.launch {
+            ensureFreshParsedProfiles()
+            NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+            allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+            refreshVisibleServers()
+            updateActiveHeroCard()
+        }
+    }
+
+    private fun connectBestByPing() {
+        if (allProfiles.isEmpty()) return
+        bestPingBtn.isEnabled = false
+        uiScope.launch {
+            try {
+                ensureFreshParsedProfiles()
+                if (allProfiles.none { it.latencyMs > 0 }) {
+                    toast(if (settings.language == "fa") "در حال سنجش کمترین پینگ..." else "Measuring lowest latency...")
+                    NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+                }
+                val best = allProfiles.filter { it.latencyMs > 0 }.minByOrNull { it.latencyMs }
+                    ?: allProfiles.firstOrNull()
+                if (best != null) {
+                    allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+                    refreshVisibleServers()
+                    switchScreen("Home")
+                    requestAndStartVpn(best)
+                }
+            } finally {
+                bestPingBtn.isEnabled = true
+            }
+        }
+    }
+
+    private fun connectBestBySpeed() {
+        if (allProfiles.isEmpty()) return
+        bestSpeedBtn.isEnabled = false
+        uiScope.launch {
+            try {
+                ensureFreshParsedProfiles()
+                if (allProfiles.none { it.downMBps > 0.0 }) {
+                    if (allProfiles.none { it.latencyMs > 0 }) {
+                        toast(if (settings.language == "fa") "در حال انتخاب سرورهای کاندید..." else "Pinging candidate servers...")
+                        NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+                    }
+                    val top3 = allProfiles
+                        .filter { it.latencyMs > 0 }
+                        .sortedBy { it.latencyMs }
+                        .take(3)
+                        .ifEmpty { allProfiles.take(3) }
+
+                    inlineSpeedBanner.visibility = View.VISIBLE
+                    for ((idx, srv) in top3.withIndex()) {
+                        srv.isSpeedTesting = true
+                        serverAdapter.notifyDataSetChanged()
+                        val prefix = "[${idx + 1}/${top3.size}] "
+                        inlineSpeedText.text = "$prefix${srv.name} — ${T("SpeedPingPhase")}"
+                        inlineSpeedBar.progress = ((idx * 100) / top3.size.coerceAtLeast(1))
+                        val reuseActive = (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == srv.id)
+                        try {
+                            NetworkTester.runSpeedTest(srv, settings, reuseActive) { phase, dl, ul ->
+                                srv.downMBps = kotlin.math.round(dl * 10.0) / 10.0
+                                srv.upMBps = kotlin.math.round(ul * 10.0) / 10.0
+                                inlineSpeedText.text = when (phase) {
+                                    "ping" -> "$prefix${srv.name}: ${srv.latencyText} (Jitter ${srv.jitterText})"
+                                    "down" -> String.format(Locale.US, "%s%s: ↓ %.1f MB/s", prefix, srv.name, dl)
+                                    else -> String.format(Locale.US, "%s%s: ↓ %.1f ↑ %.1f MB/s", prefix, srv.name, dl, ul)
+                                }
+                                serverAdapter.notifyDataSetChanged()
+                            }
+                        } finally {
+                            srv.isSpeedTesting = false
+                            serverAdapter.notifyDataSetChanged()
+                        }
+                    }
+                    inlineSpeedBanner.visibility = View.GONE
+                }
+
+                val bestSpeed = allProfiles.sortedWith(
+                    compareByDescending<ServerProfile> { it.downMBps }
+                        .thenByDescending { it.upMBps }
+                        .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+                ).firstOrNull()
+
+                if (bestSpeed != null) {
+                    refreshVisibleServers()
+                    switchScreen("Home")
+                    requestAndStartVpn(bestSpeed)
+                }
+            } finally {
+                inlineSpeedBanner.visibility = View.GONE
+                bestSpeedBtn.isEnabled = true
+            }
+        }
+    }
+
+    private fun runSingleRowSpeedTest(target: ServerProfile) {
+        showSpeedTestDialog(autoStartTarget = target)
+    }
+
+    // ==================== NAVIGATION MENU & MODALS ====================
+
+    private fun showHamburgerMenuDialog() {
+        val isFa = settings.language == "fa"
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCard, "#7C5CFC", 20f)
+            setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
+        }
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10f))
+        }
+        head.addView(ImageView(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setImageResource(R.drawable.seyyed_logo)
+            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f)).apply { marginEnd = dp(10f) }
+        })
+        val headCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val brandRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        brandRow.addView(makeLabel("SEYYED", 15f, txtPrimary, bold = true))
+        brandRow.addView(makeLabel("VPN", 15f, "#818CF8", bold = true))
+        headCol.addView(brandRow)
+        val verInfo = "v${BackendApi.getInstalledVersionName(this)} (${BackendApi.getInstalledVersionCode(this)})"
+        headCol.addView(makeLabel("${T("MenuTitle")} • $verInfo", 11f, txtMuted))
+        head.addView(headCol)
+        container.addView(head)
+
+        // Account Quota Box inside Menu
+        vault.account?.let { acc ->
+            val qBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBox(bgInput, borderCol, 13f)
+                setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(12f)
+                }
+            }
+            val qTxt = if (acc.totalBytes > 0) {
+                "${SubscriptionItem.formatBytes(acc.usedBytes)} / ${SubscriptionItem.formatBytes(acc.totalBytes)}"
+            } else "${SubscriptionItem.formatBytes(acc.usedBytes)} / ∞"
+            qBox.addView(makeLabel("👤 ${acc.appUsername}   •   $qTxt", 11f, txtSecondary).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            })
+            val pct = if (acc.totalBytes > 0) ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 20
+            qBox.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100; progress = pct
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5f)).apply { topMargin = dp(6f) }
+            })
+            container.addView(qBox)
+        }
+
+        @Suppress("DEPRECATION")
+        val dlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(container)
+            .setCancelable(true)
+            .create()
+
+        fun addMenuBtn(title: String, active: Boolean = false, danger: Boolean = false, action: () -> Unit) {
+            val btn = TextView(this).apply {
+                text = title
+                typeface = AppFonts.bold(this@MainActivity)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+                background = when {
+                    active -> makeAccentGradient(12f)
+                    danger -> makeRoundedBox("#2A1018", "#EF4444", 12f)
+                    else -> makeRoundedBox(bgInput, borderCol, 12f)
+                }
+                setTextColor(
+                    when {
+                        active -> Color.WHITE
+                        danger -> Color.parseColor("#FB7185")
+                        else -> Color.parseColor(txtPrimary)
+                    }
+                )
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7f)
+                }
+                setOnClickListener {
+                    dlg.dismiss()
+                    action()
+                }
+            }
+            container.addView(btn)
+        }
+
+        addMenuBtn(T("MenuHome"), active = (currentScreen == "Home")) { switchScreen("Home") }
+        addMenuBtn(T("MenuServers"), active = (currentScreen == "Servers")) { switchScreen("Servers") }
+        addMenuBtn(T("MenuExtSubs"), active = (currentScreen == "Subs")) { switchScreen("Subs") }
+        addMenuBtn(T("MenuLogs"), active = (currentScreen == "Logs")) { switchScreen("Logs") }
+        addMenuBtn(T("MenuSpeed")) { showSpeedTestDialog() }
+        addMenuBtn(T("MenuSettings")) { showSettingsDialog() }
+        addMenuBtn(T("MenuTutorial")) { showTutorialStep(1) }
+        addMenuBtn(T("MenuLogout"), danger = true) { performLogout() }
+
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dlg.show()
+    }
+
+    private fun showSpeedTestDialog(autoStartTarget: ServerProfile? = null) {
+        val target0 = autoStartTarget ?: selectedProfile ?: visibleProfiles.firstOrNull() ?: allProfiles.firstOrNull()
+        if (target0 == null) {
+            toast(if (settings.language == "fa") "ابتدا یک سرور انتخاب کنید" else "Select a server first")
+            return
+        }
+        val isFa = settings.language == "fa"
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCard, "#6D4AFF", 24f)
+            setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
+        }
+
+        val hdrRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(11f))
+        }
+        hdrRow.addView(makeLabel(T("SpeedTitle"), 14.5f, txtPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val queueBadge = makeChip(if (target0.hasSpeedBadge) "TESTED" else "READY", "#226D4AFF", "#556D4AFF", "#A78BFA").apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+        }
+        hdrRow.addView(queueBadge)
+        container.addView(hdrRow)
+
+        val srvRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgInput, borderCol, 14f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val targetFlag = CountryFlagView(this).apply {
+            countryCode = target0.countryCode
+            isCircular = false
+            layoutParams = LinearLayout.LayoutParams(dp(44f), dp(29f)).apply { marginEnd = dp(11f) }
+        }
+        val targetCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val targetNameView = makeLabel(target0.name, 13f, txtPrimary, bold = true).apply {
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        val targetMetaView = makeLabel(target0.transportSummary, 10.2f, txtMuted).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        targetCol.addView(targetNameView)
+        targetCol.addView(targetMetaView)
+        srvRow.addView(targetFlag)
+        srvRow.addView(targetCol)
+        container.addView(srvRow)
+
+        // cc_ui_lab Radial Stage housing 180-Degree Semicircular SpeedGaugeView
+        val gaugeStage = FrameLayout(this).apply {
+            background = makeRoundedBox(bgInput, borderCol, 18f)
+            setPadding(dp(8f), dp(8f), dp(8f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val speedGauge = SpeedGaugeView(this).apply {
+            isLightMode = settings.isLightTheme
+            phase = if (target0.hasSpeedBadge) "done" else "idle"
+            phaseLabel = if (target0.hasSpeedBadge) "PEAK DL" else "READY"
+            layoutParams = FrameLayout.LayoutParams(dp(258f), dp(152f), Gravity.CENTER)
+        }
+        if (target0.hasSpeedBadge) speedGauge.setSpeedMBps(target0.downMBps)
+        gaugeStage.addView(speedGauge)
+        container.addView(gaugeStage)
+
+        // 4 Equal Telemetry Tiles: Ping | Jitter | Download | Upload (100% Windows Parity!)
+        val tilesRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+
+        val pingBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = makeRoundedBox(bgInput, "#444CD08A", 13f)
+            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.82f).apply { marginEnd = dp(5f) }
+        }
+        pingBox.addView(makeLabel("⚡ PING", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
+        val targetPingView = makeLabel(target0.latencyText, 12.8f, "#4CD08A", bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3f), 0, dp(1f))
+        }
+        pingBox.addView(targetPingView)
+        pingBox.addView(makeLabel("Latency", 8.8f, txtMuted).apply { gravity = Gravity.CENTER })
+
+        val jitterBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = makeRoundedBox(bgInput, "#44A78BFA", 13f)
+            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.82f).apply { marginEnd = dp(5f) }
+        }
+        jitterBox.addView(makeLabel("〰 ${T("JitterLabel")}", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
+        val targetJitterView = makeLabel(target0.jitterText, 12.8f, "#A78BFA", bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3f), 0, dp(1f))
+        }
+        jitterBox.addView(targetJitterView)
+        jitterBox.addView(makeLabel("Stability", 8.8f, txtMuted).apply { gravity = Gravity.CENTER })
+
+        val dlBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = makeRoundedBox(bgInput, "#4438BDF8", 13f)
+            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5f) }
+        }
+        dlBox.addView(makeLabel("↓ ${T("DownLabel")}", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
+        val dlValText = makeLabel(String.format(Locale.US, "%.1f MB/s", target0.downMBps), 12.8f, "#38BDF8", bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3f), 0, dp(1f))
+        }
+        val dlSubText = makeLabel(String.format(Locale.US, "%.1f Mbps", target0.downMBps * 8.0), 8.8f, txtMuted).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        dlBox.addView(dlValText); dlBox.addView(dlSubText)
+
+        val ulBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = makeRoundedBox(bgInput, "#44FF8A00", 13f)
+            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        ulBox.addView(makeLabel("↑ ${T("UpLabel")}", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
+        val ulValText = makeLabel(String.format(Locale.US, "%.1f MB/s", target0.upMBps), 12.8f, "#FF9E2C", bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3f), 0, dp(1f))
+        }
+        val ulSubText = makeLabel(String.format(Locale.US, "%.1f Mbps", target0.upMBps * 8.0), 8.8f, txtMuted).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        ulBox.addView(ulValText); ulBox.addView(ulSubText)
+
+        tilesRow.addView(pingBox); tilesRow.addView(jitterBox); tilesRow.addView(dlBox); tilesRow.addView(ulBox)
+        container.addView(tilesRow)
+
+        val phaseText = makeLabel(T("SpeedIdle"), 11.2f, txtSecondary).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(5f))
+        }
+        container.addView(phaseText)
+
+        val speedProg = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progress = 0
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5f)).apply { bottomMargin = dp(12f) }
+        }
+        container.addView(speedProg)
+
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        val btnSingle = TextView(this).apply {
+            text = T("BtnTestOne")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(12f)
+            setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5f) }
+        }
+        val btnAll = makeChip(T("SpeedAllBtn"), bgInput, "#6D4AFF", txtPrimary).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(5f) }
+            setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
+        }
+        actionsRow.addView(btnSingle); actionsRow.addView(btnAll)
+        container.addView(actionsRow)
+
+        @Suppress("DEPRECATION")
+        val dlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(container)
+            .setCancelable(true)
+            .create()
+
+        val closeBtn = makeChip(T("BtnClose"), bgInput, borderCol, txtMuted).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setOnClickListener {
+                speedTestJob?.cancel()
+                dlg.dismiss()
+            }
+        }
+        container.addView(closeBtn)
+
+        var modalRunning = false
+
+        fun updateGaugeUi(dl: Double, ul: Double) {
+            dlValText.text = String.format(Locale.US, "%.1f MB/s", dl)
+            dlSubText.text = String.format(Locale.US, "%.1f Mbps", dl * 8.0)
+            ulValText.text = String.format(Locale.US, "%.1f MB/s", ul)
+            ulSubText.text = String.format(Locale.US, "%.1f Mbps", ul * 8.0)
+        }
+
+        fun runModalQueue(queue: List<ServerProfile>) {
+            speedTestJob?.cancel()
+            modalRunning = true
+            btnSingle.text = T("StopSpeed")
+            btnAll.isEnabled = false
+            speedTestJob = uiScope.launch {
+                try {
+                    ensureFreshParsedProfiles()
+                    val activeQueue = queue.map { q ->
+                        allProfiles.firstOrNull { it.address == q.address && it.port == q.port && it.name == q.name } ?: q
+                    }
+                    for ((idx, srv) in activeQueue.withIndex()) {
+                        if (activeQueue.size > 1 && srv.latencyMs == 0) {
+                            // Skip already-known dead/Timeout servers in batch mode
+                            continue
+                        }
+                        srv.isSpeedTesting = true
+                        serverAdapter.notifyDataSetChanged()
+                        val prefix = if (queue.size > 1) "[${idx + 1}/${queue.size}] " else ""
+                        targetFlag.countryCode = srv.countryCode
+                        targetNameView.text = srv.name
+                        targetMetaView.text = srv.transportSummary
+                        targetPingView.text = srv.latencyText
+                        targetJitterView.text = srv.jitterText
+                        queueBadge.text = if (queue.size > 1) "${idx + 1}/${queue.size}" else "TESTING"
+                        updateGaugeUi(0.0, 0.0)
+                        speedGauge.resetScale()
+                        speedGauge.phase = "ping"
+                        speedGauge.phaseLabel = "PING & JITTER"
+                        phaseText.text = prefix + T("SpeedPingPhase")
+                        speedProg.progress = 8
+
+                        try {
+                            val reuseActive = (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == srv.id)
+                            NetworkTester.runSpeedTest(srv, settings, reuseActive) { phase, dl, ul ->
+                                targetPingView.text = srv.latencyText
+                                targetJitterView.text = srv.jitterText
+                                updateGaugeUi(dl, ul)
+                                when (phase) {
+                                    "ping" -> {
+                                        speedGauge.phase = "ping"
+                                        speedGauge.phaseLabel = if (srv.latencyMs > 0) "${srv.latencyMs} ms • J ${srv.jitterText}" else "PING & JITTER"
+                                        speedGauge.setSpeedMBps(0.0)
+                                        phaseText.text = prefix + T("SpeedPingPhase")
+                                        speedProg.progress = 16
+                                    }
+                                    "down" -> {
+                                        speedGauge.phase = "down"
+                                        speedGauge.phaseLabel = "↓ DOWNLOAD"
+                                        speedGauge.setSpeedMBps(dl)
+                                        phaseText.text = prefix + T("SpeedDownPhase")
+                                        speedProg.progress = (20 + dl * 3.0).toInt().coerceAtMost(56)
+                                    }
+                                    "up" -> {
+                                        speedGauge.phase = "up"
+                                        speedGauge.phaseLabel = "↑ UPLOAD"
+                                        speedGauge.setSpeedMBps(ul)
+                                        phaseText.text = prefix + T("SpeedUpPhase")
+                                        speedProg.progress = (58 + ul * 5.0).toInt().coerceAtMost(95)
+                                    }
+                                    "done" -> {
+                                        speedGauge.phase = "done"
+                                        speedGauge.phaseLabel = "✓ PEAK DL"
+                                        speedGauge.setSpeedMBps(dl)
+                                        queueBadge.text = "DONE ✓"
+                                        phaseText.text = prefix + T("SpeedDonePhase")
+                                        speedProg.progress = 100
+                                    }
+                                }
+                                serverAdapter.notifyDataSetChanged()
+                            }
+                            serverAdapter.notifyDataSetChanged()
+                            updateActiveHeroCard()
+                        } finally {
+                            srv.isSpeedTesting = false
+                            serverAdapter.notifyDataSetChanged()
+                        }
+                    }
+                    if (queue.size > 1) {
+                        allProfiles.sortWith(
+                            compareByDescending<ServerProfile> { it.downMBps }
+                                .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+                        )
+                        refreshVisibleServers()
+                    }
+                    speedProg.progress = 100
+                    phaseText.text = T("SpeedDonePhase")
+                } catch (_: CancellationException) {
+                    speedGauge.phase = "idle"
+                    speedGauge.phaseLabel = "STOPPED"
+                    speedGauge.setSpeedMBps(0.0)
+                    queueBadge.text = "IDLE"
+                    phaseText.text = T("SpeedIdle")
+                    speedProg.progress = 0
+                } finally {
+                    queue.forEach { it.isSpeedTesting = false }
+                    modalRunning = false
+                    btnSingle.text = T("BtnTestOne")
+                    btnAll.isEnabled = true
+                    serverAdapter.notifyDataSetChanged()
+                }
+            }
+        }
+
+        btnSingle.setOnClickListener {
+            if (modalRunning) speedTestJob?.cancel() else runModalQueue(listOf(target0))
+        }
+        btnAll.setOnClickListener {
+            val all = allProfiles.sortedBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+            if (all.isNotEmpty()) runModalQueue(all)
+        }
+        dlg.setOnDismissListener { speedTestJob?.cancel() }
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dlg.show()
+
+        if (autoStartTarget != null) {
+            runModalQueue(listOf(autoStartTarget))
+        }
+    }
+
+    private fun showSettingsDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#101A2D"))
+            setPadding(dp(18f), dp(16f), dp(18f), dp(10f))
+        }
+        val dnsIn = makeEdit("DNS", ltr = true).apply { setText(settings.remoteDns) }
+        val mtuIn = makeEdit("MTU", ltr = true).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(settings.mtu.toString())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) }
+        }
+        val lanChk = CheckBox(this).apply {
+            text = "Bypass LAN"; typeface = AppFonts.regular(this@MainActivity)
+            setTextColor(Color.WHITE); isChecked = settings.bypassLan
+        }
+        val irChk = CheckBox(this).apply {
+            text = "Bypass .ir"; typeface = AppFonts.regular(this@MainActivity)
+            setTextColor(Color.WHITE); isChecked = settings.bypassIran
+        }
+        box.addView(dnsIn); box.addView(mtuIn); box.addView(lanChk); box.addView(irChk)
+
+        @Suppress("DEPRECATION")
+        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("⚙ SeyyedVPN Settings")
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                settings.remoteDns = dnsIn.text?.toString()?.trim().orEmpty().ifBlank { "8.8.8.8" }
+                settings.mtu = mtuIn.text?.toString()?.toIntOrNull()?.coerceIn(1280, 9000) ?: 1400
+                settings.bypassLan = lanChk.isChecked
+                settings.bypassIran = irChk.isChecked
+                storage.saveSettings(settings)
+                updateBypassSwitchUi()
+                if (latestSnapshot.state == TunnelState.CONNECTED && selectedProfile != null) {
+                    launchVpnService(selectedProfile!!.id)
+                }
+            }
+            .show()
+    }
+
+    // ==================== NAVIGATION & LIST ADAPTERS ====================
+
+    private fun switchScreen(screen: String) {
+        currentScreen = screen
+        homeContainer.visibility = if (screen == "Home") View.VISIBLE else View.GONE
+        locationsContainer.visibility = if (screen == "Servers") View.VISIBLE else View.GONE
+        subsContainer.visibility = if (screen == "Subs") View.VISIBLE else View.GONE
+        logsContainer.visibility = if (screen == "Logs") View.VISIBLE else View.GONE
+
+        if (screen == "Servers") {
+            updateFavFilterButtonUi()
+            updateConnectedHeroCard()
+            refreshVisibleServers()
+        }
+        if (screen == "Subs") subsAdapter.notifyDataSetChanged()
+    }
+
+    private fun updateFavFilterButtonUi() {
+        if (!::favFilterBtn.isInitialized) return
+        favFilterBtn.background = if (favFilterOnly) makeAccentGradient(10f) else makeRoundedBox(bgCardElevated, borderCol, 10f)
+        favFilterBtn.setTextColor(if (favFilterOnly) Color.WHITE else Color.parseColor(txtPrimary))
+    }
+
+    private fun refreshVisibleServers() {
+        visibleProfiles.clear()
+        val q = searchQuery.lowercase()
+        for (p in allProfiles) {
+            if (favFilterOnly && !p.isFavorite) continue
+            if (q.isNotEmpty() && !p.name.lowercase().contains(q) && !p.countryCode.lowercase().contains(q) && !p.protocol.lowercase().contains(q)) continue
+            visibleProfiles.add(p)
+        }
+        if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+    }
+
+    private fun updateActiveHeroCard() {
+        val p = selectedProfile
+        if (p == null) {
+            activeFlagView.countryCode = "GL"
+            activeSignalView.latencyMs = -1
+            activeNameText.text = T("NoLocation")
+            activeMetaText.text = T("SelectBelow")
+            updateConnectedHeroCard()
+            return
+        }
+        activeFlagView.countryCode = p.countryCode
+        activeSignalView.latencyMs = p.latencyMs
+        activeNameText.text = p.name
+        val pingPart = if (p.latencyMs > 0) "${p.latencyMs} ms • " else ""
+        activeMetaText.text = "\u2066${pingPart}🔒 ${p.protocolBadge}\u2069"
+        updateConnectedHeroCard()
+    }
+
+    private fun updateBypassSwitchUi() {
+        val lp = bypassIrSwitchKnob.layoutParams as FrameLayout.LayoutParams
+        if (settings.bypassIran) {
+            bypassIrSwitchBg.background = makeRoundedBox("#22C55E", "#22C55E", 9f)
+            bypassIrSwitchKnob.background = makeCircle("#FFFFFF")
+            lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        } else {
+            bypassIrSwitchBg.background = makeRoundedBox("#223354", "#223354", 9f)
+            bypassIrSwitchKnob.background = makeCircle("#CBD5E1")
+            lp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        }
+        bypassIrSwitchKnob.layoutParams = lp
+    }
+
+    private fun updateIpText() {
+        publicIpText.text = if (ipMasked) "🌐 •••.•••.•••.•••" else "🌐 $publicIp"
+        updateConnectedHeroCard()
+    }
+
+    private inner class ServerListAdapter : BaseAdapter() {
+        override fun getCount(): Int = visibleProfiles.size
+        override fun getItem(position: Int): ServerProfile = visibleProfiles[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val p = getItem(position)
+            val isSelected = selectedProfile?.id == p.id
+            val isActive = latestSnapshot.state != TunnelState.DISCONNECTED && latestSnapshot.activeServerId == p.id
+
+            val row = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = if (isSelected || isActive) {
+                    makeRoundedBox(if (settings.isLightTheme) "#E7E4FF" else "#212844", "#818CF8", 16f)
+                } else {
+                    makeRoundedBox(bgCard, borderCol, 16f)
+                }
+                setPadding(dp(12f), dp(10.5f), dp(12f), dp(10.5f))
+            }
+
+            // Uncropped 3:2 Country Flag (12dp clean gap from Persian/English Country Name!)
+            row.addView(CountryFlagView(this@MainActivity).apply {
+                countryCode = p.countryCode
+                isCircular = false
+                layoutParams = LinearLayout.LayoutParams(dp(44f), dp(29f)).apply { marginEnd = dp(12f) }
+            })
+
+            // Clean Country Name + Calm Monospace Ping & Speed Subtitle (100% Windows Image 4 Parity!)
+            val col = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
+            }
+            col.addView(makeLabel(p.name, 13.5f, txtPrimary, bold = true).apply {
+                gravity = Gravity.START
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            val pingCol = when {
+                p.isSpeedTesting -> "#A78BFA"
+                p.latencyMs == 0 -> "#EF4444"
+                !p.hasSpeedBadge && p.latencyMs in 1..180 -> "#4CD08A"
+                else -> txtMuted
+            }
+            col.addView(makeLabel("\u2066${p.pingDisplayLine}\u2069", 10.5f, pingCol, bold = true).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                gravity = Gravity.START
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(3f)
+                }
+            })
+            row.addView(col)
+
+            // 4-Bar Cellular Signal Indicator
+            row.addView(SignalBarsView(this@MainActivity).apply {
+                latencyMs = p.latencyMs
+                layoutParams = LinearLayout.LayoutParams(dp(16f), dp(13f)).apply {
+                    marginStart = dp(4f)
+                    marginEnd = dp(7f)
+                }
+            })
+
+            // Favorite Star
+            row.addView(makeLabel(if (p.isFavorite) "★" else "☆", 14.5f, "#F59E0B", bold = true).apply {
+                setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
+                setOnClickListener {
+                    p.isFavorite = !p.isFavorite
+                    storage.saveVault(vault)
+                    refreshVisibleServers()
+                }
+            })
+
+            // Per-Server Individual Speedometer Studio Button
+            row.addView(makeChip(p.speedBtnText, bgCardElevated, borderCol, txtPrimary).apply {
+                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(3f)
+                    marginEnd = dp(7f)
+                }
+                setOnClickListener { runSingleRowSpeedTest(p) }
+            })
+
+            // Subtle Status / Selection Badge (NO Connect Button!)
+            val indBg = if (isActive) "#244CD08A" else bgInput
+            val indBorder = if (isActive) "#4CD08A" else if (isSelected) "#818CF8" else borderCol
+            val indFg = if (isActive) "#4CD08A" else if (isSelected) "#818CF8" else txtMuted
+            val indText = if (isActive) "✓" else "›"
+            row.addView(TextView(this@MainActivity).apply {
+                text = indText
+                typeface = AppFonts.bold(this@MainActivity)
+                setTextColor(Color.parseColor(indFg))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+                background = makeRoundedBox(indBg, indBorder, 12f)
+                layoutParams = LinearLayout.LayoutParams(dp(24f), dp(24f))
+            })
+
+            // Tapping a row ONLY selects that country and returns to Home Screen (user connects via big Power Button)
+            row.setOnClickListener {
+                selectedProfile = p
+                settings.selectedServerId = p.id
+                storage.saveSettings(settings)
+                updateActiveHeroCard()
+                applySnapshotToHero(latestSnapshot)
+                notifyDataSetChanged()
+                switchScreen("Home")
+            }
+
+            return row
+        }
+    }
+
+    private inner class SubListAdapter : BaseAdapter() {
+        override fun getCount(): Int = vault.externalSubs.size
+        override fun getItem(position: Int): SubscriptionItem = vault.externalSubs[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val sub = getItem(position)
+            val card = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBox(bgCard, borderCol, 16f)
+                setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+            }
+            val top = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val tCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
+            }
+            tCol.addView(makeLabel(sub.name, 13.5f, txtPrimary, bold = true).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            tCol.addView(makeLabel("🔒 ${sub.serverCount} locked servers", 11f, txtMuted).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            })
+            top.addView(tCol)
+
+            top.addView(makeChip("↻", bgInput, borderCol, "#A78BFA").apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
+                setOnClickListener {
+                    uiScope.launch {
+                        try {
+                            val fetched = SubscriptionFetcher.fetch(sub)
+                            vault.externalProfiles.removeAll { it.subscriptionId == sub.id }
+                            vault.externalProfiles.addAll(fetched)
+                            storage.saveVault(vault)
+                            rebuildCombinedProfiles()
+                            notifyDataSetChanged()
+                            refreshVisibleServers()
+                            toast("${sub.name} (${fetched.size})")
+                        } catch (e: Exception) {
+                            toast("Error: ${e.message}")
+                        }
+                    }
+                }
+            })
+
+            top.addView(makeChip("🗑", bgInput, borderCol, "#FB7185").apply {
+                setOnClickListener {
+                    vault.externalSubs.remove(sub)
+                    vault.externalProfiles.removeAll { it.subscriptionId == sub.id }
+                    storage.saveVault(vault)
+                    rebuildCombinedProfiles()
+                    notifyDataSetChanged()
+                    refreshVisibleServers()
+                }
+            })
+            card.addView(top)
+
+            val quotaRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(8f), 0, dp(4f))
+            }
+            quotaRow.addView(makeLabel(sub.usageText, 11f, txtSecondary).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                gravity = Gravity.START
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            quotaRow.addView(makeLabel(sub.expiryText, 11f, "#A78BFA", bold = true).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                gravity = Gravity.END
+            })
+            card.addView(quotaRow)
+
+            card.addView(ProgressBar(this@MainActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100; progress = sub.usagePercent
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5f))
+            })
+
+            return card
+        }
+    }
+
+    // ==================== VIEW HELPERS ====================
+
+    private fun makeLabel(txt: String, sp: Float, hexColor: String, bold: Boolean = false): TextView {
+        return TextView(this).apply {
+            text = txt
+            typeface = if (bold) AppFonts.bold(this@MainActivity) else AppFonts.regular(this@MainActivity)
+            includeFontPadding = false
+            setTextColor(Color.parseColor(hexColor))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+        }
+    }
+
+    private fun makeEdit(hintTxt: String, ltr: Boolean = false, password: Boolean = false): EditText {
+        return EditText(this).apply {
+            hint = hintTxt
+            typeface = AppFonts.regular(this@MainActivity)
+            setHintTextColor(Color.parseColor(txtMuted))
+            setTextColor(Color.parseColor(txtPrimary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            isSingleLine = true
+            if (ltr) layoutDirection = View.LAYOUT_DIRECTION_LTR
+            if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            background = makeRoundedBox(bgInput, borderCol, 12f)
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        }
+    }
+
+    private fun makeChip(label: String, bgHex: String, strokeHex: String, textHex: String): TextView {
+        return TextView(this).apply {
+            text = label
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor(textHex))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            gravity = Gravity.CENTER
+            background = makeRoundedBox(bgHex, strokeHex, 11f)
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+        }
+    }
+
+    private fun makeRoundedBox(bgHex: String, strokeHex: String, cornerDp: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(cornerDp)
+            setColor(Color.parseColor(bgHex))
+            setStroke(dp(1f), Color.parseColor(strokeHex))
+        }
+    }
+
+    private fun makeAccentGradient(cornerDp: Float): GradientDrawable {
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.parseColor("#3B5BFF"),
+                Color.parseColor("#6D4AFF"),
+                Color.parseColor("#8B5CF6")
+            )
+        ).apply {
+            cornerRadius = dpF(cornerDp)
+            setStroke(dp(1f), Color.argb(72, 255, 255, 255))
+        }
+    }
+
+    private fun makeEmeraldGradient(cornerDp: Float): GradientDrawable {
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.parseColor("#059669"),
+                Color.parseColor("#10B981"),
+                Color.parseColor("#34D399")
+            )
+        ).apply {
+            cornerRadius = dpF(cornerDp)
+            setStroke(dp(1f), Color.argb(72, 255, 255, 255))
+        }
+    }
+
+    private fun makeCircle(colorHex: String): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.parseColor(colorHex))
+        }
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+}

@@ -1,0 +1,246 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
+
+namespace WindRay.Models;
+
+public class ServerProfile : INotifyPropertyChanged
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+
+    private string _name = "Server";
+    public string Name
+    {
+        get => _name;
+        set { _name = value; OnPropertyChanged(); }
+    }
+
+    private string _countryCode = "GL";
+    public string CountryCode
+    {
+        get => _countryCode;
+        set { _countryCode = value; OnPropertyChanged(); OnPropertyChanged(nameof(CountryDisplay)); }
+    }
+
+    public string Protocol { get; set; } = "vless";
+    public string Address { get; set; } = "";
+    public int Port { get; set; } = 443;
+
+    public string UuidOrPassword { get; set; } = "";
+    public string SecondaryPassword { get; set; } = "";
+    public string Method { get; set; } = "auto";
+    public int AlterId { get; set; } = 0;
+    public string Flow { get; set; } = "";
+
+    public string Network { get; set; } = "tcp";
+    public string HeaderType { get; set; } = "none";
+    public string HostHeader { get; set; } = "";
+    public string Path { get; set; } = "";
+    public string ServiceName { get; set; } = "";
+
+    public string Security { get; set; } = "none";
+    public string Sni { get; set; } = "";
+    public string Fingerprint { get; set; } = "chrome";
+    public string Alpn { get; set; } = "";
+    public bool AllowInsecure { get; set; } = false;
+    public string RealityPublicKey { get; set; } = "";
+    public string RealityShortId { get; set; } = "";
+    public string RealityPqv { get; set; } = "";
+    public string SpiderX { get; set; } = "";
+    public string XhttpMode { get; set; } = "";
+
+    public string ObfsType { get; set; } = "";
+    public string ObfsPassword { get; set; } = "";
+    public string CongestionControl { get; set; } = "bbr";
+
+    // Locked mode: RawUri is wiped, address/UUID never displayed in UI
+    public string RawUri { get; set; } = "";
+    public string SubscriptionId { get; set; } = "";
+    public string GroupName { get; set; } = "SeyyedVPN";
+    public bool IsLocked { get; set; } = true;
+
+    private bool _isFavorite;
+    public bool IsFavorite
+    {
+        get => _isFavorite;
+        set { _isFavorite = value; OnPropertyChanged(); OnPropertyChanged(nameof(FavoriteStar)); }
+    }
+
+    private int _latencyMs = -1;
+    [JsonIgnore]
+    public int LatencyMs
+    {
+        get => _latencyMs;
+        set
+        {
+            _latencyMs = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(LatencyText));
+            OnPropertyChanged(nameof(LatencyCategory));
+            OnPropertyChanged(nameof(PingDisplayLine));
+        }
+    }
+
+    private int _jitterMs = -1;
+    [JsonIgnore]
+    public int JitterMs
+    {
+        get => _jitterMs;
+        set
+        {
+            _jitterMs = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(JitterText));
+        }
+    }
+
+    [JsonIgnore]
+    public string JitterText => JitterMs >= 0 ? $"{JitterMs} ms" : "—";
+
+    private bool _isActive;
+    [JsonIgnore]
+    public bool IsActive
+    {
+        get => _isActive;
+        set
+        {
+            _isActive = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ConnectPillText));
+        }
+    }
+
+    private bool _isSpeedTesting;
+    [JsonIgnore]
+    public bool IsSpeedTesting
+    {
+        get => _isSpeedTesting;
+        set
+        {
+            _isSpeedTesting = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SpeedBtnText));
+            OnPropertyChanged(nameof(PingDisplayLine));
+        }
+    }
+
+    private double _downMbps;
+    [JsonIgnore]
+    public double DownMBps
+    {
+        get => _downMbps;
+        set
+        {
+            _downMbps = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SpeedBadgeText));
+            OnPropertyChanged(nameof(HasSpeedBadge));
+            OnPropertyChanged(nameof(PingDisplayLine));
+        }
+    }
+
+    private double _upMbps;
+    [JsonIgnore]
+    public double UpMBps
+    {
+        get => _upMbps;
+        set
+        {
+            _upMbps = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SpeedBadgeText));
+            OnPropertyChanged(nameof(HasSpeedBadge));
+            OnPropertyChanged(nameof(PingDisplayLine));
+        }
+    }
+
+    [JsonIgnore]
+    public bool HasSpeedBadge => DownMBps > 0 || UpMBps > 0;
+
+    [JsonIgnore]
+    public string SpeedBadgeText => HasSpeedBadge ? $"↓{DownMBps:F1} ↑{UpMBps:F1} MB/s" : "";
+
+    [JsonIgnore]
+    public string SpeedBtnText => IsSpeedTesting ? "⏳" : "⏱";
+
+    [JsonIgnore]
+    public string ConnectPillText => IsActive ? "Connected" : "Connect";
+
+    [JsonIgnore]
+    public string PingDisplayLine
+    {
+        get
+        {
+            if (IsSpeedTesting)
+                return $"Testing... ↓{DownMBps:F1} ↑{UpMBps:F1}";
+
+            if (HasSpeedBadge && LatencyMs > 0)
+                return $"{LatencyMs} ms • ↓{DownMBps:F1} ↑{UpMBps:F1} MB/s";
+
+            string pingPart = LatencyMs switch
+            {
+                -2 => "Ping: ...",
+                -1 => $"{ProtocolBadge} • Ready",
+                0 => "Ping: Timeout",
+                _ => $"Ping: {LatencyMs} ms"
+            };
+            return HasSpeedBadge ? $"↓{DownMBps:F1} ↑{UpMBps:F1} MB/s" : pingPart;
+        }
+    }
+
+    [JsonIgnore]
+    public string ProtocolBadge => Protocol.ToUpperInvariant() switch
+    {
+        "SHADOWSOCKS" => "SS",
+        "HYSTERIA2" => "HY2",
+        _ => Protocol.ToUpperInvariant()
+    };
+
+    [JsonIgnore]
+    public string TransportSummary
+    {
+        get
+        {
+            var net = Network.Equals("tcp-http", StringComparison.OrdinalIgnoreCase)
+                ? "TCP"
+                : Network.ToUpperInvariant();
+            var sec = Security.ToLowerInvariant() switch
+            {
+                "reality" => "Reality",
+                "tls" => "TLS",
+                _ => "Direct"
+            };
+            return $"🔒 {GroupName} • {net}/{sec}";
+        }
+    }
+
+    [JsonIgnore]
+    public string CountryDisplay => Services.CountryDetector.GetCountryName(CountryCode);
+
+    [JsonIgnore]
+    public string FavoriteStar => IsFavorite ? "★" : "☆";
+
+    [JsonIgnore]
+    public string LatencyText => LatencyMs switch
+    {
+        -2 => "...",
+        -1 => "—",
+        0 => "Timeout",
+        _ => $"{LatencyMs} ms"
+    };
+
+    [JsonIgnore]
+    public string LatencyCategory => LatencyMs switch
+    {
+        -2 => "Testing",
+        -1 => "None",
+        0 => "Bad",
+        <= 160 => "Good",
+        <= 350 => "Medium",
+        _ => "Slow"
+    };
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    protected void OnPropertyChanged([CallerMemberName] string? prop = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(prop));
+}

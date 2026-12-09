@@ -1,0 +1,36 @@
+namespace WindRay.Models;
+
+public enum ConnectionMode
+{
+    SystemProxy = 0,
+    Tun = 1
+}
+
+public class AppSettings
+{
+    public const int CurrentVersionCode = 251;
+    public const string CurrentVersionName = "2.5.1";
+
+    public string Language { get; set; } = "fa"; // "fa" or "en"
+    public bool IsLightTheme { get; set; } = false;
+    public bool TutorialCompleted { get; set; } = false;
+    public string DeviceId { get; set; } = Guid.NewGuid().ToString("N");
+    public int DismissedAnnouncementId { get; set; } = 0;
+
+    public ConnectionMode Mode { get; set; } = ConnectionMode.SystemProxy;
+    public bool KillSwitchEnabled { get; set; } = false;
+    public int MixedPort { get; set; } = 15808;
+    public int ClashApiPort { get; set; } = 15909;
+    public string RemoteDns { get; set; } = "8.8.8.8";
+    public string DirectDns { get; set; } = "local";
+    public bool BypassLan { get; set; } = true;
+    public bool BypassIran { get; set; } = true;
+    public string TunStack { get; set; } = "mixed";
+    public int TunMtu { get; set; } = 1400;
+    public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool AutoConnectOnStartup { get; set; } = false;
+    public string SelectedServerId { get; set; } = "";
+
+    public bool SystemProxyWasDirty { get; set; } = false;
+    public bool KillSwitchWasArmed { get; set; } = false;
+}

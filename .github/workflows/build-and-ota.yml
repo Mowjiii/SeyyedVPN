@@ -1,0 +1,370 @@
+name: Build, Release & Direct OTA Update
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'windows/**'
+      - 'android/**'
+      - '.github/workflows/build-and-ota.yml'
+  workflow_dispatch:
+    inputs:
+      is_force:
+        description: 'Send as Mandatory (Force) In-App Update?'
+        required: false
+        default: false
+        type: boolean
+      changelog_fa:
+        description: 'Persian Changelog shown inside Windows & Android apps'
+        required: false
+        default: ''
+        type: string
+      changelog_en:
+        description: 'English Changelog shown inside Windows & Android apps'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare-version:
+    name: Compute Version & Changelog
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[skip-ota]')"
+    outputs:
+      version_code: ${{ steps.ver.outputs.version_code }}
+      version_name: ${{ steps.ver.outputs.version_name }}
+      is_force: ${{ steps.ver.outputs.is_force }}
+      changelog_fa: ${{ steps.ver.outputs.changelog_fa }}
+      changelog_en: ${{ steps.ver.outputs.changelog_en }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine Next Monotonic Version & Changelog
+        id: ver
+        env:
+          OTA_API_URL: ${{ secrets.OTA_API_URL }}
+          INPUT_FORCE: ${{ inputs.is_force }}
+          INPUT_FA: ${{ inputs.changelog_fa }}
+          INPUT_EN: ${{ inputs.changelog_en }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - << 'EOF'
+          import os, re, json, urllib.request
+
+          gradle_txt = open("android/app/build.gradle.kts", encoding="utf-8").read()
+          code_m = re.search(r"versionCode\s*=\s*(\d+)", gradle_txt)
+          name_m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_txt)
+          repo_code = int(code_m.group(1)) if code_m else 251
+          repo_name = name_m.group(1) if name_m else "2.5.1"
+
+          api_url = (os.environ.get("OTA_API_URL") or "https://api.itcenter.blog").rstrip("/")
+          live_max = 0
+          for plat in ("windows", "android"):
+              try:
+                  req = urllib.request.Request(
+                      f"{api_url}/api/v1/client/update-check?platform={plat}&version_code=0",
+                      headers={"User-Agent": "SeyyedVPN-CI"}
+                  )
+                  with urllib.request.urlopen(req, timeout=10) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                      vc = int(data.get("version_code") or 0)
+                      if vc > live_max:
+                          live_max = vc
+              except Exception as e:
+                  print(f"Warning checking {plat} live version: {e}")
+
+          if repo_code > live_max:
+              final_code = repo_code
+              final_name = repo_name
+          else:
+              final_code = live_max + 1
+              major = final_code // 100
+              minor = (final_code % 100) // 10
+              patch = final_code % 10
+              final_name = f"{major}.{minor}.{patch}"
+
+          commit_first = (os.environ.get("COMMIT_MSG") or "").strip().splitlines()[0] if os.environ.get("COMMIT_MSG") else ""
+          is_force = (
+              os.environ.get("INPUT_FORCE", "").lower() == "true"
+              or "[force]" in (os.environ.get("COMMIT_MSG") or "").lower()
+          )
+          clean_msg = re.sub(r"\[force\]", "", commit_first, flags=re.IGNORECASE).strip()
+
+          cl_fa = (os.environ.get("INPUT_FA") or "").strip() or clean_msg or f"بروزرسانی خودکار نسخه {final_name} (بهبود عملکرد و پایداری)"
+          cl_en = (os.environ.get("INPUT_EN") or "").strip() or clean_msg or f"Automated release v{final_name} (performance & stability improvements)"
+
+          out_path = os.environ["GITHUB_OUTPUT"]
+          with open(out_path, "a", encoding="utf-8") as f:
+              f.write(f"version_code={final_code}\n")
+              f.write(f"version_name={final_name}\n")
+              f.write(f"is_force={'true' if is_force else 'false'}\n")
+              f.write(f"changelog_fa={cl_fa}\n")
+              f.write(f"changelog_en={cl_en}\n")
+          print(f"Prepared Release: v{final_name} (code {final_code}), force={is_force}")
+          EOF
+
+  build-windows:
+    name: Build Windows Setup & Portable
+    needs: prepare-version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Fetch Official Xray 26 & sing-box Cores
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force "windows/core","windows/Assets" | Out-Null
+
+          # 1. Latest Xray-core windows-64
+          $xRel = Invoke-RestMethod "https://api.github.com/repos/XTLS/Xray-core/releases/latest"
+          $xAsset = $xRel.assets | Where-Object { $_.name -eq "Xray-windows-64.zip" } | Select-Object -First 1
+          Invoke-WebRequest $xAsset.browser_download_url -OutFile "$env:TEMP\xray.zip"
+          Expand-Archive "$env:TEMP\xray.zip" -DestinationPath "$env:TEMP\xray_ext" -Force
+          Copy-Item "$env:TEMP\xray_ext\xray.exe" "windows/core/xray.exe" -Force
+
+          # 2. Latest sing-box windows-amd64
+          $sbRel = Invoke-RestMethod "https://api.github.com/repos/SagerNet/sing-box/releases/latest"
+          $sbAsset = $sbRel.assets | Where-Object { $_.name -like "*windows-amd64.zip" -and $_.name -notlike "*legacy*" } | Select-Object -First 1
+          Invoke-WebRequest $sbAsset.browser_download_url -OutFile "$env:TEMP\sb.zip"
+          Expand-Archive "$env:TEMP\sb.zip" -DestinationPath "$env:TEMP\sb_ext" -Force
+          $sbExe = Get-ChildItem "$env:TEMP\sb_ext" -Filter "sing-box.exe" -Recurse | Select-Object -First 1
+          Copy-Item $sbExe.FullName "windows/core/sing-box.exe" -Force
+
+          # 3. Compress cores for Single-File Portable embedding
+          foreach ($pair in @(@("windows/core/sing-box.exe","windows/Assets/sing-box.gz"), @("windows/core/xray.exe","windows/Assets/xray.gz"))) {
+              $inStream = [IO.File]::OpenRead((Resolve-Path $pair[0]))
+              $outStream = [IO.File]::Create((Join-Path $PWD $pair[1]))
+              $gzip = New-Object IO.Compression.GZipStream($outStream, [IO.Compression.CompressionLevel]::Optimal)
+              $inStream.CopyTo($gzip)
+              $gzip.Close(); $outStream.Close(); $inStream.Close()
+          }
+
+      - name: Stamp Version & Build Windows Setup + Portable
+        shell: pwsh
+        env:
+          SEYYEDVPN_PEPPER: ${{ secrets.SEYYEDVPN_PEPPER }}
+          VER_CODE: ${{ needs.prepare-version.outputs.version_code }}
+          VER_NAME: ${{ needs.prepare-version.outputs.version_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vc = $env:VER_CODE
+          $vn = $env:VER_NAME
+
+          # Stamp version across Windows files
+          (Get-Content "windows/WindRay.csproj" -Raw) `
+            -replace '<Version>[^<]+</Version>', "<Version>$vn</Version>" `
+            -replace '<AssemblyVersion>[^<]+</AssemblyVersion>', "<AssemblyVersion>$vn.0</AssemblyVersion>" `
+            -replace '<FileVersion>[^<]+</FileVersion>', "<FileVersion>$vn.$vc</FileVersion>" |
+            Set-Content "windows/WindRay.csproj" -Encoding UTF8
+
+          (Get-Content "windows/Models/AppSettings.cs" -Raw) `
+            -replace 'CurrentVersionCode\s*=\s*\d+;', "CurrentVersionCode = $vc;" `
+            -replace 'CurrentVersionName\s*=\s*"[^"]+";', "CurrentVersionName = `"$vn`";" |
+            Set-Content "windows/Models/AppSettings.cs" -Encoding UTF8
+
+          (Get-Content "windows/InstallerSrc/SetupProgram.cs" -Raw) `
+            -replace 'AssemblyVersion\("[^"]+"\)', "AssemblyVersion(`"$vn.$vc`")" `
+            -replace 'AssemblyFileVersion\("[^"]+"\)', "AssemblyFileVersion(`"$vn.$vc`")" `
+            -replace 'AppVersion\s*=\s*"[^"]+";', "AppVersion = `"$vn`";" |
+            Set-Content "windows/InstallerSrc/SetupProgram.cs" -Encoding UTF8
+
+          (Get-Content "windows/InstallerSrc/UninstallProgram.cs" -Raw) `
+            -replace 'AssemblyVersion\("[^"]+"\)', "AssemblyVersion(`"$vn.$vc`")" |
+            Set-Content "windows/InstallerSrc/UninstallProgram.cs" -Encoding UTF8
+
+          New-Item -ItemType Directory -Force "dist-win" | Out-Null
+
+          # 1. Single-File Portable
+          $portStage = "$env:TEMP\svpn_port"
+          dotnet publish "windows/WindRay.csproj" -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true -p:EmbedCore=true -p:DebugType=none `
+            -o $portStage -nologo
+          Copy-Item "$portStage\SeyyedVPN.exe" "dist-win/SeyyedVPN-Portable-v$vn-code$vc.exe" -Force
+
+          # 2. Setup Installer
+          $instStage = "$env:TEMP\svpn_inst"
+          dotnet publish "windows/WindRay.csproj" -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true -p:EmbedCore=false -p:DebugType=none `
+            -o $instStage -nologo
+          Remove-Item "$instStage\*.pdb","$instStage\*.xml" -Force -ErrorAction SilentlyContinue
+
+          $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $csc /nologo /target:winexe /optimize+ `
+            "/win32icon:windows\Assets\seyyedvpn.ico" `
+            "/out:$instStage\Uninstall.exe" `
+            "windows\InstallerSrc\UninstallProgram.cs"
+
+          $payloadZip = "$env:TEMP\payload.zip"
+          Compress-Archive -Path "$instStage\*" -DestinationPath $payloadZip -CompressionLevel Optimal -Force
+
+          $setupStub = "$env:TEMP\SetupStub.exe"
+          & $csc /nologo /target:winexe /optimize+ `
+            "/win32icon:windows\Assets\seyyedvpn.ico" `
+            "/resource:windows\Assets\logo_192.png,logo.png" `
+            /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
+            "/out:$setupStub" `
+            "windows\InstallerSrc\SetupProgram.cs"
+
+          $setupOut = "dist-win/SeyyedVPN-Setup-v$vn-code$vc.exe"
+          $stubBytes = [IO.File]::ReadAllBytes($setupStub)
+          $zipBytes = [IO.File]::ReadAllBytes($payloadZip)
+          $lenBytes = [BitConverter]::GetBytes([Int64]$zipBytes.LongLength)
+          $magicBytes = [Text.Encoding]::ASCII.GetBytes("SVPNPKG1")
+          $fs = [IO.File]::Create((Join-Path $PWD $setupOut))
+          $fs.Write($stubBytes, 0, $stubBytes.Length)
+          $fs.Write($zipBytes, 0, $zipBytes.Length)
+          $fs.Write($lenBytes, 0, 8)
+          $fs.Write($magicBytes, 0, 8)
+          $fs.Close()
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: dist-win/*
+
+  build-android:
+    name: Build Signed Android APKs
+    needs: prepare-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Fetch Official AndroidLibXrayLite (Xray 26)
+        run: |
+          mkdir -p android/app/libs
+          curl -fL "https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libv2ray.aar" \
+            -o android/app/libs/libv2ray.aar
+
+      - name: Restore Release Keystore, Stamp Version & Build APKs
+        env:
+          SIGNING_JKS_BASE64: ${{ secrets.SIGNING_JKS_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SEYYEDVPN_PEPPER: ${{ secrets.SEYYEDVPN_PEPPER }}
+          VER_CODE: ${{ needs.prepare-version.outputs.version_code }}
+          VER_NAME: ${{ needs.prepare-version.outputs.version_name }}
+        run: |
+          python3 - << 'EOF'
+          import os, re, base64
+
+          vc = os.environ["VER_CODE"]
+          vn = os.environ["VER_NAME"]
+
+          p1 = "android/app/build.gradle.kts"
+          t1 = open(p1, encoding="utf-8").read()
+          t1 = re.sub(r"versionCode\s*=\s*\d+", f"versionCode = {vc}", t1)
+          t1 = re.sub(r'versionName\s*=\s*"[^"]+"', f'versionName = "{vn}"', t1)
+          open(p1, "w", encoding="utf-8").write(t1)
+
+          p2 = "android/app/src/main/java/com/windray/vpn/core/StorageAndNetwork.kt"
+          t2 = open(p2, encoding="utf-8").read()
+          t2 = re.sub(r"CURRENT_VERSION_CODE\s*=\s*\d+", f"CURRENT_VERSION_CODE = {vc}", t2)
+          t2 = re.sub(r'CURRENT_VERSION_NAME\s*=\s*"[^"]+"', f'CURRENT_VERSION_NAME = "{vn}"', t2)
+          open(p2, "w", encoding="utf-8").write(t2)
+
+          jks_b64 = (os.environ.get("SIGNING_JKS_BASE64") or "").strip()
+          if jks_b64:
+              open("android/app/seyyedvpn-release.jks", "wb").write(base64.b64decode(jks_b64))
+          EOF
+
+          export SIGNING_STORE_FILE="seyyedvpn-release.jks"
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleRelease --no-daemon
+
+          mkdir -p ../dist-android
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "../dist-android/SeyyedVPN-Android-arm64-v${VER_NAME}-code${VER_CODE}.apk"
+          cp app/build/outputs/apk/release/app-universal-release.apk "../dist-android/SeyyedVPN-Android-universal-v${VER_NAME}-code${VER_CODE}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-binaries
+          path: dist-android/*
+
+  publish-release-and-ota:
+    name: Publish GitHub Release & Push Direct OTA Update
+    needs: [prepare-version, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.prepare-version.outputs.version_name }}
+          name: SeyyedVPN v${{ needs.prepare-version.outputs.version_name }} (Build ${{ needs.prepare-version.outputs.version_code }})
+          body: |
+            ### 🇮🇷 تغییرات نسخه ${{ needs.prepare-version.outputs.version_name }} (کد `${{ needs.prepare-version.outputs.version_code }}`)
+            ${{ needs.prepare-version.outputs.changelog_fa }}
+
+            ### 🌐 Release Notes
+            ${{ needs.prepare-version.outputs.changelog_en }}
+          files: release-assets/*
+
+      - name: Push Direct In-App OTA Update to Windows & Android Clients
+        env:
+          OTA_API_URL: ${{ secrets.OTA_API_URL }}
+          OTA_DEPLOY_TOKEN: ${{ secrets.OTA_DEPLOY_TOKEN }}
+          VER_CODE: ${{ needs.prepare-version.outputs.version_code }}
+          VER_NAME: ${{ needs.prepare-version.outputs.version_name }}
+          IS_FORCE: ${{ needs.prepare-version.outputs.is_force }}
+          CL_FA: ${{ needs.prepare-version.outputs.changelog_fa }}
+          CL_EN: ${{ needs.prepare-version.outputs.changelog_en }}
+        run: |
+          if [ -z "$OTA_DEPLOY_TOKEN" ]; then
+            echo "OTA_DEPLOY_TOKEN secret is not set; skipping direct OTA push."
+            exit 0
+          fi
+          API="${OTA_API_URL:-https://api.itcenter.blog}"
+          WIN_SETUP="release-assets/SeyyedVPN-Setup-v${VER_NAME}-code${VER_CODE}.exe"
+          AND_ARM64="release-assets/SeyyedVPN-Android-arm64-v${VER_NAME}-code${VER_CODE}.apk"
+
+          echo "Pushing Windows v${VER_NAME} (code ${VER_CODE}) to OTA server..."
+          curl -fsS -X POST "${API}/api/admin/releases" \
+            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+            -F "platform=windows" \
+            -F "version_name=${VER_NAME}" \
+            -F "version_code=${VER_CODE}" \
+            -F "changelog_fa=${CL_FA}" \
+            -F "changelog_en=${CL_EN}" \
+            -F "is_force=${IS_FORCE}" \
+            -F "binary_file=@${WIN_SETUP}"
+          echo ""
+
+          echo "Pushing Android v${VER_NAME} (code ${VER_CODE}) to OTA server..."
+          curl -fsS -X POST "${API}/api/admin/releases" \
+            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+            -F "platform=android" \
+            -F "version_name=${VER_NAME}" \
+            -F "version_code=${VER_CODE}" \
+            -F "changelog_fa=${CL_FA}" \
+            -F "changelog_en=${CL_EN}" \
+            -F "is_force=${IS_FORCE}" \
+            -F "binary_file=@${AND_ARM64}"
+          echo ""
+          echo "Direct OTA updates published to BOTH Windows & Android!"
