@@ -153,8 +153,11 @@ if (Get-NetTCPConnection -LocalPort 15808 -State Listen -ErrorAction SilentlyCon
     $proxyArgs = @("-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort=10808", "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=10808")
 }
 Push-Location $AndSrc
+Remove-Item "$AndSrc\app\build\outputs\apk\release\*" -Recurse -Force -ErrorAction SilentlyContinue
 & .\gradlew.bat assembleRelease --no-daemon @proxyArgs
+$gradleExit = $LASTEXITCODE
 Pop-Location
+if ($gradleExit -ne 0) { throw "Android assembleRelease failed with exit code $gradleExit" }
 
 $andArm64Apk = "$RelDir\Android\SeyyedVPN-Android-arm64-v$VersionName-code$VersionCode.apk"
 $andUnivApk = "$RelDir\Android\SeyyedVPN-Android-universal-v$VersionName-code$VersionCode.apk"
