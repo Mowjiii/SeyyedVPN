@@ -58,6 +58,9 @@ public class ServerProfile : INotifyPropertyChanged
     public string SubscriptionId { get; set; } = "";
     public string GroupName { get; set; } = "SeyyedVPN";
     public bool IsLocked { get; set; } = true;
+    public string CustomNameFa { get; set; } = "";
+    public string CustomNameEn { get; set; } = "";
+    public string AdminCountryCode { get; set; } = "";
 
     private bool _isFavorite;
     public bool IsFavorite

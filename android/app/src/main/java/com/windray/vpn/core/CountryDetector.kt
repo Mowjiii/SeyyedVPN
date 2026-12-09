@@ -235,15 +235,34 @@ object CountryDetector {
     }
 
     fun applyCleanCountryNames(profiles: List<ServerProfile>, lang: String) {
+        val isFa = lang.equals("fa", true)
+
+        for (p in profiles) {
+            if (p.adminCountryCode.isNotBlank()) {
+                p.countryCode = p.adminCountryCode.trim().uppercase()
+            }
+        }
+
+        fun getAdminName(p: ServerProfile): String {
+            val primary = if (isFa) p.customNameFa else p.customNameEn
+            val secondary = if (isFa) p.customNameEn else p.customNameFa
+            return primary.trim().ifBlank { secondary.trim() }
+        }
+
         val totals = mutableMapOf<String, Int>()
         for (p in profiles) {
+            if (getAdminName(p).isNotBlank()) continue
             val c = p.countryCode.ifBlank { "GL" }.uppercase()
             totals[c] = (totals[c] ?: 0) + 1
         }
         val seen = mutableMapOf<String, Int>()
-        val isFa = lang.equals("fa", true)
 
         for (p in profiles) {
+            val custom = getAdminName(p)
+            if (custom.isNotBlank()) {
+                p.name = custom
+                continue
+            }
             val c = p.countryCode.ifBlank { "GL" }.uppercase()
             val idx = (seen[c] ?: 0) + 1
             seen[c] = idx

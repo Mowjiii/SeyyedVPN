@@ -273,29 +273,52 @@ public static partial class CountryDetector
     }
 
     /// <summary>
-    /// Replaces all raw panel server names with clean Country Names matching their flags
-    /// (numbered cleanly when multiple servers share the same country, e.g. "آمریکا ۱", "آمریکا ۲" / "United States 1", "United States 2").
+    /// Applies admin-defined custom names & country flags from api.itcenter.blog first,
+    /// and falls back to clean numbered Country Names for any unnamed or external servers.
     /// </summary>
     public static void ApplyCleanCountryNames(IList<ServerProfile> profiles, string lang)
     {
+        bool isFa = string.Equals(lang, "fa", StringComparison.OrdinalIgnoreCase);
+
+        foreach (var p in profiles)
+        {
+            if (!string.IsNullOrWhiteSpace(p.AdminCountryCode))
+                p.CountryCode = p.AdminCountryCode.Trim().ToUpperInvariant();
+        }
+
+        static string GetAdminName(ServerProfile p, bool fa)
+        {
+            string primary = fa ? p.CustomNameFa : p.CustomNameEn;
+            string secondary = fa ? p.CustomNameEn : p.CustomNameFa;
+            return !string.IsNullOrWhiteSpace(primary) ? primary.Trim() : (secondary?.Trim() ?? "");
+        }
+
         var totals = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in profiles)
         {
+            if (!string.IsNullOrWhiteSpace(GetAdminName(p, isFa)))
+                continue;
             string c = string.IsNullOrWhiteSpace(p.CountryCode) ? "GL" : p.CountryCode.ToUpperInvariant();
             totals[c] = totals.GetValueOrDefault(c) + 1;
         }
 
         var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        bool isFa = string.Equals(lang, "fa", StringComparison.OrdinalIgnoreCase);
 
         foreach (var p in profiles)
         {
+            string custom = GetAdminName(p, isFa);
+            if (!string.IsNullOrWhiteSpace(custom))
+            {
+                p.Name = custom;
+                continue;
+            }
+
             string c = string.IsNullOrWhiteSpace(p.CountryCode) ? "GL" : p.CountryCode.ToUpperInvariant();
             int idx = seen.GetValueOrDefault(c) + 1;
             seen[c] = idx;
 
             string baseName = GetCountryName(c, lang);
-            if (totals[c] > 1)
+            if (totals.GetValueOrDefault(c) > 1)
             {
                 string numStr = isFa ? ToPersianDigits(idx) : idx.ToString();
                 p.Name = $"{baseName} {numStr}";

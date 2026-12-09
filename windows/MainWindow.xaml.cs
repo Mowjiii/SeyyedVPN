@@ -557,16 +557,21 @@ public partial class MainWindow : Window
         }
     }
 
+    private long _lastServersRev;
+
     private void ApplySyncedPayload(SyncResultDto sync)
     {
-        var favKeys = _vault.AccountProfiles
-            .Where(p => p.IsFavorite)
-            .Select(p => $"{p.Address}:{p.Port}:{p.Protocol}")
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var prevByKey = new Dictionary<string, ServerProfile>(StringComparer.OrdinalIgnoreCase);
+        foreach (var oldP in _vault.AccountProfiles)
+        {
+            prevByKey.TryAdd($"{oldP.Address}:{oldP.Port}:{oldP.Protocol}", oldP);
+        }
 
         if (!string.IsNullOrWhiteSpace(sync.SessionToken))
             _vault.SessionToken = sync.SessionToken;
         _vault.Account = sync.Account;
+        if (sync.ServersRev > 0)
+            _lastServersRev = sync.ServersRev;
 
         var freshLocked = BackendApiClient.DecryptAndParseLockedServers(
             sync.EncryptedPayload,
@@ -576,8 +581,15 @@ public partial class MainWindow : Window
 
         foreach (var p in freshLocked)
         {
-            if (favKeys.Contains($"{p.Address}:{p.Port}:{p.Protocol}"))
-                p.IsFavorite = true;
+            if (prevByKey.TryGetValue($"{p.Address}:{p.Port}:{p.Protocol}", out var prev))
+            {
+                p.Id = prev.Id;
+                p.IsFavorite = prev.IsFavorite;
+                p.LatencyMs = prev.LatencyMs;
+                p.JitterMs = prev.JitterMs;
+                p.DownMBps = prev.DownMBps;
+                p.UpMBps = prev.UpMBps;
+            }
         }
 
         _vault.AccountProfiles = freshLocked;
@@ -585,6 +597,7 @@ public partial class MainWindow : Window
 
         RebuildCombinedProfiles();
         UpdateAccountQuotaUi();
+        UpdateActiveServerHeroUi();
         RefreshServerList();
         DisplayLatestAnnouncement(sync.Announcements);
     }
@@ -622,7 +635,7 @@ public partial class MainWindow : Window
         _heartbeatBusy = true;
         try
         {
-            var (shouldKick, reasonFa, reasonEn) = await _apiClient.CheckHeartbeatAsync(_vault.SessionToken, _settings.DeviceId);
+            var (shouldKick, reasonFa, reasonEn, serversRev) = await _apiClient.CheckHeartbeatAsync(_vault.SessionToken, _settings.DeviceId);
             if (shouldKick && !string.IsNullOrWhiteSpace(_vault.SessionToken))
             {
                 string msg = _settings.Language == "fa"
@@ -641,6 +654,15 @@ public partial class MainWindow : Window
                     "SeyyedVPN",
                     msg,
                     System.Windows.Forms.ToolTipIcon.Warning);
+            }
+            else if (serversRev > 0 && _lastServersRev != serversRev)
+            {
+                bool hadPrevRev = _lastServersRev > 0;
+                _lastServersRev = serversRev;
+                if (hadPrevRev)
+                {
+                    await RefreshSessionSilentAsync(notifyToast: false);
+                }
             }
         }
         catch { }

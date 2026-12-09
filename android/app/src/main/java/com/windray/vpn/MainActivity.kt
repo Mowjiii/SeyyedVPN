@@ -1562,16 +1562,22 @@ class MainActivity : Activity() {
         }
     }
 
+    private var lastServersRev: Long = 0L
+
     private fun applySyncResult(res: SyncPayloadResult) {
-        val favSet = vault.accountProfiles
-            .filter { it.isFavorite }
-            .map { "${it.address}:${it.port}:${it.protocol}".lowercase() }
-            .toSet()
+        val prevByKey = vault.accountProfiles.associateBy { "${it.address}:${it.port}:${it.protocol}".lowercase() }
         if (res.sessionToken.isNotBlank()) vault.sessionToken = res.sessionToken
         vault.account = res.account
-        res.lockedProfiles.forEach {
-            if (favSet.contains("${it.address}:${it.port}:${it.protocol}".lowercase())) {
-                it.isFavorite = true
+        if (res.serversRev > 0L) lastServersRev = res.serversRev
+        res.lockedProfiles.forEach { p ->
+            val prev = prevByKey["${p.address}:${p.port}:${p.protocol}".lowercase()]
+            if (prev != null) {
+                p.id = prev.id
+                p.isFavorite = prev.isFavorite
+                p.latencyMs = prev.latencyMs
+                p.jitterMs = prev.jitterMs
+                p.downMBps = prev.downMBps
+                p.upMBps = prev.upMBps
             }
         }
         vault.accountProfiles = res.lockedProfiles.toMutableList()
@@ -1579,6 +1585,8 @@ class MainActivity : Activity() {
 
         rebuildCombinedProfiles()
         updateAccountPillUi()
+        updateActiveHeroCard()
+        updateConnectedHeroCard()
         refreshVisibleServers()
         showAnnouncementIfNew(res.announcements)
     }
@@ -2716,16 +2724,17 @@ class MainActivity : Activity() {
 
     private fun startClockTicker() {
         clockJob = uiScope.launch {
-            var idleTick = 0
+            var hbTick = 0
             while (isActive) {
                 delay(1000L)
                 if (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.connectedSinceMs > 0L) {
                     val sec = ((System.currentTimeMillis() - latestSnapshot.connectedSinceMs) / 1000L).coerceAtLeast(0L)
                     val h = sec / 3600L; val m = (sec % 3600L) / 60L; val s = sec % 60L
                     timerTextView.text = String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
-                } else if (latestSnapshot.state == TunnelState.DISCONNECTED && vault.sessionToken.isNotBlank()) {
-                    idleTick++
-                    if (idleTick % 6 == 0) {
+                }
+                if (vault.sessionToken.isNotBlank()) {
+                    hbTick++
+                    if (hbTick % 6 == 0) {
                         val hb = BackendApi.checkHeartbeat(vault.sessionToken, settings.deviceId)
                         if (hb.shouldKick && vault.sessionToken.isNotBlank()) {
                             val reason = if (settings.language == "fa") {
@@ -2734,6 +2743,12 @@ class MainActivity : Activity() {
                                 hb.reasonEn.ifBlank { "Account suspended by admin." }
                             }
                             handleServerKickOnUi(reason)
+                        } else if (hb.serversRev > 0L && lastServersRev != hb.serversRev) {
+                            val hadPrev = lastServersRev > 0L
+                            lastServersRev = hb.serversRev
+                            if (hadPrev) {
+                                syncAccountSilent(notifyUser = false)
+                            }
                         }
                     }
                 }
@@ -2747,7 +2762,7 @@ class MainActivity : Activity() {
             if (sel != null && latestSnapshot.activeServerId.isNotBlank() && sel.id != latestSnapshot.activeServerId) {
                 uiScope.launch {
                     ensureFreshParsedProfiles()
-                    val refreshed = allProfiles.firstOrNull { it.address == sel.address && it.port == sel.port && it.name == sel.name } ?: sel
+                    val refreshed = allProfiles.firstOrNull { it.address == sel.address && it.port == sel.port && it.protocol == sel.protocol } ?: sel
                     requestAndStartVpn(refreshed)
                 }
                 return
@@ -2763,7 +2778,7 @@ class MainActivity : Activity() {
         val p = selectedProfile ?: run { toast("Sync account first"); return }
         uiScope.launch {
             ensureFreshParsedProfiles()
-            val refreshed = allProfiles.firstOrNull { it.address == p.address && it.port == p.port && it.name == p.name } ?: p
+            val refreshed = allProfiles.firstOrNull { it.address == p.address && it.port == p.port && it.protocol == p.protocol } ?: p
             requestAndStartVpn(refreshed)
         }
     }

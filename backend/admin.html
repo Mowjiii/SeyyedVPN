@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SeyyedVPN — پنل مدیریت اپلیکیشن</title>
+  <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #14213d;
+      --surface-2: #0c1528;
+      --gold: #fca311;
+      --gold-hover: #ffb733;
+      --platinum: #e5e5e5;
+      --white: #ffffff;
+      --border: rgba(252, 163, 17, 0.25);
+      --danger: #ef4444;
+      --success: #10b981;
+    }
+    body.light {
+      --bg: #e5e5e5;
+      --surface: #ffffff;
+      --surface-2: #f4f5f7;
+      --platinum: #14213d;
+      --white: #000000;
+      --border: rgba(20, 33, 61, 0.18);
+    }
+    * { box-sizing: border-box; font-family: 'Vazirmatn', Tahoma, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--white); min-height: 100vh; transition: background .25s, color .25s; }
+    .topbar {
+      background: #14213d; color: #fff; padding: 14px 24px;
+      display: flex; align-items: center; justify-content: space-between;
+      border-bottom: 2px solid var(--gold);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 19px; letter-spacing: .5px; }
+    .brand img { width: 42px; height: 42px; border-radius: 50%; border: 1.5px solid var(--gold); }
+    .brand span { color: var(--gold); }
+    .container { max-width: 1220px; margin: 24px auto; padding: 0 16px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 16px; padding: 20px; margin-bottom: 20px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.28);
+    }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 22px; }
+    .stat-box {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px; position: relative; overflow: hidden;
+    }
+    .stat-box::after { content: ''; position: absolute; top: 0; right: 0; width: 4px; height: 100%; background: var(--gold); }
+    .stat-label { font-size: 12.5px; color: var(--platinum); opacity: .85; }
+    .stat-val { font-size: 26px; font-weight: 800; color: var(--gold); margin-top: 6px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+    .tab-btn {
+      background: var(--surface); color: var(--white); border: 1px solid var(--border);
+      padding: 10px 18px; border-radius: 11px; cursor: pointer; font-weight: 700; font-size: 13.5px;
+      transition: all .2s;
+    }
+    .tab-btn.active, .tab-btn:hover { background: var(--gold); color: #000; border-color: var(--gold); }
+    input, select, textarea {
+      width: 100%; background: var(--surface-2); color: var(--white);
+      border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+      font-size: 13.5px; outline: none; margin-top: 5px;
+    }
+    input:focus, textarea:focus { border-color: var(--gold); }
+    label { font-size: 12.5px; color: var(--platinum); font-weight: 600; display: block; margin-top: 10px; }
+    .btn {
+      background: var(--gold); color: #000; border: none; border-radius: 10px;
+      padding: 10px 18px; font-weight: 800; font-size: 13.5px; cursor: pointer;
+      transition: transform .12s, background .2s;
+    }
+    .btn:hover { background: var(--gold-hover); transform: translateY(-1px); }
+    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+    .btn-outline { background: transparent; color: var(--gold); border: 1px solid var(--gold); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: right; }
+    th { color: var(--gold); font-weight: 800; }
+    .badge { padding: 3px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 700; display: inline-block; }
+    .bg-ok { background: rgba(16,185,129,.18); color: #10b981; }
+    .bg-warn { background: rgba(252,163,17,.2); color: #fca311; }
+    .bg-err { background: rgba(239,68,68,.2); color: #ef4444; }
+    .code-pill { font-family: monospace; background: #000; color: #fca311; padding: 4px 8px; border-radius: 6px; direction: ltr; display: inline-block; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media(max-width: 768px) { .grid-2 { grid-template-columns: 1fr; } }
+    #loginBox { max-width: 400px; margin: 90px auto; }
+    .hidden { display: none !important; }
+    .flag-preview {
+      width: 42px; height: 28px; border-radius: 6px; object-fit: cover;
+      border: 1px solid rgba(255,255,255,0.28); box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+      background: #0c1528; flex-shrink: 0;
+    }
+    .srv-meta-pill {
+      font-family: monospace; font-size: 11.5px; color: var(--gold);
+      background: rgba(0,0,0,0.45); border: 1px solid var(--border);
+      padding: 2px 7px; border-radius: 6px; direction: ltr; display: inline-block; margin-top: 4px;
+    }
+    .srv-raw-remark {
+      font-size: 12px; color: var(--platinum); opacity: 0.88; word-break: break-word;
+    }
+    .ord-btn {
+      background: var(--surface-2); color: var(--platinum); border: 1px solid var(--border);
+      border-radius: 6px; padding: 3px 7px; cursor: pointer; font-size: 11px;
+    }
+    .ord-btn:hover { border-color: var(--gold); color: var(--gold); }
+    .toast-ok {
+      background: rgba(16,185,129,0.16); border: 1px solid #10b981; color: #34d399;
+      padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 700; margin-bottom: 14px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="topbar">
+    <div class="brand">
+      <img src="/static/logo_192.png" onerror="this.style.display='none'" alt="Logo">
+      <div>SEYYED<span>VPN</span> — پنل مدیریت اپلیکیشن</div>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-sm btn-outline" onclick="document.body.classList.toggle('light')">🌓 تغییر تم</button>
+      <button id="logoutBtn" class="btn btn-sm btn-danger hidden" onclick="logout()">خروج</button>
+    </div>
+  </div>
+
+  <!-- LOGIN VIEW -->
+  <div id="loginBox" class="card">
+    <h3 style="margin-top:0;color:var(--gold);text-align:center;">ورود به پنل مدیریت SeyyedVPN</h3>
+    <label>نام کاربری ادمین</label>
+    <input id="admUser" placeholder="seyyed">
+    <label>رمز عبور</label>
+    <input id="admPass" type="password" placeholder="••••••••" onkeydown="if(event.key==='Enter')doAdminLogin()">
+    <button class="btn" style="width:100%;margin-top:18px;" onclick="doAdminLogin()">ورود به داشبورد</button>
+  </div>
+
+  <!-- MAIN ADMIN DASHBOARD -->
+  <div id="mainApp" class="container hidden">
+    <div class="stats-grid">
+      <div class="stat-box"><div class="stat-label">کاربران متصل به اپ</div><div id="stAccounts" class="stat-val">0</div></div>
+      <div class="stat-box"><div class="stat-label">دستگاه‌های فعال (ویندوز / اندروید)</div><div id="stDevices" class="stat-val">0</div></div>
+      <div class="stat-box"><div class="stat-label">کل کاربران PasarGuard</div><div id="stPgTotal" class="stat-val">—</div></div>
+      <div class="stat-box"><div class="stat-label">آنلاین لحظه‌ای PasarGuard</div><div id="stPgOnline" class="stat-val">—</div></div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="showTab('usersTab', this)">👥 کاربران و لینک‌های اختصاصی</button>
+      <button class="tab-btn" onclick="showTab('serversTab', this); loadServersCatalog();">🌍 مدیریت نام و پرچم سرورها</button>
+      <button class="tab-btn" onclick="showTab('pgTab', this)">🔍 جستجوی PasarGuard و ساخت اکانت</button>
+      <button class="tab-btn" onclick="showTab('updatesTab', this)">🚀 آپدیت درون‌برنامه‌ای (اجباری/اختیاری)</button>
+      <button class="tab-btn" onclick="showTab('annTab', this)">🔔 ارسال نوتیفیکیشن و اطلاعیه</button>
+    </div>
+
+    <!-- TAB 1: REGISTERED USERS -->
+    <div id="usersTab" class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3 style="margin:0;color:var(--gold)">لیست حساب‌های اپلیکیشن و لینک‌های اختصاصی</h3>
+        <button class="btn btn-sm btn-outline" onclick="loadOverview()">↻ بروزرسانی</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>یوزر PasarGuard</th>
+              <th>یوزرنیم اپلیکیشن</th>
+              <th>کد / لینک اختصاصی ورود</th>
+              <th>دستگاه‌های متصل</th>
+              <th>وضعیت</th>
+              <th>عملیات</th>
+            </tr>
+          </thead>
+          <tbody id="accountsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 2: SEARCH PASARGUARD & GENERATE DEDICATED ACCESS -->
+    <div id="pgTab" class="card hidden">
+      <h3 style="margin-top:0;color:var(--gold)">جستجوی زنده در PasarGuard و صدور لینک اختصاصی / رمز ورود</h3>
+      <div style="display:flex;gap:10px;margin-bottom:16px;">
+        <input id="pgSearchInput" placeholder="نام کاربری پاسارگارد را جستجو کنید..." onkeydown="if(event.key==='Enter')searchPg()">
+        <button class="btn" style="margin-top:5px;white-space:nowrap;" onclick="searchPg()">🔍 جستجو</button>
+      </div>
+      <div style="overflow-x:auto;margin-bottom:20px;">
+        <table>
+          <thead><tr><th>یوزر PasarGuard</th><th>وضعیت</th><th>مصرف / حجم کل</th><th>عملیات</th></tr></thead>
+          <tbody id="pgResultsTbody"></tbody>
+        </table>
+      </div>
+
+      <div class="card" style="background:var(--surface-2);">
+        <h4 style="margin-top:0;color:var(--gold)">فرم ساخت / ویرایش دسترسی اپلیکیشن برای کاربر</h4>
+        <div class="grid-2">
+          <div>
+            <label>نام کاربری دقیق در PasarGuard *</label>
+            <input id="fPgUser" placeholder="مثلاً 18911">
+          </div>
+          <div>
+            <label>حداکثر تعداد دستگاه هم‌زمان</label>
+            <input id="fMaxDev" type="number" value="3">
+          </div>
+          <div>
+            <label>نام کاربری ورود به اپ (اختیاری - خالی بماند کاربر خودش می‌سازد)</label>
+            <input id="fAppUser" placeholder="اختیاری">
+          </div>
+          <div>
+            <label>رمز عبور ورود به اپ (اختیاری - خالی بماند کاربر بار اول می‌سازد)</label>
+            <input id="fAppPass" placeholder="اختیاری">
+          </div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer;">
+          <input id="fAllowDirect" type="checkbox" style="width:18px;margin:0;" checked>
+          اجازه ورود مستقیم با کد/لینک اختصاصی بدون نیاز به ساخت رمز توسط کاربر
+        </label>
+        <button class="btn" style="margin-top:16px;" onclick="createOrUpdateAccount()">✨ ساخت لینک اختصاصی و ذخیره در دیتابیس</button>
+        <div id="createdLinkResult" style="margin-top:14px;"></div>
+      </div>
+    </div>
+
+    <!-- TAB 3: IN-APP UPDATES -->
+    <div id="updatesTab" class="card hidden">
+      <h3 style="margin-top:0;color:var(--gold)">انتشار آپدیت جدید درون‌برنامه‌ای (ویندوز و اندروید)</h3>
+      <div class="grid-2">
+        <div>
+          <label>پلتفرم هدف</label>
+          <select id="upPlatform">
+            <option value="android">اندروید (Android APK)</option>
+            <option value="windows">ویندوز (Windows EXE)</option>
+          </select>
+        </div>
+        <div>
+          <label>نوع آپدیت</label>
+          <select id="upForce">
+            <option value="false">اختیاری (نمایش نوتیف + دکمه بعداً)</option>
+            <option value="true">اجباری (قفل برنامه تا زمان نصب آپدیت!)</option>
+          </select>
+        </div>
+        <div>
+          <label>نام نسخه (مثلاً 2.1.0)</label>
+          <input id="upVerName" placeholder="2.1.0">
+        </div>
+        <div>
+          <label>کد عددی نسخه (بزرگ‌تر از 200، مثلاً 210)</label>
+          <input id="upVerCode" type="number" placeholder="210">
+        </div>
+        <div>
+          <label>آپلود مستقیم فایل نصبی (.apk یا .exe) روی همین سرور (تشخیص خودکار نسخه)</label>
+          <input id="upFile" type="file" onchange="autoDetectReleaseMeta(this)">
+        </div>
+        <div>
+          <label>یا لینک دانلود مستقیم خارجی (اختیاری)</label>
+          <input id="upExtUrl" placeholder="https://...">
+        </div>
+        <div>
+          <label>توضیحات تغییرات (فارسی)</label>
+          <textarea id="upLogFa" rows="3" placeholder="بهبود سرعت اتصال و رفع باگ‌ها"></textarea>
+        </div>
+        <div>
+          <label>Changelog (English)</label>
+          <textarea id="upLogEn" rows="3" placeholder="Faster connection and stability improvements"></textarea>
+        </div>
+      </div>
+      <button class="btn" style="margin-top:14px;" onclick="publishRelease()">🚀 انتشار آپدیت و ارسال نوتیف به اپ‌ها</button>
+
+      <h4 style="color:var(--gold);margin-top:26px;">نسخه‌های منتشرشده</h4>
+      <table>
+        <thead><tr><th>پلتفرم</th><th>نسخه</th><th>نوع</th><th>لینک فایل</th><th>حذف</th></tr></thead>
+        <tbody id="releasesTbody"></tbody>
+      </table>
+    </div>
+
+    <!-- TAB 4: ANNOUNCEMENTS -->
+    <div id="annTab" class="card hidden">
+      <h3 style="margin-top:0;color:var(--gold)">ارسال اطلاعیه / نوتیفیکیشن داخل برنامه</h3>
+      <div class="grid-2">
+        <div>
+          <label>عنوان اطلاعیه (فارسی)</label>
+          <input id="anTitleFa" placeholder="سرورهای جدید VIP اضافه شد">
+        </div>
+        <div>
+          <label>Title (English)</label>
+          <input id="anTitleEn" placeholder="New VIP Servers Added">
+        </div>
+        <div>
+          <label>متن پیام (فارسی)</label>
+          <textarea id="anBodyFa" rows="3"></textarea>
+        </div>
+        <div>
+          <label>Message (English)</label>
+          <textarea id="anBodyEn" rows="3"></textarea>
+        </div>
+      </div>
+      <button class="btn" style="margin-top:14px;" onclick="publishAnn()">🔔 ارسال اطلاعیه</button>
+
+      <h4 style="color:var(--gold);margin-top:24px;">اطلاعیه‌های فعال</h4>
+      <table>
+        <thead><tr><th>عنوان</th><th>متن</th><th>حذف</th></tr></thead>
+        <tbody id="annTbody"></tbody>
+      </table>
+    </div>
+
+    <!-- TAB 5: SERVER NAMING & COUNTRY FLAGS STUDIO -->
+    <div id="serversTab" class="card hidden">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+        <div>
+          <h3 style="margin:0;color:var(--gold)">🌍 مدیریت نام نمایشی، پرچم کشور و ترتیب سرورها در اپلیکیشن</h3>
+          <p style="margin:6px 0 0;font-size:12.5px;color:var(--platinum);opacity:.85;">
+            سرورهای PasarGuard اینجا بارگذاری می‌شوند. پرچم کشور و نام دلخواه هر سرور را انتخاب و ذخیره کنید تا به‌صورت خودکار در اپلیکیشن ویندوز و اندروید همه کاربران اعمال شود.
+          </p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btnSyncPgSrv" class="btn btn-sm btn-outline" onclick="syncServersFromPg()">↻ دریافت سرورها از PasarGuard</button>
+          <button class="btn btn-sm btn-outline" onclick="autoFillNamesFromFlags()">🪄 نام‌گذاری خودکار از روی پرچم</button>
+          <button id="btnSaveSrv" class="btn btn-sm" onclick="saveAllServers()">💾 ذخیره تغییرات و اعمال در اپ</button>
+        </div>
+      </div>
+
+      <div id="srvToast" class="toast-ok hidden"></div>
+
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:76px;">ترتیب</th>
+              <th style="min-width:220px;">سرور اصلی در PasarGuard</th>
+              <th style="min-width:230px;">پرچم و کشور نمایشی</th>
+              <th style="min-width:190px;">نام سرور در برنامه (فارسی)</th>
+              <th style="min-width:170px;">نام انگلیسی (اختیاری)</th>
+              <th style="width:80px;text-align:center;">فعال</th>
+              <th style="width:60px;text-align:center;">حذف</th>
+            </tr>
+          </thead>
+          <tbody id="serversTbody">
+            <tr><td colspan="7" style="text-align:center;padding:24px;opacity:.75;">در حال بارگذاری لیست سرورها...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+        <button class="btn" onclick="saveAllServers()">💾 ذخیره همه تغییرات و بروزرسانی خودکار اپلیکیشن‌ها</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  let token = localStorage.getItem('svpn_adm_tok') || '';
+  if (token) initDashboard();
+
+  async function api(path, opts = {}) {
+    opts.headers = opts.headers || {};
+    if (token) opts.headers['Authorization'] = 'Bearer ' + token;
+        const res = await fetch(path, opts);
+        if (res.status === 401) { logout(); throw new Error('نشست منقضی شد'); }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'خطا در عملیات');
+    return data;
+  }
+
+  async function doAdminLogin() {
+    try {
+      const u = document.getElementById('admUser').value;
+      const p = document.getElementById('admPass').value;
+      const r = await api('/api/admin/login', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({username: u, password: p})
+      });
+      token = r.token;
+      localStorage.setItem('svpn_adm_tok', token);
+      initDashboard();
+    } catch (e) { alert(e.message); }
+  }
+
+  function logout() {
+    token = '';
+    localStorage.removeItem('svpn_adm_tok');
+    document.getElementById('mainApp').classList.add('hidden');
+    document.getElementById('logoutBtn').classList.add('hidden');
+    document.getElementById('loginBox').classList.remove('hidden');
+  }
+
+  function initDashboard() {
+    document.getElementById('loginBox').classList.add('hidden');
+    document.getElementById('mainApp').classList.remove('hidden');
+    document.getElementById('logoutBtn').classList.remove('hidden');
+    loadOverview();
+  }
+
+  function showTab(id, btn) {
+    ['usersTab','serversTab','pgTab','updatesTab','annTab'].forEach(t => document.getElementById(t).classList.add('hidden'));
+    document.getElementById(id).classList.remove('hidden');
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  }
+
+  function fmtBytes(b) {
+    if (!b) return '0 GB';
+    return (b / (1024**3)).toFixed(2) + ' GB';
+  }
+
+  async function loadOverview() {
+    try {
+      const d = await api('/api/admin/overview');
+      document.getElementById('stAccounts').textContent = d.stats.accounts;
+      document.getElementById('stDevices').textContent = `${d.stats.devices} (${d.stats.windows_devices}W / ${d.stats.android_devices}A)`;
+      document.getElementById('stPgTotal').textContent = d.pasarguard.total_user ?? '—';
+      document.getElementById('stPgOnline').textContent = d.pasarguard.online_users ?? '—';
+
+      const tb = document.getElementById('accountsTbody');
+      tb.innerHTML = d.accounts.map(a => `
+        <tr>
+          <td><b>${a.pg_username}</b></td>
+          <td>${a.app_username ? `<b>${a.app_username}</b>` : '<span class="badge bg-warn">ثبت‌نشده</span>'}</td>
+          <td>
+            <span class="code-pill">${a.access_code}</span>
+            <button class="btn btn-sm btn-outline" onclick="navigator.clipboard.writeText('${a.dedicated_link}');alert('لینک اختصاصی کپی شد!')">کپی لینک</button>
+          </td>
+          <td>${a.active_devices} / ${a.max_devices}</td>
+          <td>${a.is_blocked ? '<span class="badge bg-err">مسدود</span>' : '<span class="badge bg-ok">فعال</span>'}</td>
+          <td style="display:flex;gap:5px;">
+            <button class="btn btn-sm btn-outline" onclick="resetDevs(${a.id})">ریست دستگاه</button>
+            <button class="btn btn-sm btn-outline" onclick="toggleBlk(${a.id})">${a.is_blocked ? 'رفع مسدودی' : 'مسدود'}</button>
+            <button class="btn btn-sm btn-danger" onclick="delAcc(${a.id})">✕</button>
+          </td>
+        </tr>
+      `).join('');
+
+      document.getElementById('releasesTbody').innerHTML = d.releases.map(r => `
+        <tr>
+          <td><b>${r.platform.toUpperCase()}</b></td>
+          <td>${r.version_name} (${r.version_code})</td>
+          <td>${r.is_force ? '<span class="badge bg-err">اجباری</span>' : '<span class="badge bg-ok">اختیاری</span>'}</td>
+          <td><a href="${r.download_url}" target="_blank" style="color:var(--gold)">دانلود فایل</a></td>
+          <td><button class="btn btn-sm btn-danger" onclick="delRel(${r.id})">حذف</button></td>
+        </tr>
+      `).join('');
+
+      document.getElementById('annTbody').innerHTML = d.announcements.map(an => `
+        <tr>
+          <td><b>${an.title_fa}</b></td>
+          <td>${an.body_fa}</td>
+          <td><button class="btn btn-sm btn-danger" onclick="delAnn(${an.id})">حذف</button></td>
+        </tr>
+      `).join('');
+    } catch (e) { console.error(e); }
+  }
+
+  async function searchPg() {
+    const q = document.getElementById('pgSearchInput').value.trim();
+    const list = await api('/api/admin/pasarguard/search?q=' + encodeURIComponent(q));
+    document.getElementById('pgResultsTbody').innerHTML = list.map(u => `
+      <tr>
+        <td><b>${u.username}</b></td>
+        <td><span class="badge ${u.status==='active'?'bg-ok':'bg-warn'}">${u.status}</span></td>
+        <td style="direction:ltr">${fmtBytes(u.used_traffic)} / ${u.data_limit ? fmtBytes(u.data_limit) : '∞'}</td>
+        <td><button class="btn btn-sm" onclick="document.getElementById('fPgUser').value='${u.username}';document.getElementById('fPgUser').scrollIntoView({behavior:'smooth'})">انتخاب و ساخت لینک</button></td>
+      </tr>
+    `).join('');
+  }
+
+  async function createOrUpdateAccount() {
+    try {
+      const body = {
+        pg_username: document.getElementById('fPgUser').value,
+        app_username: document.getElementById('fAppUser').value,
+        password: document.getElementById('fAppPass').value,
+        max_devices: parseInt(document.getElementById('fMaxDev').value || '3'),
+        allow_direct_code: document.getElementById('fAllowDirect').checked
+      };
+      const r = await api('/api/admin/accounts/create', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+      });
+      document.getElementById('createdLinkResult').innerHTML = `
+        <div class="card" style="border-color:var(--gold);background:#000;">
+          <b style="color:var(--gold)">✅ دسترسی ساخته شد!</b><br>
+          کد اختصاصی: <span class="code-pill">${r.access_code}</span><br>
+          لینک اختصاصی کاربر: <a href="${r.dedicated_link}" target="_blank" style="color:var(--gold)">${r.dedicated_link}</a>
+        </div>`;
+      loadOverview();
+    } catch (e) { alert(e.message); }
+  }
+
+  async function resetDevs(id) { await api(`/api/admin/accounts/${id}/reset-devices`, {method:'POST'}); loadOverview(); alert('دستگاه‌های کاربر پاکسازی شد'); }
+  async function toggleBlk(id) { await api(`/api/admin/accounts/${id}/toggle-block`, {method:'POST'}); loadOverview(); }
+  async function delAcc(id) { if(confirm('حذف شود؟')) { await api(`/api/admin/accounts/${id}`, {method:'DELETE'}); loadOverview(); } }
+
+  function autoDetectReleaseMeta(input) {
+    if (!input.files || !input.files.length) return;
+    const name = input.files[0].name;
+    if (/\.apk$/i.test(name)) document.getElementById('upPlatform').value = 'android';
+    else if (/\.exe$/i.test(name)) document.getElementById('upPlatform').value = 'windows';
+
+    const verMatch = name.match(/v(\d+\.\d+\.\d+)/i);
+    if (verMatch) document.getElementById('upVerName').value = verMatch[1];
+
+    const codeMatch = name.match(/code(\d+)/i);
+    if (codeMatch) document.getElementById('upVerCode').value = codeMatch[1];
+  }
+
+  async function publishRelease() {
+    try {
+      const fd = new FormData();
+      fd.append('platform', document.getElementById('upPlatform').value);
+      fd.append('is_force', document.getElementById('upForce').value);
+      fd.append('version_name', document.getElementById('upVerName').value);
+      fd.append('version_code', document.getElementById('upVerCode').value);
+      fd.append('changelog_fa', document.getElementById('upLogFa').value);
+      fd.append('changelog_en', document.getElementById('upLogEn').value);
+      fd.append('external_url', document.getElementById('upExtUrl').value);
+      const fileEl = document.getElementById('upFile');
+      if (fileEl.files.length > 0) fd.append('binary_file', fileEl.files[0]);
+      await api('/api/admin/releases', { method: 'POST', body: fd });
+      alert('نسخه جدید با موفقیت منتشر شد!');
+      loadOverview();
+    } catch (e) { alert(e.message); }
+  }
+
+  async function delRel(id) { await api(`/api/admin/releases/${id}`, {method:'DELETE'}); loadOverview(); }
+
+  async function publishAnn() {
+    try {
+      await api('/api/admin/announcements', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          title_fa: document.getElementById('anTitleFa').value,
+          title_en: document.getElementById('anTitleEn').value,
+          body_fa: document.getElementById('anBodyFa').value,
+          body_en: document.getElementById('anBodyEn').value
+        })
+      });
+      alert('اطلاعیه ثبت شد!');
+      loadOverview();
+    } catch (e) { alert(e.message); }
+  }
+
+  async function delAnn(id) { await api(`/api/admin/announcements/${id}`, {method:'DELETE'}); loadOverview(); }
+
+  // ==================== SERVER NAMING & COUNTRY FLAGS STUDIO ====================
+  let countriesCatalog = [];
+  let serversCatalog = [];
+
+  const GLOBE_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 28"><rect width="42" height="28" rx="5" fill="#18223a"/><circle cx="21" cy="14" r="8" fill="none" stroke="#818cf8" stroke-width="1.5"/><ellipse cx="21" cy="14" rx="4" ry="8" fill="none" stroke="#818cf8" stroke-width="1.3"/><line x1="13" y1="14" x2="29" y2="14" stroke="#818cf8" stroke-width="1.3"/></svg>'
+  );
+
+  function escHtml(s) {
+    return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function flagImgUrl(code) {
+    const c = String(code || 'GL').trim().toUpperCase();
+    if (!c || c === 'GL') return GLOBE_SVG;
+    return '/static/flags/' + c.toLowerCase() + '.png';
+  }
+
+  function toPersianNum(n) {
+    return String(n).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
+  }
+
+  function showSrvToast(msg) {
+    const el = document.getElementById('srvToast');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    clearTimeout(window._srvToastTimer);
+    window._srvToastTimer = setTimeout(() => el.classList.add('hidden'), 5000);
+  }
+
+  function syncDomInputsToState() {
+    document.querySelectorAll('#serversTbody tr[data-srv-id]').forEach(tr => {
+      const id = parseInt(tr.getAttribute('data-srv-id'));
+      const item = serversCatalog.find(x => x.id === id);
+      if (!item) return;
+      item.country_code = tr.querySelector('.js-srv-cc').value;
+      item.custom_name_fa = tr.querySelector('.js-srv-fa').value;
+      item.custom_name_en = tr.querySelector('.js-srv-en').value;
+      item.is_enabled = tr.querySelector('.js-srv-enab').checked ? 1 : 0;
+    });
+  }
+
+  async function loadServersCatalog() {
+    try {
+      const res = await api('/api/admin/servers');
+      countriesCatalog = res.countries || [];
+      serversCatalog = res.servers || [];
+      renderServersTable();
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  async function syncServersFromPg() {
+    const btn = document.getElementById('btnSyncPgSrv');
+    btn.disabled = true;
+    btn.textContent = '⏳ در حال دریافت از PasarGuard...';
+    try {
+      syncDomInputsToState();
+      const res = await api('/api/admin/servers/sync', { method: 'POST' });
+      countriesCatalog = res.countries || countriesCatalog;
+      serversCatalog = res.servers || [];
+      renderServersTable();
+      showSrvToast(`✅ همگام‌سازی انجام شد! مجموع سرورها: ${serversCatalog.length} (${res.added} سرور جدید اضافه شد)`);
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '↻ دریافت سرورها از PasarGuard';
+    }
+  }
+
+  function computeAutoPlaceholders() {
+    const totals = {};
+    serversCatalog.forEach(s => {
+      const c = (s.country_code || 'GL').toUpperCase();
+      totals[c] = (totals[c] || 0) + 1;
+    });
+    const seen = {};
+    const map = {};
+    serversCatalog.forEach(s => {
+      const c = (s.country_code || 'GL').toUpperCase();
+      seen[c] = (seen[c] || 0) + 1;
+      const idx = seen[c];
+      const meta = countriesCatalog.find(x => x.code === c) || { fa: 'سرور اختصاصی', en: 'Global Server' };
+      const fa = totals[c] > 1 ? `${meta.fa} ${toPersianNum(idx)}` : meta.fa;
+      const en = totals[c] > 1 ? `${meta.en} ${idx}` : meta.en;
+      map[s.id] = { fa, en };
+    });
+    return map;
+  }
+
+  function renderServersTable() {
+    const tb = document.getElementById('serversTbody');
+    if (!serversCatalog.length) {
+      tb.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:24px;opacity:.8;">
+        هنوز سروری ثبت نشده است. روی دکمه <b>«↻ دریافت سرورها از PasarGuard»</b> کلیک کنید.
+      </td></tr>`;
+      return;
+    }
+
+    const autoMap = computeAutoPlaceholders();
+    tb.innerHTML = serversCatalog.map((s, idx) => {
+      const cc = (s.country_code || 'GL').toUpperCase();
+      const autoNames = autoMap[s.id] || { fa: 'سرور', en: 'Server' };
+      const optsHtml = countriesCatalog.map(c =>
+        `<option value="${c.code}" ${c.code === cc ? 'selected' : ''}>${escHtml(c.fa)} (${escHtml(c.en)}) [${c.code}]</option>`
+      ).join('');
+
+      return `
+        <tr data-srv-id="${s.id}" style="${s.is_enabled ? '' : 'opacity:0.55;'}">
+          <td style="white-space:nowrap;">
+            <div style="display:flex;align-items:center;gap:4px;">
+              <span style="font-weight:800;color:var(--gold);min-width:18px;display:inline-block;">${idx + 1}</span>
+              <button type="button" class="ord-btn" title="انتقال به بالا" onclick="moveServerRow(${idx}, -1)">▲</button>
+              <button type="button" class="ord-btn" title="انتقال به پایین" onclick="moveServerRow(${idx}, 1)">▼</button>
+            </div>
+          </td>
+          <td>
+            <div class="srv-raw-remark">${escHtml(s.raw_remark || 'بدون عنوان در پنل')}</div>
+            <span class="srv-meta-pill">${escHtml((s.protocol || 'vless').toUpperCase())} • ${escHtml(s.host)}:${s.port}</span>
+          </td>
+          <td>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <img class="flag-preview js-srv-flag" src="${flagImgUrl(cc)}" alt="${cc}"
+                   onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
+              <select class="js-srv-cc" style="margin-top:0;" onchange="onRowFlagChange(this)">
+                ${optsHtml}
+              </select>
+            </div>
+          </td>
+          <td>
+            <input class="js-srv-fa" style="margin-top:0;" value="${escHtml(s.custom_name_fa || '')}"
+                   placeholder="پیش‌فرض: ${escHtml(autoNames.fa)}">
+          </td>
+          <td>
+            <input class="js-srv-en" style="margin-top:0;direction:ltr;text-align:left;" value="${escHtml(s.custom_name_en || '')}"
+                   placeholder="Default: ${escHtml(autoNames.en)}">
+          </td>
+          <td style="text-align:center;">
+            <input type="checkbox" class="js-srv-enab" style="width:18px;height:18px;margin:0;cursor:pointer;"
+                   ${s.is_enabled ? 'checked' : ''} onchange="this.closest('tr').style.opacity=this.checked?'1':'0.55'">
+          </td>
+          <td style="text-align:center;">
+            <button type="button" class="btn btn-sm btn-danger" title="حذف از لیست" onclick="deleteServerRow(${s.id})">✕</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function onRowFlagChange(sel) {
+    const tr = sel.closest('tr');
+    const img = tr.querySelector('.js-srv-flag');
+    img.src = flagImgUrl(sel.value);
+    syncDomInputsToState();
+    const autoMap = computeAutoPlaceholders();
+    document.querySelectorAll('#serversTbody tr[data-srv-id]').forEach(row => {
+      const id = parseInt(row.getAttribute('data-srv-id'));
+      const auto = autoMap[id];
+      if (auto) {
+        row.querySelector('.js-srv-fa').placeholder = 'پیش‌فرض: ' + auto.fa;
+        row.querySelector('.js-srv-en').placeholder = 'Default: ' + auto.en;
+      }
+    });
+  }
+
+  function moveServerRow(idx, dir) {
+    syncDomInputsToState();
+    const target = idx + dir;
+    if (target < 0 || target >= serversCatalog.length) return;
+    const tmp = serversCatalog[idx];
+    serversCatalog[idx] = serversCatalog[target];
+    serversCatalog[target] = tmp;
+    renderServersTable();
+  }
+
+  function autoFillNamesFromFlags() {
+    syncDomInputsToState();
+    const autoMap = computeAutoPlaceholders();
+    serversCatalog.forEach(s => {
+      const auto = autoMap[s.id];
+      if (auto) {
+        s.custom_name_fa = auto.fa;
+        s.custom_name_en = auto.en;
+      }
+    });
+    renderServersTable();
+    showSrvToast('🪄 نام فارسی و انگلیسی همه سرورها بر اساس پرچم انتخاب‌شده پر شد. اکنون می‌توانید هر کدام را ویرایش و «ذخیره» کنید.');
+  }
+
+  async function saveAllServers() {
+    syncDomInputsToState();
+    const btn = document.getElementById('btnSaveSrv');
+    btn.disabled = true;
+    btn.textContent = '⏳ در حال ذخیره...';
+    try {
+      const payload = {
+        servers: serversCatalog.map((s, idx) => ({
+          id: s.id,
+          custom_name_fa: (s.custom_name_fa || '').trim(),
+          custom_name_en: (s.custom_name_en || '').trim(),
+          country_code: (s.country_code || 'GL').toUpperCase(),
+          sort_order: (idx + 1) * 10,
+          is_enabled: Boolean(s.is_enabled)
+        }))
+      };
+      const res = await api('/api/admin/servers/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      serversCatalog = res.servers || serversCatalog;
+      renderServersTable();
+      showSrvToast('✅ نام‌ها، پرچم‌ها و ترتیب سرورها با موفقیت ذخیره شد و به‌صورت خودکار در اپلیکیشن کاربران بارگذاری می‌شود!');
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '💾 ذخیره تغییرات و اعمال در اپ';
+    }
+  }
+
+  async function deleteServerRow(id) {
+    if (!confirm('این ردیف از کاتالوگ نام‌گذاری حذف شود؟')) return;
+    syncDomInputsToState();
+    await api(`/api/admin/servers/${id}`, { method: 'DELETE' });
+    serversCatalog = serversCatalog.filter(x => x.id !== id);
+    renderServersTable();
+  }
+</script>
+</body>
+</html>

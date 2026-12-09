@@ -38,6 +38,7 @@ public class SyncResultDto
     [JsonPropertyName("session_token")] public string SessionToken { get; set; } = "";
     [JsonPropertyName("account")] public AccountQuotaInfo? Account { get; set; }
     [JsonPropertyName("encrypted_payload")] public string EncryptedPayload { get; set; } = "";
+    [JsonPropertyName("servers_rev")] public long ServersRev { get; set; }
     [JsonPropertyName("announcements")] public List<AnnouncementDto> Announcements { get; set; } = [];
 }
 
@@ -349,7 +350,7 @@ public class BackendApiClient
         }
     }
 
-    public async Task<(bool ShouldKick, string ReasonFa, string ReasonEn)> CheckHeartbeatAsync(string sessionToken, string deviceId)
+    public async Task<(bool ShouldKick, string ReasonFa, string ReasonEn, long ServersRev)> CheckHeartbeatAsync(string sessionToken, string deviceId)
     {
         foreach (var client in new[] { DirectHttp, Http })
         {
@@ -370,22 +371,33 @@ public class BackendApiClient
                         bool kick = !doc.RootElement.TryGetProperty("kick", out var k) || k.GetBoolean();
                         string rFa = doc.RootElement.TryGetProperty("reason_fa", out var f) ? (f.GetString() ?? "") : "حساب شما مسدود شد.";
                         string rEn = doc.RootElement.TryGetProperty("reason_en", out var e) ? (e.GetString() ?? "") : "Account suspended.";
-                        return (kick, rFa, rEn);
+                        return (kick, rFa, rEn, 0);
                     }
                     catch
                     {
-                        return (true, "حساب کاربری شما توسط مدیریت مسدود یا بسته شد.", "Your account was suspended by admin.");
+                        return (true, "حساب کاربری شما توسط مدیریت مسدود یا بسته شد.", "Your account was suspended by admin.", 0);
                     }
                 }
                 if (resp.IsSuccessStatusCode)
-                    return (false, "", "");
+                {
+                    long rev = 0;
+                    try
+                    {
+                        string okBody = await resp.Content.ReadAsStringAsync(cts.Token);
+                        using var okDoc = JsonDocument.Parse(okBody);
+                        if (okDoc.RootElement.TryGetProperty("servers_rev", out var revEl) && revEl.TryGetInt64(out long parsedRev))
+                            rev = parsedRev;
+                    }
+                    catch { }
+                    return (false, "", "", rev);
+                }
             }
             catch
             {
                 // Try fallback client (e.g. via proxy if Kill Switch blocks direct, or direct if proxy node is dead)
             }
         }
-        return (false, "", "");
+        return (false, "", "", 0);
     }
 
     public async Task<string> DownloadUpdateBinaryAsync(string downloadUrl, Action<int>? onProgress)
@@ -442,20 +454,45 @@ public class BackendApiClient
         if (!doc.RootElement.TryGetProperty("links", out var linksArr))
             return [];
 
-        var sb = new StringBuilder();
+        JsonElement[]? metaArr = null;
+        if (doc.RootElement.TryGetProperty("servers_meta", out var mEl) && mEl.ValueKind == JsonValueKind.Array)
+            metaArr = mEl.EnumerateArray().ToArray();
+
+        var profiles = new List<ServerProfile>();
+        int idx = 0;
         foreach (var item in linksArr.EnumerateArray())
         {
             string? l = item.GetString();
-            if (!string.IsNullOrWhiteSpace(l))
-                sb.AppendLine(l);
-        }
+            JsonElement? meta = (metaArr != null && idx < metaArr.Length) ? metaArr[idx] : null;
+            idx++;
+            if (string.IsNullOrWhiteSpace(l))
+                continue;
 
-        var (profiles, _) = V2RayLinkParser.ParseInput(sb.ToString(), groupName, "MAIN_ACCOUNT");
-        foreach (var p in profiles)
-        {
-            // Wipe raw share URI from memory so it can never be copied or extracted
-            p.RawUri = "";
-            p.IsLocked = true;
+            var (singleList, _) = V2RayLinkParser.ParseInput(l, groupName, "MAIN_ACCOUNT");
+            foreach (var p in singleList)
+            {
+                if (meta is { ValueKind: JsonValueKind.Object } m)
+                {
+                    if (m.TryGetProperty("country_code", out var ccEl))
+                    {
+                        string cc = (ccEl.GetString() ?? "").Trim().ToUpperInvariant();
+                        if (!string.IsNullOrEmpty(cc))
+                        {
+                            p.AdminCountryCode = cc;
+                            p.CountryCode = cc;
+                        }
+                    }
+                    if (m.TryGetProperty("name_fa", out var faEl))
+                        p.CustomNameFa = (faEl.GetString() ?? "").Trim();
+                    if (m.TryGetProperty("name_en", out var enEl))
+                        p.CustomNameEn = (enEl.GetString() ?? "").Trim();
+                }
+
+                // Wipe raw share URI from memory so it can never be copied or extracted
+                p.RawUri = "";
+                p.IsLocked = true;
+                profiles.Add(p);
+            }
         }
         return profiles;
     }

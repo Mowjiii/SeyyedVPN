@@ -311,6 +311,9 @@ class StorageManager(private val context: Context) {
                     .put("xhttpMode", p.xhttpMode)
                     .put("subscriptionId", p.subscriptionId)
                     .put("groupName", p.groupName)
+                    .put("customNameFa", p.customNameFa)
+                    .put("customNameEn", p.customNameEn)
+                    .put("adminCountryCode", p.adminCountryCode)
                     .put("isFavorite", p.isFavorite)
             )
         }
@@ -352,6 +355,9 @@ class StorageManager(private val context: Context) {
                     rawUri = "",
                     subscriptionId = o.optString("subscriptionId"),
                     groupName = o.optString("groupName", "SeyyedVPN"),
+                    customNameFa = o.optString("customNameFa"),
+                    customNameEn = o.optString("customNameEn"),
+                    adminCountryCode = o.optString("adminCountryCode"),
                     isFavorite = o.optBoolean("isFavorite", false)
                 )
             )
@@ -405,13 +411,15 @@ data class SyncPayloadResult(
     val sessionToken: String,
     val account: AccountQuota,
     val lockedProfiles: List<ServerProfile>,
-    val announcements: List<AnnouncementItem>
+    val announcements: List<AnnouncementItem>,
+    val serversRev: Long = 0L
 )
 
 data class HeartbeatResult(
     val shouldKick: Boolean,
     val reasonFa: String = "",
-    val reasonEn: String = ""
+    val reasonEn: String = "",
+    val serversRev: Long = 0L
 )
 
 /**
@@ -658,8 +666,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 270
-    const val CURRENT_VERSION_NAME = "2.7.0"
+    const val CURRENT_VERSION_CODE = 280
+    const val CURRENT_VERSION_NAME = "2.8.0"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
 
@@ -688,6 +696,11 @@ object BackendApi {
                     } catch (_: Exception) {
                         HeartbeatResult(true, "Ø­Ø³Ø§Ø¨ Ú©Ø§Ø±Ø¨Ø±ÛŒ Ø´Ù…Ø§ ØªÙˆØ³Ø· Ù…Ø¯ÛŒØ±ÛŒØª Ù…Ø³Ø¯ÙˆØ¯ Ø´Ø¯.", "Account suspended by admin.")
                     }
+                }
+                if (code in 200..299) {
+                    val okBody = conn.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    val rev = try { JSONObject(okBody).optLong("servers_rev", 0L) } catch (_: Exception) { 0L }
+                    return@withContext HeartbeatResult(false, serversRev = rev)
                 }
                 HeartbeatResult(false)
             } finally {
@@ -820,7 +833,8 @@ object BackendApi {
         val enc = obj.optString("encrypted_payload")
         val profiles = decryptAndParseProfiles(enc, tok, deviceId)
         val anns = parseAnnouncements(obj.optJSONArray("announcements"))
-        return SyncPayloadResult(tok, acc, profiles, anns)
+        val rev = obj.optLong("servers_rev", 0L)
+        return SyncPayloadResult(tok, acc, profiles, anns, rev)
     }
 
     private fun decryptAndParseProfiles(encryptedB64: String, sessionToken: String, deviceId: String): List<ServerProfile> {
@@ -836,14 +850,31 @@ object BackendApi {
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, nonce))
         val plainJson = String(cipher.doFinal(ctAndTag), Charsets.UTF_8)
 
-        val arr = JSONObject(plainJson).optJSONArray("links") ?: return emptyList()
-        val sb = StringBuilder()
+        val rootObj = JSONObject(plainJson)
+        val arr = rootObj.optJSONArray("links") ?: return emptyList()
+        val metaArr = rootObj.optJSONArray("servers_meta")
+        val outList = mutableListOf<ServerProfile>()
+
         for (i in 0 until arr.length()) {
-            sb.appendLine(arr.optString(i))
+            val lnk = arr.optString(i)
+            if (lnk.isBlank()) continue
+            val meta = metaArr?.optJSONObject(i)
+            val parsed = V2RayLinkParser.parseInput(lnk, "SeyyedVPN", "MAIN_ACCOUNT")
+            for (p in parsed.profiles) {
+                if (meta != null) {
+                    val cc = meta.optString("country_code").trim().uppercase()
+                    if (cc.isNotEmpty()) {
+                        p.adminCountryCode = cc
+                        p.countryCode = cc
+                    }
+                    p.customNameFa = meta.optString("name_fa").trim()
+                    p.customNameEn = meta.optString("name_en").trim()
+                }
+                p.rawUri = "" // Wipe raw link so it can never be extracted
+                outList.add(p)
+            }
         }
-        val parsed = V2RayLinkParser.parseInput(sb.toString(), "SeyyedVPN", "MAIN_ACCOUNT")
-        parsed.profiles.forEach { it.rawUri = "" } // Wipe raw link so it can never be extracted
-        return parsed.profiles
+        return outList
     }
 
     private fun parseAnnouncements(arr: JSONArray?): List<AnnouncementItem> {
@@ -1526,6 +1557,7 @@ object NetworkTester {
         "---.---.---.---"
     }
 }
+
 
 
 

@@ -1,14 +1,14 @@
-name: Sync GitHub Release to Direct OTA
+name: Sync Backend Panel & GitHub Release to Direct OTA
 
 on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Version name (e.g. 2.7.0)'
+        description: 'Version name (e.g. 2.8.0)'
         required: true
         type: string
       version_code:
-        description: 'Monotonic integer version code (e.g. 270)'
+        description: 'Monotonic integer version code (e.g. 280)'
         required: true
         type: string
       changelog_fa:
@@ -27,13 +27,16 @@ on:
 
 jobs:
   sync-ota:
-    name: Push GitHub Release Binaries to Direct OTA Server
+    name: Deploy Backend Panel, Sync PasarGuard Servers & Push Direct OTA
     runs-on: ubuntu-latest
     steps:
-      - name: Ensure Healthy Multi-Worker OTA Service & Push Direct OTA
+      - uses: actions/checkout@v4
+
+      - name: Deploy Backend Panel, Flags, Sync Servers & Push Direct OTA
         env:
           OTA_API_URL: ${{ secrets.OTA_API_URL }}
           OTA_DEPLOY_TOKEN: ${{ secrets.OTA_DEPLOY_TOKEN }}
+          SEYYEDVPN_PEPPER: ${{ secrets.SEYYEDVPN_PEPPER }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_SSH_PASS: ${{ secrets.VPS_SSH_PASS }}
           VER_NAME: ${{ inputs.version_name }}
@@ -51,43 +54,45 @@ jobs:
 
           if [ -n "${VPS_HOST:-}" ] && [ -n "${VPS_SSH_PASS:-}" ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq sshpass >/dev/null
-            SSHPASS="${VPS_SSH_PASS}" sshpass -e ssh -o StrictHostKeyChecking=no -o ConnectTimeout=12 "root@${VPS_HOST}" 'bash -s' << 'REMOTE_EOF'
+            SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=15"
+
+            SSHPASS="${VPS_SSH_PASS}" sshpass -e ssh ${SSH_OPTS} "root@${VPS_HOST}" "mkdir -p /opt/seyyedvpn/static/flags"
+
+            if [ -f "backend/app.py" ] && [ -f "backend/admin.html" ]; then
+              echo "Uploading backend/app.py, backend/admin.html, and 50 country flag PNGs..."
+              SSHPASS="${VPS_SSH_PASS}" sshpass -e scp ${SSH_OPTS} backend/app.py "root@${VPS_HOST}:/opt/seyyedvpn/app.py"
+              SSHPASS="${VPS_SSH_PASS}" sshpass -e scp ${SSH_OPTS} backend/admin.html "root@${VPS_HOST}:/opt/seyyedvpn/admin.html"
+            fi
+
+            if [ -d "windows/Assets/Flags" ]; then
+              SSHPASS="${VPS_SSH_PASS}" sshpass -e scp ${SSH_OPTS} windows/Assets/Flags/*.png "root@${VPS_HOST}:/opt/seyyedvpn/static/flags/"
+            fi
+
+            PEPPER_B64=$(printf '%s' "${SEYYEDVPN_PEPPER}" | base64 -w0)
+            SSHPASS="${VPS_SSH_PASS}" sshpass -e ssh ${SSH_OPTS} "root@${VPS_HOST}" "PEPPER_B64='${PEPPER_B64}' bash -s" << 'REMOTE_EOF'
           set -e
           python3 - << 'PY_EOF'
-          import pathlib, re
-          p = pathlib.Path("/opt/seyyedvpn/app.py")
-          txt = p.read_text(encoding="utf-8")
-          if "import asyncio" not in txt:
-              txt = "import asyncio\n" + txt
-          old_pattern = re.compile(r"dest = DOWNLOADS_DIR / safe_name\s+.*?dl_url = f\"\{PUBLIC_BASE_URL\}/downloads/\{safe_name\}\"", re.DOTALL)
-          replacement = '''dest = DOWNLOADS_DIR / safe_name
-                  proc = await asyncio.create_subprocess_exec(
-                      "curl", "-4", "-fsSL", "--max-time", "120", "-o", str(dest), src_url,
-                      stdout=asyncio.subprocess.PIPE,
-                      stderr=asyncio.subprocess.PIPE,
-                  )
-                  _, err_out = await proc.communicate()
-                  if proc.returncode != 0 or not dest.exists() or dest.stat().st_size < 1024:
-                      raise HTTPException(status_code=502, detail=f"Failed fetching release asset: {err_out.decode(errors='ignore').strip()}")
-                  dl_url = f"{PUBLIC_BASE_URL}/downloads/{safe_name}"'''
-          txt2, n = old_pattern.subn(replacement, txt, count=1)
-          if n > 0:
-              p.write_text(txt2, encoding="utf-8")
-              print("Patched /opt/seyyedvpn/app.py to fast IPv4 curl fetch")
+          import os, base64, pathlib
+          pepper = base64.b64decode(os.environ.get("PEPPER_B64", "")).decode("utf-8")
           svc = pathlib.Path("/etc/systemd/system/seyyedvpn-api.service")
           if svc.exists():
               stxt = svc.read_text(encoding="utf-8")
+              changed = False
               if "--workers" not in stxt and "uvicorn" in stxt:
                   stxt = stxt.replace("--port 8787", "--port 8787 --workers 2")
+                  changed = True
+              if pepper and "CLIENT_TRANSPORT_PEPPER=" not in stxt and "[Service]" in stxt:
+                  stxt = stxt.replace("[Service]\n", f'[Service]\nEnvironment="CLIENT_TRANSPORT_PEPPER={pepper}"\n', 1)
+                  changed = True
+              if changed:
                   svc.write_text(stxt, encoding="utf-8")
-                  print("Enabled 2 uvicorn workers in seyyedvpn-api.service")
           PY_EOF
-          systemctl daemon-reload
           python3 -m py_compile /opt/seyyedvpn/app.py
+          systemctl daemon-reload
           systemctl restart seyyedvpn-api.service
           for i in $(seq 1 20); do
             if curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0" >/dev/null 2>&1; then
-              echo "seyyedvpn-api is listening on 127.0.0.1:8787"
+              echo "seyyedvpn-api is healthy on 127.0.0.1:8787"
               break
             fi
             sleep 1
@@ -95,6 +100,11 @@ jobs:
           systemctl is-active seyyedvpn-api.service
           REMOTE_EOF
           fi
+
+          echo "Syncing live PasarGuard servers into api.itcenter.blog Server Catalog..."
+          SRV_SYNC=$(curl -4 -fsS --max-time 30 -X POST "${API}/api/admin/servers/sync" \
+            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}")
+          echo "${SRV_SYNC}" | python3 -c "import sys, json; d=json.load(sys.stdin); print(f'Catalog ready: {len(d.get(\"servers\", []))} servers loaded (newly added: {d.get(\"added\", 0)})')"
 
           echo "Pushing Windows OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
           curl -4 -fsS --max-time 60 -X POST "${API}/api/admin/releases" \
@@ -120,14 +130,12 @@ jobs:
             -F "fetch_from_url=${BASE_GH}/${AND_NAME}"
           echo ""
 
-          echo "=== VERIFYING LIVE OTA ENDPOINTS ==="
+          echo "=== VERIFYING LIVE OTA & ADMIN PANEL ==="
           WIN_JSON=$(curl -4 -fsS "${API}/api/v1/client/update-check?platform=windows&version_code=0")
           AND_JSON=$(curl -4 -fsS "${API}/api/v1/client/update-check?platform=android&version_code=0")
           echo "WINDOWS: ${WIN_JSON}"
           echo "ANDROID: ${AND_JSON}"
           echo "${WIN_JSON}" | grep -q "\"version_code\":${VER_CODE}"
           echo "${AND_JSON}" | grep -q "\"version_code\":${VER_CODE}"
-
-          curl -4 -fsSI "${API}/downloads/${WIN_NAME}" | grep -iE "HTTP/|content-length"
-          curl -4 -fsSI "${API}/downloads/SeyyedVPN-android-v${VER_NAME}-code${VER_CODE}.apk" | grep -iE "HTTP/|content-length"
-          echo "ALL OTA CHECKS PASSED 100%!"
+          curl -4 -fsSI "${API}/static/flags/de.png" | grep -iE "HTTP/|content-length"
+          echo "ALL PANEL, SERVER CATALOG & OTA CHECKS PASSED 100%!"

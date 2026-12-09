@@ -89,6 +89,14 @@ $robocopyExcludeFiles = @("*.jks", "*.keystore", "keystore.properties", "local.s
 & robocopy $WinSrc (Join-Path $RepoRoot "windows") /MIR /XD @winExcludeDirs /XF @robocopyExcludeFiles /NFL /NDL /NJH /NJS | Out-Null
 & robocopy $AndSrc (Join-Path $RepoRoot "android") /MIR /XD @commonExcludeDirs /XF @robocopyExcludeFiles /NFL /NDL /NJH /NJS | Out-Null
 
+$BackSrc = Join-Path $ScratchRoot "SeyyedVPN-Backend"
+if (Test-Path "$BackSrc\app.py") {
+    New-Item -ItemType Directory -Force (Join-Path $RepoRoot "backend") | Out-Null
+    $cleanPy = (Get-Content "$BackSrc\app.py" -Raw) -replace 'SeyyedVPN_v2_GoldShield_2026_#FCA311', 'OPEN_SOURCE_DEV_PEPPER'
+    [IO.File]::WriteAllText((Join-Path $RepoRoot "backend\app.py"), $cleanPy, (New-Object Text.UTF8Encoding($false)))
+    Copy-Item "$BackSrc\admin.html" (Join-Path $RepoRoot "backend\admin.html") -Force
+}
+
 # 5. Build Windows Setup + Portable locally
 Write-Host ">>> Building Windows Setup & Single-File Portable v$VersionName..."
 New-Item -ItemType Directory -Force "$RelDir\Windows\Installer","$RelDir\Windows\Portable","$RelDir\Android" | Out-Null
@@ -193,6 +201,12 @@ if ($GhToken) {
     }
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
+    $ghCurlProxy = @()
+    if (Get-NetTCPConnection -LocalPort 15808 -State Listen -ErrorAction SilentlyContinue) {
+        $ghCurlProxy = @("-x", "http://127.0.0.1:15808")
+    } elseif (Get-NetTCPConnection -LocalPort 10808 -State Listen -ErrorAction SilentlyContinue) {
+        $ghCurlProxy = @("-x", "http://127.0.0.1:10808")
+    }
     $uploadBase = "https://uploads.github.com/repos/Mowjiii/SeyyedVPN/releases/$($relObj.id)/assets"
     foreach ($assetPath in @($winSetupExe, $winPortExe, $andArm64Apk, $andUnivApk)) {
         $fname = Split-Path $assetPath -Leaf
@@ -203,7 +217,7 @@ if ($GhToken) {
         }
         $uploadUri = "${uploadBase}?name=${fname}"
         Write-Host "  Uploading GitHub Release asset: $fname..."
-        curl.exe -fsS -X POST "$uploadUri" `
+        curl.exe -fsS --retry 3 @ghCurlProxy -X POST "$uploadUri" `
           -H "Authorization: Bearer $GhToken" `
           -H "Content-Type: application/octet-stream" `
           --data-binary "@$assetPath" | Out-Null
