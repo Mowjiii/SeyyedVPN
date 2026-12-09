@@ -178,6 +178,13 @@ def verify_admin_header(authorization: Optional[str]):
 
 # ==================== PASARGUARD READ-ONLY CLIENT ====================
 
+def make_ipv4_client(timeout: float = 10.0, follow_redirects: bool = False) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
+        timeout=timeout,
+        follow_redirects=follow_redirects,
+    )
+
 class PasarGuardClient:
     def __init__(self):
         self._token: str = ""
@@ -186,7 +193,7 @@ class PasarGuardClient:
     async def get_token(self) -> str:
         if self._token and time.time() < self._token_exp:
             return self._token
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with make_ipv4_client(timeout=10.0) as client:
             resp = await client.post(
                 f"{PG_BASE_URL}/api/admin/token",
                 data={"username": PG_ADMIN_USER, "password": PG_ADMIN_PASS},
@@ -200,7 +207,7 @@ class PasarGuardClient:
 
     async def get_system_stats(self) -> dict:
         tok = await self.get_token()
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with make_ipv4_client(timeout=8.0) as client:
             r = await client.get(f"{PG_BASE_URL}/api/system", headers={"Authorization": f"Bearer {tok}"})
             if r.status_code == 401:
                 self._token = ""
@@ -214,7 +221,7 @@ class PasarGuardClient:
         params = {"limit": limit}
         if search:
             params["search"] = search
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with make_ipv4_client(timeout=10.0) as client:
             r = await client.get(f"{PG_BASE_URL}/api/users", params=params, headers={"Authorization": f"Bearer {tok}"})
             if r.status_code == 401:
                 self._token = ""
@@ -226,7 +233,7 @@ class PasarGuardClient:
     async def get_user(self, pg_username: str) -> Optional[dict]:
         tok = await self.get_token()
         encoded = urllib.parse.quote(pg_username, safe="")
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with make_ipv4_client(timeout=8.0) as client:
             r = await client.get(f"{PG_BASE_URL}/api/user/{encoded}", headers={"Authorization": f"Bearer {tok}"})
             if r.status_code == 401:
                 self._token = ""
@@ -252,7 +259,7 @@ class PasarGuardClient:
 
         # Try fetching via canonical PG_BASE_URL + path first (fastest & avoids blocked mirror domains!)
         canonical_url = f"{PG_BASE_URL}{parsed.path}"
-        async with httpx.AsyncClient(timeout=14.0, follow_redirects=True) as client:
+        async with make_ipv4_client(timeout=10.0, follow_redirects=True) as client:
             resp = await client.get(canonical_url, headers={"User-Agent": "v2rayN/6.60"})
             if resp.status_code != 200:
                 resp = await client.get(url, headers={"User-Agent": "v2rayN/6.60"})
@@ -282,7 +289,7 @@ class PasarGuardClient:
         # Prefer PG_BASE_URL path for direct server-to-server reliability
         p = urllib.parse.urlparse(url)
         direct_url = f"{PG_BASE_URL}{p.path}"
-        async with httpx.AsyncClient(timeout=14.0, follow_redirects=True) as client:
+        async with make_ipv4_client(timeout=10.0, follow_redirects=True) as client:
             r = await client.get(direct_url, headers={"User-Agent": "v2rayN/6.60"})
             if r.status_code != 200 and url != direct_url:
                 r = await client.get(url, headers={"User-Agent": "v2rayN/6.60"})
@@ -734,12 +741,12 @@ async def discover_pasarguard_servers() -> int:
     discovered_infos: list[dict] = []
     seen_ep: set[tuple[str, str, int, str]] = set()
 
-    for pg_uname, sub_url in candidates[:10]:
+    for pg_uname, sub_url in candidates[:5]:
         try:
-            pg_user = await pg.get_user(pg_uname)
+            pg_user = await asyncio.wait_for(pg.get_user(pg_uname), timeout=7.0)
             if not pg_user:
                 continue
-            links = await pg.fetch_links_for_pg_user(pg_user, sub_url)
+            links = await asyncio.wait_for(pg.fetch_links_for_pg_user(pg_user, sub_url), timeout=8.0)
             for lnk in links:
                 info = parse_share_link_info(lnk)
                 if not info or info["is_dummy"]:
@@ -748,10 +755,8 @@ async def discover_pasarguard_servers() -> int:
                 if sig not in seen_ep:
                     seen_ep.add(sig)
                     discovered_infos.append(info)
-            if discovered_infos and len(seen_ep) >= 1 and len(candidates) > 3:
-                # Check at least up to 3 active users in case different users have different inbound groups
-                if candidates.index((pg_uname, sub_url)) >= 2:
-                    break
+            if discovered_infos:
+                break
         except Exception:
             continue
 
