@@ -179,6 +179,21 @@ data class SubscriptionItem(
     }
 }
 
+data class WarpAccount(
+    val privateKey: String = "",
+    val publicKey: String = "",
+    val deviceId: String = "",
+    val addressV4: String = "172.16.0.2",
+    val addressV6: String = "",
+    val peerPublicKey: String = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+    val endpointHost: String = "162.159.192.1",
+    val endpointPort: Int = 2408,
+    val reserved: List<Int> = listOf(0, 0, 0)
+) {
+    val isValid: Boolean
+        get() = privateKey.isNotBlank() && peerPublicKey.isNotBlank() && addressV4.isNotBlank()
+}
+
 data class AppSettings(
     var language: String = "fa", // "fa" or "en"
     var isLightTheme: Boolean = false,
@@ -189,5 +204,7 @@ data class AppSettings(
     var bypassIran: Boolean = true,
     var remoteDns: String = "8.8.8.8",
     var mtu: Int = 1400,
-    var selectedServerId: String = ""
+    var selectedServerId: String = "",
+    var warpMode: Int = 0, // 0 = Off, 1 = Smart WARP, 2 = Full WARP
+    var customWarpDomains: String = ""
 )

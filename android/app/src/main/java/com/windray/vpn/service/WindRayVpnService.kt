@@ -15,8 +15,10 @@ import com.windray.vpn.MainActivity
 import com.windray.vpn.R
 import com.windray.vpn.core.BackendApi
 import com.windray.vpn.core.StorageManager
+import com.windray.vpn.core.WarpManager
 import com.windray.vpn.core.XrayConfigBuilder
 import com.windray.vpn.model.SubscriptionItem
+import com.windray.vpn.model.WarpAccount
 import go.Seq
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -111,14 +113,15 @@ class WindRayVpnService : VpnService() {
         return START_STICKY
     }
 
-    private fun startTunnelInternal(requestedId: String) {
+    private suspend fun startTunnelInternal(requestedId: String) {
         try {
             // Stop existing tunnel cleanly if hot-switching servers
             stopCoreAndInterfaceOnly()
 
             val storage = StorageManager(this)
             val settings = storage.loadSettings()
-            val profiles = storage.loadProfiles()
+            val vault = storage.loadVault()
+            val profiles = (vault.accountProfiles + vault.externalProfiles)
             val targetId = requestedId.ifBlank { settings.selectedServerId }
             val profile = profiles.firstOrNull { it.id == targetId } ?: profiles.firstOrNull()
 
@@ -142,7 +145,23 @@ class WindRayVpnService : VpnService() {
             }
             VpnStateBus.appendLog("[WINDRAY] Connecting to '${profile.name}' (${profile.protocol.uppercase()})...")
 
-            val configJson = XrayConfigBuilder.buildConfig(profile, settings, includeTun = true)
+            var warpAcc: WarpAccount? = null
+            if (settings.warpMode != 0) {
+                try {
+                    warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false)
+                    val mName = if (settings.warpMode == 2) "Full" else "Smart"
+                    VpnStateBus.appendLog("[WARP] Cloudflare WARP chain active ($mName • ${warpAcc.addressV4})")
+                } catch (wEx: Exception) {
+                    VpnStateBus.appendLog("[WARN] WARP registration unavailable (${wEx.message}); connecting directly.")
+                }
+            }
+
+            val configJson = XrayConfigBuilder.buildConfig(
+                profile = profile,
+                settings = settings,
+                includeTun = true,
+                warpAccount = warpAcc
+            )
 
             val builder = Builder()
                 .setSession("WindRay VPN")

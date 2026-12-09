@@ -14,6 +14,32 @@ public static class SelfTestRunner
 
         try
         {
+            // Verify RFC 7748 Section 6.1 official Curve25519 X25519 test vector
+            byte[] alicePriv = Convert.FromHexString("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+            byte[] basePt = new byte[32];
+            basePt[0] = 9;
+            string alicePubHex = Convert.ToHexString(WarpService.X25519ScalarMult(alicePriv, basePt)).ToLowerInvariant();
+            if (alicePubHex != "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+            {
+                sb.AppendLine($"FAILED RFC 7748 X25519 test vector: got {alicePubHex}");
+                File.WriteAllText(logPath, sb.ToString());
+                return 5;
+            }
+            sb.AppendLine("RFC 7748 Curve25519 X25519 test vector PASSED!");
+
+            var (testWarpPriv, testWarpPub) = WarpService.GenerateWireGuardKeyPair();
+            var sampleWarpAcc = new WarpAccountInfo
+            {
+                PrivateKey = testWarpPriv,
+                PublicKey = testWarpPub,
+                AddressV4 = "172.16.0.2",
+                AddressV6 = "2606:4700:110:8a35:df95:b33e:4018:7e16",
+                PeerPublicKey = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+                EndpointHost = "162.159.192.1",
+                EndpointPort = 2408,
+                Reserved = [12, 34, 56]
+            };
+
             string vmessJson = """{"v":"2","ps":"🇳🇱 Netherlands WS","add":"nl1.example.com","port":"443","id":"550e8400-e29b-41d4-a716-446655440000","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.example.com","path":"/v2?ed=2048","tls":"tls","sni":"cdn.example.com","alpn":"h2,http/1.1","fp":"chrome"}""";
             string vmessB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(vmessJson));
             string ssUserB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("aes-256-gcm:MySecretPass123"));
@@ -86,42 +112,46 @@ public static class SelfTestRunner
 
                 foreach (var mode in new[] { ConnectionMode.SystemProxy, ConnectionMode.Tun })
                 {
-                    var settings = new AppSettings { Mode = mode };
-                    int bridgePort = needsBridge ? 19080 : 0;
-                    string cfg = SingBoxConfigBuilder.BuildConfigJson(
-                        p,
-                        settings,
-                        bridgePort,
-                        mode == ConnectionMode.Tun ? ["1.2.3.4/32"] : null,
-                        mode == ConnectionMode.Tun ? "1.2.3.4" : null,
-                        mode == ConnectionMode.Tun ? physDns : null);
-                    string tmpCfg = Path.Combine(Path.GetTempPath(), $"windray_test_{Guid.NewGuid():N}.json");
-                    File.WriteAllText(tmpCfg, cfg, utf8NoBom);
-
-                    var psi = new ProcessStartInfo
+                    foreach (var warpMode in new[] { WarpRoutingMode.Off, WarpRoutingMode.Smart, WarpRoutingMode.Full })
                     {
-                        FileName = coreExe,
-                        Arguments = $"check -c \"{tmpCfg}\"",
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardError = true,
-                        RedirectStandardOutput = true
-                    };
-                    using var proc = Process.Start(psi)!;
-                    string err = proc.StandardError.ReadToEnd();
-                    proc.WaitForExit();
-                    File.Delete(tmpCfg);
+                        var settings = new AppSettings { Mode = mode, WarpMode = warpMode, CustomWarpDomains = "custom.example.org" };
+                        int bridgePort = needsBridge ? 19080 : 0;
+                        string cfg = SingBoxConfigBuilder.BuildConfigJson(
+                            p,
+                            settings,
+                            bridgePort,
+                            mode == ConnectionMode.Tun ? ["1.2.3.4/32"] : null,
+                            mode == ConnectionMode.Tun ? "1.2.3.4" : null,
+                            mode == ConnectionMode.Tun ? physDns : null,
+                            warpMode == WarpRoutingMode.Off ? null : sampleWarpAcc);
+                        string tmpCfg = Path.Combine(Path.GetTempPath(), $"windray_test_{Guid.NewGuid():N}.json");
+                        File.WriteAllText(tmpCfg, cfg, utf8NoBom);
 
-                    if (proc.ExitCode != 0)
-                    {
-                        sb.AppendLine($"FAILED sing-box check for {p.Name} ({mode}): {err}");
-                        File.WriteAllText(logPath, sb.ToString());
-                        return 3;
+                        var psi = new ProcessStartInfo
+                        {
+                            FileName = coreExe,
+                            Arguments = $"check -c \"{tmpCfg}\"",
+                            CreateNoWindow = true,
+                            UseShellExecute = false,
+                            RedirectStandardError = true,
+                            RedirectStandardOutput = true
+                        };
+                        using var proc = Process.Start(psi)!;
+                        string err = proc.StandardError.ReadToEnd();
+                        proc.WaitForExit();
+                        File.Delete(tmpCfg);
+
+                        if (proc.ExitCode != 0)
+                        {
+                            sb.AppendLine($"FAILED sing-box check for {p.Name} ({mode}, WARP={warpMode}): {err}");
+                            File.WriteAllText(logPath, sb.ToString());
+                            return 3;
+                        }
                     }
                 }
             }
 
-            sb.AppendLine("ALL 14 CONFIG CHECKS PASSED WITH EXIT CODE 0!");
+            sb.AppendLine("ALL 42 CONFIG CHECKS (7 PROTOCOLS x 2 MODES x 3 WARP MODES) PASSED WITH EXIT CODE 0!");
             File.WriteAllText(logPath, sb.ToString());
             return 0;
         }

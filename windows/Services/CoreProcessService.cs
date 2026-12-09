@@ -168,7 +168,8 @@ public partial class CoreProcessService : IDisposable
         ServerProfile profile,
         AppSettings settings,
         Action<string>? statusCallback = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        WarpAccountInfo? warpAccount = null)
     {
         await StopAsync();
 
@@ -255,7 +256,8 @@ public partial class CoreProcessService : IDisposable
             xrayBridgePort,
             tunExcludeCidrs,
             preResolvedIp,
-            physDns);
+            physDns,
+            warpAccount);
         string ephemeralCfg = Path.Combine(Path.GetTempPath(), $"~svpn_{Guid.NewGuid():N}.tmp");
         await File.WriteAllTextAsync(ephemeralCfg, configJson, Utf8NoBom, ct);
 

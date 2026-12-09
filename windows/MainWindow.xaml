@@ -244,11 +244,12 @@
                             </Grid>
                         </Border>
 
-                        <!-- CENTER HERO: TIMER + GIANT GLOWING POWER BUTTON + DUAL SPEED + MODE STRIP -->
+                        <!-- CENTER HERO: TIMER + GIANT GLOWING POWER BUTTON + DUAL SPEED + MODE & WARP STRIPS -->
                         <Grid Grid.Row="4" Margin="20,2,20,4">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
@@ -527,9 +528,89 @@
                                     </StackPanel>
                                 </Border>
                             </Grid>
+
+                            <!-- 5. Cloudflare WARP Chain Bar (Off | Smart WARP | Full WARP) -->
+                            <Border Grid.Row="4"
+                                    Margin="0,7,0,0"
+                                    Background="{DynamicResource ThemeBgCard}"
+                                    BorderBrush="{DynamicResource ThemeBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="10,4">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="WarpLabelText"
+                                                   Text="🌐 وارپ"
+                                                   Foreground="#F59E0B"
+                                                   FontSize="11"
+                                                   FontWeight="ExtraBold"
+                                                   VerticalAlignment="Center"/>
+                                    </StackPanel>
+
+                                    <Grid Grid.Column="2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border x:Name="WarpOffPill"
+                                                Grid.Column="0"
+                                                CornerRadius="8"
+                                                Background="{StaticResource BrandAccentGradient}"
+                                                Padding="6,4"
+                                                Cursor="Hand"
+                                                MouseLeftButtonUp="SelectWarpOff_Click">
+                                            <TextBlock x:Name="WarpOffText"
+                                                       Text="خاموش"
+                                                       Foreground="#FFFFFF"
+                                                       FontSize="10.2"
+                                                       FontWeight="Bold"
+                                                       HorizontalAlignment="Center"/>
+                                        </Border>
+
+                                        <Border x:Name="WarpSmartPill"
+                                                Grid.Column="1"
+                                                CornerRadius="8"
+                                                Background="Transparent"
+                                                Padding="6,4"
+                                                Margin="3,0"
+                                                Cursor="Hand"
+                                                MouseLeftButtonUp="SelectWarpSmart_Click">
+                                            <TextBlock x:Name="WarpSmartText"
+                                                       Text="هوشمند"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}"
+                                                       FontSize="10.2"
+                                                       FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center"/>
+                                        </Border>
+
+                                        <Border x:Name="WarpFullPill"
+                                                Grid.Column="2"
+                                                CornerRadius="8"
+                                                Background="Transparent"
+                                                Padding="6,4"
+                                                Cursor="Hand"
+                                                MouseLeftButtonUp="SelectWarpFull_Click">
+                                            <TextBlock x:Name="WarpFullText"
+                                                       Text="کامل"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}"
+                                                       FontSize="10.2"
+                                                       FontWeight="SemiBold"
+                                                       HorizontalAlignment="Center"/>
+                                        </Border>
+                                    </Grid>
+                                </Grid>
+                            </Border>
                         </Grid>
 
-                        <!-- BOTTOM FROSTED SERVER SELECTOR PILL (Click to open All Locations!) -->
+                        <!-- BOTTOM FROSTED SERVER SELECTOR PILL + LIVE INTERACTIVE PING CAPSULE -->
                         <Border Grid.Row="5"
                                 Margin="20,4,20,16"
                                 CornerRadius="20"
@@ -556,31 +637,82 @@
                                                            Margin="0,0,12,0"/>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock x:Name="ActiveServerNameText"
-                                               Text="سروری انتخاب نشده است"
-                                               Foreground="{DynamicResource ThemeTextPrimary}"
-                                               FontSize="13.5"
-                                               FontWeight="Bold"
-                                               TextTrimming="CharacterEllipsis"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                        <controls:SignalBarsBadge x:Name="ActiveSignalBars" LatencyMs="-1" Width="16" Height="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                        <TextBlock x:Name="ActiveServerMetaText"
-                                                   Text="انتخاب سرور از لیست"
-                                                   FlowDirection="LeftToRight"
-                                                   Foreground="{DynamicResource ThemeTextMuted}"
-                                                   FontSize="11"
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="ActiveServerNameText"
+                                                   Text="سروری انتخاب نشده است"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                   FontSize="13.8"
+                                                   FontWeight="ExtraBold"
+                                                   VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis"/>
+                                        <Border x:Name="HomeWarpBadge"
+                                                CornerRadius="7"
+                                                Background="#24F59E0B"
+                                                BorderBrush="#88F59E0B"
+                                                BorderThickness="1"
+                                                Padding="6,1.5"
+                                                Margin="7,0,0,0"
+                                                VerticalAlignment="Center"
+                                                FlowDirection="LeftToRight"
+                                                Visibility="Collapsed">
+                                            <TextBlock x:Name="HomeWarpBadgeText"
+                                                       Text="☁ WARP"
+                                                       Foreground="#FBBF24"
+                                                       FontSize="8.8"
+                                                       FontWeight="ExtraBold"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,3,0,0">
+                                        <TextBlock x:Name="ActiveServerMetaText"
+                                                   Text="VLESS"
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontFamily="Consolas"
+                                                   FontSize="10.8"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"/>
+                                        <TextBlock Text=" • "
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontSize="10.5"
+                                                   VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="TotalTrafficText"
+                                                   Text="0.0 MB"
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontFamily="Consolas"
+                                                   FontSize="10.8"
+                                                   VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </StackPanel>
 
-                                <TextBlock x:Name="TotalTrafficText"
-                                           Grid.Column="2"
-                                           Text="0.0 MB"
-                                           FlowDirection="LeftToRight"
-                                           Foreground="{DynamicResource ThemeTextMuted}"
-                                           FontSize="10.5"
-                                           VerticalAlignment="Center"
-                                           Margin="8,0,10,0"/>
+                                <!-- Interactive Live Ping Test Button (Like v2rayN / v2rayNG!) -->
+                                <Border x:Name="HomeLivePingPill"
+                                        Grid.Column="2"
+                                        CornerRadius="12"
+                                        Background="#1A818CF8"
+                                        BorderBrush="#4D818CF8"
+                                        BorderThickness="1.1"
+                                        Padding="10,6"
+                                        Margin="8,0,9,0"
+                                        VerticalAlignment="Center"
+                                        FlowDirection="LeftToRight"
+                                        Cursor="Hand"
+                                        ToolTip="کلیک برای تست پینگ واقعی"
+                                        MouseLeftButtonUp="ManualTestPing_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <controls:SignalBarsBadge x:Name="ActiveSignalBars" LatencyMs="-1" Width="13" Height="10" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                        <TextBlock x:Name="HomeLivePingText"
+                                                   Text="تست پینگ"
+                                                   Foreground="#A78BFA"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11.2"
+                                                   FontWeight="ExtraBold"
+                                                   VerticalAlignment="Center"/>
+                                        <TextBlock Text=" ↻"
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontSize="10.2"
+                                                   FontWeight="Bold"
+                                                   VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Border>
 
                                 <Border Grid.Column="3"
                                         Width="32" Height="32"
@@ -718,13 +850,25 @@
 
                                     <Border Grid.Column="1" Width="1" Background="{DynamicResource ThemeBorder}" Margin="0,3"/>
 
-                                    <StackPanel Grid.Column="2" HorizontalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                            <controls:SignalBarsBadge x:Name="ConnHeroSignal" LatencyMs="120" Width="15" Height="11" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                                            <TextBlock Text="Ping" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.2"/>
+                                    <Border x:Name="ConnHeroPingBtn"
+                                            Grid.Column="2"
+                                            HorizontalAlignment="Center"
+                                            CornerRadius="12"
+                                            Background="#16818CF8"
+                                            BorderBrush="#3D818CF8"
+                                            BorderThickness="1"
+                                            Padding="11,4"
+                                            Cursor="Hand"
+                                            ToolTip="کلیک برای تست پینگ همین سرور متصل"
+                                            MouseLeftButtonUp="ManualTestPing_Click">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                                <controls:SignalBarsBadge x:Name="ConnHeroSignal" LatencyMs="120" Width="14" Height="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                <TextBlock Text="Ping ↻" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="10.2" FontWeight="SemiBold"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="ConnHeroPingText" Text="تست پینگ" Foreground="#4CD08A" FontFamily="Consolas" FontSize="12.5" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
                                         </StackPanel>
-                                        <TextBlock x:Name="ConnHeroPingText" Text="— ms" Foreground="#4CD08A" FontFamily="Consolas" FontSize="12.8" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
-                                    </StackPanel>
+                                    </Border>
 
                                     <Border Grid.Column="3" Width="1" Background="{DynamicResource ThemeBorder}" Margin="0,3"/>
 
@@ -1219,15 +1363,26 @@
                                     <CheckBox x:Name="SetBypassLanChk" Content="عبور مستقیم شبکه محلی (LAN)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,6,0,8"/>
                                     <CheckBox x:Name="SetBypassIranChk" Content="عبور مستقیم سایت‌ها و بانک‌های داخلی (.ir)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SetMinimizeTrayChk" Content="بستن پنجره به کنار ساعت ویندوز (System Tray)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="SetAutoConnectChk" Content="اتصال خودکار هنگام باز شدن برنامه" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,16"/>
+                                    <CheckBox x:Name="SetAutoConnectChk" Content="اتصال خودکار هنگام باز شدن برنامه" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,10"/>
 
-                                    <Button x:Name="EmergencyResetBtn"
-                                            Content="🛠 بازنشانی اضطراری شبکه و فایروال"
-                                            Style="{StaticResource FlatActionButton}"
-                                            BorderBrush="#EF4444"
-                                            Foreground="#EF4444"
-                                            HorizontalAlignment="Left"
-                                            Click="EmergencyReset_Click"/>
+                                    <TextBlock x:Name="WarpCustomLabelText" Text="دامنه‌های دلخواه وارپ هوشمند (جدا با کاما)" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="11.2" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="SetCustomWarpDomainsBox" FlowDirection="LeftToRight" Style="{StaticResource DarkInputBox}" Margin="0,0,0,12"/>
+
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="EmergencyResetBtn"
+                                                Content="🛠 بازنشانی اضطراری شبکه و فایروال"
+                                                Style="{StaticResource FlatActionButton}"
+                                                BorderBrush="#EF4444"
+                                                Foreground="#EF4444"
+                                                Margin="0,0,8,0"
+                                                Click="EmergencyReset_Click"/>
+                                        <Button x:Name="RefreshWarpKeyBtn"
+                                                Content="↻ کلید جدید وارپ"
+                                                Style="{StaticResource FlatActionButton}"
+                                                BorderBrush="#F59E0B"
+                                                Foreground="#FBBF24"
+                                                Click="RefreshWarpKey_Click"/>
+                                    </StackPanel>
                                 </StackPanel>
 
                                 <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">

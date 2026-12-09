@@ -38,6 +38,7 @@ import com.windray.vpn.core.StorageManager
 import com.windray.vpn.core.SubscriptionFetcher
 import com.windray.vpn.core.SyncPayloadResult
 import com.windray.vpn.core.VaultData
+import com.windray.vpn.core.WarpManager
 import com.windray.vpn.model.AnnouncementItem
 import com.windray.vpn.model.AppSettings
 import com.windray.vpn.model.ServerProfile
@@ -143,11 +144,17 @@ class MainActivity : Activity() {
     private lateinit var upSpeedText: TextView
     private lateinit var bypassIrSwitchBg: FrameLayout
     private lateinit var bypassIrSwitchKnob: View
+    private lateinit var warpOffBtn: TextView
+    private lateinit var warpSmartBtn: TextView
+    private lateinit var warpFullBtn: TextView
     private lateinit var activeFlagView: CountryFlagView
     private lateinit var activeNameText: TextView
+    private lateinit var homeWarpBadge: TextView
     private lateinit var activeSignalView: SignalBarsView
     private lateinit var activeMetaText: TextView
     private lateinit var sessionTrafficText: TextView
+    private lateinit var homeLivePingPill: LinearLayout
+    private lateinit var homeLivePingText: TextView
 
     // Screen 2: Server List Views + Connected Hero Card
     private lateinit var locationsContainer: LinearLayout
@@ -157,10 +164,12 @@ class MainActivity : Activity() {
     private lateinit var connHeroName: TextView
     private lateinit var connHeroIp: TextView
     private lateinit var connHeroDown: TextView
+    private lateinit var connHeroPingBox: LinearLayout
     private lateinit var connHeroSignal: SignalBarsView
     private lateinit var connHeroPing: TextView
     private lateinit var connHeroUp: TextView
     private lateinit var slideDisconnectView: SlideToDisconnectView
+    private var isManualPingBusy = false
 
     private lateinit var bestPingBtn: TextView
     private lateinit var bestSpeedBtn: TextView
@@ -335,6 +344,7 @@ class MainActivity : Activity() {
 
         refreshVisibleServers()
         updateBypassSwitchUi()
+        updateWarpModeUi()
         updateActiveHeroCard()
         updateAccountPillUi()
         switchScreen(currentScreen)
@@ -689,7 +699,54 @@ class MainActivity : Activity() {
         })
         root.addView(quickRow)
 
-        // Bottom Frosted Server Selector Pill (Opens Full-Screen Server List!)
+        // Cloudflare WARP Chain Bar (Off | Smart WARP | Full WARP — Matches Windows 1-to-1!)
+        val warpRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 13f)
+            setPadding(dp(11f), dp(4f), dp(6f), dp(4f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        warpRow.addView(makeLabel(T("WarpTitle"), 11f, "#F59E0B", bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(8f)
+            }
+        })
+        val warpSegBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        warpOffBtn = makeChip(T("WarpOff"), bgCard, bgCard, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setPadding(dp(6f), dp(5f), dp(6f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { setWarpMode(0) }
+        }
+        warpSmartBtn = makeChip(T("WarpSmart"), bgCard, bgCard, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setPadding(dp(6f), dp(5f), dp(6f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(3f)
+                marginEnd = dp(3f)
+            }
+            setOnClickListener { setWarpMode(1) }
+        }
+        warpFullBtn = makeChip(T("WarpFull"), bgCard, bgCard, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setPadding(dp(6f), dp(5f), dp(6f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { setWarpMode(2) }
+        }
+        warpSegBox.addView(warpOffBtn)
+        warpSegBox.addView(warpSmartBtn)
+        warpSegBox.addView(warpFullBtn)
+        warpRow.addView(warpSegBox)
+        root.addView(warpRow)
+
+        // Bottom Frosted Server Selector Pill + Interactive Live Ping Capsule (Matches Windows 1-to-1!)
         val serverSelector = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -708,36 +765,79 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        activeNameText = makeLabel(T("NoLocation"), 13.5f, txtPrimary, bold = true).apply {
+        val srvTitleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        activeNameText = makeLabel(T("NoLocation"), 13.8f, txtPrimary, bold = true).apply {
             gravity = Gravity.START
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
+        homeWarpBadge = TextView(this).apply {
+            text = "☁ WARP"
+            typeface = AppFonts.bold(this@MainActivity)
+            includeFontPadding = false
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setTextColor(Color.parseColor("#FBBF24"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.8f)
+            background = makeRoundedBox("#24F59E0B", "#88F59E0B", 7f)
+            setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(7f)
+            }
+        }
+        srvTitleRow.addView(activeNameText)
+        srvTitleRow.addView(homeWarpBadge)
+
         val srvSubRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(3f)
             }
         }
-        activeSignalView = SignalBarsView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(16f), dp(12f)).apply { marginEnd = dp(8f) }
-        }
-        activeMetaText = makeLabel(T("SelectBelow"), 10.8f, txtMuted, bold = true).apply {
+        activeMetaText = makeLabel("🔒 VLESS", 10.6f, txtMuted, bold = true).apply {
             typeface = android.graphics.Typeface.MONOSPACE
-            gravity = Gravity.START
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
-        srvSubRow.addView(activeSignalView)
+        val dotSep = makeLabel(" • ", 10.5f, txtMuted)
+        sessionTrafficText = makeLabel("0.0 MB", 10.5f, txtMuted, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
         srvSubRow.addView(activeMetaText)
-        srvInfoCol.addView(activeNameText)
+        srvSubRow.addView(dotSep)
+        srvSubRow.addView(sessionTrafficText)
+
+        srvInfoCol.addView(srvTitleRow)
         srvInfoCol.addView(srvSubRow)
         serverSelector.addView(srvInfoCol)
 
-        sessionTrafficText = makeLabel("\u20660.0 MB\u2069", 10.5f, txtMuted, bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
-            setPadding(dp(8f), 0, dp(10f), 0)
+        // Interactive Live Ping Capsule Button (Tap anytime to test active tunnel ping!)
+        homeLivePingPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox("#1A818CF8", "#4D818CF8", 12f)
+            setPadding(dp(9f), dp(6f), dp(9f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(7f)
+                marginEnd = dp(8f)
+            }
+            setOnClickListener { manualTestActivePing() }
         }
-        serverSelector.addView(sessionTrafficText)
+        activeSignalView = SignalBarsView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(13f), dp(10f)).apply { marginEnd = dp(5f) }
+        }
+        homeLivePingText = makeLabel(T("TapTestPing"), 11f, "#A78BFA", bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        val pingRefreshGlyph = makeLabel(" ↻", 10.2f, txtMuted, bold = true)
+        homeLivePingPill.addView(activeSignalView)
+        homeLivePingPill.addView(homeLivePingText)
+        homeLivePingPill.addView(pingRefreshGlyph)
+        serverSelector.addView(homeLivePingPill)
 
         val arrowCircle = TextView(this).apply {
             text = "›"
@@ -882,10 +982,15 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(1f), dp(26f))
         }
 
-        val mCol2 = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(dp(4f), 0, dp(4f), 0)
+        val mCol2Outer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        connHeroPingBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            background = makeRoundedBox("#18818CF8", "#44818CF8", 12f)
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            setOnClickListener { manualTestActivePing() }
         }
         val pingHdr = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -894,19 +999,20 @@ class MainActivity : Activity() {
         }
         connHeroSignal = SignalBarsView(this).apply {
             latencyMs = 120
-            layoutParams = LinearLayout.LayoutParams(dp(15f), dp(11f)).apply { marginEnd = dp(5f) }
+            layoutParams = LinearLayout.LayoutParams(dp(14f), dp(10f)).apply { marginEnd = dp(5f) }
         }
         pingHdr.addView(connHeroSignal)
-        pingHdr.addView(makeLabel("Ping", 10.2f, txtMuted).apply { gravity = Gravity.CENTER })
-        mCol2.addView(pingHdr)
-        connHeroPing = makeLabel("— ms", 12.8f, "#4CD08A", bold = true).apply {
+        pingHdr.addView(makeLabel("Ping ↻", 10.2f, txtSecondary, bold = true).apply { gravity = Gravity.CENTER })
+        connHeroPingBox.addView(pingHdr)
+        connHeroPing = makeLabel(T("TapTestPing"), 12.2f, "#4CD08A", bold = true).apply {
             typeface = android.graphics.Typeface.MONOSPACE
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(2f)
             }
         }
-        mCol2.addView(connHeroPing)
+        connHeroPingBox.addView(connHeroPing)
+        mCol2Outer.addView(connHeroPingBox)
 
         val mDiv2 = View(this).apply {
             setBackgroundColor(Color.parseColor(borderCol))
@@ -931,7 +1037,7 @@ class MainActivity : Activity() {
         }
         mCol3.addView(connHeroUp)
 
-        chMetrics.addView(mCol1); chMetrics.addView(mDiv1); chMetrics.addView(mCol2); chMetrics.addView(mDiv2); chMetrics.addView(mCol3)
+        chMetrics.addView(mCol1); chMetrics.addView(mDiv1); chMetrics.addView(mCol2Outer); chMetrics.addView(mDiv2); chMetrics.addView(mCol3)
         connectedHeroCard.addView(chMetrics)
 
         // Interactive Bidirectional Slide-to-Disconnect Track (cc_ui_lab .fx-slide-to-unlock)
@@ -1759,11 +1865,170 @@ class MainActivity : Activity() {
         connectedHeroCard.visibility = View.VISIBLE
         connHeroFlag.countryCode = activeSrv.countryCode
         connHeroName.text = activeSrv.name
-        connHeroIp.text = "\u2066🌐 ${if (ipMasked) "•••.•••.•••.•••" else publicIp}\u2069"
-        connHeroSignal.latencyMs = if (activeSrv.latencyMs > 0) activeSrv.latencyMs else 120
-        connHeroPing.text = if (activeSrv.latencyMs > 0) "${activeSrv.latencyMs} ms" else "ONLINE"
+        val warpTag = when (settings.warpMode) {
+            1 -> " • WARP Smart"
+            2 -> " • WARP Full"
+            else -> ""
+        }
+        connHeroIp.text = "\u2066🌐 ${if (ipMasked) "•••.•••.•••.•••" else publicIp}$warpTag\u2069"
+        applyLivePingCapsuleStyle(connHeroPingBox, connHeroPing, connHeroSignal, activeSrv.latencyMs)
         connHeroDown.text = "${SubscriptionItem.formatBytes(latestSnapshot.downBps)}/s"
         connHeroUp.text = "${SubscriptionItem.formatBytes(latestSnapshot.upBps)}/s"
+    }
+
+    private fun applyLivePingCapsuleStyle(
+        pill: LinearLayout,
+        label: TextView,
+        signal: SignalBarsView,
+        latencyMs: Int
+    ) {
+        signal.latencyMs = latencyMs
+        when {
+            latencyMs == -2 -> {
+                label.text = "..."
+                label.setTextColor(Color.parseColor("#A78BFA"))
+                pill.background = makeRoundedBox("#1F818CF8", "#66818CF8", 12f)
+            }
+            latencyMs < 0 -> {
+                label.text = T("TapTestPing")
+                label.setTextColor(Color.parseColor("#A78BFA"))
+                pill.background = makeRoundedBox("#18818CF8", "#44818CF8", 12f)
+            }
+            latencyMs == 0 -> {
+                label.text = "Timeout"
+                label.setTextColor(Color.parseColor("#FB7185"))
+                pill.background = makeRoundedBox("#1FFB7185", "#55FB7185", 12f)
+            }
+            latencyMs < 180 -> {
+                label.text = "$latencyMs ms"
+                label.setTextColor(Color.parseColor("#4CD08A"))
+                pill.background = makeRoundedBox("#1A4CD08A", "#554CD08A", 12f)
+            }
+            latencyMs < 350 -> {
+                label.text = "$latencyMs ms"
+                label.setTextColor(Color.parseColor("#FBBF24"))
+                pill.background = makeRoundedBox("#1AFBBF24", "#55FBBF24", 12f)
+            }
+            else -> {
+                label.text = "$latencyMs ms"
+                label.setTextColor(Color.parseColor("#FB7185"))
+                pill.background = makeRoundedBox("#1AFB7185", "#55FB7185", 12f)
+            }
+        }
+    }
+
+    private fun makeWarpGradient(cornerDp: Float): GradientDrawable {
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.parseColor("#F59E0B"),
+                Color.parseColor("#8B5CF6")
+            )
+        ).apply {
+            cornerRadius = dpF(cornerDp)
+            setStroke(dp(1f), Color.argb(80, 255, 255, 255))
+        }
+    }
+
+    private fun updateWarpModeUi() {
+        if (!::warpOffBtn.isInitialized) return
+        val m = settings.warpMode.coerceIn(0, 2)
+        warpOffBtn.background = if (m == 0) makeAccentGradient(9f) else makeRoundedBox("#00000000", "#00000000", 9f)
+        warpOffBtn.setTextColor(if (m == 0) Color.WHITE else Color.parseColor(txtSecondary))
+
+        warpSmartBtn.background = if (m == 1) makeWarpGradient(9f) else makeRoundedBox("#00000000", "#00000000", 9f)
+        warpSmartBtn.setTextColor(if (m == 1) Color.WHITE else Color.parseColor(txtSecondary))
+
+        warpFullBtn.background = if (m == 2) makeWarpGradient(9f) else makeRoundedBox("#00000000", "#00000000", 9f)
+        warpFullBtn.setTextColor(if (m == 2) Color.WHITE else Color.parseColor(txtSecondary))
+
+        if (::homeWarpBadge.isInitialized) {
+            if (m == 0) {
+                homeWarpBadge.visibility = View.GONE
+            } else {
+                homeWarpBadge.visibility = View.VISIBLE
+                homeWarpBadge.text = if (m == 2) "WARP+" else "WARP"
+            }
+        }
+    }
+
+    private fun setWarpMode(nextMode: Int) {
+        val m = nextMode.coerceIn(0, 2)
+        if (settings.warpMode == m) return
+        settings.warpMode = m
+        storage.saveSettings(settings)
+        updateWarpModeUi()
+        updateActiveHeroCard()
+
+        val msg = if (settings.language == "fa") {
+            when (m) {
+                1 -> "☁ وارپ هوشمند فعال شد (عبور سایت‌های حساس از IP کلودفلر)"
+                2 -> "☁ وارپ کامل فعال شد (عبور تمام ترافیک از زنجیره کلودفلر WARP)"
+                else -> "وارپ غیرفعال شد"
+            }
+        } else {
+            when (m) {
+                1 -> "☁ Smart WARP enabled"
+                2 -> "☁ Full WARP Chain enabled"
+                else -> "Cloudflare WARP disabled"
+            }
+        }
+        toast(msg)
+
+        if (latestSnapshot.state == TunnelState.CONNECTED) {
+            val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
+            if (activeId.isNotBlank()) {
+                launchVpnService(activeId)
+            }
+        }
+    }
+
+    private fun manualTestActivePing() {
+        if (isManualPingBusy) return
+        val isConn = (latestSnapshot.state == TunnelState.CONNECTED)
+        val target = if (isConn) {
+            allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: selectedProfile
+        } else {
+            selectedProfile
+        }
+        if (target == null) {
+            toast(T("NoLocation"))
+            return
+        }
+
+        isManualPingBusy = true
+        target.latencyMs = -2
+        updateActiveHeroCard()
+        serverAdapter.notifyDataSetChanged()
+
+        uiScope.launch {
+            try {
+                if (isConn) {
+                    val delayMs = withContext(Dispatchers.IO) { WindRayVpnService.measureActiveDelayMs() }
+                    val exitIp = NetworkTester.fetchPublicIp(viaLocalHttpProxy = true)
+                    if (!exitIp.startsWith("---")) {
+                        publicIp = exitIp
+                        updateIpText()
+                    }
+                    if (delayMs > 0L) {
+                        target.latencyMs = delayMs.toInt()
+                        toast(if (settings.language == "fa") "⚡ پینگ اتصال فعال: $delayMs ms" else "⚡ Active Ping: $delayMs ms")
+                    } else {
+                        target.latencyMs = 0
+                        toast(if (settings.language == "fa") "پینگ اتصال: Timeout" else "Active Ping: Timeout")
+                    }
+                } else {
+                    ensureFreshParsedProfiles()
+                    val ms = NetworkTester.pingOne(target, settings)
+                    target.latencyMs = ms
+                    toast(if (ms > 0) "⚡ ${target.name}: $ms ms" else "${target.name}: Timeout")
+                }
+            } finally {
+                isManualPingBusy = false
+                updateActiveHeroCard()
+                serverAdapter.notifyDataSetChanged()
+            }
+        }
     }
 
     private fun startClockTicker() {
@@ -1860,9 +2125,10 @@ class MainActivity : Activity() {
         uiScope.launch {
             delay(900L)
             if (latestSnapshot.state != TunnelState.CONNECTED) return@launch
+            val activeSrv = allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: selectedProfile
             val delayMs = withContext(Dispatchers.IO) { WindRayVpnService.measureActiveDelayMs() }
             if (delayMs > 0) {
-                selectedProfile?.latencyMs = delayMs.toInt()
+                activeSrv?.latencyMs = delayMs.toInt()
                 updateActiveHeroCard()
                 serverAdapter.notifyDataSetChanged()
             }
@@ -2495,7 +2761,37 @@ class MainActivity : Activity() {
             text = "Bypass .ir"; typeface = AppFonts.regular(this@MainActivity)
             setTextColor(Color.WHITE); isChecked = settings.bypassIran
         }
+        val warpLbl = makeLabel(T("WarpCustomLabel"), 11f, txtSecondary).apply {
+            setPadding(0, dp(8f), 0, dp(4f))
+        }
+        val warpCustomIn = makeEdit("openai.com, spotify.com", ltr = true).apply {
+            setText(settings.customWarpDomains)
+        }
+        val refreshWarpBtn = makeChip(T("WarpRefreshBtn"), "#1FF59E0B", "#F59E0B", "#FBBF24").apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10f)
+            }
+            setOnClickListener {
+                isEnabled = false
+                uiScope.launch {
+                    try {
+                        toast(if (settings.language == "fa") "در حال ساخت کلید جدید WARP..." else "Registering fresh WARP key...")
+                        val acc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = true)
+                        toast(if (settings.language == "fa") "کلید جدید WARP ثبت شد (${acc.addressV4}) ✓" else "Fresh WARP key ready (${acc.addressV4}) ✓")
+                        if (latestSnapshot.state == TunnelState.CONNECTED && settings.warpMode != 0) {
+                            val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
+                            if (activeId.isNotBlank()) launchVpnService(activeId)
+                        }
+                    } catch (e: Exception) {
+                        toast(e.message ?: "WARP Error")
+                    } finally {
+                        isEnabled = true
+                    }
+                }
+            }
+        }
         box.addView(dnsIn); box.addView(mtuIn); box.addView(lanChk); box.addView(irChk)
+        box.addView(warpLbl); box.addView(warpCustomIn); box.addView(refreshWarpBtn)
 
         @Suppress("DEPRECATION")
         AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
@@ -2507,10 +2803,12 @@ class MainActivity : Activity() {
                 settings.mtu = mtuIn.text?.toString()?.toIntOrNull()?.coerceIn(1280, 9000) ?: 1400
                 settings.bypassLan = lanChk.isChecked
                 settings.bypassIran = irChk.isChecked
+                settings.customWarpDomains = warpCustomIn.text?.toString()?.trim().orEmpty()
                 storage.saveSettings(settings)
                 updateBypassSwitchUi()
-                if (latestSnapshot.state == TunnelState.CONNECTED && selectedProfile != null) {
-                    launchVpnService(selectedProfile!!.id)
+                if (latestSnapshot.state == TunnelState.CONNECTED) {
+                    val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
+                    if (activeId.isNotBlank()) launchVpnService(activeId)
                 }
             }
             .show()
@@ -2551,20 +2849,24 @@ class MainActivity : Activity() {
     }
 
     private fun updateActiveHeroCard() {
+        if (!::activeFlagView.isInitialized) return
         val p = selectedProfile
         if (p == null) {
             activeFlagView.countryCode = "GL"
-            activeSignalView.latencyMs = -1
             activeNameText.text = T("NoLocation")
-            activeMetaText.text = T("SelectBelow")
+            activeMetaText.text = "---"
+            applyLivePingCapsuleStyle(homeLivePingPill, homeLivePingText, activeSignalView, -1)
             updateConnectedHeroCard()
             return
         }
+        val displayProfile = if (latestSnapshot.state == TunnelState.CONNECTED) {
+            allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: p
+        } else p
+
         activeFlagView.countryCode = p.countryCode
-        activeSignalView.latencyMs = p.latencyMs
         activeNameText.text = p.name
-        val pingPart = if (p.latencyMs > 0) "${p.latencyMs} ms • " else ""
-        activeMetaText.text = "\u2066${pingPart}🔒 ${p.protocolBadge}\u2069"
+        activeMetaText.text = "🔒 ${p.protocolBadge}"
+        applyLivePingCapsuleStyle(homeLivePingPill, homeLivePingText, activeSignalView, displayProfile.latencyMs)
         updateConnectedHeroCard()
     }
 

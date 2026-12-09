@@ -6,10 +6,17 @@ public enum ConnectionMode
     Tun = 1
 }
 
+public enum WarpRoutingMode
+{
+    Off = 0,
+    Smart = 1,
+    Full = 2
+}
+
 public class AppSettings
 {
-    public const int CurrentVersionCode = 253;
-    public const string CurrentVersionName = "2.5.3";
+    public const int CurrentVersionCode = 260;
+    public const string CurrentVersionName = "2.6.0";
 
     public string Language { get; set; } = "fa"; // "fa" or "en"
     public bool IsLightTheme { get; set; } = false;
@@ -30,10 +37,13 @@ public class AppSettings
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool AutoConnectOnStartup { get; set; } = false;
     public string SelectedServerId { get; set; } = "";
+    public WarpRoutingMode WarpMode { get; set; } = WarpRoutingMode.Off;
+    public string CustomWarpDomains { get; set; } = "";
 
     public bool SystemProxyWasDirty { get; set; } = false;
     public bool KillSwitchWasArmed { get; set; } = false;
 }
+
 
 
 

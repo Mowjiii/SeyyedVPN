@@ -65,6 +65,7 @@ public partial class MainWindow : Window
     private string _activeTabName = "All";
     private CancellationTokenSource? _speedTestCts;
     private bool _isSpeedTesting;
+    private bool _isManualPingBusy;
     private CancellationTokenSource? _toastCts;
     private CancellationTokenSource? _connectCts;
     private Storyboard? _spinnerStoryboard;
@@ -167,6 +168,7 @@ public partial class MainWindow : Window
         RefreshServerList();
         UpdateModePillsUi();
         UpdateFirewallUi();
+        UpdateWarpPillsUi();
         UpdateActiveServerHeroUi();
         HighlightActiveTab("Home");
 
@@ -234,6 +236,7 @@ public partial class MainWindow : Window
         ApplyThemePalette();
         UpdateHeroConnectionStateUi();
         UpdateModePillsUi();
+        UpdateWarpPillsUi();
     }
 
     private void ApplyThemePalette()
@@ -291,6 +294,13 @@ public partial class MainWindow : Window
         FirewallLabelText.Text = $"🛡 {T("Firewall")}";
         ModeProxyText.Text = T("SystemProxy");
         ModeTunText.Text = isFa ? "حالت TUN" : "TUN VPN";
+        WarpLabelText.Text = T("WarpTitle");
+        WarpOffText.Text = T("WarpOff");
+        WarpSmartText.Text = T("WarpSmart");
+        WarpFullText.Text = T("WarpFull");
+        WarpCustomLabelText.Text = T("WarpCustomLabel");
+        RefreshWarpKeyBtn.Content = T("WarpRefreshBtn");
+        UpdateWarpPillsUi();
 
         AllLocTitle1.Text = T("AllTitlePart1");
         AllLocTitle2.Text = T("AllTitlePart2");
@@ -1181,11 +1191,28 @@ public partial class MainWindow : Window
             serverIps = await KillSwitchManager.ResolveServerIpsAsync(profile.Address);
         }
 
+        WarpAccountInfo? warpAcc = null;
+        if (_settings.WarpMode != WarpRoutingMode.Off)
+        {
+            StatusText.Text = _settings.Language == "fa" ? "آماده‌سازی تونل WARP..." : "Preparing WARP Chain...";
+            try
+            {
+                warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, ct);
+                AppendLog($"[WARP] Cloudflare WARP chain active ({_settings.WarpMode} • {warpAcc.AddressV4})");
+            }
+            catch (Exception wEx)
+            {
+                AppendLog($"[WARN] WARP registration unavailable ({wEx.Message}); connecting directly.");
+                ShowToast(_settings.Language == "fa" ? "ساخت کلید وارپ انجام نشد؛ اتصال عادی برقرار می‌شود" : "WARP unavailable; connecting directly");
+            }
+        }
+
         var (ok, err) = await _coreService.StartAsync(
             profile,
             _settings,
             statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
-            ct);
+            ct,
+            warpAcc);
 
         if (!ok || ct.IsCancellationRequested)
         {
@@ -1491,11 +1518,179 @@ public partial class MainWindow : Window
         ConnHeroFlag.CountryCode = activeConn.CountryCode;
         ConnHeroNameText.Text = activeConn.Name;
         string shownIp = _ipMasked ? "•••.•••.•••.•••" : _currentPublicIp;
-        ConnHeroIpText.Text = $"🌐 {shownIp}";
-        ConnHeroSignal.LatencyMs = activeConn.LatencyMs > 0 ? activeConn.LatencyMs : 120;
-        ConnHeroPingText.Text = activeConn.LatencyMs > 0 ? $"{activeConn.LatencyMs} ms" : "ONLINE";
+        string warpTag = _settings.WarpMode switch
+        {
+            WarpRoutingMode.Smart => " • WARP Smart",
+            WarpRoutingMode.Full => " • WARP Full",
+            _ => ""
+        };
+        ConnHeroIpText.Text = $"🌐 {shownIp}{warpTag}";
+        ApplyLivePingCapsuleStyle(ConnHeroPingBtn, ConnHeroPingText, ConnHeroSignal, activeConn.LatencyMs);
         ConnHeroDownText.Text = DownSpeedText.Text;
         ConnHeroUpText.Text = UpSpeedText.Text;
+    }
+
+    private void ApplyLivePingCapsuleStyle(Border pill, TextBlock label, Controls.SignalBarsBadge signal, int latencyMs)
+    {
+        signal.LatencyMs = latencyMs;
+        if (latencyMs == -2)
+        {
+            label.Text = "...";
+            label.Foreground = BrushHex("#A78BFA");
+            pill.Background = BrushHex("#1F818CF8");
+            pill.BorderBrush = BrushHex("#66818CF8");
+        }
+        else if (latencyMs < 0)
+        {
+            label.Text = T("TapTestPing");
+            label.Foreground = BrushHex("#A78BFA");
+            pill.Background = BrushHex("#18818CF8");
+            pill.BorderBrush = BrushHex("#44818CF8");
+        }
+        else if (latencyMs == 0)
+        {
+            label.Text = "Timeout";
+            label.Foreground = BrushHex("#FB7185");
+            pill.Background = BrushHex("#1FFB7185");
+            pill.BorderBrush = BrushHex("#55FB7185");
+        }
+        else if (latencyMs < 180)
+        {
+            label.Text = $"{latencyMs} ms";
+            label.Foreground = BrushHex("#4CD08A");
+            pill.Background = BrushHex("#1A4CD08A");
+            pill.BorderBrush = BrushHex("#554CD08A");
+        }
+        else if (latencyMs < 350)
+        {
+            label.Text = $"{latencyMs} ms";
+            label.Foreground = BrushHex("#FBBF24");
+            pill.Background = BrushHex("#1AFBBF24");
+            pill.BorderBrush = BrushHex("#55FBBF24");
+        }
+        else
+        {
+            label.Text = $"{latencyMs} ms";
+            label.Foreground = BrushHex("#FB7185");
+            pill.Background = BrushHex("#1AFB7185");
+            pill.BorderBrush = BrushHex("#55FB7185");
+        }
+    }
+
+    private void UpdateWarpPillsUi()
+    {
+        var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        var warpGrad = new LinearGradientBrush(
+            (Color)ColorConverter.ConvertFromString("#F59E0B"),
+            (Color)ColorConverter.ConvertFromString("#8B5CF6"),
+            0.0);
+        var secText = (SolidColorBrush)FindResource("ThemeTextSecondary");
+
+        WarpOffPill.Background = _settings.WarpMode == WarpRoutingMode.Off ? accentGrad : Brushes.Transparent;
+        WarpOffText.Foreground = _settings.WarpMode == WarpRoutingMode.Off ? Brushes.White : secText;
+
+        WarpSmartPill.Background = _settings.WarpMode == WarpRoutingMode.Smart ? warpGrad : Brushes.Transparent;
+        WarpSmartText.Foreground = _settings.WarpMode == WarpRoutingMode.Smart ? Brushes.White : secText;
+
+        WarpFullPill.Background = _settings.WarpMode == WarpRoutingMode.Full ? warpGrad : Brushes.Transparent;
+        WarpFullText.Foreground = _settings.WarpMode == WarpRoutingMode.Full ? Brushes.White : secText;
+
+        if (_settings.WarpMode == WarpRoutingMode.Off)
+        {
+            HomeWarpBadge.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            HomeWarpBadge.Visibility = Visibility.Visible;
+            HomeWarpBadgeText.Text = _settings.WarpMode == WarpRoutingMode.Full ? "WARP+" : "WARP";
+        }
+    }
+
+    private async void SelectWarpOff_Click(object sender, MouseButtonEventArgs e) => await SetWarpModeAsync(WarpRoutingMode.Off);
+    private async void SelectWarpSmart_Click(object sender, MouseButtonEventArgs e) => await SetWarpModeAsync(WarpRoutingMode.Smart);
+    private async void SelectWarpFull_Click(object sender, MouseButtonEventArgs e) => await SetWarpModeAsync(WarpRoutingMode.Full);
+
+    private async Task SetWarpModeAsync(WarpRoutingMode next)
+    {
+        if (_settings.WarpMode == next) return;
+        _settings.WarpMode = next;
+        _storage.SaveSettings(_settings);
+        UpdateWarpPillsUi();
+        UpdateActiveServerHeroUi();
+
+        string msgFa = next switch
+        {
+            WarpRoutingMode.Smart => "☁ وارپ هوشمند فعال شد (عبور سایت‌های حساس از IP کلودفلر)",
+            WarpRoutingMode.Full => "☁ وارپ کامل فعال شد (عبور تمام ترافیک از زنجیره کلودفلر WARP)",
+            _ => "وارپ غیرفعال شد"
+        };
+        string msgEn = next switch
+        {
+            WarpRoutingMode.Smart => "☁ Smart WARP enabled (sensitive sites routed via Cloudflare WARP)",
+            WarpRoutingMode.Full => "☁ Full WARP Chain enabled (all traffic routed via Cloudflare WARP)",
+            _ => "Cloudflare WARP disabled"
+        };
+        ShowToast(_settings.Language == "fa" ? msgFa : msgEn);
+
+        var target = _connectedProfile ?? _selectedProfile;
+        if (_isConnected && target != null)
+        {
+            await ConnectAsync(target);
+        }
+    }
+
+    private async void ManualTestPing_Click(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (_isManualPingBusy) return;
+
+        var target = _isConnected ? (_connectedProfile ?? _selectedProfile) : _selectedProfile;
+        if (target == null)
+        {
+            ShowToast(T("NoLocation"));
+            return;
+        }
+
+        _isManualPingBusy = true;
+        target.LatencyMs = -2;
+        UpdateActiveServerHeroUi();
+        RefreshServerList();
+
+        try
+        {
+            if (_isConnected)
+            {
+                var (alive, delayMs, exitIp) = await PingService.VerifyTunnelAndGetIpAsync(_settings.MixedPort);
+                if (alive && delayMs > 0)
+                {
+                    target.LatencyMs = delayMs;
+                    if (!string.IsNullOrWhiteSpace(exitIp))
+                        _currentPublicIp = exitIp;
+                    UpdateIpDisplay();
+                    AppendLog($"[PING] Active tunnel RTT: {delayMs} ms");
+                    ShowToast(_settings.Language == "fa" ? $"⚡ پینگ اتصال فعال: {delayMs} ms" : $"⚡ Active Ping: {delayMs} ms");
+                }
+                else
+                {
+                    target.LatencyMs = 0;
+                    ShowToast(_settings.Language == "fa" ? "پینگ اتصال: Timeout" : "Active Ping: Timeout");
+                }
+            }
+            else
+            {
+                int ms = await PingService.PingServerAsync(target);
+                target.LatencyMs = ms;
+                ShowToast(ms > 0
+                    ? $"⚡ {target.Name}: {ms} ms"
+                    : $"{target.Name}: Timeout");
+            }
+        }
+        finally
+        {
+            _isManualPingBusy = false;
+            UpdateActiveServerHeroUi();
+            RefreshServerList();
+        }
     }
 
     private void UpdateModePillsUi()
@@ -1539,18 +1734,18 @@ public partial class MainWindow : Window
         if (_selectedProfile == null)
         {
             ActiveFlagBadge.CountryCode = "GL";
-            ActiveSignalBars.LatencyMs = -1;
             ActiveServerNameText.Text = T("NoLocation");
-            ActiveServerMetaText.Text = T("SelectBelow");
+            ActiveServerMetaText.Text = "---";
+            ApplyLivePingCapsuleStyle(HomeLivePingPill, HomeLivePingText, ActiveSignalBars, -1);
             UpdateConnectedServerCardUi();
             return;
         }
 
+        var displayProfile = _isConnected && _connectedProfile != null ? _connectedProfile : _selectedProfile;
         ActiveFlagBadge.CountryCode = _selectedProfile.CountryCode;
-        ActiveSignalBars.LatencyMs = _selectedProfile.LatencyMs;
         ActiveServerNameText.Text = _selectedProfile.Name;
-        string pingPart = _selectedProfile.LatencyMs > 0 ? $"{_selectedProfile.LatencyMs} ms • " : "";
-        ActiveServerMetaText.Text = $"{pingPart}🔒 {_selectedProfile.ProtocolBadge}";
+        ActiveServerMetaText.Text = $"🔒 {_selectedProfile.ProtocolBadge}";
+        ApplyLivePingCapsuleStyle(HomeLivePingPill, HomeLivePingText, ActiveSignalBars, displayProfile.LatencyMs);
         UpdateConnectedServerCardUi();
     }
 
@@ -2184,10 +2379,37 @@ public partial class MainWindow : Window
         SetBypassIranChk.IsChecked = _settings.BypassIran;
         SetMinimizeTrayChk.IsChecked = _settings.MinimizeToTrayOnClose;
         SetAutoConnectChk.IsChecked = _settings.AutoConnectOnStartup;
+        SetCustomWarpDomainsBox.Text = _settings.CustomWarpDomains;
         SettingsOverlay.Visibility = Visibility.Visible;
     }
 
     private void CloseSettings_Click(object sender, RoutedEventArgs e) => SettingsOverlay.Visibility = Visibility.Collapsed;
+
+    private async void RefreshWarpKey_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshWarpKeyBtn.IsEnabled = false;
+        try
+        {
+            ShowToast(_settings.Language == "fa" ? "در حال ساخت کلید جدید کلودفلر WARP..." : "Registering fresh WARP identity...");
+            var acc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: true);
+            ShowToast(_settings.Language == "fa"
+                ? $"کلید جدید WARP ثبت شد ({acc.AddressV4}) ✓"
+                : $"Fresh WARP key ready ({acc.AddressV4}) ✓");
+
+            if (_isConnected && _settings.WarpMode != WarpRoutingMode.Off && _selectedProfile != null)
+            {
+                await ConnectAsync(_selectedProfile);
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+        }
+        finally
+        {
+            RefreshWarpKeyBtn.IsEnabled = true;
+        }
+    }
 
     private async void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
@@ -2198,6 +2420,7 @@ public partial class MainWindow : Window
         _settings.BypassIran = SetBypassIranChk.IsChecked == true;
         _settings.MinimizeToTrayOnClose = SetMinimizeTrayChk.IsChecked == true;
         _settings.AutoConnectOnStartup = SetAutoConnectChk.IsChecked == true;
+        _settings.CustomWarpDomains = SetCustomWarpDomainsBox.Text.Trim();
         _storage.SaveSettings(_settings);
         SettingsOverlay.Visibility = Visibility.Collapsed;
         ShowToast(_settings.Language == "fa" ? "تنظیمات ذخیره شد" : "Saved");
@@ -2347,6 +2570,7 @@ public partial class MainWindow : Window
         _isConnected = true;
         _settings.KillSwitchEnabled = true;
         _settings.Mode = ConnectionMode.Tun;
+        _settings.WarpMode = WarpRoutingMode.Smart;
         _currentPublicIp = "185.220.101.48";
         TimerText.Text = "00:24:15";
         DownSpeedText.Text = "19.4 MB/s";
@@ -2360,6 +2584,7 @@ public partial class MainWindow : Window
         UpdateHeroConnectionStateUi();
         UpdateModePillsUi();
         UpdateFirewallUi();
+        UpdateWarpPillsUi();
         UpdateActiveServerHeroUi();
         UpdateIpDisplay();
         RefreshServerList();

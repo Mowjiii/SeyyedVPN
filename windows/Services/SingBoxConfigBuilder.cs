@@ -19,12 +19,15 @@ public static class SingBoxConfigBuilder
         int xrayBridgeSocksPort = 0,
         IReadOnlyList<string>? tunExcludeCidrs = null,
         string? preResolvedServerIp = null,
-        string? physicalDnsIp = null)
+        string? physicalDnsIp = null,
+        WarpAccountInfo? warpAccount = null)
     {
         bool usePreResolvedHost = xrayBridgeSocksPort <= 0
             && !string.IsNullOrWhiteSpace(preResolvedServerIp)
             && !string.IsNullOrWhiteSpace(profile.Address)
             && !System.Net.IPAddress.TryParse(profile.Address.Trim(), out _);
+
+        bool enableWarp = settings.WarpMode != WarpRoutingMode.Off && warpAccount is { IsValid: true };
 
         JsonObject proxyOutbound = xrayBridgeSocksPort > 0
             ? new JsonObject
@@ -54,27 +57,81 @@ public static class SingBoxConfigBuilder
                 usePreResolvedHost ? profile.Address.Trim() : null,
                 preResolvedServerIp,
                 physicalDnsIp),
-            ["inbounds"] = BuildInbounds(settings, tunExcludeCidrs),
-            ["outbounds"] = new JsonArray
+            ["inbounds"] = BuildInbounds(settings, tunExcludeCidrs)
+        };
+
+        if (enableWarp && warpAccount != null)
+        {
+            root["endpoints"] = BuildWarpEndpoints(warpAccount);
+        }
+
+        root["outbounds"] = new JsonArray
+        {
+            proxyOutbound,
+            new JsonObject
             {
-                proxyOutbound,
-                new JsonObject
-                {
-                    ["type"] = "direct",
-                    ["tag"] = "direct"
-                }
-            },
-            ["route"] = BuildRoute(settings),
-            ["experimental"] = new JsonObject
+                ["type"] = "direct",
+                ["tag"] = "direct"
+            }
+        };
+        root["route"] = BuildRoute(settings, enableWarp);
+        root["experimental"] = new JsonObject
+        {
+            ["clash_api"] = new JsonObject
             {
-                ["clash_api"] = new JsonObject
-                {
-                    ["external_controller"] = $"127.0.0.1:{settings.ClashApiPort}"
-                }
+                ["external_controller"] = $"127.0.0.1:{settings.ClashApiPort}"
             }
         };
 
         return root.ToJsonString(PrettyJson);
+    }
+
+    private static JsonArray BuildWarpEndpoints(WarpAccountInfo warp)
+    {
+        string v4 = warp.AddressV4.Contains('/') ? warp.AddressV4 : $"{warp.AddressV4}/32";
+        var addrArr = new JsonArray(v4);
+        if (!string.IsNullOrWhiteSpace(warp.AddressV6))
+        {
+            string v6 = warp.AddressV6.Contains('/') ? warp.AddressV6 : $"{warp.AddressV6}/128";
+            addrArr.Add(v6);
+        }
+
+        var resArr = new JsonArray();
+        if (warp.Reserved is { Length: >= 3 })
+        {
+            resArr.Add(warp.Reserved[0]);
+            resArr.Add(warp.Reserved[1]);
+            resArr.Add(warp.Reserved[2]);
+        }
+        else
+        {
+            resArr.Add(0);
+            resArr.Add(0);
+            resArr.Add(0);
+        }
+
+        var peer = new JsonObject
+        {
+            ["address"] = string.IsNullOrWhiteSpace(warp.EndpointHost) ? "162.159.192.1" : warp.EndpointHost,
+            ["port"] = warp.EndpointPort > 0 ? warp.EndpointPort : 2408,
+            ["public_key"] = warp.PeerPublicKey,
+            ["allowed_ips"] = new JsonArray("0.0.0.0/0", "::/0"),
+            ["reserved"] = resArr
+        };
+
+        return new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "wireguard",
+                ["tag"] = "warp-out",
+                ["address"] = addrArr,
+                ["private_key"] = warp.PrivateKey,
+                ["peers"] = new JsonArray { peer },
+                ["mtu"] = 1280,
+                ["detour"] = "proxy"
+            }
+        };
     }
 
     public static string BuildBatchDelayTestConfig(IReadOnlyList<ServerProfile> profiles, int clashApiPort)
@@ -490,7 +547,7 @@ public static class SingBoxConfigBuilder
         };
     }
 
-    private static JsonObject BuildRoute(AppSettings settings)
+    private static JsonObject BuildRoute(AppSettings settings, bool enableWarp = false)
     {
         var rules = new JsonArray
         {
@@ -533,11 +590,28 @@ public static class SingBoxConfigBuilder
             });
         }
 
+        if (enableWarp && settings.WarpMode == WarpRoutingMode.Smart)
+        {
+            var warpDomains = new JsonArray();
+            foreach (var d in WarpService.BuildSmartDomainList(settings.CustomWarpDomains))
+                warpDomains.Add(d);
+
+            rules.Add(new JsonObject
+            {
+                ["domain_suffix"] = warpDomains,
+                ["outbound"] = "warp-out"
+            });
+        }
+
+        string finalOutbound = (enableWarp && settings.WarpMode == WarpRoutingMode.Full)
+            ? "warp-out"
+            : "proxy";
+
         return new JsonObject
         {
             ["default_domain_resolver"] = "dns-direct",
             ["auto_detect_interface"] = true,
-            ["final"] = "proxy",
+            ["final"] = finalOutbound,
             ["rules"] = rules
         };
     }

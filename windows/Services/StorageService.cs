@@ -15,6 +15,7 @@ public class EncryptedVaultData
     public List<ServerProfile> AccountProfiles { get; set; } = [];
     public List<SubscriptionItem> ExternalSubscriptions { get; set; } = [];
     public List<ServerProfile> ExternalProfiles { get; set; } = [];
+    public WarpAccountInfo? WarpAccount { get; set; }
 }
 
 public class StorageService
