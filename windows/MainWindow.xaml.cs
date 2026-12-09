@@ -48,9 +48,13 @@ public partial class MainWindow : Window
     private string _loginMode = "signin";
     private int _signUpStep = 1;
 
-    // Opening Intro Video state
+    // Opening Intro Video & Elevation Modal state
     private bool _introFinished;
     private DispatcherTimer? _introSafetyTimer;
+    private ConnectionMode _pendingElevationMode = ConnectionMode.Tun;
+    private bool _pendingElevationKillSwitch;
+    private bool _pendingElevationReconnect;
+    private bool _pendingAlwaysTun = true;
 
     // Tutorial & Update state
     private int _tutorialStep = 1;
@@ -197,6 +201,7 @@ public partial class MainWindow : Window
             return;
 
         bool isSelfTest = App.LaunchArgs.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase));
+        bool skipIntro = isSelfTest || App.LaunchArgs.Any(a => a.Equals("--skipintro", StringComparison.OrdinalIgnoreCase));
 
         // Handle seyyedvpn://auth/SVPN-XXXX-XXXX protocol deep link on Windows
         string? deepArg = App.LaunchArgs.FirstOrDefault(a => a.StartsWith("seyyedvpn://", StringComparison.OrdinalIgnoreCase));
@@ -214,7 +219,7 @@ public partial class MainWindow : Window
             }
         }
 
-        if (!isSelfTest)
+        if (!skipIntro)
         {
             StartIntroVideoSplash();
         }
@@ -386,6 +391,7 @@ public partial class MainWindow : Window
         SignUpEditStep1Btn.Content = T("BtnEditStep1");
         PasteSubUrlBtn.Content = T("BtnPaste");
         SkipIntroBtn.Content = T("SkipIntro");
+        RefreshAdminElevationTexts();
         SetLoginTabUi(_loginMode, _signUpStep);
 
         UpdateHeroConnectionStateUi();
@@ -1863,6 +1869,7 @@ public partial class MainWindow : Window
     {
         if (_settings.Mode == ConnectionMode.SystemProxy) return;
         _settings.Mode = ConnectionMode.SystemProxy;
+        _settings.AlwaysElevateForTun = false;
         _storage.SaveSettings(_settings);
         UpdateModePillsUi();
         if (_isConnected && _selectedProfile != null)
@@ -1912,38 +1919,95 @@ public partial class MainWindow : Window
 
     private void PromptElevationForFeature(ConnectionMode desiredMode, bool enableKillSwitch, bool reconnectAfter)
     {
-        bool isFa = _settings.Language == "fa";
-        string msg = isFa
-            ? "حالت TUN و فایروال Kill Switch نیاز به دسترسی Administrator ویندوز دارند.\n\nآیا برنامه با دسترسی Administrator اجرا شود؟"
-            : "TUN Mode and Kill Switch require Windows Administrator privileges.\n\nRestart SeyyedVPN as Administrator?";
-        var opts = isFa ? (System.Windows.MessageBoxOptions.RtlReading | System.Windows.MessageBoxOptions.RightAlign) : System.Windows.MessageBoxOptions.None;
-        var ans = MessageBox.Show(
-            this,
-            msg,
-            "SeyyedVPN — Administrator",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Information,
-            MessageBoxResult.Yes,
-            opts);
+        _pendingElevationMode = desiredMode;
+        _pendingElevationKillSwitch = enableKillSwitch;
+        _pendingElevationReconnect = reconnectAfter;
+        _pendingAlwaysTun = desiredMode == ConnectionMode.Tun ? (_settings.AlwaysElevateForTun || true) : _settings.AlwaysElevateForTun;
 
-        if (ans != MessageBoxResult.Yes) return;
+        RefreshAdminElevationTexts();
+        UpdateAdminAlwaysSwitchUi();
+
+        AdminElevationOverlay.Opacity = 0;
+        AdminCardScale.ScaleX = 0.92;
+        AdminCardScale.ScaleY = 0.92;
+        AdminElevationOverlay.Visibility = Visibility.Visible;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        AdminElevationOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+        AdminCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+        AdminCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+    }
+
+    private void RefreshAdminElevationTexts()
+    {
+        bool forTun = _pendingElevationMode == ConnectionMode.Tun;
+        AdminModalTechBadge.Text = forTun ? "KERNEL TUN • SING-BOX" : "FIREWALL • KILL SWITCH";
+        AdminModalTechBadge.Foreground = _settings.IsLightTheme ? BrushHex("#5B46F5") : BrushHex("#C4B5FD");
+        AdminModalTitleText.Text = forTun ? T("TunModalTitle") : T("KillModalTitle");
+        AdminModalDescText.Text = forTun ? T("TunModalDesc") : T("KillModalDesc");
+        AdminFeat1Text.Text = T("TunFeat1");
+        AdminFeat2Text.Text = T("TunFeat2");
+        AdminAlwaysToggleText.Text = T("TunAlwaysToggle");
+        AdminAlwaysToggleRow.Visibility = forTun ? Visibility.Visible : Visibility.Collapsed;
+        AdminModalConfirmBtn.Content = forTun ? T("TunConfirmBtn") : T("KillConfirmBtn");
+        AdminModalCancelBtn.Content = T("TunCancelBtn");
+    }
+
+    private void UpdateAdminAlwaysSwitchUi()
+    {
+        AdminAlwaysSwitchTrack.Background = _pendingAlwaysTun
+            ? BrushHex("#10B981")
+            : (_settings.IsLightTheme ? BrushHex("#CBD5E1") : BrushHex("#2A324B"));
+        AdminAlwaysSwitchKnob.HorizontalAlignment = _pendingAlwaysTun
+            ? System.Windows.HorizontalAlignment.Right
+            : System.Windows.HorizontalAlignment.Left;
+    }
+
+    private void ToggleAdminAlwaysSwitch_Click(object sender, MouseButtonEventArgs e)
+    {
+        _pendingAlwaysTun = !_pendingAlwaysTun;
+        UpdateAdminAlwaysSwitchUi();
+    }
+
+    private void AdminModalCard_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private void AdminModalBackdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        AdminElevationOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void CancelAdminElevation_Click(object sender, RoutedEventArgs e)
+    {
+        AdminElevationOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void ConfirmAdminElevation_Click(object sender, RoutedEventArgs e)
+    {
+        AdminElevationOverlay.Visibility = Visibility.Collapsed;
+
         var prevM = _settings.Mode;
         var prevK = _settings.KillSwitchEnabled;
+        var prevAlways = _settings.AlwaysElevateForTun;
 
         // Release ports and system proxy BEFORE launching the elevated instance so they never collide
-        bool wasActive = _isConnected || reconnectAfter;
+        bool wasActive = _isConnected || _pendingElevationReconnect;
         _uiClockTimer.Stop();
         _isConnected = false;
         _isConnecting = false;
         SystemProxyManager.DisableSystemProxy();
         _coreService.StopSync();
 
-        _settings.Mode = desiredMode;
-        _settings.KillSwitchEnabled = enableKillSwitch;
+        _settings.Mode = _pendingElevationMode;
+        _settings.KillSwitchEnabled = _pendingElevationKillSwitch;
+        if (_pendingElevationMode == ConnectionMode.Tun)
+            _settings.AlwaysElevateForTun = _pendingAlwaysTun;
         _settings.SystemProxyWasDirty = false;
         _storage.SaveSettings(_settings);
 
-        string args = "--elevated" + (wasActive ? " --autoconnect" : "");
+        string args = "--elevated --skipintro" + (wasActive ? " --autoconnect" : "");
         if (AdminHelper.RestartAsAdmin(args))
         {
             _handingOffToAdmin = true;
@@ -1953,6 +2017,7 @@ public partial class MainWindow : Window
         {
             _settings.Mode = prevM;
             _settings.KillSwitchEnabled = prevK;
+            _settings.AlwaysElevateForTun = prevAlways;
             _storage.SaveSettings(_settings);
             UpdateHeroConnectionStateUi();
             UpdateModePillsUi();
@@ -3160,6 +3225,29 @@ public partial class MainWindow : Window
             LoginUsernameBox.Text = "mowjiii";
             LoginSubUrlBox.Text = "https://panel.seyyedmt.pw/sub/YmFiYTMx...";
             SetLoginTabUi("signup", 2);
+        }
+        else if (viewMode.StartsWith("tunmodal", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.Mode = ConnectionMode.SystemProxy;
+            UpdateModePillsUi();
+            if (viewMode.Contains("light", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.IsLightTheme = true;
+                ApplyThemePalette();
+            }
+            if (viewMode.Contains("en", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.Language = "en";
+                ApplyLocalization();
+            }
+            _pendingElevationMode = ConnectionMode.Tun;
+            _pendingAlwaysTun = true;
+            RefreshAdminElevationTexts();
+            UpdateAdminAlwaysSwitchUi();
+            AdminCardScale.ScaleX = 1.0;
+            AdminCardScale.ScaleY = 1.0;
+            AdminElevationOverlay.Opacity = 1.0;
+            AdminElevationOverlay.Visibility = Visibility.Visible;
         }
         else if (viewMode.Equals("subs", StringComparison.OrdinalIgnoreCase))
         {

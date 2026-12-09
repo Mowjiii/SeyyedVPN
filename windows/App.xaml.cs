@@ -43,6 +43,26 @@ public partial class App : Application
 
         bool allowReplace = e.Args.Any(a => a.StartsWith("--elevated", StringComparison.OrdinalIgnoreCase));
 
+        if (!allowReplace && !AdminHelper.IsAdministrator())
+        {
+            try
+            {
+                var quickStorage = new StorageService();
+                var quickSettings = quickStorage.LoadSettings();
+                if (quickSettings.AlwaysElevateForTun)
+                {
+                    string fwdArgs = string.Join(" ", e.Args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
+                    string elevArgs = string.IsNullOrWhiteSpace(fwdArgs) ? "--elevated" : $"--elevated {fwdArgs}";
+                    if (AdminHelper.RestartAsAdmin(elevArgs))
+                    {
+                        Shutdown();
+                        return;
+                    }
+                }
+            }
+            catch { }
+        }
+
         _singleInstanceMutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew && !allowReplace)
         {

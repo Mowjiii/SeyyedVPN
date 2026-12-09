@@ -2154,6 +2154,213 @@
                     </Grid>
 
                     <!-- ===================================================================== -->
+                    <!-- CUSTOM CYBER GLASS TUN & KERNEL SHIELD ELEVATION MODAL                -->
+                    <!-- ===================================================================== -->
+                    <Grid x:Name="AdminElevationOverlay"
+                          Background="{DynamicResource ThemeOverlayBg}"
+                          MouseLeftButtonDown="AdminModalBackdrop_MouseLeftButtonDown"
+                          Visibility="Collapsed">
+                        <Border x:Name="AdminElevationCard"
+                                VerticalAlignment="Center"
+                                Margin="22"
+                                CornerRadius="24"
+                                Background="{DynamicResource ThemeBgCard}"
+                                BorderBrush="#7C5CFC"
+                                BorderThickness="1.5"
+                                Padding="20,18,20,20"
+                                RenderTransformOrigin="0.5,0.5"
+                                MouseLeftButtonDown="AdminModalCard_MouseLeftButtonDown">
+                            <Border.Effect>
+                                <DropShadowEffect Color="#6366F1" BlurRadius="34" ShadowDepth="0" Opacity="0.38"/>
+                            </Border.Effect>
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="AdminCardScale" ScaleX="1" ScaleY="1"/>
+                            </Border.RenderTransform>
+
+                            <StackPanel>
+                                <!-- Header Chrome: Kernel Badge + Close -->
+                                <Grid FlowDirection="LeftToRight">
+                                    <Border Background="#1E6366F1"
+                                            BorderBrush="#4D818CF8"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="10,4"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Ellipse Width="6.5" Height="6.5" Fill="#10B981" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="AdminModalTechBadge"
+                                                       Text="KERNEL TUN • SING-BOX"
+                                                       Foreground="#C4B5FD"
+                                                       FontSize="10.2"
+                                                       FontWeight="ExtraBold"
+                                                       VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Button Content="✕"
+                                            Style="{StaticResource IconChromeBtn}"
+                                            Width="30" Height="30"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Click="CancelAdminElevation_Click"/>
+                                </Grid>
+
+                                <!-- Glowing 3D Vector Shield + Lightning Emblem -->
+                                <Grid Width="74" Height="74" HorizontalAlignment="Center" Margin="0,10,0,12" FlowDirection="LeftToRight">
+                                    <Ellipse Width="74" Height="74" Fill="#146D4AFF" Stroke="#38818CF8" StrokeThickness="1.2"/>
+                                    <Ellipse Width="64" Height="64" Stroke="#2610B981" StrokeThickness="1" StrokeDashArray="3 2"/>
+                                    <Border Width="52" Height="52"
+                                            CornerRadius="26"
+                                            Background="{StaticResource BrandAccentGradient}"
+                                            BorderBrush="#66FFFFFF"
+                                            BorderThickness="1.1">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="#6D4AFF" BlurRadius="20" ShadowDepth="0" Opacity="0.6"/>
+                                        </Border.Effect>
+                                        <Canvas Width="26" Height="26" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Path Data="M13,2 L22,5.6 V12.4 C22,18.1 18.1,22.5 13,24.2 C7.9,22.5 4,18.1 4,12.4 V5.6 Z"
+                                                  Stroke="#FFFFFF"
+                                                  StrokeThickness="1.8"
+                                                  StrokeLineJoin="Round"
+                                                  Fill="#24FFFFFF"/>
+                                            <Path Data="M14.3,7.1 L9.7,13.5 H13.1 L11.7,19.1 L16.6,12.4 H13.2 Z"
+                                                  Fill="#FFFFFF"/>
+                                        </Canvas>
+                                    </Border>
+                                </Grid>
+
+                                <!-- Title & Explanation -->
+                                <TextBlock x:Name="AdminModalTitleText"
+                                           Text="فعال‌سازی کارت شبکه مجازی TUN"
+                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                           FontSize="15.8"
+                                           FontWeight="ExtraBold"
+                                           TextAlignment="Center"
+                                           HorizontalAlignment="Center"/>
+
+                                <TextBlock x:Name="AdminModalDescText"
+                                           Text="برای ساخت کارت شبکه مجازی سطح کرنل و پوشش تمام ترافیک ویندوز، برنامه با مجوز Administrator اجرا می‌شود."
+                                           Foreground="{DynamicResource ThemeTextSecondary}"
+                                           FontSize="11.6"
+                                           LineHeight="18.5"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap"
+                                           Margin="4,6,4,14"/>
+
+                                <!-- 2 Kernel Capabilities Card -->
+                                <Border Background="{DynamicResource ThemeBgInput}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="15"
+                                        Padding="12,11"
+                                        Margin="0,0,0,11">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,9">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="10"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Width="23" Height="23" CornerRadius="8" Background="#1E10B981" BorderBrush="#4810B981" BorderThickness="1" VerticalAlignment="Center">
+                                                <TextBlock Text="✓" Foreground="#34D399" FontSize="11.5" FontWeight="ExtraBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock x:Name="AdminFeat1Text"
+                                                       Grid.Column="2"
+                                                       Text="پوشش ۱۰۰٪ بازی‌ها، تلگرام و تمام نرم‌افزارهای سیستم"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                       FontSize="11.4"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="Wrap"/>
+                                        </Grid>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="10"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Width="23" Height="23" CornerRadius="8" Background="#1E818CF8" BorderBrush="#48818CF8" BorderThickness="1" VerticalAlignment="Center">
+                                                <TextBlock Text="⚡" Foreground="#A5B4FC" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <TextBlock x:Name="AdminFeat2Text"
+                                                       Grid.Column="2"
+                                                       Text="مسیردهی مستقیم سطح کرنل با محافظت ضد نشت DNS"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                       FontSize="11.4"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"
+                                                       TextWrapping="Wrap"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Custom Animated Pill Switch: Always Launch Ready for TUN -->
+                                <Border x:Name="AdminAlwaysToggleRow"
+                                        Background="#146366F1"
+                                        BorderBrush="#35818CF8"
+                                        BorderThickness="1"
+                                        CornerRadius="13"
+                                        Padding="12,9"
+                                        Margin="0,0,0,16"
+                                        Cursor="Hand"
+                                        MouseLeftButtonDown="ToggleAdminAlwaysSwitch_Click">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="AdminAlwaysToggleText"
+                                                   Grid.Column="0"
+                                                   Text="همیشه آماده حالت TUN اجرا شود"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"/>
+                                        <Border x:Name="AdminAlwaysSwitchTrack"
+                                                Grid.Column="1"
+                                                Width="40" Height="22"
+                                                CornerRadius="11"
+                                                Background="#10B981"
+                                                Padding="3"
+                                                FlowDirection="LeftToRight"
+                                                VerticalAlignment="Center">
+                                            <Ellipse x:Name="AdminAlwaysSwitchKnob"
+                                                     Width="16" Height="16"
+                                                     Fill="#FFFFFF"
+                                                     HorizontalAlignment="Right"/>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Action Buttons -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.55*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="0.95*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="AdminModalConfirmBtn"
+                                            Grid.Column="0"
+                                            Content="⚡ ارتقا و فعال‌سازی TUN"
+                                            Style="{StaticResource GoldPrimaryButton}"
+                                            Padding="14,11"
+                                            FontSize="12.2"
+                                            Click="ConfirmAdminElevation_Click"/>
+                                    <Button x:Name="AdminModalCancelBtn"
+                                            Grid.Column="2"
+                                            Content="فعلاً نه"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Padding="12,11"
+                                            FontSize="11.8"
+                                            Click="CancelAdminElevation_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- ===================================================================== -->
                     <!-- IN-APP AUTO-UPDATE OVERLAY                                            -->
                     <!-- ===================================================================== -->
                     <Grid x:Name="UpdateOverlay"

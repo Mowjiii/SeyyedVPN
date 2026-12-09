@@ -15,8 +15,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 290;
-    public const string CurrentVersionName = "2.9.0";
+    public const int CurrentVersionCode = 291;
+    public const string CurrentVersionName = "2.9.1";
 
     public string Language { get; set; } = "fa"; // "fa" or "en"
     public bool IsLightTheme { get; set; } = false;
@@ -26,6 +26,7 @@ public class AppSettings
     public int DismissedAnnouncementId { get; set; } = 0;
 
     public ConnectionMode Mode { get; set; } = ConnectionMode.SystemProxy;
+    public bool AlwaysElevateForTun { get; set; } = false;
     public bool KillSwitchEnabled { get; set; } = false;
     public int MixedPort { get; set; } = 15808;
     public int ClashApiPort { get; set; } = 15909;
@@ -44,6 +45,7 @@ public class AppSettings
     public bool SystemProxyWasDirty { get; set; } = false;
     public bool KillSwitchWasArmed { get; set; } = false;
 }
+
 
 
 
