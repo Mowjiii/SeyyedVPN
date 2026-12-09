@@ -56,6 +56,7 @@ jobs:
           AND_NAME="SeyyedVPN-Android-arm64-v${VER_NAME}-code${VER_CODE}.apk"
           BASE_GH="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VER_NAME}"
 
+          SSH_OTA_OK=0
           if [ -n "${VPS_HOST:-}" ] && [ -n "${VPS_SSH_PASS:-}" ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq sshpass >/dev/null
             SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=10"
@@ -143,15 +144,18 @@ jobs:
 
             for attempt in 1 2 3; do
               if SSHPASS="${VPS_SSH_PASS}" sshpass -e ssh ${SSH_OPTS} "root@${VPS_HOST}" 'bash -s' < "${REMOTE_SCRIPT}"; then
+                SSH_OTA_OK=1
                 break
               fi
-              echo "SSH attempt ${attempt} retrying in 4s..."
-              sleep 4
+              echo "SSH attempt ${attempt} retrying in 5s..."
+              sleep 5
             done
             rm -f "${REMOTE_SCRIPT}"
-          else
-            echo "Pushing Windows OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
-            curl -4 -fsS --max-time 90 -X POST "${API}/api/admin/releases" \
+          fi
+
+          if [ "${SSH_OTA_OK}" -eq 0 ]; then
+            echo "Falling back to direct HTTPS OTA registration on ${API}..."
+            curl -4 -fsS --retry 2 --max-time 180 -X POST "${API}/api/admin/releases" \
               -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
               -F "platform=windows" \
               -F "version_name=${VER_NAME}" \
@@ -162,8 +166,7 @@ jobs:
               -F "fetch_from_url=${BASE_GH}/${WIN_NAME}"
             echo ""
 
-            echo "Pushing Android OTA v${VER_NAME} (code ${VER_CODE}) to ${API}..."
-            curl -4 -fsS --max-time 90 -X POST "${API}/api/admin/releases" \
+            curl -4 -fsS --retry 2 --max-time 180 -X POST "${API}/api/admin/releases" \
               -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
               -F "platform=android" \
               -F "version_name=${VER_NAME}" \
