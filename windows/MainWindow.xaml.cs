@@ -78,7 +78,7 @@ public partial class MainWindow : Window
     private Storyboard? _spinnerStoryboard;
     private Storyboard? _pulseStoryboard;
 
-    // Interactive Swipe-Up / Pull-Down Server Sheet State
+    // Interactive Swipe-Up / Pull-Down Server Sheet & Unified Page Transition State
     private bool _homeSwipeTracking;
     private bool _swipeStartedOnDock;
     private bool _isHomeSwipingUp;
@@ -86,6 +86,8 @@ public partial class MainWindow : Window
     private bool _locHeaderTracking;
     private bool _isLocPullingDown;
     private Point _locHeaderStart;
+    private bool _suppressAnimations;
+    private int _pageAnimGen;
 
     // System Tray & Open/Close Auto-Refresh Lifecycle
     private System.Windows.Forms.NotifyIcon? _trayIcon;
@@ -278,7 +280,14 @@ public partial class MainWindow : Window
     {
         _settings.Language = _settings.Language == "fa" ? "en" : "fa";
         _storage.SaveSettings(_settings);
-        ApplyLocalization();
+        bool prevSuppress = _suppressAnimations;
+        _suppressAnimations = true;
+        try { ApplyLocalization(); }
+        finally { _suppressAnimations = prevSuppress; }
+
+        if (!_suppressAnimations)
+            MainFlowGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(195)));
+
         if (TutorialOverlay.Visibility == Visibility.Visible)
             ShowTutorialStep(_tutorialStep);
     }
@@ -287,10 +296,20 @@ public partial class MainWindow : Window
     {
         _settings.IsLightTheme = !_settings.IsLightTheme;
         _storage.SaveSettings(_settings);
-        ApplyThemePalette();
-        UpdateHeroConnectionStateUi();
-        UpdateModePillsUi();
-        UpdateWarpPillsUi();
+        bool prevSuppress = _suppressAnimations;
+        _suppressAnimations = true;
+        try
+        {
+            ApplyThemePalette();
+            UpdateHeroConnectionStateUi();
+            UpdateModePillsUi();
+            UpdateWarpPillsUi();
+        }
+        finally { _suppressAnimations = prevSuppress; }
+
+        if (!_suppressAnimations)
+            MainFlowGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(195)));
+
         if (TutorialOverlay.Visibility == Visibility.Visible)
             ShowTutorialStep(_tutorialStep);
     }
@@ -560,6 +579,8 @@ public partial class MainWindow : Window
 
     private void SetLoginTabUi(string mode, int step = 1)
     {
+        string prevMode = _loginMode;
+        int prevStep = _signUpStep;
         _loginMode = mode == "signup" ? "signup" : "signin";
         _signUpStep = _loginMode == "signup" ? Math.Clamp(step, 1, 2) : 1;
 
@@ -580,6 +601,7 @@ public partial class MainWindow : Window
         LoginSubtitleText.Text = isSignIn ? T("LoginTitle") : T("LoginSubtitleSignUp");
         LoginSwitchModeHintBtn.Content = isSignIn ? T("SwitchToSignUpPrompt") : T("SwitchToSignInPrompt");
 
+        FrameworkElement activeGroup;
         if (isSignIn)
         {
             SignUpStepHeader.Visibility = Visibility.Collapsed;
@@ -587,6 +609,7 @@ public partial class MainWindow : Window
             LoginStep2SubGroup.Visibility = Visibility.Collapsed;
             LoginUserLabel.Text = T("Username");
             LoginPassLabel.Text = T("Password");
+            activeGroup = LoginCredentialsGroup;
         }
         else if (_signUpStep == 1)
         {
@@ -599,6 +622,7 @@ public partial class MainWindow : Window
             LoginStep2SubGroup.Visibility = Visibility.Collapsed;
             LoginUserLabel.Text = T("SignUpUserLabel");
             LoginPassLabel.Text = T("SignUpPassLabel");
+            activeGroup = LoginCredentialsGroup;
         }
         else
         {
@@ -611,9 +635,20 @@ public partial class MainWindow : Window
             LoginCredentialsGroup.Visibility = Visibility.Collapsed;
             LoginStep2SubGroup.Visibility = Visibility.Visible;
             LoginPromptBanner.Visibility = Visibility.Collapsed;
+            activeGroup = LoginStep2SubGroup;
         }
 
         UpdateLoginButtonLabel();
+
+        if (!_suppressAnimations && IsLoaded && LoginGateOverlay.Visibility == Visibility.Visible &&
+            (prevMode != _loginMode || prevStep != _signUpStep))
+        {
+            bool forward = (_loginMode == "signup" && prevMode == "signin") || (_signUpStep > prevStep);
+            var (_, tr) = EnsureStageTransform(activeGroup);
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            activeGroup.BeginAnimation(OpacityProperty, new DoubleAnimation(0.15, 1.0, TimeSpan.FromMilliseconds(210)));
+            tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(forward ? 24 : -24, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
+        }
     }
 
     private void UpdateLoginButtonLabel()
@@ -683,10 +718,37 @@ public partial class MainWindow : Window
     {
         ApplySyncedPayload(sync);
         LoginPasswordBox.Clear();
-        LoginGateOverlay.Visibility = Visibility.Collapsed;
         _heartbeatTimer.Start();
 
-        if (!_settings.SpotlightTourDone)
+        if (_suppressAnimations)
+        {
+            LoginGateOverlay.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            HighlightActiveTab("Home");
+            var (homeSc, homeTr) = EnsureStageTransform(HomeViewGrid);
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            HomeViewGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(0.25, 1.0, TimeSpan.FromMilliseconds(290)));
+            homeSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.955, 1.0, TimeSpan.FromMilliseconds(290)) { EasingFunction = ease });
+            homeSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.955, 1.0, TimeSpan.FromMilliseconds(290)) { EasingFunction = ease });
+            homeTr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(12, 0, TimeSpan.FromMilliseconds(290)) { EasingFunction = ease });
+
+            var (lgSc, _) = EnsureStageTransform(LoginGateOverlay);
+            var fadeOut = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(250));
+            fadeOut.Completed += (_, _) =>
+            {
+                LoginGateOverlay.Visibility = Visibility.Collapsed;
+                ResetStageElement(LoginGateOverlay);
+                if (!_settings.SpotlightTourDone)
+                    _ = Dispatcher.BeginInvoke(() => ShowTutorialStep(1), DispatcherPriority.Loaded);
+            };
+            lgSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 1.045, TimeSpan.FromMilliseconds(250)) { EasingFunction = ease });
+            lgSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 1.045, TimeSpan.FromMilliseconds(250)) { EasingFunction = ease });
+            LoginGateOverlay.BeginAnimation(OpacityProperty, fadeOut);
+        }
+
+        if (_suppressAnimations && !_settings.SpotlightTourDone)
             _ = Dispatcher.BeginInvoke(() => ShowTutorialStep(1), DispatcherPriority.Loaded);
 
         ShowToast(_settings.Language == "fa" ? "خوش آمدید! سرورهای شما رمزگشایی و بارگذاری شدند." : "Welcome! Encrypted servers loaded.");
@@ -833,7 +895,16 @@ public partial class MainWindow : Window
         RebuildCombinedProfiles();
         RefreshServerList();
         SetLoginTabUi("signin", 1);
+        ResetStageElement(LoginGateOverlay);
         LoginGateOverlay.Visibility = Visibility.Visible;
+        if (!_suppressAnimations)
+        {
+            var (lgSc, _) = EnsureStageTransform(LoginGateOverlay);
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            LoginGateOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(230)));
+            lgSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.96, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
+            lgSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.96, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
+        }
     }
 
     private async void HeartbeatTimer_Tick(object? sender, EventArgs e)
@@ -970,6 +1041,10 @@ public partial class MainWindow : Window
 
     private void ShowTutorialStep(int step)
     {
+        bool prevSuppress = _suppressAnimations;
+        _suppressAnimations = true;
+        try
+        {
         _tutorialStep = Math.Clamp(step, 1, TotalTutorialSteps);
         bool isFa = _settings.Language == "fa";
 
@@ -1085,6 +1160,11 @@ public partial class MainWindow : Window
         TutorialOverlay.Visibility = Visibility.Visible;
         UpdateLayout();
         PositionTutorialSpotlight();
+        }
+        finally
+        {
+            _suppressAnimations = prevSuppress;
+        }
     }
 
     private static string ToPersianDigits(int value)
@@ -1339,7 +1419,7 @@ public partial class MainWindow : Window
                     UpdateNowBtn.Content = T("BtnUpdateNow");
                     UpdateNowBtn.IsEnabled = true;
                     UpdateProgressBar.Visibility = Visibility.Collapsed;
-                    UpdateOverlay.Visibility = Visibility.Visible;
+                    ShowModalOverlayAnimated(UpdateOverlay);
 
                     if (!manualUserTrigger)
                     {
@@ -1367,7 +1447,7 @@ public partial class MainWindow : Window
     private void DismissOptionalUpdate_Click(object sender, RoutedEventArgs e)
     {
         if (_pendingUpdate is { IsForce: true }) return;
-        UpdateOverlay.Visibility = Visibility.Collapsed;
+        HideModalOverlayAnimated(UpdateOverlay);
     }
 
     private async void DownloadAndInstallUpdate_Click(object sender, RoutedEventArgs e)
@@ -1490,12 +1570,12 @@ public partial class MainWindow : Window
     {
         ExtSubNameBox.Text = "";
         ExtSubUrlBox.Text = "";
-        ExtSubModalOverlay.Visibility = Visibility.Visible;
+        ShowModalOverlayAnimated(ExtSubModalOverlay);
     }
 
     private void CloseExtSubModal_Click(object sender, RoutedEventArgs e)
     {
-        ExtSubModalOverlay.Visibility = Visibility.Collapsed;
+        HideModalOverlayAnimated(ExtSubModalOverlay);
     }
 
     private async void ConfirmExtSub_Click(object sender, RoutedEventArgs e)
@@ -1533,7 +1613,7 @@ public partial class MainWindow : Window
 
             RebuildCombinedProfiles();
             RefreshServerList();
-            ExtSubModalOverlay.Visibility = Visibility.Collapsed;
+            HideModalOverlayAnimated(ExtSubModalOverlay);
             ShowToast($"{sub.Name}: {fetched.Count} locked servers added");
 
             _ = Task.Run(async () => await PingService.PingAllAsync(fetched));
@@ -2637,7 +2717,61 @@ public partial class MainWindow : Window
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshServerList();
 
-    private void HighlightActiveTab(string tab)
+    private static (ScaleTransform Scale, TranslateTransform Translate) EnsureStageTransform(FrameworkElement el)
+    {
+        el.RenderTransformOrigin = new Point(0.5, 0.5);
+        if (el.RenderTransform is TransformGroup tg &&
+            tg.Children.Count >= 2 &&
+            tg.Children[0] is ScaleTransform sc &&
+            tg.Children[1] is TranslateTransform tr)
+        {
+            return (sc, tr);
+        }
+        var newSc = new ScaleTransform(1.0, 1.0);
+        var newTr = new TranslateTransform(0.0, 0.0);
+        var group = new TransformGroup();
+        group.Children.Add(newSc);
+        group.Children.Add(newTr);
+        el.RenderTransform = group;
+        return (newSc, newTr);
+    }
+
+    private static void ResetStageElement(FrameworkElement el)
+    {
+        el.BeginAnimation(OpacityProperty, null);
+        el.Opacity = 1.0;
+        var (sc, tr) = EnsureStageTransform(el);
+        sc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        sc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        tr.BeginAnimation(TranslateTransform.XProperty, null);
+        tr.BeginAnimation(TranslateTransform.YProperty, null);
+        sc.ScaleX = 1.0;
+        sc.ScaleY = 1.0;
+        tr.X = 0.0;
+        tr.Y = 0.0;
+    }
+
+    private static string NormalizeTabGroup(string tab) =>
+        tab is "All" or "Fav" or "Servers" ? "Servers" : tab;
+
+    private static int GetTabRank(string tab) => NormalizeTabGroup(tab) switch
+    {
+        "Home" => 0,
+        "Servers" => 1,
+        "Subs" => 2,
+        "Logs" => 3,
+        _ => 0
+    };
+
+    private Grid GetPanelForTab(string tab) => NormalizeTabGroup(tab) switch
+    {
+        "Servers" => LocationsPanel,
+        "Subs" => SubscriptionsPanel,
+        "Logs" => LogsPanel,
+        _ => HomeViewGrid
+    };
+
+    private void UpdateTabButtonsStyle(string tab)
     {
         _activeTabName = tab;
         var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
@@ -2653,6 +2787,17 @@ public partial class MainWindow : Window
         SetBtn(MenuServersBtn, tab is "All" or "Fav" or "Servers");
         SetBtn(MenuExtSubsBtn, tab == "Subs");
         SetBtn(MenuLogsBtn, tab == "Logs");
+    }
+
+    private void HighlightActiveTab(string tab)
+    {
+        _pageAnimGen++;
+        UpdateTabButtonsStyle(tab);
+
+        ResetStageElement(HomeViewGrid);
+        ResetStageElement(LocationsPanel);
+        ResetStageElement(SubscriptionsPanel);
+        ResetStageElement(LogsPanel);
 
         HomeViewGrid.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
         LocationsPanel.Visibility = tab is "All" or "Fav" or "Servers" ? Visibility.Visible : Visibility.Collapsed;
@@ -2661,10 +2806,6 @@ public partial class MainWindow : Window
 
         if (LocationsPanel.Visibility == Visibility.Visible)
         {
-            LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-            LocationsPanelTranslate.Y = 0;
-            LocationsPanel.BeginAnimation(OpacityProperty, null);
-            LocationsPanel.Opacity = 1.0;
             ServersListTranslate.BeginAnimation(TranslateTransform.YProperty, null);
             ServersListTranslate.Y = 0;
             UpdateConnectedServerCardUi();
@@ -2679,6 +2820,160 @@ public partial class MainWindow : Window
             LogsTextBox.Text = string.Join(Environment.NewLine, _logBuffer);
             LogsTextBox.ScrollToEnd();
         }
+    }
+
+    private void NavigateToTabAnimated(string targetTab)
+    {
+        if (_suppressAnimations)
+        {
+            HighlightActiveTab(targetTab);
+            return;
+        }
+
+        string prevGroup = NormalizeTabGroup(_activeTabName);
+        string nextGroup = NormalizeTabGroup(targetTab);
+
+        if (prevGroup == nextGroup)
+        {
+            HighlightActiveTab(targetTab);
+            return;
+        }
+
+        if (prevGroup == "Home" && nextGroup == "Servers")
+        {
+            OpenServerListAnimated(preserveFavFilter: targetTab == "Fav");
+            return;
+        }
+        if (prevGroup == "Servers" && nextGroup == "Home")
+        {
+            CloseServerListAnimated();
+            return;
+        }
+
+        int gen = ++_pageAnimGen;
+        Grid outPanel = GetPanelForTab(prevGroup);
+        Grid inPanel = GetPanelForTab(nextGroup);
+        bool forward = GetTabRank(nextGroup) >= GetTabRank(prevGroup);
+
+        UpdateTabButtonsStyle(targetTab);
+
+        foreach (var p in new[] { HomeViewGrid, LocationsPanel, SubscriptionsPanel, LogsPanel })
+        {
+            if (!ReferenceEquals(p, outPanel) && !ReferenceEquals(p, inPanel))
+            {
+                p.Visibility = Visibility.Collapsed;
+                ResetStageElement(p);
+            }
+        }
+
+        if (nextGroup == "Servers")
+        {
+            UpdateConnectedServerCardUi();
+            RefreshServerList();
+        }
+        else if (nextGroup == "Logs")
+        {
+            LogsTextBox.Text = string.Join(Environment.NewLine, _logBuffer);
+            LogsTextBox.ScrollToEnd();
+        }
+
+        outPanel.Visibility = Visibility.Visible;
+        inPanel.Visibility = Visibility.Visible;
+
+        var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var (outSc, outTr) = EnsureStageTransform(outPanel);
+        var (inSc, inTr) = EnsureStageTransform(inPanel);
+
+        double outSlideX = forward ? -38.0 : 38.0;
+        double inStartX = forward ? 44.0 : -44.0;
+
+        outPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(200)));
+        outSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.962, TimeSpan.FromMilliseconds(205)) { EasingFunction = easeOut });
+        outSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.962, TimeSpan.FromMilliseconds(205)) { EasingFunction = easeOut });
+        outTr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0.0, outSlideX, TimeSpan.FromMilliseconds(205)) { EasingFunction = easeOut });
+
+        inPanel.Opacity = 0.0;
+        inSc.ScaleX = 0.972;
+        inSc.ScaleY = 0.972;
+        inTr.X = inStartX;
+        inTr.Y = 10.0;
+
+        var inFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(245));
+        var inSlide = new DoubleAnimation(inStartX, 0.0, TimeSpan.FromMilliseconds(270)) { EasingFunction = easeOut };
+        inSlide.Completed += (_, _) =>
+        {
+            if (gen != _pageAnimGen) return;
+            outPanel.Visibility = Visibility.Collapsed;
+            ResetStageElement(outPanel);
+            ResetStageElement(inPanel);
+            if (nextGroup == "Home")
+                StartDockIdleFloatAnimation();
+        };
+
+        inPanel.BeginAnimation(OpacityProperty, inFade);
+        inSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.972, 1.0, TimeSpan.FromMilliseconds(270)) { EasingFunction = easeOut });
+        inSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.972, 1.0, TimeSpan.FromMilliseconds(270)) { EasingFunction = easeOut });
+        inTr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10.0, 0.0, TimeSpan.FromMilliseconds(270)) { EasingFunction = easeOut });
+        inTr.BeginAnimation(TranslateTransform.XProperty, inSlide);
+    }
+
+    private void ShowModalOverlayAnimated(Grid overlay)
+    {
+        if (_suppressAnimations)
+        {
+            overlay.BeginAnimation(OpacityProperty, null);
+            overlay.Opacity = 1.0;
+            if (overlay.Children.OfType<FrameworkElement>().FirstOrDefault() is { } c0)
+                ResetStageElement(c0);
+            overlay.Visibility = Visibility.Visible;
+            return;
+        }
+
+        overlay.BeginAnimation(OpacityProperty, null);
+        overlay.Opacity = 0.0;
+        overlay.Visibility = Visibility.Visible;
+        overlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)));
+
+        if (overlay.Children.OfType<FrameworkElement>().FirstOrDefault() is { } card)
+        {
+            var (sc, tr) = EnsureStageTransform(card);
+            var spring = new BackEase { Amplitude = 0.24, EasingMode = EasingMode.EaseOut };
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(235)) { EasingFunction = spring });
+            sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(235)) { EasingFunction = spring });
+            tr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16.0, 0.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+        }
+    }
+
+    private void HideModalOverlayAnimated(Grid overlay)
+    {
+        if (_suppressAnimations || overlay.Visibility != Visibility.Visible)
+        {
+            overlay.BeginAnimation(OpacityProperty, null);
+            overlay.Opacity = 1.0;
+            overlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        if (overlay.Children.OfType<FrameworkElement>().FirstOrDefault() is { } card)
+        {
+            var (sc, tr) = EnsureStageTransform(card);
+            sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.94, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+            sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.94, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+            tr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, 10.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+        }
+
+        var fade = new DoubleAnimation(overlay.Opacity, 0.0, TimeSpan.FromMilliseconds(150));
+        fade.Completed += (_, _) =>
+        {
+            overlay.Visibility = Visibility.Collapsed;
+            overlay.BeginAnimation(OpacityProperty, null);
+            overlay.Opacity = 1.0;
+            if (overlay.Children.OfType<FrameworkElement>().FirstOrDefault() is { } cardEnd)
+                ResetStageElement(cardEnd);
+        };
+        overlay.BeginAnimation(OpacityProperty, fade);
     }
 
     private static bool IsDescendantOf(DependencyObject? child, DependencyObject? ancestor)
@@ -2703,43 +2998,92 @@ public partial class MainWindow : Window
         AdminElevationOverlay.Visibility == Visibility.Visible ||
         UpdateOverlay.Visibility == Visibility.Visible;
 
-    private void OpenServerListAnimated()
+    private void OpenServerListAnimated(bool preserveFavFilter = false)
     {
-        _favoritesOnlyTab = false;
-        HighlightActiveTab("Servers");
+        if (!preserveFavFilter)
+            _favoritesOnlyTab = false;
+
+        if (_suppressAnimations)
+        {
+            HighlightActiveTab(_favoritesOnlyTab ? "Fav" : "Servers");
+            RefreshServerList();
+            return;
+        }
+
+        int gen = ++_pageAnimGen;
+        UpdateTabButtonsStyle(_favoritesOnlyTab ? "Fav" : "Servers");
+        SubscriptionsPanel.Visibility = Visibility.Collapsed;
+        LogsPanel.Visibility = Visibility.Collapsed;
+        UpdateConnectedServerCardUi();
         RefreshServerList();
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        LocationsPanel.Opacity = 0.15;
-        LocationsPanelTranslate.Y = 155;
-        ServersListTranslate.Y = 34;
 
-        LocationsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0.15, 1.0, new Duration(TimeSpan.FromMilliseconds(220))));
-        LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(155, 0, new Duration(TimeSpan.FromMilliseconds(290))) { EasingFunction = ease });
-        ServersListTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(34, 0, new Duration(TimeSpan.FromMilliseconds(360))) { EasingFunction = ease });
+        // Outgoing Home recedes smoothly into depth underneath the rising Server List sheet
+        HomeViewGrid.Visibility = Visibility.Visible;
+        var (homeSc, homeTr) = EnsureStageTransform(HomeViewGrid);
+        HomeViewGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(HomeViewGrid.Opacity, 0.22, TimeSpan.FromMilliseconds(265)));
+        homeSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(homeSc.ScaleX, 0.945, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
+        homeSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(homeSc.ScaleY, 0.945, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
+        homeTr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(homeTr.Y, -16.0, TimeSpan.FromMilliseconds(280)) { EasingFunction = ease });
+
+        ResetStageElement(LocationsPanel);
+        LocationsPanel.Visibility = Visibility.Visible;
+        LocationsPanel.Opacity = 0.18;
+        LocationsPanelTranslate.Y = 190;
+        ServersListTranslate.Y = 36;
+
+        var sheetUp = new DoubleAnimation(190, 0, new Duration(TimeSpan.FromMilliseconds(295))) { EasingFunction = ease };
+        sheetUp.Completed += (_, _) =>
+        {
+            if (gen != _pageAnimGen) return;
+            HomeViewGrid.Visibility = Visibility.Collapsed;
+            ResetStageElement(HomeViewGrid);
+        };
+
+        LocationsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0.18, 1.0, new Duration(TimeSpan.FromMilliseconds(225))));
+        LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, sheetUp);
+        ServersListTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(36, 0, new Duration(TimeSpan.FromMilliseconds(365))) { EasingFunction = ease });
     }
 
     private void CloseServerListAnimated()
     {
-        if (LocationsPanel.Visibility != Visibility.Visible)
+        if (_suppressAnimations || LocationsPanel.Visibility != Visibility.Visible)
         {
             HighlightActiveTab("Home");
             return;
         }
 
+        int gen = ++_pageAnimGen;
+        UpdateTabButtonsStyle("Home");
+
+        // Reveal Home underneath immediately and glide it forward from depth while Server List slides down
+        HomeViewGrid.Visibility = Visibility.Visible;
+        var (homeSc, homeTr) = EnsureStageTransform(HomeViewGrid);
+        var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        double startHomeSc = homeSc.ScaleX < 0.995 ? homeSc.ScaleX : 0.948;
+        double startHomeY = Math.Abs(homeTr.Y) > 0.5 ? homeTr.Y : -15.0;
+        double startHomeOp = HomeViewGrid.Opacity < 0.98 ? Math.Max(0.32, HomeViewGrid.Opacity) : 0.35;
+
+        HomeViewGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(startHomeOp, 1.0, TimeSpan.FromMilliseconds(230)));
+        homeSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(startHomeSc, 1.0, TimeSpan.FromMilliseconds(250)) { EasingFunction = easeOut });
+        homeSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(startHomeSc, 1.0, TimeSpan.FromMilliseconds(250)) { EasingFunction = easeOut });
+        homeTr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(startHomeY, 0.0, TimeSpan.FromMilliseconds(250)) { EasingFunction = easeOut });
+        StartDockIdleFloatAnimation();
+
         double startY = LocationsPanelTranslate.Y;
-        var slideOut = new DoubleAnimation(startY, 155, new Duration(TimeSpan.FromMilliseconds(185)))
+        var slideOut = new DoubleAnimation(startY, 210, new Duration(TimeSpan.FromMilliseconds(205)))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
         };
-        var fadeOut = new DoubleAnimation(LocationsPanel.Opacity, 0.0, new Duration(TimeSpan.FromMilliseconds(175)));
+        var fadeOut = new DoubleAnimation(LocationsPanel.Opacity, 0.0, new Duration(TimeSpan.FromMilliseconds(195)));
         slideOut.Completed += (_, _) =>
         {
-            LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-            LocationsPanelTranslate.Y = 0;
-            LocationsPanel.BeginAnimation(OpacityProperty, null);
-            LocationsPanel.Opacity = 1.0;
-            HighlightActiveTab("Home");
+            if (gen != _pageAnimGen) return;
+            LocationsPanel.Visibility = Visibility.Collapsed;
+            ResetStageElement(LocationsPanel);
+            ResetStageElement(HomeViewGrid);
+            StartDockIdleFloatAnimation();
         };
         LocationsPanel.BeginAnimation(OpacityProperty, fadeOut);
         LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, slideOut);
@@ -2928,8 +3272,18 @@ public partial class MainWindow : Window
         if (_isLocPullingDown)
         {
             double pull = Math.Max(0, dyDown * 0.85);
+            double progress = Math.Clamp(pull / 220.0, 0.0, 1.0);
             LocationsPanelTranslate.Y = pull;
             LocationsPanel.Opacity = Math.Clamp(1.0 - pull / 320.0, 0.35, 1.0);
+
+            // Live parallax preview of Home Screen emerging underneath as you pull down!
+            HomeViewGrid.Visibility = Visibility.Visible;
+            var (homeSc, homeTr) = EnsureStageTransform(HomeViewGrid);
+            homeSc.ScaleX = 0.948 + progress * 0.052;
+            homeSc.ScaleY = 0.948 + progress * 0.052;
+            homeTr.Y = -14.0 * (1.0 - progress);
+            HomeViewGrid.Opacity = 0.35 + progress * 0.65;
+
             if (dyDown >= 135)
             {
                 if (sender is UIElement el && el.IsMouseCaptured) el.ReleaseMouseCapture();
@@ -2964,7 +3318,16 @@ public partial class MainWindow : Window
         {
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             LocationsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, new Duration(TimeSpan.FromMilliseconds(150))));
-            LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, new Duration(TimeSpan.FromMilliseconds(180))) { EasingFunction = ease });
+            var snapBack = new DoubleAnimation(0, new Duration(TimeSpan.FromMilliseconds(180))) { EasingFunction = ease };
+            snapBack.Completed += (_, _) =>
+            {
+                if (LocationsPanel.Visibility == Visibility.Visible)
+                {
+                    HomeViewGrid.Visibility = Visibility.Collapsed;
+                    ResetStageElement(HomeViewGrid);
+                }
+            };
+            LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, snapBack);
         }
     }
 
@@ -2975,10 +3338,7 @@ public partial class MainWindow : Window
 
     private void BackToHome_Click(object sender, RoutedEventArgs e)
     {
-        if (LocationsPanel.Visibility == Visibility.Visible)
-            CloseServerListAnimated();
-        else
-            HighlightActiveTab("Home");
+        NavigateToTabAnimated("Home");
     }
 
     private void AccountPill_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -3001,78 +3361,129 @@ public partial class MainWindow : Window
         await DisconnectAsync(userInitiated: true);
     }
 
-    private void TabAll_Click(object sender, RoutedEventArgs e) { _favoritesOnlyTab = false; HighlightActiveTab("Servers"); RefreshServerList(); }
-    private void TabFav_Click(object sender, RoutedEventArgs e) { _favoritesOnlyTab = true; HighlightActiveTab("Fav"); RefreshServerList(); }
-    private void TabSubs_Click(object sender, RoutedEventArgs e) => HighlightActiveTab("Subs");
-    private void TabLogs_Click(object sender, RoutedEventArgs e) => HighlightActiveTab("Logs");
+    private void TabAll_Click(object sender, RoutedEventArgs e) { _favoritesOnlyTab = false; NavigateToTabAnimated("Servers"); RefreshServerList(); }
+    private void TabFav_Click(object sender, RoutedEventArgs e) { _favoritesOnlyTab = true; NavigateToTabAnimated("Fav"); RefreshServerList(); }
+    private void TabSubs_Click(object sender, RoutedEventArgs e) => NavigateToTabAnimated("Subs");
+    private void TabLogs_Click(object sender, RoutedEventArgs e) => NavigateToTabAnimated("Logs");
 
     // ==================== HAMBURGER MENU (☰) HANDLERS ====================
     private void OpenHamburgerMenu_Click(object sender, RoutedEventArgs e)
     {
-        HighlightActiveTab(_activeTabName);
+        UpdateTabButtonsStyle(_activeTabName);
+        if (_suppressAnimations)
+        {
+            HamburgerMenuOverlay.BeginAnimation(OpacityProperty, null);
+            HamburgerMenuOverlay.Opacity = 1.0;
+            ResetStageElement(HamburgerDrawerCard);
+            HamburgerMenuOverlay.Visibility = Visibility.Visible;
+            return;
+        }
+
+        HamburgerMenuOverlay.BeginAnimation(OpacityProperty, null);
+        HamburgerMenuOverlay.Opacity = 0.0;
         HamburgerMenuOverlay.Visibility = Visibility.Visible;
+        HamburgerMenuOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)));
+
+        var (sc, tr) = EnsureStageTransform(HamburgerDrawerCard);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(56.0, 0.0, TimeSpan.FromMilliseconds(235)) { EasingFunction = ease });
+        sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.97, 1.0, TimeSpan.FromMilliseconds(235)) { EasingFunction = ease });
+        sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.97, 1.0, TimeSpan.FromMilliseconds(235)) { EasingFunction = ease });
+    }
+
+    private void CloseHamburgerDrawerAnimated()
+    {
+        if (_suppressAnimations || HamburgerMenuOverlay.Visibility != Visibility.Visible)
+        {
+            HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var (sc, tr) = EnsureStageTransform(HamburgerDrawerCard);
+        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0.0, 46.0, TimeSpan.FromMilliseconds(155)) { EasingFunction = ease });
+        sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.975, TimeSpan.FromMilliseconds(155)) { EasingFunction = ease });
+        sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.975, TimeSpan.FromMilliseconds(155)) { EasingFunction = ease });
+
+        var fade = new DoubleAnimation(HamburgerMenuOverlay.Opacity, 0.0, TimeSpan.FromMilliseconds(155));
+        fade.Completed += (_, _) =>
+        {
+            HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+            HamburgerMenuOverlay.BeginAnimation(OpacityProperty, null);
+            HamburgerMenuOverlay.Opacity = 1.0;
+            ResetStageElement(HamburgerDrawerCard);
+        };
+        HamburgerMenuOverlay.BeginAnimation(OpacityProperty, fade);
     }
 
     private void CloseHamburgerMenu_Click(object sender, RoutedEventArgs e)
-        => HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        => CloseHamburgerDrawerAnimated();
 
     private void HamburgerBackdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (ReferenceEquals(e.OriginalSource, HamburgerMenuOverlay))
-            HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+            CloseHamburgerDrawerAnimated();
     }
 
     private void MenuHome_Click(object sender, RoutedEventArgs e)
     {
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        HighlightActiveTab("Home");
+        ResetStageElement(HamburgerDrawerCard);
+        NavigateToTabAnimated("Home");
     }
 
     private void MenuServers_Click(object sender, RoutedEventArgs e)
     {
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        OpenServerListAnimated();
+        ResetStageElement(HamburgerDrawerCard);
+        NavigateToTabAnimated("Servers");
     }
 
     private void MenuExtSubs_Click(object sender, RoutedEventArgs e)
     {
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        HighlightActiveTab("Subs");
+        ResetStageElement(HamburgerDrawerCard);
+        NavigateToTabAnimated("Subs");
     }
 
     private void MenuLogs_Click(object sender, RoutedEventArgs e)
     {
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        HighlightActiveTab("Logs");
+        ResetStageElement(HamburgerDrawerCard);
+        NavigateToTabAnimated("Logs");
     }
 
     private void MenuSpeedTest_Click(object sender, RoutedEventArgs e)
     {
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        ResetStageElement(HamburgerDrawerCard);
         OpenSpeedTestModal_Click(sender, e);
     }
 
     private void MenuSettings_Click(object sender, RoutedEventArgs e)
     {
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        ResetStageElement(HamburgerDrawerCard);
         OpenSettings_Click(sender, e);
     }
 
     private void MenuTutorial_Click(object sender, RoutedEventArgs e)
     {
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        ResetStageElement(HamburgerDrawerCard);
         ShowTutorialStep(1);
     }
 
     private async void MenuCheckUpdate_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        CloseHamburgerDrawerAnimated();
         await CheckRemoteUpdatesAndAnnouncementsAsync(manualUserTrigger: true);
     }
 
     private async void MenuLogout_Click(object sender, RoutedEventArgs e)
     {
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        ResetStageElement(HamburgerDrawerCard);
         await PerformLogoutAsync();
     }
 
@@ -3111,7 +3522,7 @@ public partial class MainWindow : Window
         }
         _selectedProfile = p;
         PopulateSpeedModalTarget(p);
-        SpeedTestOverlay.Visibility = Visibility.Visible;
+        ShowModalOverlayAnimated(SpeedTestOverlay);
         await ExecuteSpeedTestQueueAsync([p], showInlineBanner: false);
     }
 
@@ -3160,7 +3571,7 @@ public partial class MainWindow : Window
             ShowToast(isFa
                 ? $"⚡ بهترین پینگ جدید: {bestPing.Name} ({bestPing.LatencyMs} ms)"
                 : $"⚡ New Best Ping: {bestPing.Name} ({bestPing.LatencyMs} ms)");
-            HighlightActiveTab("Home");
+            CloseServerListAnimated();
             await ConnectAsync(bestPing);
         }
         finally
@@ -3222,10 +3633,10 @@ public partial class MainWindow : Window
                 topCandidates = _allProfiles.Take(3).ToList();
 
             PopulateSpeedModalTarget(topCandidates[0]);
-            SpeedTestOverlay.Visibility = Visibility.Visible;
+            ShowModalOverlayAnimated(SpeedTestOverlay);
             await ExecuteSpeedTestQueueAsync(topCandidates, showInlineBanner: true);
             bool wasCancelled = _speedTestCts?.IsCancellationRequested == true;
-            SpeedTestOverlay.Visibility = Visibility.Collapsed;
+            HideModalOverlayAnimated(SpeedTestOverlay);
 
             if (wasCancelled)
                 return;
@@ -3258,7 +3669,7 @@ public partial class MainWindow : Window
             ShowToast(isFa
                 ? $"🚀 بهترین سرعت جدید: {bestSpeed.Name} (↓ {bestSpeed.DownMBps:F1} MB/s)"
                 : $"🚀 New Best Speed: {bestSpeed.Name} (↓ {bestSpeed.DownMBps:F1} MB/s)");
-            HighlightActiveTab("Home");
+            CloseServerListAnimated();
             await ConnectAsync(bestSpeed);
         }
         finally
@@ -3289,7 +3700,7 @@ public partial class MainWindow : Window
             LiveSpeedGauge.PhaseLabel = target.HasSpeedBadge ? "PEAK DL" : "READY";
             LiveSpeedGauge.SpeedMBps = target.HasSpeedBadge ? target.DownMBps : 0.0;
         }
-        SpeedTestOverlay.Visibility = Visibility.Visible;
+        ShowModalOverlayAnimated(SpeedTestOverlay);
     }
 
     private void PopulateSpeedModalTarget(ServerProfile target)
@@ -3313,7 +3724,7 @@ public partial class MainWindow : Window
     private void CloseSpeedTestModal_Click(object sender, RoutedEventArgs e)
     {
         _speedTestCts?.Cancel();
-        SpeedTestOverlay.Visibility = Visibility.Collapsed;
+        HideModalOverlayAnimated(SpeedTestOverlay);
     }
 
     private async void RunSelectedSpeedTest_Click(object sender, RoutedEventArgs e)
@@ -3566,10 +3977,10 @@ public partial class MainWindow : Window
         SetMinimizeTrayChk.IsChecked = _settings.MinimizeToTrayOnClose;
         SetAutoConnectChk.IsChecked = _settings.AutoConnectOnStartup;
         SetCustomWarpDomainsBox.Text = _settings.CustomWarpDomains;
-        SettingsOverlay.Visibility = Visibility.Visible;
+        ShowModalOverlayAnimated(SettingsOverlay);
     }
 
-    private void CloseSettings_Click(object sender, RoutedEventArgs e) => SettingsOverlay.Visibility = Visibility.Collapsed;
+    private void CloseSettings_Click(object sender, RoutedEventArgs e) => HideModalOverlayAnimated(SettingsOverlay);
 
     private async void RefreshWarpKey_Click(object sender, RoutedEventArgs e)
     {
@@ -3608,7 +4019,7 @@ public partial class MainWindow : Window
         _settings.AutoConnectOnStartup = SetAutoConnectChk.IsChecked == true;
         _settings.CustomWarpDomains = SetCustomWarpDomainsBox.Text.Trim();
         _storage.SaveSettings(_settings);
-        SettingsOverlay.Visibility = Visibility.Collapsed;
+        HideModalOverlayAnimated(SettingsOverlay);
         ShowToast(_settings.Language == "fa" ? "تنظیمات ذخیره شد" : "Saved");
 
         if (_isConnected && _selectedProfile != null)
@@ -3624,7 +4035,7 @@ public partial class MainWindow : Window
         _storage.SaveSettings(_settings);
         UpdateFirewallUi();
         KillSwitchLockBanner.Visibility = Visibility.Collapsed;
-        SettingsOverlay.Visibility = Visibility.Collapsed;
+        HideModalOverlayAnimated(SettingsOverlay);
         ShowToast(_settings.Language == "fa" ? "پراکسی و فایروال ویندوز بازنشانی شد" : "Network reset complete");
     }
 
@@ -3712,17 +4123,38 @@ public partial class MainWindow : Window
         _toastCts = new CancellationTokenSource();
         var ct = _toastCts.Token;
         ToastText.Text = message;
+
+        if (_suppressAnimations)
+        {
+            ResetStageElement(ToastBanner);
+            ToastBanner.Visibility = Visibility.Visible;
+            return;
+        }
+
+        var (_, tr) = EnsureStageTransform(ToastBanner);
+        var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ToastBanner.BeginAnimation(OpacityProperty, null);
+        ToastBanner.Opacity = 0.0;
         ToastBanner.Visibility = Visibility.Visible;
+        ToastBanner.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(175)));
+        tr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(16.0, 0.0, TimeSpan.FromMilliseconds(195)) { EasingFunction = easeOut });
+
         try
         {
-            await Task.Delay(2800, ct);
+            await Task.Delay(2650, ct);
+            var fadeOut = new DoubleAnimation(ToastBanner.Opacity, 0.0, TimeSpan.FromMilliseconds(165));
+            tr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, 10.0, TimeSpan.FromMilliseconds(165)));
+            ToastBanner.BeginAnimation(OpacityProperty, fadeOut);
+            await Task.Delay(170, ct);
             ToastBanner.Visibility = Visibility.Collapsed;
+            ResetStageElement(ToastBanner);
         }
         catch { }
     }
 
     internal void LoadPreviewSampleForScreenshot(bool lightMode = false, string viewMode = "dashboard")
     {
+        _suppressAnimations = true;
         _settings.IsLightTheme = lightMode;
         _settings.Language = "fa";
         ApplyThemePalette();

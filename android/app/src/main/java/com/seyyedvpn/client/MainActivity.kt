@@ -224,6 +224,7 @@ class MainActivity : Activity() {
     private var gestureStartedOnDock = false
     private var gestureVelocity: VelocityTracker? = null
     private var isSheetTransitioning = false
+    private var pageTransitionGen = 0
     private lateinit var connectedHeroCard: LinearLayout
     private lateinit var connHeroFlag: CountryFlagView
     private lateinit var connHeroName: TextView
@@ -380,7 +381,7 @@ class MainActivity : Activity() {
             return
         }
         if (vault.sessionToken.isNotBlank() && currentScreen != "Home") {
-            if (currentScreen == "Servers") closeServersSheetAnimated() else switchScreen("Home")
+            navigateToScreenAnimated("Home")
             return
         }
         @Suppress("DEPRECATION")
@@ -497,8 +498,17 @@ class MainActivity : Activity() {
 
                         if (gestureMode == 4) {
                             val d = dyDown.coerceAtLeast(0f)
+                            val progress = (d / dpF(260f)).coerceIn(0f, 1f)
                             locationsContainer.translationY = d * 0.85f
                             locationsContainer.alpha = (1f - d / dpF(340f)).coerceIn(0.25f, 1f)
+
+                            // Live parallax preview of Home Screen emerging underneath as user pulls down
+                            homeContainer.visibility = View.VISIBLE
+                            val hSc = 0.948f + progress * 0.052f
+                            homeContainer.scaleX = hSc
+                            homeContainer.scaleY = hSc
+                            homeContainer.translationY = -dpF(14f) * (1f - progress)
+                            homeContainer.alpha = 0.35f + progress * 0.65f
                             return true
                         }
                     }
@@ -536,6 +546,12 @@ class MainActivity : Activity() {
                             .alpha(1f)
                             .setDuration(170L)
                             .setInterpolator(DecelerateInterpolator(1.5f))
+                            .withEndAction {
+                                if (currentScreen == "Servers") {
+                                    homeContainer.visibility = View.GONE
+                                    resetPageTransforms(homeContainer)
+                                }
+                            }
                             .start()
                     }
                     return true
@@ -618,7 +634,7 @@ class MainActivity : Activity() {
 
     // ==================== BUILD ENTIRE CYBER REDESIGNED SCREEN ====================
 
-    private fun rebuildEntireScreen() {
+    private fun rebuildEntireScreen(animateCrossFade: Boolean = false) {
         dockFloatAnimator?.cancel()
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.parseColor(bgCanvas)
@@ -681,6 +697,10 @@ class MainActivity : Activity() {
         }
 
         setContentView(rootStack)
+        if (animateCrossFade) {
+            rootStack.alpha = 0.5f
+            rootStack.animate().alpha(1f).setDuration(195L).start()
+        }
 
         refreshVisibleServers()
         updateBypassSwitchUi()
@@ -748,7 +768,7 @@ class MainActivity : Activity() {
                 settings.language = if (settings.language == "fa") "en" else "fa"
                 storage.saveSettings(settings)
                 CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
-                rebuildEntireScreen()
+                rebuildEntireScreen(animateCrossFade = true)
             }
         }
         themeBtn = makeChip(if (settings.isLightTheme) "🌙" else "☀", bgCard, borderCol, "#A78BFA").apply {
@@ -756,7 +776,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 settings.isLightTheme = !settings.isLightTheme
                 storage.saveSettings(settings)
-                rebuildEntireScreen()
+                rebuildEntireScreen(animateCrossFade = true)
             }
         }
         header.addView(langBtn)
@@ -1547,7 +1567,7 @@ class MainActivity : Activity() {
         }
         hdr.addView(makeChip(T("BackHome"), bgCardElevated, borderCol, txtPrimary).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) }
-            setOnClickListener { switchScreen("Home") }
+            setOnClickListener { navigateToScreenAnimated("Home") }
         })
         hdr.addView(makeChip(T("UpdateAll"), bgCardElevated, borderCol, txtPrimary).apply {
             setOnClickListener { updateAllExtSubs() }
@@ -1591,7 +1611,7 @@ class MainActivity : Activity() {
         }
         hdr.addView(makeChip(T("BackHome"), bgCardElevated, borderCol, txtPrimary).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) }
-            setOnClickListener { switchScreen("Home") }
+            setOnClickListener { navigateToScreenAnimated("Home") }
         })
         hdr.addView(TextView(this).apply {
             text = "🩺 Test Tunnel"
@@ -1820,14 +1840,14 @@ class MainActivity : Activity() {
             setOnClickListener {
                 settings.language = if (settings.language == "fa") "en" else "fa"
                 storage.saveSettings(settings)
-                rebuildEntireScreen()
+                rebuildEntireScreen(animateCrossFade = true)
             }
         })
         topTools.addView(makeChip("🌓", bgCard, borderCol, "#A78BFA").apply {
             setOnClickListener {
                 settings.isLightTheme = !settings.isLightTheme
                 storage.saveSettings(settings)
-                rebuildEntireScreen()
+                rebuildEntireScreen(animateCrossFade = true)
             }
         })
         box.addView(topTools)
@@ -2093,6 +2113,8 @@ class MainActivity : Activity() {
     }
 
     private fun setLoginModeUi(mode: String, step: Int = 1) {
+        val prevMode = loginMode
+        val prevStep = signUpStep
         loginMode = if (mode == "signup") "signup" else "signin"
         signUpStep = if (loginMode == "signup") step.coerceIn(1, 2) else 1
 
@@ -2113,6 +2135,7 @@ class MainActivity : Activity() {
         loginSubtitleText.text = if (isSignIn) T("LoginSub") else T("LoginSubSignUp")
         loginSwitchModeBtn.text = if (isSignIn) T("SwitchToSignUpPrompt") else T("SwitchToSignInPrompt")
 
+        val activeGroup: View
         if (isSignIn) {
             signUpStepHeader.visibility = View.GONE
             loginCredsBox.visibility = View.VISIBLE
@@ -2120,6 +2143,7 @@ class MainActivity : Activity() {
             loginUserLabel.text = T("Username")
             loginPassLabel.text = T("Password")
             loginSubmitBtn.text = T("BtnLogin")
+            activeGroup = loginCredsBox
         } else if (signUpStep == 1) {
             signUpStepHeader.visibility = View.VISIBLE
             val mutedBar = if (settings.isLightTheme) "#CBD5E1" else "#2A324B"
@@ -2132,6 +2156,7 @@ class MainActivity : Activity() {
             loginUserLabel.text = T("SignUpUserLabel")
             loginPassLabel.text = T("SignUpPassLabel")
             loginSubmitBtn.text = T("BtnNextStep")
+            activeGroup = loginCredsBox
         } else {
             signUpStepHeader.visibility = View.VISIBLE
             signUpStepBar1.background = makeRoundedBox("#10B981", "#10B981", 3f)
@@ -2143,6 +2168,24 @@ class MainActivity : Activity() {
             loginStep2Box.visibility = View.VISIBLE
             loginHintText.visibility = View.GONE
             loginSubmitBtn.text = T("BtnCompleteSignUp")
+            activeGroup = loginStep2Box
+        }
+
+        if (::loginOverlay.isInitialized && loginOverlay.visibility == View.VISIBLE &&
+            (prevMode != loginMode || prevStep != signUpStep)
+        ) {
+            val forward = (loginMode == "signup" && prevMode == "signin") || (signUpStep > prevStep)
+            val dir = if (settings.language == "fa") -1f else 1f
+            val shift = dir * (if (forward) 1f else -1f) * dpF(24f)
+            activeGroup.animate().cancel()
+            activeGroup.alpha = 0.15f
+            activeGroup.translationX = shift
+            activeGroup.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
         }
     }
 
@@ -2207,10 +2250,36 @@ class MainActivity : Activity() {
     private fun onLoginCompleted(res: SyncPayloadResult) {
         applySyncResult(res)
         loginPassInput.setText("")
-        loginOverlay.visibility = View.GONE
-        if (!settings.spotlightTourDone) {
-            showTutorialStep(1)
-        }
+        switchScreen("Home")
+
+        homeContainer.alpha = 0.25f
+        homeContainer.scaleX = 0.955f
+        homeContainer.scaleY = 0.955f
+        homeContainer.translationY = dpF(12f)
+        homeContainer.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationY(0f)
+            .setDuration(285L)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
+
+        loginOverlay.animate()
+            .alpha(0f)
+            .scaleX(1.045f)
+            .scaleY(1.045f)
+            .setDuration(250L)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .withEndAction {
+                loginOverlay.visibility = View.GONE
+                resetPageTransforms(loginOverlay)
+                if (!settings.spotlightTourDone) {
+                    showTutorialStep(1)
+                }
+            }
+            .start()
+
         uiScope.launch {
             val untested = allProfiles.filter { it.latencyMs == -1 }
             if (untested.isNotEmpty()) {
@@ -2346,7 +2415,18 @@ class MainActivity : Activity() {
         rebuildCombinedProfiles()
         refreshVisibleServers()
         setLoginModeUi("signin", 1)
+        resetPageTransforms(loginOverlay)
+        loginOverlay.alpha = 0f
+        loginOverlay.scaleX = 0.96f
+        loginOverlay.scaleY = 0.96f
         loginOverlay.visibility = View.VISIBLE
+        loginOverlay.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(235L)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
     }
 
     private fun rebuildCombinedProfiles() {
@@ -3314,6 +3394,7 @@ class MainActivity : Activity() {
         }
 
         dialog.show()
+        animateDialogCardEntrance(card)
     }
 
     private fun showAnnouncementIfNew(list: List<AnnouncementItem>) {
@@ -3342,7 +3423,7 @@ class MainActivity : Activity() {
         box.addView(nameIn); box.addView(urlIn)
 
         @Suppress("DEPRECATION")
-        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        val extDlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
             .setTitle(T("AddExtSub"))
             .setView(box)
             .setNegativeButton("Cancel", null)
@@ -3367,7 +3448,9 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            .show()
+            .create()
+        extDlg.show()
+        animateDialogCardEntrance(box)
     }
 
     private fun updateAllExtSubs() {
@@ -3866,7 +3949,7 @@ class MainActivity : Activity() {
                     if (isFa) "⚡ بهترین پینگ جدید: ${best.name} (${best.latencyMs} ms)"
                     else "⚡ New Best Ping: ${best.name} (${best.latencyMs} ms)"
                 )
-                switchScreen("Home")
+                closeServersSheetAnimated()
                 requestAndStartVpn(best)
             } finally {
                 bestPingBtn.text = T("BestPingBtn")
@@ -3974,7 +4057,7 @@ class MainActivity : Activity() {
                         bestSpeed.downMBps
                     )
                 )
-                switchScreen("Home")
+                closeServersSheetAnimated()
                 requestAndStartVpn(bestSpeed)
             } finally {
                 inlineSpeedBanner.visibility = View.GONE
@@ -4099,10 +4182,10 @@ class MainActivity : Activity() {
             container.addView(btn)
         }
 
-        addMenuBtn(T("MenuHome"), active = (currentScreen == "Home")) { switchScreen("Home") }
-        addMenuBtn(T("MenuServers"), active = (currentScreen == "Servers")) { openServersSheetAnimated() }
-        addMenuBtn(T("MenuExtSubs"), active = (currentScreen == "Subs")) { switchScreen("Subs") }
-        addMenuBtn(T("MenuLogs"), active = (currentScreen == "Logs")) { switchScreen("Logs") }
+        addMenuBtn(T("MenuHome"), active = (currentScreen == "Home")) { navigateToScreenAnimated("Home") }
+        addMenuBtn(T("MenuServers"), active = (currentScreen == "Servers")) { navigateToScreenAnimated("Servers") }
+        addMenuBtn(T("MenuExtSubs"), active = (currentScreen == "Subs")) { navigateToScreenAnimated("Subs") }
+        addMenuBtn(T("MenuLogs"), active = (currentScreen == "Logs")) { navigateToScreenAnimated("Logs") }
         addMenuBtn(T("MenuSpeed")) { showSpeedTestDialog() }
         addMenuBtn(T("MenuSettings")) { showSettingsDialog() }
         addMenuBtn(T("MenuTutorial")) { showTutorialStep(1) }
@@ -4111,6 +4194,7 @@ class MainActivity : Activity() {
 
         dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dlg.show()
+        animateDialogCardEntrance(container)
     }
 
     private var isCheckingUpdateManual = false
@@ -4485,6 +4569,7 @@ class MainActivity : Activity() {
         dlg.setOnDismissListener { speedTestJob?.cancel() }
         dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dlg.show()
+        animateDialogCardEntrance(container)
 
         if (autoStartTarget != null) {
             runModalQueue(listOf(autoStartTarget))
@@ -4544,7 +4629,7 @@ class MainActivity : Activity() {
         box.addView(warpLbl); box.addView(warpCustomIn); box.addView(refreshWarpBtn)
 
         @Suppress("DEPRECATION")
-        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+        val setDlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
             .setTitle("⚙ SeyyedVPN Settings")
             .setView(box)
             .setNegativeButton("Cancel", null)
@@ -4561,13 +4646,63 @@ class MainActivity : Activity() {
                     if (activeId.isNotBlank()) launchVpnService(activeId)
                 }
             }
-            .show()
+            .create()
+        setDlg.show()
+        animateDialogCardEntrance(box)
     }
 
     // ==================== NAVIGATION & LIST ADAPTERS ====================
 
+    private fun resetPageTransforms(v: View) {
+        v.animate().cancel()
+        v.alpha = 1f
+        v.scaleX = 1f
+        v.scaleY = 1f
+        v.translationX = 0f
+        v.translationY = 0f
+    }
+
+    private fun getScreenContainer(screen: String): View = when (screen) {
+        "Servers" -> locationsContainer
+        "Subs" -> subsContainer
+        "Logs" -> logsContainer
+        else -> homeContainer
+    }
+
+    private fun getScreenRank(screen: String): Int = when (screen) {
+        "Home" -> 0
+        "Servers" -> 1
+        "Subs" -> 2
+        "Logs" -> 3
+        else -> 0
+    }
+
+    private fun animateDialogCardEntrance(card: View) {
+        card.animate().cancel()
+        card.alpha = 0f
+        card.scaleX = 0.92f
+        card.scaleY = 0.92f
+        card.translationY = dpF(18f)
+        card.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationY(0f)
+            .setDuration(235L)
+            .setInterpolator(OvershootInterpolator(1.12f))
+            .start()
+    }
+
     private fun switchScreen(screen: String) {
+        pageTransitionGen++
+        isSheetTransitioning = false
         currentScreen = screen
+
+        resetPageTransforms(homeContainer)
+        resetPageTransforms(locationsContainer)
+        resetPageTransforms(subsContainer)
+        resetPageTransforms(logsContainer)
+
         homeContainer.visibility = if (screen == "Home") View.VISIBLE else View.GONE
         locationsContainer.visibility = if (screen == "Servers") View.VISIBLE else View.GONE
         subsContainer.visibility = if (screen == "Subs") View.VISIBLE else View.GONE
@@ -4585,14 +4720,104 @@ class MainActivity : Activity() {
         }
 
         if (screen == "Servers") {
-            locationsContainer.animate().cancel()
-            locationsContainer.translationY = 0f
-            locationsContainer.alpha = 1f
             updateFavFilterButtonUi()
             updateConnectedHeroCard()
             refreshVisibleServers()
         }
         if (screen == "Subs") subsAdapter.notifyDataSetChanged()
+    }
+
+    private fun navigateToScreenAnimated(target: String) {
+        if (target == currentScreen) {
+            switchScreen(target)
+            return
+        }
+        if (currentScreen == "Home" && target == "Servers") {
+            openServersSheetAnimated()
+            return
+        }
+        if (currentScreen == "Servers" && target == "Home") {
+            closeServersSheetAnimated()
+            return
+        }
+
+        val prev = currentScreen
+        val outView = getScreenContainer(prev)
+        val inView = getScreenContainer(target)
+        val forward = getScreenRank(target) >= getScreenRank(prev)
+        val dirSign = if (settings.language == "fa") -1f else 1f
+        val gen = ++pageTransitionGen
+        isSheetTransitioning = false
+        currentScreen = target
+
+        for (v in listOf(homeContainer, locationsContainer, subsContainer, logsContainer)) {
+            if (v !== outView && v !== inView) {
+                v.visibility = View.GONE
+                resetPageTransforms(v)
+            }
+        }
+
+        if (target != "Home") {
+            dockFloatAnimator?.cancel()
+            if (::tourServerSelector.isInitialized) {
+                tourServerSelector.translationY = 0f
+                tourServerSelector.scaleX = 1f
+                tourServerSelector.scaleY = 1f
+            }
+        }
+
+        if (target == "Servers") {
+            updateFavFilterButtonUi()
+            updateConnectedHeroCard()
+            refreshVisibleServers()
+        } else if (target == "Subs") {
+            subsAdapter.notifyDataSetChanged()
+        }
+
+        val outSlideX = -dirSign * (if (forward) 1f else -1f) * dpF(38f)
+        val inStartX = dirSign * (if (forward) 1f else -1f) * dpF(44f)
+
+        outView.visibility = View.VISIBLE
+        inView.visibility = View.VISIBLE
+
+        outView.animate().cancel()
+        outView.animate()
+            .alpha(0f)
+            .scaleX(0.962f)
+            .scaleY(0.962f)
+            .translationX(outSlideX)
+            .setDuration(205L)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .start()
+
+        inView.animate().cancel()
+        inView.alpha = 0f
+        inView.scaleX = 0.972f
+        inView.scaleY = 0.972f
+        inView.translationX = inStartX
+        inView.translationY = dpF(10f)
+        inView.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationX(0f)
+            .translationY(0f)
+            .setDuration(265L)
+            .setInterpolator(DecelerateInterpolator(1.65f))
+            .withEndAction {
+                if (gen != pageTransitionGen) return@withEndAction
+                outView.visibility = View.GONE
+                resetPageTransforms(outView)
+                resetPageTransforms(inView)
+                if (target == "Home") startDockIdleFloat()
+            }
+            .start()
+
+        if (target == "Subs") {
+            subsListView.post { animateVisibleListRowsCascade(subsListView) }
+        } else if (target == "Servers") {
+            serversListView.post { animateVisibleListRowsCascade(serversListView) }
+        }
     }
 
     private fun startDockIdleFloat() {
@@ -4612,28 +4837,59 @@ class MainActivity : Activity() {
     private fun openServersSheetAnimated(fromDragProgressPx: Float = 0f) {
         if (isSheetTransitioning) return
         favFilterOnly = false
-        switchScreen("Servers")
+        val gen = ++pageTransitionGen
+        currentScreen = "Servers"
+        dockFloatAnimator?.cancel()
+        if (::tourServerSelector.isInitialized) {
+            tourServerSelector.translationY = 0f
+            tourServerSelector.scaleX = 1f
+            tourServerSelector.scaleY = 1f
+        }
+        subsContainer.visibility = View.GONE
+        logsContainer.visibility = View.GONE
+        updateFavFilterButtonUi()
+        updateConnectedHeroCard()
+        refreshVisibleServers()
+
+        // Shared-stage dual-page animation: Home recedes smoothly into depth underneath rising Server List!
+        homeContainer.visibility = View.VISIBLE
+        homeContainer.animate().cancel()
+        homeContainer.animate()
+            .alpha(0.22f)
+            .scaleX(0.945f)
+            .scaleY(0.945f)
+            .translationY(-dpF(16f))
+            .setDuration(270L)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
+
         val h = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(dpF(500f))
         val startY = (h * 0.36f - fromDragProgressPx * 0.5f).coerceIn(dpF(65f), h * 0.42f)
-        locationsContainer.animate().cancel()
+        resetPageTransforms(locationsContainer)
+        locationsContainer.visibility = View.VISIBLE
         locationsContainer.translationY = startY
         locationsContainer.alpha = 0.2f
         isSheetTransitioning = true
         locationsContainer.animate()
             .translationY(0f)
             .alpha(1f)
-            .setDuration(270L)
+            .setDuration(280L)
             .setInterpolator(DecelerateInterpolator(1.75f))
-            .withEndAction { isSheetTransitioning = false }
+            .withEndAction {
+                isSheetTransitioning = false
+                if (gen == pageTransitionGen) {
+                    homeContainer.visibility = View.GONE
+                    resetPageTransforms(homeContainer)
+                }
+            }
             .start()
-        serversListView.post { animateVisibleServerRowsCascade() }
+        serversListView.post { animateVisibleListRowsCascade(serversListView) }
     }
 
-    private fun animateVisibleServerRowsCascade() {
-        if (!::serversListView.isInitialized) return
-        val count = min(serversListView.childCount, 9)
+    private fun animateVisibleListRowsCascade(listView: ListView) {
+        val count = min(listView.childCount, 9)
         for (i in 0 until count) {
-            val child = serversListView.getChildAt(i) ?: continue
+            val child = listView.getChildAt(i) ?: continue
             child.animate().cancel()
             child.translationY = dpF(20f)
             child.alpha = 0f
@@ -4649,23 +4905,48 @@ class MainActivity : Activity() {
 
     private fun closeServersSheetAnimated() {
         if (currentScreen != "Servers") {
-            switchScreen("Home")
+            navigateToScreenAnimated("Home")
             return
         }
         if (isSheetTransitioning) return
+        val gen = ++pageTransitionGen
+        currentScreen = "Home"
         val h = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(dpF(500f))
         isSheetTransitioning = true
+
+        // Reveal Home underneath immediately and glide it forward from depth while Server List slides down!
+        homeContainer.visibility = View.VISIBLE
+        homeContainer.animate().cancel()
+        if (homeContainer.scaleX > 0.995f) {
+            homeContainer.scaleX = 0.948f
+            homeContainer.scaleY = 0.948f
+            homeContainer.translationY = -dpF(15f)
+            homeContainer.alpha = 0.35f
+        }
+        homeContainer.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationY(0f)
+            .setDuration(245L)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
+        startDockIdleFloat()
+
         locationsContainer.animate().cancel()
         locationsContainer.animate()
-            .translationY(h * 0.34f)
+            .translationY(h * 0.35f)
             .alpha(0f)
-            .setDuration(195L)
+            .setDuration(205L)
             .setInterpolator(AccelerateInterpolator(1.4f))
             .withEndAction {
                 isSheetTransitioning = false
-                locationsContainer.translationY = 0f
-                locationsContainer.alpha = 1f
-                switchScreen("Home")
+                if (gen == pageTransitionGen) {
+                    locationsContainer.visibility = View.GONE
+                    resetPageTransforms(locationsContainer)
+                    resetPageTransforms(homeContainer)
+                    startDockIdleFloat()
+                }
             }
             .start()
     }
