@@ -537,12 +537,14 @@ public partial class CoreProcessService : IDisposable
 
         var proc = _process;
         _process = null;
+        bool hadRunningCore = false;
         if (proc != null)
         {
             try
             {
                 if (!proc.HasExited)
                 {
+                    hadRunningCore = true;
                     proc.Kill(entireProcessTree: true);
                     await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
                 }
@@ -565,6 +567,15 @@ public partial class CoreProcessService : IDisposable
             }
             catch { }
             finally { xProc.Dispose(); }
+        }
+
+        if (hadRunningCore)
+        {
+            // Give Windows Wintun kernel driver a brief moment to release WindRayTUN before hot-restarting
+            for (int i = 0; i < 10 && IsTunAdapterActive(); i++)
+            {
+                await Task.Delay(45);
+            }
         }
     }
 

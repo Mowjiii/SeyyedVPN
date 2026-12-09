@@ -15,15 +15,18 @@ public class WarpAccountInfo
     [JsonPropertyName("v4")] public string AddressV4 { get; set; } = "172.16.0.2";
     [JsonPropertyName("v6")] public string AddressV6 { get; set; } = "";
     [JsonPropertyName("peer_public_key")] public string PeerPublicKey { get; set; } = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=";
-    [JsonPropertyName("endpoint_host")] public string EndpointHost { get; set; } = "162.159.192.1";
-    [JsonPropertyName("endpoint_port")] public int EndpointPort { get; set; } = 2408;
+    [JsonPropertyName("endpoint_host")] public string EndpointHost { get; set; } = "188.114.98.224";
+    [JsonPropertyName("endpoint_port")] public int EndpointPort { get; set; } = 500;
     [JsonPropertyName("reserved")] public int[] Reserved { get; set; } = [0, 0, 0];
+    [JsonPropertyName("warp_enabled")] public bool WarpActivated { get; set; }
 
     [JsonIgnore]
     public bool IsValid =>
+        WarpActivated &&
         !string.IsNullOrWhiteSpace(PrivateKey) &&
         !string.IsNullOrWhiteSpace(PeerPublicKey) &&
-        !string.IsNullOrWhiteSpace(AddressV4);
+        !string.IsNullOrWhiteSpace(AddressV4) &&
+        !EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal);
 }
 
 /// <summary>
@@ -40,20 +43,36 @@ public static class WarpService
     [
         "openai.com",
         "chatgpt.com",
+        "chat.com",
+        "sora.com",
         "oaistatic.com",
         "oaiusercontent.com",
         "anthropic.com",
         "claude.ai",
+        "claude.com",
         "gemini.google.com",
+        "gemini.google",
         "bard.google.com",
+        "aistudio.google.com",
+        "ai.google.dev",
         "ai.dev",
         "makersuite.google.com",
         "notebooklm.google.com",
-        "google.com",
+        "notebooklm.google",
+        "labs.google",
+        "labs.google.com",
+        "generativelanguage.googleapis.com",
+        "deepmind.com",
         "perplexity.ai",
+        "pplx.ai",
         "x.ai",
         "grok.com",
         "copilot.microsoft.com",
+        "deepseek.com",
+        "mistral.ai",
+        "poe.com",
+        "cursor.com",
+        "cursor.sh",
         "netflix.com",
         "nflxvideo.net",
         "nflxext.com",
@@ -175,6 +194,7 @@ public static class WarpService
         StorageService storage,
         EncryptedVaultData vault,
         bool forceRefresh = false,
+        int activeLocalProxyPort = 0,
         CancellationToken ct = default)
     {
         if (!forceRefresh && vault.WarpAccount is { IsValid: true })
@@ -183,10 +203,10 @@ public static class WarpService
         var (privB64, pubB64) = GenerateWireGuardKeyPair();
 
         // 1) Primary: Register via SeyyedVPN backend relay (bypasses Iranian ISP SNI block on api.cloudflareclient.com; private key stays local!)
-        WarpAccountInfo? created = await TryRegisterViaBackendAsync(privB64, pubB64, ct);
+        WarpAccountInfo? created = await TryRegisterViaBackendAsync(privB64, pubB64, activeLocalProxyPort, ct);
 
-        // 2) Standalone fallback: Register directly against Cloudflare WARP API
-        created ??= await TryRegisterDirectCloudflareAsync(privB64, pubB64, ct);
+        // 2) Standalone fallback: Register + PATCH warp_enabled=true directly against Cloudflare WARP API
+        created ??= await TryRegisterDirectCloudflareAsync(privB64, pubB64, activeLocalProxyPort, ct);
 
         if (created == null || !created.IsValid)
             throw new InvalidOperationException("ثبت کلید کلودفلر WARP انجام نشد. اتصال اینترنت خود را بررسی کنید.");
@@ -196,13 +216,32 @@ public static class WarpService
         return created;
     }
 
-    private static async Task<WarpAccountInfo?> TryRegisterViaBackendAsync(string privB64, string pubB64, CancellationToken ct)
+    private static System.Net.Http.HttpClient CreateRegistrationClient(int localProxyPort, bool useSystemProxy)
     {
-        foreach (bool useProxy in new[] { false, true })
+        if (localProxyPort > 0)
+        {
+            var h = new System.Net.Http.SocketsHttpHandler
+            {
+                Proxy = new System.Net.WebProxy($"http://127.0.0.1:{localProxyPort}"),
+                UseProxy = true,
+                ConnectTimeout = TimeSpan.FromSeconds(6)
+            };
+            return new System.Net.Http.HttpClient(h) { Timeout = TimeSpan.FromSeconds(9) };
+        }
+        return BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(9), useSystemProxy);
+    }
+
+    private static async Task<WarpAccountInfo?> TryRegisterViaBackendAsync(string privB64, string pubB64, int activeLocalProxyPort, CancellationToken ct)
+    {
+        var modes = activeLocalProxyPort > 0
+            ? new (int Port, bool SysProxy)[] { (activeLocalProxyPort, false), (0, false), (0, true) }
+            : new (int Port, bool SysProxy)[] { (0, false), (0, true) };
+
+        foreach (var (proxyPort, sysProxy) in modes)
         {
             try
             {
-                using var client = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(10), useProxy);
+                using var client = CreateRegistrationClient(proxyPort, sysProxy);
                 string bodyJson = $"{{\"public_key\":\"{pubB64}\"}}";
                 using var content = new System.Net.Http.StringContent(bodyJson, Encoding.UTF8, "application/json");
                 using var resp = await client.PostAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/warp/register", content, ct);
@@ -216,6 +255,14 @@ public static class WarpService
                     reserved = [resArr[0].GetInt32(), resArr[1].GetInt32(), resArr[2].GetInt32()];
                 }
 
+                string epHost = root.TryGetProperty("endpoint_host", out var eh) ? (eh.GetString() ?? "188.114.98.224") : "188.114.98.224";
+                int epPort = root.TryGetProperty("endpoint_port", out var ep) ? ep.GetInt32() : 500;
+                if (string.IsNullOrWhiteSpace(epHost) || epHost.StartsWith("162.159.192.", StringComparison.Ordinal))
+                {
+                    epHost = "188.114.98.224";
+                    epPort = 500;
+                }
+
                 return new WarpAccountInfo
                 {
                     PrivateKey = privB64,
@@ -224,9 +271,10 @@ public static class WarpService
                     AddressV4 = root.TryGetProperty("v4", out var v4) ? (v4.GetString() ?? "172.16.0.2") : "172.16.0.2",
                     AddressV6 = root.TryGetProperty("v6", out var v6) ? (v6.GetString() ?? "") : "",
                     PeerPublicKey = root.TryGetProperty("peer_public_key", out var pp) ? (pp.GetString() ?? "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=") : "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
-                    EndpointHost = root.TryGetProperty("endpoint_host", out var eh) ? (eh.GetString() ?? "162.159.192.1") : "162.159.192.1",
-                    EndpointPort = root.TryGetProperty("endpoint_port", out var ep) ? ep.GetInt32() : 2408,
-                    Reserved = reserved
+                    EndpointHost = epHost,
+                    EndpointPort = epPort > 0 ? epPort : 500,
+                    Reserved = reserved,
+                    WarpActivated = true
                 };
             }
             catch { }
@@ -234,13 +282,17 @@ public static class WarpService
         return null;
     }
 
-    private static async Task<WarpAccountInfo?> TryRegisterDirectCloudflareAsync(string privB64, string pubB64, CancellationToken ct)
+    private static async Task<WarpAccountInfo?> TryRegisterDirectCloudflareAsync(string privB64, string pubB64, int activeLocalProxyPort, CancellationToken ct)
     {
-        foreach (bool useProxy in new[] { true, false })
+        var modes = activeLocalProxyPort > 0
+            ? new (int Port, bool SysProxy)[] { (activeLocalProxyPort, false), (0, true), (0, false) }
+            : new (int Port, bool SysProxy)[] { (0, true), (0, false) };
+
+        foreach (var (proxyPort, sysProxy) in modes)
         {
             try
             {
-                using var client = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(10), useProxy);
+                using var client = CreateRegistrationClient(proxyPort, sysProxy);
                 client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "okhttp/3.12.1");
                 client.DefaultRequestHeaders.TryAddWithoutValidation("CF-Client-Version", "a-6.30-3596");
                 string nowIso = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
@@ -249,7 +301,28 @@ public static class WarpService
                 using var resp = await client.PostAsync("https://api.cloudflareclient.com/v0a2158/reg", content, ct);
                 if (!resp.IsSuccessStatusCode) continue;
 
-                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                string respBody = await resp.Content.ReadAsStringAsync(ct);
+                using (var initDoc = JsonDocument.Parse(respBody))
+                {
+                    var initRoot = initDoc.RootElement;
+                    string regId = initRoot.TryGetProperty("id", out var idNode) ? (idNode.GetString() ?? "") : "";
+                    string regTok = initRoot.TryGetProperty("token", out var tokNode) ? (tokNode.GetString() ?? "") : "";
+                    if (!string.IsNullOrEmpty(regId) && !string.IsNullOrEmpty(regTok))
+                    {
+                        using var patchReq = new System.Net.Http.HttpRequestMessage(
+                            System.Net.Http.HttpMethod.Patch,
+                            $"https://api.cloudflareclient.com/v0a2158/reg/{regId}")
+                        {
+                            Content = new System.Net.Http.StringContent("{\"warp_enabled\":true}", Encoding.UTF8, "application/json")
+                        };
+                        patchReq.Headers.TryAddWithoutValidation("Authorization", $"Bearer {regTok}");
+                        using var patchResp = await client.SendAsync(patchReq, ct);
+                        if (patchResp.IsSuccessStatusCode)
+                            respBody = await patchResp.Content.ReadAsStringAsync(ct);
+                    }
+                }
+
+                using var doc = JsonDocument.Parse(respBody);
                 var root = doc.RootElement;
                 var cfg = root.GetProperty("config");
                 var addrs = cfg.GetProperty("interface").GetProperty("addresses");
@@ -281,9 +354,10 @@ public static class WarpService
                     AddressV4 = v4,
                     AddressV6 = v6,
                     PeerPublicKey = peerPub,
-                    EndpointHost = "162.159.192.1",
-                    EndpointPort = 2408,
-                    Reserved = reserved
+                    EndpointHost = "188.114.98.224",
+                    EndpointPort = 500,
+                    Reserved = reserved,
+                    WarpActivated = true
                 };
             }
             catch { }

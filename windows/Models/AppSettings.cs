@@ -15,8 +15,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 260;
-    public const string CurrentVersionName = "2.6.0";
+    public const int CurrentVersionCode = 261;
+    public const string CurrentVersionName = "2.6.1";
 
     public string Language { get; set; } = "fa"; // "fa" or "en"
     public bool IsLightTheme { get; set; } = false;
@@ -43,6 +43,7 @@ public class AppSettings
     public bool SystemProxyWasDirty { get; set; } = false;
     public bool KillSwitchWasArmed { get; set; } = false;
 }
+
 
 
 

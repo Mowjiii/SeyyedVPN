@@ -186,12 +186,17 @@ data class WarpAccount(
     val addressV4: String = "172.16.0.2",
     val addressV6: String = "",
     val peerPublicKey: String = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
-    val endpointHost: String = "162.159.192.1",
-    val endpointPort: Int = 2408,
-    val reserved: List<Int> = listOf(0, 0, 0)
+    val endpointHost: String = "188.114.98.224",
+    val endpointPort: Int = 500,
+    val reserved: List<Int> = listOf(0, 0, 0),
+    val warpActivated: Boolean = false
 ) {
     val isValid: Boolean
-        get() = privateKey.isNotBlank() && peerPublicKey.isNotBlank() && addressV4.isNotBlank()
+        get() = warpActivated &&
+            privateKey.isNotBlank() &&
+            peerPublicKey.isNotBlank() &&
+            addressV4.isNotBlank() &&
+            !endpointHost.startsWith("162.159.192.")
 }
 
 data class AppSettings(

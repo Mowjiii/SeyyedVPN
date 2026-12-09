@@ -56,7 +56,8 @@ public static class SingBoxConfigBuilder
                 settings,
                 usePreResolvedHost ? profile.Address.Trim() : null,
                 preResolvedServerIp,
-                physicalDnsIp),
+                physicalDnsIp,
+                enableWarp),
             ["inbounds"] = BuildInbounds(settings, tunExcludeCidrs)
         };
 
@@ -88,13 +89,10 @@ public static class SingBoxConfigBuilder
 
     private static JsonArray BuildWarpEndpoints(WarpAccountInfo warp)
     {
+        // Use IPv4-only inside the userspace WireGuard stack matching WindRayTUN (172.19.0.1/30)
+        // so dual-stack AAAA DNS responses never stall SSL handshakes over unrouted IPv6 paths.
         string v4 = warp.AddressV4.Contains('/') ? warp.AddressV4 : $"{warp.AddressV4}/32";
         var addrArr = new JsonArray(v4);
-        if (!string.IsNullOrWhiteSpace(warp.AddressV6))
-        {
-            string v6 = warp.AddressV6.Contains('/') ? warp.AddressV6 : $"{warp.AddressV6}/128";
-            addrArr.Add(v6);
-        }
 
         var resArr = new JsonArray();
         if (warp.Reserved is { Length: >= 3 })
@@ -110,12 +108,21 @@ public static class SingBoxConfigBuilder
             resArr.Add(0);
         }
 
+        string epHost = string.IsNullOrWhiteSpace(warp.EndpointHost) ||
+                        warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal)
+            ? "188.114.98.224"
+            : warp.EndpointHost.Trim();
+        int epPort = warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal) || warp.EndpointPort <= 0
+            ? 500
+            : warp.EndpointPort;
+
         var peer = new JsonObject
         {
-            ["address"] = string.IsNullOrWhiteSpace(warp.EndpointHost) ? "162.159.192.1" : warp.EndpointHost,
-            ["port"] = warp.EndpointPort > 0 ? warp.EndpointPort : 2408,
+            ["address"] = epHost,
+            ["port"] = epPort,
             ["public_key"] = warp.PeerPublicKey,
-            ["allowed_ips"] = new JsonArray("0.0.0.0/0", "::/0"),
+            ["allowed_ips"] = new JsonArray("0.0.0.0/0"),
+            ["persistent_keepalive_interval"] = 25,
             ["reserved"] = resArr
         };
 
@@ -125,6 +132,7 @@ public static class SingBoxConfigBuilder
             {
                 ["type"] = "wireguard",
                 ["tag"] = "warp-out",
+                ["system"] = false,
                 ["address"] = addrArr,
                 ["private_key"] = warp.PrivateKey,
                 ["peers"] = new JsonArray { peer },
@@ -183,7 +191,8 @@ public static class SingBoxConfigBuilder
         AppSettings settings,
         string? preResolvedHostDomain = null,
         string? preResolvedServerIp = null,
-        string? physicalDnsIp = null)
+        string? physicalDnsIp = null,
+        bool enableWarp = false)
     {
         string remoteServer = string.IsNullOrWhiteSpace(settings.RemoteDns) ? "8.8.8.8" : settings.RemoteDns.Trim();
         string directSetting = string.IsNullOrWhiteSpace(settings.DirectDns) ? "local" : settings.DirectDns.Trim();
@@ -253,6 +262,9 @@ public static class SingBoxConfigBuilder
             ["servers"] = servers,
             ["final"] = "dns-remote"
         };
+
+        if (enableWarp || settings.Mode == ConnectionMode.Tun)
+            dns["strategy"] = "ipv4_only";
 
         if (rules.Count > 0)
             dns["rules"] = rules;

@@ -148,11 +148,11 @@ class WindRayVpnService : VpnService() {
             var warpAcc: WarpAccount? = null
             if (settings.warpMode != 0) {
                 try {
-                    warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false)
+                    warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false, localHttpProxyPort = 0)
                     val mName = if (settings.warpMode == 2) "Full" else "Smart"
                     VpnStateBus.appendLog("[WARP] Cloudflare WARP chain active ($mName • ${warpAcc.addressV4})")
                 } catch (wEx: Exception) {
-                    VpnStateBus.appendLog("[WARN] WARP registration unavailable (${wEx.message}); connecting directly.")
+                    VpnStateBus.appendLog("[WARN] Pre-tunnel WARP registration deferred (${wEx.message}); will activate via tunnel.")
                 }
             }
 
@@ -163,28 +163,28 @@ class WindRayVpnService : VpnService() {
                 warpAccount = warpAcc
             )
 
-            val builder = Builder()
-                .setSession("WindRay VPN")
-                .setMtu(settings.mtu.coerceIn(1280, 9000))
-                .addAddress("10.10.14.1", 30)
-                .addRoute("0.0.0.0", 0)
-                .addDnsServer("8.8.8.8")
-                .addDnsServer("1.1.1.1")
-
-            try {
-                // Exclude WindRay itself so Xray's outbound sockets use physical Wi-Fi/Cellular directly
-                builder.addDisallowedApplication(packageName)
-            } catch (e: Exception) {
-                VpnStateBus.appendLog("[WARN] Disallow self package failed: ${e.message}")
+            fun establishTunFd(): ParcelFileDescriptor {
+                val b = Builder()
+                    .setSession("WindRay VPN")
+                    .setMtu(settings.mtu.coerceIn(1280, 9000))
+                    .addAddress("10.10.14.1", 30)
+                    .addRoute("0.0.0.0", 0)
+                    .addDnsServer("8.8.8.8")
+                    .addDnsServer("1.1.1.1")
+                try {
+                    // Exclude SeyyedVPN itself so Xray's outbound sockets use physical Wi-Fi/Cellular directly
+                    b.addDisallowedApplication(packageName)
+                } catch (e: Exception) {
+                    VpnStateBus.appendLog("[WARN] Disallow self package failed: ${e.message}")
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    b.setMetered(false)
+                }
+                return b.establish()
+                    ?: throw IllegalStateException("Android VpnService permission was not granted or establish() returned null")
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                builder.setMetered(false)
-            }
-
-            val pfd = builder.establish()
-                ?: throw IllegalStateException("Android VpnService permission was not granted or establish() returned null")
-
+            var pfd = establishTunFd()
             vpnInterface = pfd
 
             val callback = object : CoreCallbackHandler {
@@ -206,13 +206,40 @@ class WindRayVpnService : VpnService() {
                 }
             }
 
-            val controller = Libv2ray.newCoreController(callback)
+            var controller = Libv2ray.newCoreController(callback)
             coreController = controller
             activeController = controller
 
             controller.startLoop(configJson, pfd.fd)
             if (!controller.isRunning) {
                 throw IllegalStateException("Xray core did not enter running state")
+            }
+
+            // If ISP blocked pre-connect WARP registration, register now over the newly opened 127.0.0.1:10809 VLESS proxy and hot-upgrade into WARP!
+            if (settings.warpMode != 0 && warpAcc == null) {
+                try {
+                    warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false, localHttpProxyPort = 10809)
+                    val warpCfgJson = XrayConfigBuilder.buildConfig(
+                        profile = profile,
+                        settings = settings,
+                        includeTun = true,
+                        warpAccount = warpAcc
+                    )
+                    try { controller.stopLoop() } catch (_: Exception) {}
+                    try { Thread.sleep(80) } catch (_: InterruptedException) {}
+                    try { pfd.close() } catch (_: Exception) {}
+
+                    pfd = establishTunFd()
+                    vpnInterface = pfd
+                    controller = Libv2ray.newCoreController(callback)
+                    coreController = controller
+                    activeController = controller
+                    controller.startLoop(warpCfgJson, pfd.fd)
+                    val mName = if (settings.warpMode == 2) "Full" else "Smart"
+                    VpnStateBus.appendLog("[WARP] Cloudflare WARP chain activated via tunnel ($mName • ${warpAcc.addressV4})")
+                } catch (postEx: Exception) {
+                    VpnStateBus.appendLog("[WARN] Post-connect WARP unavailable (${postEx.message}); keeping direct VPN tunnel.")
+                }
             }
 
             val now = System.currentTimeMillis()

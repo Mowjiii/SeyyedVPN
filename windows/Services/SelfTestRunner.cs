@@ -35,9 +35,10 @@ public static class SelfTestRunner
                 AddressV4 = "172.16.0.2",
                 AddressV6 = "2606:4700:110:8a35:df95:b33e:4018:7e16",
                 PeerPublicKey = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
-                EndpointHost = "162.159.192.1",
-                EndpointPort = 2408,
-                Reserved = [12, 34, 56]
+                EndpointHost = "188.114.98.224",
+                EndpointPort = 500,
+                Reserved = [12, 34, 56],
+                WarpActivated = true
             };
 
             string vmessJson = """{"v":"2","ps":"🇳🇱 Netherlands WS","add":"nl1.example.com","port":"443","id":"550e8400-e29b-41d4-a716-446655440000","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.example.com","path":"/v2?ed=2048","tls":"tls","sni":"cdn.example.com","alpn":"h2,http/1.1","fp":"chrome"}""";

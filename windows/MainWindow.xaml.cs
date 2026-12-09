@@ -1160,6 +1160,20 @@ public partial class MainWindow : Window
             return;
         }
 
+        _connectCts?.Cancel();
+        _connectCts = new CancellationTokenSource();
+        var ct = _connectCts.Token;
+
+        // If already connected and switching into WARP mode, register WARP key BEFORE tearing down the active tunnel!
+        if (_isConnected && _settings.WarpMode != WarpRoutingMode.Off && _vault.WarpAccount is not { IsValid: true })
+        {
+            try
+            {
+                await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: _settings.MixedPort, ct: ct);
+            }
+            catch { }
+        }
+
         if (_isConnected)
         {
             await DisconnectAsync(userInitiated: false);
@@ -1181,10 +1195,6 @@ public partial class MainWindow : Window
 
         AppendLog($"[SEYYEDVPN] Connecting to '{profile.Name}' ({profile.ProtocolBadge} • {_settings.Mode})...");
 
-        _connectCts?.Cancel();
-        _connectCts = new CancellationTokenSource();
-        var ct = _connectCts.Token;
-
         List<System.Net.IPAddress> serverIps = [];
         if (_settings.KillSwitchEnabled && _settings.Mode == ConnectionMode.SystemProxy && AdminHelper.IsAdministrator())
         {
@@ -1197,13 +1207,12 @@ public partial class MainWindow : Window
             StatusText.Text = _settings.Language == "fa" ? "آماده‌سازی تونل WARP..." : "Preparing WARP Chain...";
             try
             {
-                warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, ct);
+                warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: 0, ct: ct);
                 AppendLog($"[WARP] Cloudflare WARP chain active ({_settings.WarpMode} • {warpAcc.AddressV4})");
             }
             catch (Exception wEx)
             {
-                AppendLog($"[WARN] WARP registration unavailable ({wEx.Message}); connecting directly.");
-                ShowToast(_settings.Language == "fa" ? "ساخت کلید وارپ انجام نشد؛ اتصال عادی برقرار می‌شود" : "WARP unavailable; connecting directly");
+                AppendLog($"[WARN] Pre-tunnel WARP registration deferred ({wEx.Message}); will activate via tunnel.");
             }
         }
 
@@ -1213,6 +1222,35 @@ public partial class MainWindow : Window
             statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
             ct,
             warpAcc);
+
+        // If raw ISP blocked initial WARP key registration before VPN connected, register now over the newly opened VLESS tunnel and hot-enable WARP!
+        if (ok && !ct.IsCancellationRequested && _settings.WarpMode != WarpRoutingMode.Off && warpAcc == null)
+        {
+            try
+            {
+                warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: _settings.MixedPort, ct: ct);
+                var (wOk, wErr) = await _coreService.StartAsync(
+                    profile,
+                    _settings,
+                    statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
+                    ct,
+                    warpAcc);
+                if (wOk)
+                {
+                    AppendLog($"[WARP] Cloudflare WARP chain activated via tunnel ({_settings.WarpMode} • {warpAcc.AddressV4})");
+                }
+                else
+                {
+                    AppendLog($"[WARN] WARP chain reload fallback ({wErr}); reconnecting direct tunnel.");
+                    (ok, err) = await _coreService.StartAsync(profile, _settings, null, ct, null);
+                }
+            }
+            catch (Exception postEx)
+            {
+                AppendLog($"[WARN] Post-connect WARP registration unavailable ({postEx.Message}); staying connected directly.");
+                ShowToast(_settings.Language == "fa" ? "ساخت کلید وارپ انجام نشد؛ اتصال عادی برقرار شد" : "WARP unavailable; connected directly");
+            }
+        }
 
         if (!ok || ct.IsCancellationRequested)
         {
@@ -1612,7 +1650,27 @@ public partial class MainWindow : Window
 
     private async Task SetWarpModeAsync(WarpRoutingMode next)
     {
-        if (_settings.WarpMode == next) return;
+        var prev = _settings.WarpMode;
+        if (prev == next) return;
+
+        // If currently connected and enabling WARP for the first time (or upgrading stale key), register over the live VPN tunnel BEFORE switching!
+        if (_isConnected && next != WarpRoutingMode.Off && _vault.WarpAccount is not { IsValid: true })
+        {
+            ShowToast(_settings.Language == "fa" ? "☁ در حال فعال‌سازی کلید کلودفلر WARP..." : "☁ Activating Cloudflare WARP key...");
+            try
+            {
+                await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: _settings.MixedPort);
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"[WARN] WARP key registration failed while connected: {ex.Message}");
+                ShowToast(_settings.Language == "fa"
+                    ? "فعالسازی وارپ انجام نشد؛ اتصال فعلی بدون قطع شدن حفظ شد"
+                    : "WARP activation failed; active connection preserved");
+                return;
+            }
+        }
+
         _settings.WarpMode = next;
         _storage.SaveSettings(_settings);
         UpdateWarpPillsUi();

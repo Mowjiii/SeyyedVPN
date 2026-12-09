@@ -1955,6 +1955,31 @@ class MainActivity : Activity() {
     private fun setWarpMode(nextMode: Int) {
         val m = nextMode.coerceIn(0, 2)
         if (settings.warpMode == m) return
+
+        val isConn = (latestSnapshot.state == TunnelState.CONNECTED)
+        if (isConn && m != 0 && vault.warpAccount?.isValid != true) {
+            toast(if (settings.language == "fa") "☁ در حال فعال‌سازی کلید کلودفلر WARP..." else "☁ Activating Cloudflare WARP key...")
+            uiScope.launch {
+                try {
+                    WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false, localHttpProxyPort = 10809)
+                    applyWarpModeAndReload(m, isConn)
+                } catch (_: Exception) {
+                    toast(
+                        if (settings.language == "fa") {
+                            "فعالسازی وارپ انجام نشد؛ اتصال فعلی بدون قطع شدن حفظ شد"
+                        } else {
+                            "WARP activation failed; active connection preserved"
+                        }
+                    )
+                }
+            }
+            return
+        }
+
+        applyWarpModeAndReload(m, isConn)
+    }
+
+    private fun applyWarpModeAndReload(m: Int, wasConnected: Boolean) {
         settings.warpMode = m
         storage.saveSettings(settings)
         updateWarpModeUi()
@@ -1975,7 +2000,7 @@ class MainActivity : Activity() {
         }
         toast(msg)
 
-        if (latestSnapshot.state == TunnelState.CONNECTED) {
+        if (wasConnected || latestSnapshot.state == TunnelState.CONNECTED) {
             val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
             if (activeId.isNotBlank()) {
                 launchVpnService(activeId)
