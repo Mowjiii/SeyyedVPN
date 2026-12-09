@@ -54,21 +54,24 @@ jobs:
 
           if [ -n "${VPS_HOST:-}" ] && [ -n "${VPS_SSH_PASS:-}" ]; then
             sudo apt-get update -qq && sudo apt-get install -y -qq sshpass >/dev/null
-            SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=15"
+            SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=10"
 
-            echo "Streaming backend/app.py, backend/admin.html, and 50 country flag PNGs in one tar archive..."
+            echo "Deploying backend/app.py, backend/admin.html, and 50 country flag PNGs in a single SSH session..."
             STAGE_DIR=$(mktemp -d)
             mkdir -p "${STAGE_DIR}/static/flags"
             cp -f backend/app.py "${STAGE_DIR}/app.py"
             cp -f backend/admin.html "${STAGE_DIR}/admin.html"
             cp -f windows/Assets/Flags/*.png "${STAGE_DIR}/static/flags/"
-            tar -czf - -C "${STAGE_DIR}" . | SSHPASS="${VPS_SSH_PASS}" sshpass -e ssh ${SSH_OPTS} "root@${VPS_HOST}" "mkdir -p /opt/seyyedvpn/static/flags && tar -xzf - -C /opt/seyyedvpn"
+            TAR_B64=$(tar -czf - -C "${STAGE_DIR}" . | base64 -w0)
             rm -rf "${STAGE_DIR}"
-
             PEPPER_B64=$(printf '%s' "${SEYYEDVPN_PEPPER}" | base64 -w0)
-            SSHPASS="${VPS_SSH_PASS}" sshpass -e ssh ${SSH_OPTS} "root@${VPS_HOST}" "PEPPER_B64='${PEPPER_B64}' bash -s" << 'REMOTE_EOF'
+
+            REMOTE_SCRIPT=$(mktemp)
+            cat > "${REMOTE_SCRIPT}" << REMOTE_EOF
           set -e
-          python3 - << 'PY_EOF'
+          mkdir -p /opt/seyyedvpn/static/flags
+          echo '${TAR_B64}' | base64 -d | tar -xzf - -C /opt/seyyedvpn
+          PEPPER_B64='${PEPPER_B64}' python3 - << 'PY_EOF'
           import os, base64, pathlib
           pepper = base64.b64decode(os.environ.get("PEPPER_B64", "")).decode("utf-8")
           svc = pathlib.Path("/etc/systemd/system/seyyedvpn-api.service")
@@ -87,7 +90,7 @@ jobs:
           python3 -m py_compile /opt/seyyedvpn/app.py
           systemctl daemon-reload
           systemctl restart seyyedvpn-api.service
-          for i in $(seq 1 20); do
+          for i in \$(seq 1 20); do
             if curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0" >/dev/null 2>&1; then
               echo "seyyedvpn-api is healthy on 127.0.0.1:8787"
               break
@@ -96,6 +99,15 @@ jobs:
           done
           systemctl is-active seyyedvpn-api.service
           REMOTE_EOF
+
+            for attempt in 1 2 3; do
+              if SSHPASS="${VPS_SSH_PASS}" sshpass -e ssh ${SSH_OPTS} "root@${VPS_HOST}" 'bash -s' < "${REMOTE_SCRIPT}"; then
+                break
+              fi
+              echo "SSH attempt ${attempt} retrying in 4s..."
+              sleep 4
+            done
+            rm -f "${REMOTE_SCRIPT}"
           fi
 
           echo "Syncing live PasarGuard servers into api.itcenter.blog Server Catalog..."
