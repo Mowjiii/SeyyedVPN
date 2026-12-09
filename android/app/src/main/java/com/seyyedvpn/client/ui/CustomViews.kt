@@ -1,4 +1,4 @@
-package com.windray.vpn.ui
+package com.seyyedvpn.client.ui
 
 import android.animation.ValueAnimator
 import android.content.Context
@@ -18,7 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
-import com.windray.vpn.service.TunnelState
+import com.seyyedvpn.client.service.TunnelState
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI

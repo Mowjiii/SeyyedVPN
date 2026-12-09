@@ -1,4 +1,4 @@
-package com.windray.vpn.service
+package com.seyyedvpn.client.service
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

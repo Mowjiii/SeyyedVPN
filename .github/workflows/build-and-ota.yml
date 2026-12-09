@@ -277,7 +277,7 @@ jobs:
           t1 = re.sub(r'versionName\s*=\s*"[^"]+"', f'versionName = "{vn}"', t1)
           open(p1, "w", encoding="utf-8").write(t1)
 
-          p2 = "android/app/src/main/java/com/windray/vpn/core/StorageAndNetwork.kt"
+          p2 = "android/app/src/main/java/com/seyyedvpn/client/core/StorageAndNetwork.kt"
           t2 = open(p2, encoding="utf-8").read()
           t2 = re.sub(r"CURRENT_VERSION_CODE\s*=\s*\d+", f"CURRENT_VERSION_CODE = {vc}", t2)
           t2 = re.sub(r'CURRENT_VERSION_NAME\s*=\s*"[^"]+"', f'CURRENT_VERSION_NAME = "{vn}"', t2)

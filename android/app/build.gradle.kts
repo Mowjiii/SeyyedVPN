@@ -28,15 +28,15 @@ val hasReleaseKey = resolvedStoreFile != null &&
     !signingKeyPass.isNullOrBlank()
 
 android {
-    namespace = "com.windray.vpn"
+    namespace = "com.seyyedvpn.client"
     compileSdk = 35
 
     defaultConfig {
         applicationId = "com.seyyedvpn.client"
         minSdk = 24
         targetSdk = 35
-        versionCode = 294
-        versionName = "2.9.4"
+        versionCode = 295
+        versionName = "2.9.5"
         buildConfigField("String", "SEYYEDVPN_PEPPER", "\"$resolvedPepper\"")
     }
 

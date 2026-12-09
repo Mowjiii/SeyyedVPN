@@ -1,7 +1,7 @@
-package com.windray.vpn.core
+package com.seyyedvpn.client.core
 
 import android.util.Base64
-import com.windray.vpn.model.WarpAccount
+import com.seyyedvpn.client.model.WarpAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject

@@ -1,4 +1,4 @@
-package com.windray.vpn.service
+package com.seyyedvpn.client.service
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -11,14 +11,14 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Base64
-import com.windray.vpn.MainActivity
-import com.windray.vpn.R
-import com.windray.vpn.core.BackendApi
-import com.windray.vpn.core.StorageManager
-import com.windray.vpn.core.WarpManager
-import com.windray.vpn.core.XrayConfigBuilder
-import com.windray.vpn.model.SubscriptionItem
-import com.windray.vpn.model.WarpAccount
+import com.seyyedvpn.client.MainActivity
+import com.seyyedvpn.client.R
+import com.seyyedvpn.client.core.BackendApi
+import com.seyyedvpn.client.core.StorageManager
+import com.seyyedvpn.client.core.WarpManager
+import com.seyyedvpn.client.core.XrayConfigBuilder
+import com.seyyedvpn.client.model.SubscriptionItem
+import com.seyyedvpn.client.model.WarpAccount
 import go.Seq
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,11 +34,11 @@ import libv2ray.Libv2ray
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 
-class WindRayVpnService : VpnService() {
+class SeyyedVpnService : VpnService() {
 
     companion object {
-        const val ACTION_CONNECT = "com.windray.vpn.ACTION_CONNECT"
-        const val ACTION_DISCONNECT = "com.windray.vpn.ACTION_DISCONNECT"
+        const val ACTION_CONNECT = "com.seyyedvpn.client.ACTION_CONNECT"
+        const val ACTION_DISCONNECT = "com.seyyedvpn.client.ACTION_DISCONNECT"
         const val EXTRA_SERVER_ID = "server_id"
 
         private const val CHANNEL_ID = "windray_vpn_channel"
@@ -77,7 +77,7 @@ class WindRayVpnService : VpnService() {
             val ctrl = activeController ?: return -1L
             if (!ctrl.isRunning) return -1L
             return try {
-                val warm = com.windray.vpn.core.NetworkTester.measureWarmTunnelHttp204(10809, 5500)
+                val warm = com.seyyedvpn.client.core.NetworkTester.measureWarmTunnelHttp204(10809, 5500)
                 if (warm > 0) warm.toLong() else ctrl.measureDelay("https://www.gstatic.com/generate_204")
             } catch (_: Exception) {
                 -1L
@@ -330,7 +330,7 @@ class WindRayVpnService : VpnService() {
                 if (notifTick % 5 == 0 && heartbeatBusy.compareAndSet(false, true)) {
                     serviceScope.launch {
                         try {
-                            val storage = StorageManager(this@WindRayVpnService)
+                            val storage = StorageManager(this@SeyyedVpnService)
                             val v = storage.loadVault()
                             val s = storage.loadSettings()
                             if (v.sessionToken.isNotBlank()) {
@@ -415,7 +415,7 @@ class WindRayVpnService : VpnService() {
     private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             try {
-                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             } catch (_: Exception) {
                 startForeground(NOTIF_ID, notification)
             }
@@ -462,7 +462,7 @@ class WindRayVpnService : VpnService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val stopIntent = Intent(this, WindRayVpnService::class.java).apply {
+        val stopIntent = Intent(this, SeyyedVpnService::class.java).apply {
             action = ACTION_DISCONNECT
         }
         val stopPi = PendingIntent.getService(
@@ -486,7 +486,7 @@ class WindRayVpnService : VpnService() {
         ).build()
 
         return builder
-            .setSmallIcon(R.drawable.ic_windray_notif)
+            .setSmallIcon(R.drawable.ic_seyyed_notif)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(openPi)

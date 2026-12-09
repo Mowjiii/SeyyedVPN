@@ -1,11 +1,13 @@
-package com.windray.vpn
+package com.seyyedvpn.client
 
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
@@ -43,34 +45,33 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.FileProvider
-import com.windray.vpn.core.BackendApi
-import com.windray.vpn.core.CountryDetector
-import com.windray.vpn.core.NetworkTester
-import com.windray.vpn.core.StorageManager
-import com.windray.vpn.core.SubscriptionFetcher
-import com.windray.vpn.core.SyncPayloadResult
-import com.windray.vpn.core.VaultData
-import com.windray.vpn.core.WarpManager
-import com.windray.vpn.model.AnnouncementItem
-import com.windray.vpn.model.AppSettings
-import com.windray.vpn.model.ServerProfile
-import com.windray.vpn.model.SubscriptionItem
-import com.windray.vpn.model.UpdateCheckInfo
-import com.windray.vpn.service.TunnelState
-import com.windray.vpn.service.VpnStateBus
-import com.windray.vpn.service.VpnUiSnapshot
-import com.windray.vpn.service.WindRayVpnService
-import com.windray.vpn.ui.AppFonts
-import com.windray.vpn.ui.CountryFlagView
-import com.windray.vpn.ui.CyberGlobeView
-import com.windray.vpn.ui.I18n
-import com.windray.vpn.ui.PowerRingButtonView
-import com.windray.vpn.ui.SignalBarsView
-import com.windray.vpn.ui.SlideToDisconnectView
-import com.windray.vpn.ui.SpeedGaugeView
-import com.windray.vpn.ui.dp
-import com.windray.vpn.ui.dpF
+import com.seyyedvpn.client.core.BackendApi
+import com.seyyedvpn.client.core.CountryDetector
+import com.seyyedvpn.client.core.NetworkTester
+import com.seyyedvpn.client.core.StorageManager
+import com.seyyedvpn.client.core.SubscriptionFetcher
+import com.seyyedvpn.client.core.SyncPayloadResult
+import com.seyyedvpn.client.core.VaultData
+import com.seyyedvpn.client.core.WarpManager
+import com.seyyedvpn.client.model.AnnouncementItem
+import com.seyyedvpn.client.model.AppSettings
+import com.seyyedvpn.client.model.ServerProfile
+import com.seyyedvpn.client.model.SubscriptionItem
+import com.seyyedvpn.client.model.UpdateCheckInfo
+import com.seyyedvpn.client.service.TunnelState
+import com.seyyedvpn.client.service.VpnStateBus
+import com.seyyedvpn.client.service.VpnUiSnapshot
+import com.seyyedvpn.client.service.SeyyedVpnService
+import com.seyyedvpn.client.ui.AppFonts
+import com.seyyedvpn.client.ui.CountryFlagView
+import com.seyyedvpn.client.ui.CyberGlobeView
+import com.seyyedvpn.client.ui.I18n
+import com.seyyedvpn.client.ui.PowerRingButtonView
+import com.seyyedvpn.client.ui.SignalBarsView
+import com.seyyedvpn.client.ui.SlideToDisconnectView
+import com.seyyedvpn.client.ui.SpeedGaugeView
+import com.seyyedvpn.client.ui.dp
+import com.seyyedvpn.client.ui.dpF
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -275,7 +276,7 @@ class MainActivity : Activity() {
         selectedProfile = allProfiles.firstOrNull { it.id == settings.selectedServerId }
             ?: allProfiles.firstOrNull()
 
-        WindRayVpnService.ensureCoreInitialized(this)
+        SeyyedVpnService.ensureCoreInitialized(this)
 
         rebuildEntireScreen()
         requestNotifPermissionIfNeeded()
@@ -2847,18 +2848,40 @@ class MainActivity : Activity() {
     }
 
     private fun launchApkPackageInstaller(apkFile: File) {
-        try {
-            val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        uiScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val installer = packageManager.packageInstaller
+                    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                        setAppPackageName(packageName)
+                        setSize(apkFile.length())
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                        }
+                    }
+                    val sessionId = installer.createSession(params)
+                    installer.openSession(sessionId).use { session ->
+                        apkFile.inputStream().use { input ->
+                            session.openWrite("seyyedvpn_update.apk", 0L, apkFile.length()).use { out ->
+                                input.copyTo(out, 65536)
+                                session.fsync(out)
+                            }
+                        }
+                        val cbIntent = Intent(this@MainActivity, com.seyyedvpn.client.service.UpdateInstallReceiver::class.java).apply {
+                            setPackage(packageName)
+                        }
+                        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+                        val pending = PendingIntent.getBroadcast(this@MainActivity, sessionId, cbIntent, piFlags)
+                        session.commit(pending.intentSender)
+                    }
+                }
+            } catch (e: Exception) {
+                toast(
+                    if (settings.language == "fa") "خطا در اجرای نصب‌کننده: ${e.message}"
+                    else "Installer error: ${e.message}"
+                )
             }
-            startActivity(installIntent)
-        } catch (e: Exception) {
-            toast(
-                if (settings.language == "fa") "خطا در اجرای نصب‌کننده: ${e.message}"
-                else "Installer error: ${e.message}"
-            )
         }
     }
 
@@ -3373,7 +3396,7 @@ class MainActivity : Activity() {
         uiScope.launch {
             try {
                 if (isConn) {
-                    val delayMs = withContext(Dispatchers.IO) { WindRayVpnService.measureActiveDelayMs() }
+                    val delayMs = withContext(Dispatchers.IO) { SeyyedVpnService.measureActiveDelayMs() }
                     val exitIp = NetworkTester.fetchPublicIp(viaLocalHttpProxy = true)
                     if (!exitIp.startsWith("---")) {
                         publicIp = exitIp
@@ -3486,15 +3509,15 @@ class MainActivity : Activity() {
     }
 
     private fun launchVpnService(serverId: String) {
-        val intent = Intent(this, WindRayVpnService::class.java).apply {
-            action = WindRayVpnService.ACTION_CONNECT
-            putExtra(WindRayVpnService.EXTRA_SERVER_ID, serverId)
+        val intent = Intent(this, SeyyedVpnService::class.java).apply {
+            action = SeyyedVpnService.ACTION_CONNECT
+            putExtra(SeyyedVpnService.EXTRA_SERVER_ID, serverId)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
     }
 
     private fun stopVpnService() {
-        startService(Intent(this, WindRayVpnService::class.java).apply { action = WindRayVpnService.ACTION_DISCONNECT })
+        startService(Intent(this, SeyyedVpnService::class.java).apply { action = SeyyedVpnService.ACTION_DISCONNECT })
     }
 
     private fun verifyActiveTunnelBackground() {
@@ -3502,7 +3525,7 @@ class MainActivity : Activity() {
             delay(900L)
             if (latestSnapshot.state != TunnelState.CONNECTED) return@launch
             val activeSrv = allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: selectedProfile
-            val delayMs = withContext(Dispatchers.IO) { WindRayVpnService.measureActiveDelayMs() }
+            val delayMs = withContext(Dispatchers.IO) { SeyyedVpnService.measureActiveDelayMs() }
             if (delayMs > 0) {
                 activeSrv?.latencyMs = delayMs.toInt()
                 updateActiveHeroCard()
@@ -3516,7 +3539,7 @@ class MainActivity : Activity() {
     private fun verifyActiveTunnelNow() {
         if (latestSnapshot.state != TunnelState.CONNECTED) return
         uiScope.launch {
-            val delayMs = withContext(Dispatchers.IO) { WindRayVpnService.measureActiveDelayMs() }
+            val delayMs = withContext(Dispatchers.IO) { SeyyedVpnService.measureActiveDelayMs() }
             val exitIp = NetworkTester.fetchPublicIp(viaLocalHttpProxy = true)
             if (!exitIp.startsWith("---")) { publicIp = exitIp; updateIpText() }
             if (delayMs > 0) toast("OK: $delayMs ms • IP: $publicIp") else toast("Timeout")

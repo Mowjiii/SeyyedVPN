@@ -1,7 +1,7 @@
-package com.windray.vpn.core
+package com.seyyedvpn.client.core
 
 import android.util.Base64
-import com.windray.vpn.model.ServerProfile
+import com.seyyedvpn.client.model.ServerProfile
 import org.json.JSONObject
 import java.net.URLDecoder
 import java.util.TreeMap

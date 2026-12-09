@@ -1,18 +1,17 @@
-package com.windray.vpn.core
+package com.seyyedvpn.client.core
 
 import android.content.Context
-import android.net.SSLCertificateSocketFactory
 import android.os.Build
 import android.provider.Settings
 import android.util.Base64
-import com.windray.vpn.BuildConfig
-import com.windray.vpn.model.AccountQuota
-import com.windray.vpn.model.AnnouncementItem
-import com.windray.vpn.model.AppSettings
-import com.windray.vpn.model.ServerProfile
-import com.windray.vpn.model.SubscriptionItem
-import com.windray.vpn.model.UpdateCheckInfo
-import com.windray.vpn.model.WarpAccount
+import com.seyyedvpn.client.BuildConfig
+import com.seyyedvpn.client.model.AccountQuota
+import com.seyyedvpn.client.model.AnnouncementItem
+import com.seyyedvpn.client.model.AppSettings
+import com.seyyedvpn.client.model.ServerProfile
+import com.seyyedvpn.client.model.SubscriptionItem
+import com.seyyedvpn.client.model.UpdateCheckInfo
+import com.seyyedvpn.client.model.WarpAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -51,6 +50,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -259,7 +259,7 @@ class StorageManager(private val context: Context) {
     }
 
     /**
-     * Used by WindRayVpnService to look up the selected locked profile from the encrypted vault.
+     * Used by SeyyedVpnService to look up the selected locked profile from the encrypted vault.
      */
     fun loadProfiles(): MutableList<ServerProfile> {
         val v = loadVault()
@@ -434,18 +434,19 @@ object ResilientDnsHttps {
 
     private class SniSslSocketFactory(
         private val sniHost: String,
-        handshakeTimeoutMs: Int
+        private val handshakeTimeoutMs: Int
     ) : SSLSocketFactory() {
-        @Suppress("DEPRECATION")
-        private val delegate = SSLCertificateSocketFactory.getDefault(handshakeTimeoutMs) as SSLCertificateSocketFactory
+        private val delegate = getDefault() as SSLSocketFactory
 
         override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
         override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
 
         private fun prepareAndVerify(sock: Socket): Socket {
             if (sock is SSLSocket) {
-                delegate.setUseSessionTickets(sock, true)
-                delegate.setHostname(sock, sniHost)
+                sock.soTimeout = handshakeTimeoutMs
+                sock.sslParameters = sock.sslParameters.apply {
+                    serverNames = listOf(SNIHostName(sniHost))
+                }
                 sock.startHandshake()
                 if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(sniHost, sock.session)) {
                     sock.close()
@@ -456,7 +457,7 @@ object ResilientDnsHttps {
         }
 
         override fun createSocket(s: Socket?, host: String?, port: Int, autoClose: Boolean): Socket =
-            prepareAndVerify(delegate.createSocket(s, host, port, autoClose))
+            prepareAndVerify(delegate.createSocket(s, sniHost, port, autoClose))
 
         override fun createSocket(host: String?, port: Int): Socket =
             prepareAndVerify(delegate.createSocket(host, port))
@@ -666,8 +667,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 294
-    const val CURRENT_VERSION_NAME = "2.9.4"
+    const val CURRENT_VERSION_CODE = 295
+    const val CURRENT_VERSION_NAME = "2.9.5"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
 

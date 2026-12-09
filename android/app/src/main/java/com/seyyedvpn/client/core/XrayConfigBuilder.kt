@@ -1,8 +1,8 @@
-package com.windray.vpn.core
+package com.seyyedvpn.client.core
 
-import com.windray.vpn.model.AppSettings
-import com.windray.vpn.model.ServerProfile
-import com.windray.vpn.model.WarpAccount
+import com.seyyedvpn.client.model.AppSettings
+import com.seyyedvpn.client.model.ServerProfile
+import com.seyyedvpn.client.model.WarpAccount
 import org.json.JSONArray
 import org.json.JSONObject
 

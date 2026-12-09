@@ -1,4 +1,4 @@
-package com.windray.vpn.model
+package com.seyyedvpn.client.model
 
 import java.util.UUID
 

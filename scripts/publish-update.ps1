@@ -78,10 +78,10 @@ if (Test-Path $AndSrc) {
       -replace 'versionName\s*=\s*"[^"]+"', "versionName = `"$VersionName`""
     Write-Utf8 "$AndSrc\app\build.gradle.kts" $grdTxt
 
-    $snTxt = (Read-Utf8 "$AndSrc\app\src\main\java\com\windray\vpn\core\StorageAndNetwork.kt") `
+    $snTxt = (Read-Utf8 "$AndSrc\app\src\main\java\com\seyyedvpn\client\core\StorageAndNetwork.kt") `
       -replace 'CURRENT_VERSION_CODE\s*=\s*\d+', "CURRENT_VERSION_CODE = $VersionCode" `
       -replace 'CURRENT_VERSION_NAME\s*=\s*"[^"]+"', "CURRENT_VERSION_NAME = `"$VersionName`""
-    Write-Utf8 "$AndSrc\app\src\main\java\com\windray\vpn\core\StorageAndNetwork.kt" $snTxt
+    Write-Utf8 "$AndSrc\app\src\main\java\com\seyyedvpn\client\core\StorageAndNetwork.kt" $snTxt
 }
 
 # 4. Sync clean source trees into Open-Source Monorepo (windows/ & android/)

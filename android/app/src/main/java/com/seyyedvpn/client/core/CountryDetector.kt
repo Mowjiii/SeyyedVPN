@@ -1,6 +1,6 @@
-package com.windray.vpn.core
+package com.seyyedvpn.client.core
 
-import com.windray.vpn.model.ServerProfile
+import com.seyyedvpn.client.model.ServerProfile
 import java.text.Normalizer
 
 object CountryDetector {
