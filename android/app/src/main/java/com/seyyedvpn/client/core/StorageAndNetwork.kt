@@ -59,12 +59,15 @@ import kotlin.math.round
 
 data class VaultData(
     var sessionToken: String = "",
+    var boundDeviceId: String = "",
     var account: AccountQuota? = null,
     var accountProfiles: MutableList<ServerProfile> = mutableListOf(),
     var externalSubs: MutableList<SubscriptionItem> = mutableListOf(),
     var externalProfiles: MutableList<ServerProfile> = mutableListOf(),
     var warpAccount: WarpAccount? = null
 )
+
+class SessionRevokedException(message: String) : IllegalStateException(message)
 
 class StorageManager(private val context: Context) {
     private val dir = context.filesDir
@@ -77,16 +80,51 @@ class StorageManager(private val context: Context) {
         File(dir, "subscriptions.json").takeIf { it.exists() }?.delete()
     }
 
+    fun computeDefaultHardwareDeviceId(): String {
+        val androidId = try {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID) ?: "seyyed_dev"
+        } catch (_: Exception) {
+            "seyyed_dev"
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("SeyyedVPN_AndDeviceId_v1:${context.packageName}:$androidId".toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(32)
+        for (i in 0 until 16) {
+            sb.append(String.format("%02x", digest[i].toInt() and 0xFF))
+        }
+        return sb.toString()
+    }
+
+    private fun writeBytesAtomic(dest: File, bytes: ByteArray) {
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.parentFile, "${dest.name}.tmp")
+        FileOutputStream(tmp).use { fos ->
+            fos.write(bytes)
+            fos.flush()
+            try { fos.fd.sync() } catch (_: Exception) {}
+        }
+        if (!tmp.renameTo(dest)) {
+            tmp.copyTo(dest, overwrite = true)
+            tmp.delete()
+        }
+    }
+
     fun loadSettings(): AppSettings {
         return try {
-            if (!settingsFile.exists()) return AppSettings()
-            val o = JSONObject(settingsFile.readText())
-            AppSettings(
+            if (!settingsFile.exists()) {
+                val fresh = AppSettings(deviceId = computeDefaultHardwareDeviceId())
+                saveSettings(fresh)
+                return fresh
+            }
+            val o = JSONObject(settingsFile.readText(Charsets.UTF_8))
+            val rawDevId = o.optString("deviceId", "")
+            val resolvedDevId = rawDevId.ifBlank { computeDefaultHardwareDeviceId() }
+            val loaded = AppSettings(
                 language = o.optString("language", "fa"),
                 isLightTheme = o.optBoolean("isLightTheme", false),
                 tutorialDone = o.optBoolean("tutorialDone", false),
                 spotlightTourDone = o.optBoolean("spotlightTourDone", false),
-                deviceId = o.optString("deviceId", "").ifBlank { java.util.UUID.randomUUID().toString().replace("-", "") },
+                deviceId = resolvedDevId,
                 dismissedAnnId = o.optInt("dismissedAnnId", 0),
                 bypassLan = o.optBoolean("bypassLan", true),
                 bypassIran = o.optBoolean("bypassIran", true),
@@ -97,8 +135,10 @@ class StorageManager(private val context: Context) {
                 warpMode = o.optInt("warpMode", 0).coerceIn(0, 2),
                 customWarpDomains = o.optString("customWarpDomains", "")
             )
+            if (rawDevId.isBlank()) saveSettings(loaded)
+            loaded
         } catch (_: Exception) {
-            AppSettings()
+            AppSettings(deviceId = computeDefaultHardwareDeviceId())
         }
     }
 
@@ -109,7 +149,7 @@ class StorageManager(private val context: Context) {
                 .put("isLightTheme", s.isLightTheme)
                 .put("tutorialDone", s.tutorialDone)
                 .put("spotlightTourDone", s.spotlightTourDone)
-                .put("deviceId", s.deviceId)
+                .put("deviceId", s.deviceId.ifBlank { computeDefaultHardwareDeviceId() })
                 .put("dismissedAnnId", s.dismissedAnnId)
                 .put("bypassLan", s.bypassLan)
                 .put("bypassIran", s.bypassIran)
@@ -119,7 +159,7 @@ class StorageManager(private val context: Context) {
                 .put("smartAutoBest", s.smartAutoBest)
                 .put("warpMode", s.warpMode)
                 .put("customWarpDomains", s.customWarpDomains)
-            settingsFile.writeText(o.toString())
+            writeBytesAtomic(settingsFile, o.toString().toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
         }
     }
@@ -195,6 +235,7 @@ class StorageManager(private val context: Context) {
 
             VaultData(
                 sessionToken = root.optString("sessionToken"),
+                boundDeviceId = root.optString("boundDeviceId"),
                 account = acc,
                 accountProfiles = accProfiles,
                 externalSubs = deserializeSubs(root.optJSONArray("externalSubs")),
@@ -213,6 +254,7 @@ class StorageManager(private val context: Context) {
 
             val root = JSONObject()
                 .put("sessionToken", v.sessionToken)
+                .put("boundDeviceId", v.boundDeviceId)
                 .put("accountProfiles", serializeProfiles(v.accountProfiles))
                 .put("externalSubs", serializeSubs(v.externalSubs))
                 .put("externalProfiles", serializeProfiles(v.externalProfiles))
@@ -255,7 +297,7 @@ class StorageManager(private val context: Context) {
             cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(deriveLocalKey(), "AES"), GCMParameterSpec(128, nonce))
             val ctAndTag = cipher.doFinal(root.toString().toByteArray(Charsets.UTF_8))
 
-            vaultFile.writeBytes(nonce + ctAndTag)
+            writeBytesAtomic(vaultFile, nonce + ctAndTag)
         } catch (_: Exception) {
         }
     }
@@ -788,13 +830,34 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 340
-    const val CURRENT_VERSION_NAME = "3.4.0"
+    const val CURRENT_VERSION_CODE = 341
+    const val CURRENT_VERSION_NAME = "3.4.1"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
 
     private val deviceName: String
         get() = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+
+    fun parseExplicitServerKickJson(body: String): Triple<Boolean, String, String> {
+        if (body.isBlank()) return Triple(false, "", "")
+        return try {
+            val o = JSONObject(body)
+            val explicitSvpnKick = o.optBoolean("svpn_kick", false)
+            val legacyOkKick = o.has("ok") && !o.optBoolean("ok", true) && o.optBoolean("kick", false)
+            if (!explicitSvpnKick && !legacyOkKick) {
+                return Triple(false, "", "")
+            }
+            val rFa = o.optString("reason_fa").ifBlank {
+                o.optString("detail").ifBlank { "حساب کاربری شما توسط مدیریت مسدود یا ریست شد." }
+            }
+            val rEn = o.optString("reason_en").ifBlank {
+                rFa.ifBlank { "Your session was suspended or revoked by administrator." }
+            }
+            Triple(true, rFa, rEn)
+        } catch (_: Exception) {
+            Triple(false, "", "")
+        }
+    }
 
     suspend fun checkHeartbeat(sessionToken: String, deviceId: String): HeartbeatResult = withContext(Dispatchers.IO) {
         if (sessionToken.isBlank()) return@withContext HeartbeatResult(false)
@@ -808,15 +871,11 @@ object BackendApi {
                 val code = conn.responseCode
                 if (code == 401 || code == 403) {
                     val body = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    return@withContext try {
-                        val o = JSONObject(body)
-                        HeartbeatResult(
-                            shouldKick = o.optBoolean("kick", true),
-                            reasonFa = o.optString("reason_fa", "حساب کاربری شما مسدود شد."),
-                            reasonEn = o.optString("reason_en", "Account suspended by admin.")
-                        )
-                    } catch (_: Exception) {
-                        HeartbeatResult(true, "حساب کاربری شما توسط مدیریت مسدود شد.", "Account suspended by admin.")
+                    val (isKick, rFa, rEn) = parseExplicitServerKickJson(body)
+                    return@withContext if (isKick) {
+                        HeartbeatResult(shouldKick = true, reasonFa = rFa, reasonEn = rEn)
+                    } else {
+                        HeartbeatResult(false)
                     }
                 }
                 if (code in 200..299) {
@@ -889,7 +948,13 @@ object BackendApi {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw IllegalStateException(extractError(body, code))
+            if (code !in 200..299) {
+                if (code == 401 || code == 403) {
+                    val (isKick, rFa, _) = parseExplicitServerKickJson(body)
+                    if (isKick) throw SessionRevokedException(rFa)
+                }
+                throw IllegalStateException(extractError(body, code))
+            }
             parseSyncObject(JSONObject(body), deviceId)
         } finally {
             conn.disconnect()

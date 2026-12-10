@@ -161,8 +161,21 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(_settings.DeviceId))
         {
-            _settings.DeviceId = Guid.NewGuid().ToString("N");
-            _storage.SaveSettings(_settings);
+            _settings.DeviceId = AppSettings.ComputeDefaultHardwareDeviceId();
+        }
+
+        if (!string.IsNullOrWhiteSpace(_vault.SessionToken))
+        {
+            if (!string.IsNullOrWhiteSpace(_vault.BoundDeviceId) &&
+                !string.Equals(_settings.DeviceId, _vault.BoundDeviceId, StringComparison.Ordinal))
+            {
+                _settings.DeviceId = _vault.BoundDeviceId;
+            }
+            else if (string.IsNullOrWhiteSpace(_vault.BoundDeviceId))
+            {
+                _vault.BoundDeviceId = _settings.DeviceId;
+                _storage.SaveVault(_vault);
+            }
         }
 
         // Crash recovery cleanup
@@ -843,15 +856,13 @@ public partial class MainWindow : Window
             if (notifyToast)
                 ShowToast(_settings.Language == "fa" ? "اشتراک و سرورها بروزرسانی شد" : "Account & servers synced");
         }
+        catch (SessionRevokedException)
+        {
+            await PerformLogoutAsync();
+        }
         catch (Exception ex)
         {
-            if (ex.Message.Contains("expired", StringComparison.OrdinalIgnoreCase) ||
-                ex.Message.Contains("revoked", StringComparison.OrdinalIgnoreCase) ||
-                ex.Message.Contains("منقضی", StringComparison.OrdinalIgnoreCase))
-            {
-                await PerformLogoutAsync();
-            }
-            else if (notifyToast)
+            if (notifyToast)
             {
                 ShowToast(ex.Message);
             }
@@ -935,7 +946,9 @@ public partial class MainWindow : Window
             }
         }
 
+        _vault.BoundDeviceId = _settings.DeviceId;
         _vault.AccountProfiles = freshLocked;
+        _storage.SaveSettings(_settings);
         _storage.SaveVault(_vault);
 
         RebuildCombinedProfiles();
@@ -961,6 +974,7 @@ public partial class MainWindow : Window
 
         await DisconnectAsync(userInitiated: true);
         _vault.SessionToken = "";
+        _vault.BoundDeviceId = "";
         _vault.Account = null;
         _vault.AccountProfiles.Clear();
         _storage.SaveVault(_vault);
@@ -1523,6 +1537,23 @@ public partial class MainWindow : Window
         HideModalOverlayAnimated(UpdateOverlay);
     }
 
+    private static bool HasSetupInstallerMagicFooter(string exePath)
+    {
+        try
+        {
+            using var fs = new System.IO.FileStream(exePath, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
+            if (fs.Length < 32) return false;
+            fs.Seek(-8, System.IO.SeekOrigin.End);
+            byte[] magic = new byte[8];
+            if (fs.Read(magic, 0, 8) != 8) return false;
+            return System.Text.Encoding.ASCII.GetString(magic) == "SVPNPKG1";
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private async void DownloadAndInstallUpdate_Click(object sender, RoutedEventArgs e)
     {
         if (_pendingUpdate == null || string.IsNullOrWhiteSpace(_pendingUpdate.DownloadUrl)) return;
@@ -1534,18 +1565,30 @@ public partial class MainWindow : Window
 
         try
         {
-            string exeFile = await _apiClient.DownloadUpdateBinaryAsync(_pendingUpdate.DownloadUrl, pct =>
+            // Flush current authenticated vault & BoundDeviceId to canonical AppData storage before applying update
+            if (!string.IsNullOrWhiteSpace(_vault.SessionToken))
+                _vault.BoundDeviceId = _settings.DeviceId;
+            _storage.SaveSettings(_settings);
+            _storage.SaveVault(_vault);
+
+            string targetUrl = (!StorageService.IsInstalledEdition && !string.IsNullOrWhiteSpace(_pendingUpdate.PortableDownloadUrl))
+                ? _pendingUpdate.PortableDownloadUrl
+                : _pendingUpdate.DownloadUrl;
+
+            string exeFile = await _apiClient.DownloadUpdateBinaryAsync(targetUrl, pct =>
             {
                 Dispatcher.BeginInvoke(() => UpdateProgressBar.Value = pct);
             });
 
             string? currentExe = Environment.ProcessPath;
             string fileNameLower = System.IO.Path.GetFileName(exeFile).ToLowerInvariant();
-            bool isSetupInstaller = fileNameLower.Contains("setup") || fileNameLower.Contains("install");
+            bool isSetupInstaller = HasSetupInstallerMagicFooter(exeFile) ||
+                                    fileNameLower.Contains("setup") ||
+                                    fileNameLower.Contains("install");
 
-            if (!isSetupInstaller && !string.IsNullOrWhiteSpace(currentExe) && System.IO.File.Exists(currentExe))
+            if (!StorageService.IsInstalledEdition && !isSetupInstaller && !string.IsNullOrWhiteSpace(currentExe) && System.IO.File.Exists(currentExe))
             {
-                // True in-place self-replacement: waits for current SeyyedVPN.exe to exit, overwrites it cleanly, and relaunches!
+                // True in-place self-replacement for Portable edition: waits for current SeyyedVPN.exe to exit, overwrites it cleanly, and relaunches!
                 string batPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"svpn_upd_{Guid.NewGuid():N}.cmd");
                 string script = $"""
                     @echo off

@@ -53,6 +53,7 @@ jobs:
           API="${OTA_API_URL:-https://api.itcenter.blog}"
           API="${API%/}"
           WIN_NAME="SeyyedVPN-Setup-v${VER_NAME}-code${VER_CODE}.exe"
+          WIN_PORT_NAME="SeyyedVPN-Portable-v${VER_NAME}-code${VER_CODE}.exe"
           AND_NAME="SeyyedVPN-Android-arm64-v${VER_NAME}-code${VER_CODE}.apk"
           BASE_GH="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VER_NAME}"
 
@@ -93,8 +94,8 @@ jobs:
           sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
 
           mkdir -p /opt/seyyedvpn/static/flags /opt/seyyedvpn/downloads
-          # Keep disk clean: prune old release binaries while preserving the 4 newest files
-          ls -1t /opt/seyyedvpn/downloads/SeyyedVPN-* 2>/dev/null | tail -n +5 | xargs -r rm -f || true
+          # Keep disk clean: prune old release binaries while preserving the 6 newest files (2 releases x Setup/Portable/APK)
+          ls -1t /opt/seyyedvpn/downloads/SeyyedVPN-* 2>/dev/null | tail -n +7 | xargs -r rm -f || true
           df -h / | tail -n 1
 
           echo '${TAR_B64}' | base64 -d | tar -xzf - -C /opt/seyyedvpn
@@ -139,14 +140,6 @@ jobs:
                   ng.write_text(ntxt, encoding="utf-8")
                   if os.system("nginx -t >/dev/null 2>&1") != 0:
                       ng.write_text(orig_ntxt, encoding="utf-8")
-
-          # Prune stale offline device sessions (> 3 min inactive) so active users aren't blocked by old reinstalls
-          db_file = pathlib.Path("/opt/seyyedvpn/data/seyyedvpn.db")
-          if db_file.exists():
-              conn = sqlite3.connect(str(db_file), timeout=10)
-              conn.execute("DELETE FROM devices WHERE last_seen_at < strftime('%s','now') - 180")
-              conn.commit()
-              conn.close()
           PY_EOF
 
           python3 -m py_compile /opt/seyyedvpn/app.py
@@ -170,6 +163,18 @@ jobs:
           CL_EN_DEC=\$(echo '${CL_EN_B64}' | base64 -d)
 
           # Stream binaries directly to /opt/seyyedvpn/downloads/ on disk (2MB RAM!) & register via 0-byte external_url!
+          WIN_PORT_DEST="/opt/seyyedvpn/downloads/${WIN_PORT_NAME}"
+          if [ ! -s "\${WIN_PORT_DEST}" ]; then
+            echo "Streaming Windows Portable v${VER_NAME} directly to disk..."
+            curl -4 -fL --retry 3 --max-time 300 "${BASE_GH}/${WIN_PORT_NAME}" -o "\${WIN_PORT_DEST}.part" || true
+            if [ -s "\${WIN_PORT_DEST}.part" ]; then
+              mv -f "\${WIN_PORT_DEST}.part" "\${WIN_PORT_DEST}"
+              chmod 644 "\${WIN_PORT_DEST}"
+            else
+              rm -f "\${WIN_PORT_DEST}.part"
+            fi
+          fi
+
           WIN_DEST="/opt/seyyedvpn/downloads/${WIN_NAME}"
           if [ ! -s "\${WIN_DEST}" ] || ! curl -4 -fsS "http://127.0.0.1:8787/api/v1/client/update-check?platform=windows&version_code=0" | grep -q "\"version_code\":${VER_CODE}"; then
             echo "Streaming Windows v${VER_NAME} directly to disk..."

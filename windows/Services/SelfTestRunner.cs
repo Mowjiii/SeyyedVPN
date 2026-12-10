@@ -11,6 +11,9 @@ public static class SelfTestRunner
     {
         var logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "selftest_report.txt");
         var sb = new StringBuilder();
+        string isolatedTestDir = Path.Combine(Path.GetTempPath(), $"svpn_selftest_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(isolatedTestDir);
+        StorageService.TestDataDirectoryOverride = isolatedTestDir;
 
         try
         {
@@ -209,6 +212,34 @@ public static class SelfTestRunner
                 return 6;
             }
 
+            // Verify vault + BoundDeviceId round-trip & false-kick immunity
+            {
+                var st = new StorageService();
+                var s0 = st.LoadSettings();
+                st.SaveVault(new EncryptedVaultData
+                {
+                    SessionToken = "tok_persist_v341",
+                    BoundDeviceId = s0.DeviceId,
+                    Account = new AccountQuotaInfo { AppUsername = "testuser", Status = "active" }
+                });
+                var vReloaded = st.LoadVault();
+                if (vReloaded.SessionToken != "tok_persist_v341" || vReloaded.BoundDeviceId != s0.DeviceId)
+                {
+                    sb.AppendLine("FAILED vault + BoundDeviceId persistence check!");
+                    File.WriteAllText(logPath, sb.ToString());
+                    return 8;
+                }
+                if (BackendApiClient.IsExplicitServerKickJson("<html><body>403 Forbidden</body></html>", out _, out _) ||
+                    BackendApiClient.IsExplicitServerKickJson("{\"error\":\"forbidden\"}", out _, out _) ||
+                    !BackendApiClient.IsExplicitServerKickJson("{\"ok\":false,\"kick\":true,\"svpn_kick\":true,\"reason_fa\":\"مسدود\"}", out _, out _))
+                {
+                    sb.AppendLine("FAILED BackendApiClient strict kick JSON classifier check!");
+                    File.WriteAllText(logPath, sb.ToString());
+                    return 9;
+                }
+                sb.AppendLine("Vault BoundDeviceId persistence & strict kick classifier VERIFIED!");
+            }
+
             File.WriteAllText(logPath, sb.ToString());
             return 0;
         }
@@ -218,10 +249,18 @@ public static class SelfTestRunner
             File.WriteAllText(logPath, sb.ToString());
             return 1;
         }
+        finally
+        {
+            StorageService.TestDataDirectoryOverride = null;
+            try { if (Directory.Exists(isolatedTestDir)) Directory.Delete(isolatedTestDir, recursive: true); } catch { }
+        }
     }
 
     public static int RenderUiPreview(string outputPngPath, string viewMode = "dashboard")
     {
+        string isolatedTestDir = Path.Combine(Path.GetTempPath(), $"svpn_render_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(isolatedTestDir);
+        StorageService.TestDataDirectoryOverride = isolatedTestDir;
         try
         {
             var win = new MainWindow();
@@ -256,6 +295,11 @@ public static class SelfTestRunner
         {
             File.WriteAllText(outputPngPath + ".err.txt", ex.ToString());
             return 1;
+        }
+        finally
+        {
+            StorageService.TestDataDirectoryOverride = null;
+            try { if (Directory.Exists(isolatedTestDir)) Directory.Delete(isolatedTestDir, recursive: true); } catch { }
         }
     }
 

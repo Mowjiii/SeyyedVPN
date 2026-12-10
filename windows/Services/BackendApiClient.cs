@@ -49,10 +49,13 @@ public class UpdateCheckDto
     [JsonPropertyName("version_name")] public string VersionName { get; set; } = "";
     [JsonPropertyName("version_code")] public int VersionCode { get; set; }
     [JsonPropertyName("download_url")] public string DownloadUrl { get; set; } = "";
+    [JsonPropertyName("portable_download_url")] public string PortableDownloadUrl { get; set; } = "";
     [JsonPropertyName("changelog_fa")] public string ChangelogFa { get; set; } = "";
     [JsonPropertyName("changelog_en")] public string ChangelogEn { get; set; } = "";
     [JsonPropertyName("announcements")] public List<AnnouncementDto> Announcements { get; set; } = [];
 }
+
+public sealed class SessionRevokedException(string message) : InvalidOperationException(message);
 
 public class BackendApiClient
 {
@@ -357,6 +360,46 @@ public class BackendApiClient
         }
     }
 
+    public static bool IsExplicitServerKickJson(string body, out string reasonFa, out string reasonEn)
+    {
+        reasonFa = "";
+        reasonEn = "";
+        if (string.IsNullOrWhiteSpace(body)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+
+            bool hasExplicitSvpnKick = root.TryGetProperty("svpn_kick", out var sk) && sk.ValueKind == JsonValueKind.True;
+            bool hasLegacyOkKick = root.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.False &&
+                                   root.TryGetProperty("kick", out var kEl) && kEl.ValueKind == JsonValueKind.True;
+            if (!hasExplicitSvpnKick && !hasLegacyOkKick)
+                return false;
+
+            if (root.TryGetProperty("reason_fa", out var f) && f.ValueKind == JsonValueKind.String)
+                reasonFa = f.GetString() ?? "";
+            else if (root.TryGetProperty("detail", out var d) && d.ValueKind == JsonValueKind.String)
+                reasonFa = d.GetString() ?? "";
+
+            if (root.TryGetProperty("reason_en", out var e) && e.ValueKind == JsonValueKind.String)
+                reasonEn = e.GetString() ?? "";
+            else if (!string.IsNullOrWhiteSpace(reasonFa))
+                reasonEn = reasonFa;
+
+            if (string.IsNullOrWhiteSpace(reasonFa))
+                reasonFa = "حساب کاربری شما توسط مدیریت مسدود یا ریست شد.";
+            if (string.IsNullOrWhiteSpace(reasonEn))
+                reasonEn = "Your session was suspended or revoked by administrator.";
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task<(bool ShouldKick, string ReasonFa, string ReasonEn, long ServersRev)> CheckHeartbeatAsync(string sessionToken, string deviceId)
     {
         foreach (var client in new[] { DirectHttp, Http })
@@ -372,18 +415,9 @@ public class BackendApiClient
                 if (resp.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
                 {
                     string body = await resp.Content.ReadAsStringAsync(cts.Token);
-                    try
-                    {
-                        using var doc = JsonDocument.Parse(body);
-                        bool kick = !doc.RootElement.TryGetProperty("kick", out var k) || k.GetBoolean();
-                        string rFa = doc.RootElement.TryGetProperty("reason_fa", out var f) ? (f.GetString() ?? "") : "حساب شما مسدود شد.";
-                        string rEn = doc.RootElement.TryGetProperty("reason_en", out var e) ? (e.GetString() ?? "") : "Account suspended.";
-                        return (kick, rFa, rEn, 0);
-                    }
-                    catch
-                    {
-                        return (true, "حساب کاربری شما توسط مدیریت مسدود یا بسته شد.", "Your account was suspended by admin.", 0);
-                    }
+                    if (IsExplicitServerKickJson(body, out string rFa, out string rEn))
+                        return (true, rFa, rEn, 0);
+                    return (false, "", "", 0);
                 }
                 if (resp.IsSuccessStatusCode)
                 {
@@ -540,7 +574,14 @@ public class BackendApiClient
                 using var resp = await client.SendAsync(req);
                 string respBody = await resp.Content.ReadAsStringAsync();
                 if (!resp.IsSuccessStatusCode)
+                {
+                    if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden &&
+                        IsExplicitServerKickJson(respBody, out string kickFa, out _))
+                    {
+                        throw new SessionRevokedException(kickFa);
+                    }
                     throw new InvalidOperationException(ExtractErrorDetail(respBody, (int)resp.StatusCode));
+                }
                 return respBody;
             }
             catch (InvalidOperationException)

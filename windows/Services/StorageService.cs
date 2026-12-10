@@ -11,6 +11,7 @@ namespace WindRay.Services;
 public class EncryptedVaultData
 {
     public string SessionToken { get; set; } = "";
+    public string BoundDeviceId { get; set; } = "";
     public AccountQuotaInfo? Account { get; set; }
     public List<ServerProfile> AccountProfiles { get; set; } = [];
     public List<SubscriptionItem> ExternalSubscriptions { get; set; } = [];
@@ -28,6 +29,12 @@ public class StorageService
     };
 
     private static readonly UTF8Encoding Utf8NoBom = new(false);
+    private static readonly object MigrationLock = new();
+
+    /// <summary>
+    /// Isolated override used strictly by automated --selftest / --rendershot so tests never touch live user vault.
+    /// </summary>
+    public static string? TestDataDirectoryOverride { get; set; }
 
     public string BaseDataDir { get; }
     public static bool IsInstalledEdition => CheckIsInstalledMode();
@@ -64,30 +71,123 @@ public class StorageService
 
     public static string ResolveWritableDataDirectory()
     {
-        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-        if (!CheckIsInstalledMode())
+        if (!string.IsNullOrWhiteSpace(TestDataDirectoryOverride))
         {
-            try
-            {
-                string portableData = Path.Combine(baseDir, "data");
-                Directory.CreateDirectory(portableData);
-                string probe = Path.Combine(portableData, ".write_test");
-                File.WriteAllText(probe, "ok");
-                File.Delete(probe);
-                return portableData;
-            }
-            catch
-            {
-                // Directory is read-only; fall back cleanly to LocalApplicationData
-            }
+            Directory.CreateDirectory(TestDataDirectoryOverride);
+            return TestDataDirectoryOverride;
         }
 
+        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
         string appData = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "SeyyedVPN",
             "data");
-        Directory.CreateDirectory(appData);
-        return appData;
+        try
+        {
+            Directory.CreateDirectory(appData);
+            TryMigrateLegacyPortableDataDirectory(baseDir, appData);
+            return appData;
+        }
+        catch
+        {
+            string portableFallback = Path.Combine(baseDir, "data");
+            Directory.CreateDirectory(portableFallback);
+            return portableFallback;
+        }
+    }
+
+    private static void TryMigrateLegacyPortableDataDirectory(string baseDir, string canonicalAppDataDir)
+    {
+        try
+        {
+            string legacyPortableDir = Path.Combine(baseDir, "data");
+            if (!Directory.Exists(legacyPortableDir))
+                return;
+
+            string normLegacy = Path.GetFullPath(legacyPortableDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string normCanonical = Path.GetFullPath(canonicalAppDataDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(normLegacy, normCanonical, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            lock (MigrationLock)
+            {
+                string legacyVaultFile = Path.Combine(legacyPortableDir, "vault.svpn");
+                string targetVaultFile = Path.Combine(canonicalAppDataDir, "vault.svpn");
+                string legacySettingsFile = Path.Combine(legacyPortableDir, "settings_v2.json");
+                string targetSettingsFile = Path.Combine(canonicalAppDataDir, "settings_v2.json");
+                string legacyUsageFile = Path.Combine(legacyPortableDir, "usage_analytics_v1.json");
+                string targetUsageFile = Path.Combine(canonicalAppDataDir, "usage_analytics_v1.json");
+
+                var legacyVault = TryReadVaultFileRaw(legacyVaultFile);
+                var targetVault = TryReadVaultFileRaw(targetVaultFile);
+
+                bool legacyHasToken = !string.IsNullOrWhiteSpace(legacyVault?.SessionToken);
+                bool targetHasToken = !string.IsNullOrWhiteSpace(targetVault?.SessionToken);
+
+                bool shouldCopyVault = false;
+                if (legacyHasToken)
+                {
+                    if (!targetHasToken)
+                    {
+                        shouldCopyVault = true;
+                    }
+                    else if (File.Exists(legacyVaultFile) && File.Exists(targetVaultFile) &&
+                             File.GetLastWriteTimeUtc(legacyVaultFile) > File.GetLastWriteTimeUtc(targetVaultFile))
+                    {
+                        shouldCopyVault = true;
+                    }
+                }
+                else if (legacyVault != null && targetVault == null && File.Exists(legacyVaultFile))
+                {
+                    shouldCopyVault = true;
+                }
+
+                if (shouldCopyVault)
+                {
+                    File.Copy(legacyVaultFile, targetVaultFile, overwrite: true);
+                    if (File.Exists(legacySettingsFile))
+                        File.Copy(legacySettingsFile, targetSettingsFile, overwrite: true);
+                }
+                else if (!File.Exists(targetSettingsFile) && File.Exists(legacySettingsFile))
+                {
+                    File.Copy(legacySettingsFile, targetSettingsFile, overwrite: false);
+                }
+
+                if (File.Exists(legacyUsageFile) &&
+                    (!File.Exists(targetUsageFile) ||
+                     new FileInfo(legacyUsageFile).Length > new FileInfo(targetUsageFile).Length))
+                {
+                    File.Copy(legacyUsageFile, targetUsageFile, overwrite: true);
+                }
+            }
+        }
+        catch { }
+    }
+
+    private static EncryptedVaultData? TryReadVaultFileRaw(string vaultFilePath)
+    {
+        try
+        {
+            if (!File.Exists(vaultFilePath)) return null;
+            byte[] blob = File.ReadAllBytes(vaultFilePath);
+            if (blob.Length < 28) return null;
+
+            byte[] key = DeriveMachineKey();
+            ReadOnlySpan<byte> nonce = blob.AsSpan(0, 12);
+            ReadOnlySpan<byte> tag = blob.AsSpan(blob.Length - 16, 16);
+            ReadOnlySpan<byte> ct = blob.AsSpan(12, blob.Length - 28);
+
+            byte[] plain = new byte[ct.Length];
+            using (var aes = new AesGcm(key, 16))
+            {
+                aes.Decrypt(nonce, ct, tag, plain);
+            }
+            return JsonSerializer.Deserialize<EncryptedVaultData>(plain, JsonOpts);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public static string ResolveAndEnsureSingBoxBinary() => ResolveAndEnsureCoreBinary("sing-box.exe", "sing-box.gz");
@@ -240,6 +340,38 @@ public class StorageService
 
     private static string ResolveAndEnsureCoreBinary(string exeName, string gzSuffix)
     {
+        if (!string.IsNullOrWhiteSpace(TestDataDirectoryOverride))
+        {
+            string testCoreDir = Path.Combine(TestDataDirectoryOverride, "core");
+            Directory.CreateDirectory(testCoreDir);
+            string testExe = Path.Combine(testCoreDir, exeName);
+            if (File.Exists(testExe))
+                return testExe;
+
+            string baseCoreCandidate = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "core", exeName);
+            if (File.Exists(baseCoreCandidate))
+                return baseCoreCandidate;
+
+            try
+            {
+                var testAsm = typeof(StorageService).Assembly;
+                string? testRes = testAsm.GetManifestResourceNames()
+                    .FirstOrDefault(n => n.EndsWith(gzSuffix, StringComparison.OrdinalIgnoreCase));
+                if (testRes != null)
+                {
+                    using var rs = testAsm.GetManifestResourceStream(testRes);
+                    if (rs != null)
+                    {
+                        using var gz = new GZipStream(rs, CompressionMode.Decompress);
+                        using var fs = File.Create(testExe);
+                        gz.CopyTo(fs);
+                        return testExe;
+                    }
+                }
+            }
+            catch { }
+        }
+
         string baseDir = AppDomain.CurrentDomain.BaseDirectory;
         string localCoreExe = Path.Combine(baseDir, "core", exeName);
         if (File.Exists(localCoreExe))
@@ -318,9 +450,20 @@ public class StorageService
     {
         try
         {
-            if (!File.Exists(SettingsPath)) return new AppSettings();
+            if (!File.Exists(SettingsPath))
+            {
+                var fresh = new AppSettings();
+                SaveSettings(fresh);
+                return fresh;
+            }
             string json = File.ReadAllText(SettingsPath, Utf8NoBom);
-            return JsonSerializer.Deserialize<AppSettings>(json, JsonOpts) ?? new AppSettings();
+            var loaded = JsonSerializer.Deserialize<AppSettings>(json, JsonOpts) ?? new AppSettings();
+            if (string.IsNullOrWhiteSpace(loaded.DeviceId))
+            {
+                loaded.DeviceId = AppSettings.ComputeDefaultHardwareDeviceId();
+                SaveSettings(loaded);
+            }
+            return loaded;
         }
         catch
         {

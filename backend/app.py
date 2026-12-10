@@ -421,9 +421,9 @@ def issue_device_session(db: sqlite3.Connection, account: sqlite3.Row, device_id
             (account["id"],)
         ).fetchall()
         if len(rows) >= max_dev:
-            # Automatically evict offline/stale sessions inactive for > 3 minutes so only active online devices count
+            # Automatically evict offline/stale sessions inactive for > 10 minutes ONLY when device slots are full
             oldest = rows[0]
-            if now - int(oldest["last_seen_at"] or 0) > 180:
+            if now - int(oldest["last_seen_at"] or 0) > 600:
                 db.execute("DELETE FROM devices WHERE id = ?", (oldest["id"],))
             else:
                 raise HTTPException(
@@ -1197,7 +1197,11 @@ async def client_sync(
     x_force_refresh: Optional[str] = Header(default=None),
 ):
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Session expired")
+        return JSONResponse(status_code=401, content={
+            "detail": "نشست کاربری معتبر نیست / Session missing",
+            "kick": True,
+            "svpn_kick": True
+        })
     tok = authorization[7:].strip()
     dev_id = (x_device_id or "").strip()
     force_fresh = (fresh == 1) or ((x_force_refresh or "").strip().lower() in ("1", "true", "yes"))
@@ -1205,16 +1209,29 @@ async def client_sync(
     with get_db() as db:
         dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
         if not dev:
-            raise HTTPException(status_code=401, detail="نشست شما منقضی یا توسط ادمین ریست شده است / Session revoked")
-        if dev_id and dev["device_id"] != dev_id:
-            raise HTTPException(status_code=401, detail="Device mismatch")
+            return JSONResponse(status_code=401, content={
+                "detail": "نشست شما منقضی یا توسط ادمین ریست شده است / Session revoked",
+                "kick": True,
+                "svpn_kick": True
+            })
         acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
         if not acc or acc["is_blocked"]:
-            raise HTTPException(status_code=403, detail="Account suspended")
-        db.execute("UPDATE devices SET last_seen_at = ? WHERE id = ?", (int(time.time()), dev["id"]))
+            return JSONResponse(status_code=403, content={
+                "detail": "حساب کاربری شما توسط مدیریت مسدود شده است / Account suspended",
+                "kick": True,
+                "svpn_kick": True
+            })
+        now_ts = int(time.time())
+        effective_dev_id = dev["device_id"]
+        if dev_id and dev["device_id"] != dev_id:
+            # Self-heal device_id if the same valid 288-bit bearer session_token survived an app update or folder move
+            db.execute("UPDATE devices SET device_id = ?, last_seen_at = ? WHERE id = ?", (dev_id, now_ts, dev["id"]))
+            effective_dev_id = dev_id
+        else:
+            db.execute("UPDATE devices SET last_seen_at = ? WHERE id = ?", (now_ts, dev["id"]))
         db.commit()
 
-    return await build_sync_response(acc, tok, dev["device_id"], force_fresh=force_fresh)
+    return await build_sync_response(acc, tok, effective_dev_id, force_fresh=force_fresh)
 
 # Cache PasarGuard user status for 30s per pg_username so 5s heartbeats don't flood PasarGuard API
 _pg_status_cache: dict[str, tuple[float, str]] = {}
@@ -1226,7 +1243,7 @@ async def client_heartbeat(
 ):
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(status_code=401, content={
-            "ok": False, "kick": True,
+            "ok": False, "kick": True, "svpn_kick": True,
             "reason_fa": "نشست کاربری معتبر نیست.",
             "reason_en": "Invalid session."
         })
@@ -1235,20 +1252,24 @@ async def client_heartbeat(
 
     with get_db() as db:
         dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
-        if not dev or (dev_id and dev["device_id"] != dev_id):
+        if not dev:
             return JSONResponse(status_code=401, content={
-                "ok": False, "kick": True,
+                "ok": False, "kick": True, "svpn_kick": True,
                 "reason_fa": "نشست دستگاه شما توسط مدیریت ریست یا بسته شد.",
                 "reason_en": "Your device session was revoked by administrator."
             })
         acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
         if not acc or acc["is_blocked"]:
             return JSONResponse(status_code=403, content={
-                "ok": False, "kick": True,
+                "ok": False, "kick": True, "svpn_kick": True,
                 "reason_fa": "حساب کاربری شما توسط مدیریت مسدود شد و اتصال قطع گردید.",
                 "reason_en": "Your account was blocked by administrator."
             })
-        db.execute("UPDATE devices SET last_seen_at = ? WHERE id = ?", (int(time.time()), dev["id"]))
+        now_ts = int(time.time())
+        if dev_id and dev["device_id"] != dev_id:
+            db.execute("UPDATE devices SET device_id = ?, last_seen_at = ? WHERE id = ?", (dev_id, now_ts, dev["id"]))
+        else:
+            db.execute("UPDATE devices SET last_seen_at = ? WHERE id = ?", (now_ts, dev["id"]))
         db.commit()
 
     # Check PasarGuard status every 35s
@@ -1269,7 +1290,7 @@ async def client_heartbeat(
 
     if pg_status in ("disabled", "expired", "limited"):
         return JSONResponse(status_code=403, content={
-            "ok": False, "kick": True,
+            "ok": False, "kick": True, "svpn_kick": True,
             "reason_fa": f"اشتراک شما در پنل ({pg_status}) شده است.",
             "reason_en": f"Your subscription status is {pg_status}."
         })
@@ -1412,12 +1433,19 @@ async def client_update_check(platform: str = "windows", version_code: int = 100
     if not rel or rel["version_code"] <= version_code:
         return {"has_update": False, "announcements": [dict(a) for a in ann]}
 
+    portable_dl = ""
+    if plat == "windows":
+        port_fname = f"SeyyedVPN-Portable-v{rel['version_name']}-code{rel['version_code']}.exe"
+        if (DOWNLOADS_DIR / port_fname).exists() and (DOWNLOADS_DIR / port_fname).stat().st_size > 1_000_000:
+            portable_dl = f"{PUBLIC_BASE_URL}/downloads/{port_fname}"
+
     return {
         "has_update": True,
         "is_force": bool(rel["is_force"]),
         "version_name": rel["version_name"],
         "version_code": rel["version_code"],
         "download_url": rel["download_url"],
+        "portable_download_url": portable_dl or rel["download_url"],
         "changelog_fa": rel["changelog_fa"],
         "changelog_en": rel["changelog_en"],
         "announcements": [dict(a) for a in ann]

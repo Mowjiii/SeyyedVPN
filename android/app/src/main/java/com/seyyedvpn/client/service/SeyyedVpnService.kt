@@ -716,7 +716,8 @@ class SeyyedVpnService : VpnService() {
                             val v = storage.loadVault()
                             val s = storage.loadSettings()
                             if (v.sessionToken.isNotBlank()) {
-                                val hb = BackendApi.checkHeartbeat(v.sessionToken, s.deviceId)
+                                val devId = v.boundDeviceId.ifBlank { s.deviceId }
+                                val hb = BackendApi.checkHeartbeat(v.sessionToken, devId)
                                 if (hb.shouldKick) {
                                     val reason = if (s.language == "fa") {
                                         hb.reasonFa.ifBlank { "حساب کاربری شما توسط مدیریت مسدود شد و اتصال قطع گردید." }
@@ -724,6 +725,7 @@ class SeyyedVpnService : VpnService() {
                                         hb.reasonEn.ifBlank { "Your account was suspended by admin and VPN disconnected." }
                                     }
                                     v.sessionToken = ""
+                                    v.boundDeviceId = ""
                                     v.account = null
                                     v.accountProfiles.clear()
                                     storage.saveVault(v)

@@ -61,6 +61,7 @@ import com.seyyedvpn.client.core.BackendApi
 import com.seyyedvpn.client.core.CountryDetector
 import com.seyyedvpn.client.core.NetworkTester
 import com.seyyedvpn.client.core.ServerAiScanSummary
+import com.seyyedvpn.client.core.SessionRevokedException
 import com.seyyedvpn.client.core.StorageManager
 import com.seyyedvpn.client.core.SubscriptionFetcher
 import com.seyyedvpn.client.core.SyncPayloadResult
@@ -383,6 +384,16 @@ class MainActivity : Activity() {
         storage = StorageManager(this)
         settings = storage.loadSettings()
         vault = storage.loadVault()
+
+        if (vault.sessionToken.isNotBlank()) {
+            if (vault.boundDeviceId.isNotBlank() && settings.deviceId != vault.boundDeviceId) {
+                settings.deviceId = vault.boundDeviceId
+                storage.saveSettings(settings)
+            } else if (vault.boundDeviceId.isBlank()) {
+                vault.boundDeviceId = settings.deviceId
+                storage.saveVault(vault)
+            }
+        }
 
         rebuildCombinedProfiles()
         selectedProfile = allProfiles.firstOrNull { it.id == settings.selectedServerId }
@@ -2821,12 +2832,11 @@ class MainActivity : Activity() {
             val res = BackendApi.syncSession(vault.sessionToken, settings.deviceId, forceFresh = forceFresh)
             applySyncResult(res)
             if (notifyUser) toast(if (settings.language == "fa") "اشتراک همگام‌سازی شد" else "Account synced")
+        } catch (_: SessionRevokedException) {
+            performLogout()
         } catch (e: Exception) {
-            val m = e.message.orEmpty()
-            if (m.contains("expired", true) || m.contains("revoked", true) || m.contains("منقضی")) {
-                performLogout()
-            } else if (notifyUser) {
-                toast(m)
+            if (notifyUser) {
+                toast(e.message.orEmpty())
             }
         }
     }
@@ -2920,7 +2930,9 @@ class MainActivity : Activity() {
                 p.upMBps = prev.upMBps
             }
         }
+        vault.boundDeviceId = settings.deviceId
         vault.accountProfiles = res.lockedProfiles.toMutableList()
+        storage.saveSettings(settings)
         storage.saveVault(vault)
 
         rebuildCombinedProfiles()
@@ -2938,6 +2950,7 @@ class MainActivity : Activity() {
         if (::tutorialOverlay.isInitialized) tutorialOverlay.visibility = View.GONE
         stopVpnService()
         vault.sessionToken = ""
+        vault.boundDeviceId = ""
         vault.account = null
         vault.accountProfiles.clear()
         storage.saveVault(vault)
@@ -3697,6 +3710,12 @@ class MainActivity : Activity() {
     }
 
     private fun launchApkPackageInstaller(apkFile: File) {
+        if (vault.sessionToken.isNotBlank()) {
+            vault.boundDeviceId = settings.deviceId
+        }
+        storage.saveSettings(settings)
+        storage.saveVault(vault)
+
         uiScope.launch {
             try {
                 withContext(Dispatchers.IO) {
