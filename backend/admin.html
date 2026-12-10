@@ -7,6 +7,7 @@
   <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet">
   <style>
     :root {
+      color-scheme: dark;
       --bg-canvas: #080c14;
       --bg-sidebar: #0c1220;
       --bg-card: #111827;
@@ -38,6 +39,7 @@
     }
 
     body.light {
+      color-scheme: light;
       --bg-canvas: #eef2f6;
       --bg-sidebar: #ffffff;
       --bg-card: #ffffff;
@@ -652,6 +654,37 @@
       background: var(--bg-hover);
       color: var(--text-primary);
       border-color: var(--border-strong);
+    }
+
+    body.light .btn-ghost {
+      background: #eef2f7;
+      color: #1e293b;
+      border-color: #cbd5e1;
+    }
+
+    body.light .btn-ghost:hover:not(:disabled) {
+      background: #fef3c7;
+      color: #92400e;
+      border-color: #f59e0b;
+    }
+
+    body.light .flt-chip:not(.active) {
+      background: #eef2f7;
+      color: #334155;
+      border-color: #cbd5e1;
+    }
+
+    body.light .code-pill {
+      background: #fffbeb;
+      color: #b45309;
+      border-color: #fcd34d;
+    }
+
+    body.light .dev-mini-chip,
+    body.light .nav-count {
+      background: #f1f5f9;
+      color: #1e293b;
+      border-color: #cbd5e1;
     }
 
     .btn-outline {
