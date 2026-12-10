@@ -1170,24 +1170,42 @@ class MainActivity : Activity() {
         root.addView(warpRow)
 
         // Bottom Animated Frosted Server Selector Dock + Aurora Shimmer + Pull-Up Grabber + Dual-Chevron Orb (Matches Windows 1-to-1!)
-        val serverDockFrame = FrameLayout(this).apply {
-            background = makeRoundedBox(bgCardElevated, "#5E818CF8", 20f)
-            clipChildren = true
-            clipToPadding = true
-            setOnClickListener { openServersSheetAnimated() }
-        }
-        tourServerSelector = serverDockFrame
-        serverDockFrame.addView(
-            ServerDockShimmerView(this),
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        )
-
+        val dockShimmerView = ServerDockShimmerView(this)
         val serverSelector = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14f), dp(13f), dp(14f), dp(11f))
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
+        val serverDockFrame = object : FrameLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = MeasureSpec.getSize(widthMeasureSpec)
+                serverSelector.measure(
+                    MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                )
+                val exactH = serverSelector.measuredHeight
+                dockShimmerView.measure(
+                    MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(exactH, MeasureSpec.EXACTLY)
+                )
+                setMeasuredDimension(w, exactH)
+            }
+        }.apply {
+            background = makeRoundedBox(bgCardElevated, "#5E818CF8", 20f)
+            clipChildren = true
+            clipToPadding = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener { openServersSheetAnimated() }
+        }
+        tourServerSelector = serverDockFrame
+        serverDockFrame.addView(
+            dockShimmerView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
         activeFlagView = CountryFlagView(this).apply {
             isCircular = false
             layoutParams = LinearLayout.LayoutParams(dp(46f), dp(31f)).apply { marginEnd = dp(12f) }

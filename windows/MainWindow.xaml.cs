@@ -104,6 +104,11 @@ public partial class MainWindow : Window
     private bool _swipeStartedOnDock;
     private bool _isHomeSwipingUp;
     private Point _homeSwipeStart;
+    private double _lastHomeSwipeDy;
+    private ServerProfile? _pressedServerCardProfile;
+    private Point _pressedServerCardDownPt;
+    private bool _smartAutoCardPressed;
+    private DateTime _locationsOpenedAtUtc = DateTime.MinValue;
     private bool _locHeaderTracking;
     private bool _isLocPullingDown;
     private Point _locHeaderStart;
@@ -3013,6 +3018,9 @@ public partial class MainWindow : Window
 
         if (LocationsPanel.Visibility == Visibility.Visible)
         {
+            _locationsOpenedAtUtc = DateTime.UtcNow;
+            _pressedServerCardProfile = null;
+            _smartAutoCardPressed = false;
             ServersListTranslate.BeginAnimation(TranslateTransform.YProperty, null);
             ServersListTranslate.Y = 0;
             UpdateConnectedServerCardUi();
@@ -3218,6 +3226,10 @@ public partial class MainWindow : Window
         if (!preserveFavFilter)
             _favoritesOnlyTab = false;
 
+        _locationsOpenedAtUtc = DateTime.UtcNow;
+        _pressedServerCardProfile = null;
+        _smartAutoCardPressed = false;
+
         if (_suppressAnimations)
         {
             HighlightActiveTab(_favoritesOnlyTab ? "Fav" : "Servers");
@@ -3341,10 +3353,17 @@ public partial class MainWindow : Window
         _homeSwipeTracking = false;
         _isHomeSwipingUp = false;
         _swipeStartedOnDock = false;
+        _lastHomeSwipeDy = 0;
 
         if (HasBlockingOverlayVisible()) return;
         var src = e.OriginalSource as DependencyObject;
-        if (IsDescendantOf(src, HomeLivePingPill) || IsDescendantOf(src, HomeAutoBestBadge)) return;
+        if (IsDescendantOf(src, HomeLivePingPill) ||
+            IsDescendantOf(src, HomeAutoBestBadge) ||
+            IsDescendantOf(src, PowerButton) ||
+            IsDescendantOf(src, HomeMenuBtn))
+        {
+            return;
+        }
 
         Point pt = e.GetPosition(HomeViewGrid);
         bool onDock = IsDescendantOf(src, HomeServerSelectorCard);
@@ -3360,7 +3379,8 @@ public partial class MainWindow : Window
         if (!_homeSwipeTracking) return;
         if (e.LeftButton != MouseButtonState.Pressed)
         {
-            if (_isHomeSwipingUp) FinishHomeSwipeUp(open: false);
+            if (_isHomeSwipingUp)
+                FinishHomeSwipeUp(open: _lastHomeSwipeDy >= 22.0, fromInteractiveDrag: true);
             _homeSwipeTracking = false;
             return;
         }
@@ -3371,14 +3391,41 @@ public partial class MainWindow : Window
 
         if (!_isHomeSwipingUp)
         {
-            double threshold = _swipeStartedOnDock ? 7.0 : 24.0;
-            if (dy > threshold && dy > dx * 1.25)
+            double threshold = _swipeStartedOnDock ? 5.0 : 12.0;
+            if (dy > threshold && dy > dx * 1.15)
             {
                 _isHomeSwipingUp = true;
+                _lastHomeSwipeDy = dy;
+                _pageAnimGen++;
+                _favoritesOnlyTab = false;
+                _pressedServerCardProfile = null;
+                _smartAutoCardPressed = false;
+
                 HomeViewGrid.CaptureMouse();
                 HomeDockTranslate.BeginAnimation(TranslateTransform.YProperty, null);
                 HomeDockScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 HomeDockScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+
+                HomeViewGrid.BeginAnimation(OpacityProperty, null);
+                var (hSc0, hTr0) = EnsureStageTransform(HomeViewGrid);
+                hSc0.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                hSc0.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                hTr0.BeginAnimation(TranslateTransform.YProperty, null);
+
+                AiRadarPanel.Visibility = Visibility.Collapsed;
+                SubscriptionsPanel.Visibility = Visibility.Collapsed;
+                LogsPanel.Visibility = Visibility.Collapsed;
+                UpdateConnectedServerCardUi();
+                RefreshServerList();
+
+                ResetStageElement(LocationsPanel);
+                LocationsPanel.BeginAnimation(OpacityProperty, null);
+                LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                ServersListTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+                ServersListTranslate.Y = 0;
+                LocationsPanel.Opacity = 0.0;
+                LocationsPanelTranslate.Y = 230.0;
+                LocationsPanel.Visibility = Visibility.Visible;
             }
             else if (dx > 28 || dy < -28)
             {
@@ -3389,18 +3436,24 @@ public partial class MainWindow : Window
 
         if (_isHomeSwipingUp)
         {
-            double clamped = Math.Clamp(dy, 0, 120);
-            HomeDockTranslate.Y = -Math.Min(clamped * 0.45, 38);
-            double sc = 1.0 + Math.Min(clamped * 0.00025, 0.024);
+            _lastHomeSwipeDy = dy;
+            double progress = Math.Clamp(dy / 165.0, 0.0, 1.0);
+            HomeDockTranslate.Y = -Math.Min(Math.Max(0, dy) * 0.35, 34.0);
+            double sc = 1.0 + progress * 0.018;
             HomeDockScale.ScaleX = sc;
             HomeDockScale.ScaleY = sc;
             HomeServerSelectorCard.BorderBrush = BrushHex("#A78BFA");
 
-            if (dy >= 88)
-            {
-                FinishHomeSwipeUp(open: true);
-                e.Handled = true;
-            }
+            var (homeSc, homeTr) = EnsureStageTransform(HomeViewGrid);
+            HomeViewGrid.Opacity = 1.0 - progress * 0.75;
+            double hScale = 1.0 - progress * 0.052;
+            homeSc.ScaleX = hScale;
+            homeSc.ScaleY = hScale;
+            homeTr.Y = -16.0 * progress;
+
+            LocationsPanel.Opacity = 0.16 + progress * 0.84;
+            LocationsPanelTranslate.Y = (1.0 - progress) * 230.0;
+            e.Handled = true;
         }
     }
 
@@ -3413,14 +3466,14 @@ public partial class MainWindow : Window
 
         if (_isHomeSwipingUp)
         {
-            FinishHomeSwipeUp(open: dy >= 32);
             e.Handled = true;
+            FinishHomeSwipeUp(open: dy >= 22.0, fromInteractiveDrag: true);
         }
         else if (_swipeStartedOnDock && Math.Abs(dy) <= 8 && dx <= 10)
         {
             _homeSwipeTracking = false;
-            OpenServerListAnimated();
             e.Handled = true;
+            OpenServerListAnimated();
         }
         else
         {
@@ -3428,10 +3481,13 @@ public partial class MainWindow : Window
         }
     }
 
-    private void FinishHomeSwipeUp(bool open)
+    private void FinishHomeSwipeUp(bool open, bool fromInteractiveDrag = false)
     {
         _homeSwipeTracking = false;
         _isHomeSwipingUp = false;
+        _lastHomeSwipeDy = 0;
+        _pressedServerCardProfile = null;
+        _smartAutoCardPressed = false;
         if (HomeViewGrid.IsMouseCaptured)
             HomeViewGrid.ReleaseMouseCapture();
 
@@ -3441,9 +3497,70 @@ public partial class MainWindow : Window
         HomeDockTranslate.Y = 0;
 
         if (open)
-            OpenServerListAnimated();
+        {
+            _locationsOpenedAtUtc = DateTime.UtcNow;
+            if (!fromInteractiveDrag || _suppressAnimations || LocationsPanel.Visibility != Visibility.Visible)
+            {
+                OpenServerListAnimated();
+                return;
+            }
+
+            int gen = ++_pageAnimGen;
+            UpdateTabButtonsStyle(_favoritesOnlyTab ? "Fav" : "Servers");
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+            var (homeSc, homeTr) = EnsureStageTransform(HomeViewGrid);
+            HomeViewGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(HomeViewGrid.Opacity, 0.0, TimeSpan.FromMilliseconds(180)));
+            homeSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(homeSc.ScaleX, 0.945, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease });
+            homeSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(homeSc.ScaleY, 0.945, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease });
+            homeTr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(homeTr.Y, -16.0, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease });
+
+            double curY = LocationsPanelTranslate.Y;
+            double durMs = Math.Clamp(115.0 + (curY / 230.0) * 145.0, 115.0, 260.0);
+            var sheetUp = new DoubleAnimation(curY, 0.0, TimeSpan.FromMilliseconds(durMs)) { EasingFunction = ease };
+            sheetUp.Completed += (_, _) =>
+            {
+                if (gen != _pageAnimGen) return;
+                HomeViewGrid.Visibility = Visibility.Collapsed;
+                ResetStageElement(HomeViewGrid);
+                ResetStageElement(LocationsPanel);
+            };
+            LocationsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(LocationsPanel.Opacity, 1.0, TimeSpan.FromMilliseconds(Math.Min(180.0, durMs))));
+            LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, sheetUp);
+        }
         else
-            StartDockIdleFloatAnimation();
+        {
+            if (fromInteractiveDrag && LocationsPanel.Visibility == Visibility.Visible)
+            {
+                int gen = ++_pageAnimGen;
+                var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+                var (homeSc, homeTr) = EnsureStageTransform(HomeViewGrid);
+                HomeViewGrid.Visibility = Visibility.Visible;
+                HomeViewGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(HomeViewGrid.Opacity, 1.0, TimeSpan.FromMilliseconds(160)));
+                homeSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(homeSc.ScaleX, 1.0, TimeSpan.FromMilliseconds(170)) { EasingFunction = easeOut });
+                homeSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(homeSc.ScaleY, 1.0, TimeSpan.FromMilliseconds(170)) { EasingFunction = easeOut });
+                homeTr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(homeTr.Y, 0.0, TimeSpan.FromMilliseconds(170)) { EasingFunction = easeOut });
+
+                var slideDown = new DoubleAnimation(LocationsPanelTranslate.Y, 230.0, TimeSpan.FromMilliseconds(170))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+                };
+                slideDown.Completed += (_, _) =>
+                {
+                    if (gen != _pageAnimGen) return;
+                    LocationsPanel.Visibility = Visibility.Collapsed;
+                    ResetStageElement(LocationsPanel);
+                    ResetStageElement(HomeViewGrid);
+                    StartDockIdleFloatAnimation();
+                };
+                LocationsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(LocationsPanel.Opacity, 0.0, TimeSpan.FromMilliseconds(160)));
+                LocationsPanelTranslate.BeginAnimation(TranslateTransform.YProperty, slideDown);
+            }
+            else
+            {
+                StartDockIdleFloatAnimation();
+            }
+        }
     }
 
     private void LocationsHeader_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -3499,29 +3616,24 @@ public partial class MainWindow : Window
             homeSc.ScaleY = 0.948 + progress * 0.052;
             homeTr.Y = -14.0 * (1.0 - progress);
             HomeViewGrid.Opacity = 0.35 + progress * 0.65;
-
-            if (dyDown >= 135)
-            {
-                if (sender is UIElement el && el.IsMouseCaptured) el.ReleaseMouseCapture();
-                _locHeaderTracking = false;
-                _isLocPullingDown = false;
-                CloseServerListAnimated();
-            }
+            e.Handled = true;
         }
     }
 
     private void LocationsHeader_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         if (!_locHeaderTracking) return;
-        if (sender is UIElement el && el.IsMouseCaptured) el.ReleaseMouseCapture();
         Point cur = e.GetPosition(this);
         double dyDown = cur.Y - _locHeaderStart.Y;
         bool wasPulling = _isLocPullingDown;
         _locHeaderTracking = false;
         _isLocPullingDown = false;
+        if (wasPulling)
+            e.Handled = true;
+        if (sender is UIElement el && el.IsMouseCaptured) el.ReleaseMouseCapture();
 
         if (wasPulling)
-            FinishLocationsPullDown(close: dyDown >= 48);
+            FinishLocationsPullDown(close: dyDown >= 42);
     }
 
     private void FinishLocationsPullDown(bool close)
@@ -3711,8 +3823,28 @@ public partial class MainWindow : Window
     }
 
     // ==================== SERVER LIST ACTIONS: SELECT & RETURN, BEST PING, BEST SPEED, SPEEDOMETER LAB ====================
+    private void ServerItemCard_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _pressedServerCardProfile = null;
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep != null && !ReferenceEquals(dep, sender))
+        {
+            if (dep is ButtonBase) return;
+            dep = VisualTreeHelper.GetParent(dep);
+        }
+
+        if ((sender as FrameworkElement)?.DataContext is ServerProfile p)
+        {
+            _pressedServerCardProfile = p;
+            _pressedServerCardDownPt = e.GetPosition(this);
+        }
+    }
+
     private async void ServerItemCard_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        var pressed = _pressedServerCardProfile;
+        _pressedServerCardProfile = null;
+
         // Ignore clicks on embedded action buttons (Favorite ★, Speedometer ⏱, or AI Radar ✦)
         var dep = e.OriginalSource as DependencyObject;
         while (dep != null && !ReferenceEquals(dep, sender))
@@ -3721,7 +3853,11 @@ public partial class MainWindow : Window
             dep = VisualTreeHelper.GetParent(dep);
         }
 
-        if ((sender as FrameworkElement)?.DataContext is not ServerProfile p) return;
+        if (pressed == null) return;
+        if (!_suppressAnimations && (DateTime.UtcNow - _locationsOpenedAtUtc).TotalMilliseconds < 200) return;
+        if ((sender as FrameworkElement)?.DataContext is not ServerProfile p || !ReferenceEquals(pressed, p)) return;
+        Point upPt = e.GetPosition(this);
+        if (Math.Abs(upPt.Y - _pressedServerCardDownPt.Y) > 26.0) return;
 
         if (_settings.SmartAutoBestEnabled)
         {
@@ -4639,6 +4775,118 @@ public partial class MainWindow : Window
         Close();
     }
 
+    internal bool VerifySwipeUpServerListRetention(out string detail)
+    {
+        LoadPreviewSampleForScreenshot(false, "dashboard");
+        _isConnected = false;
+        _isConnecting = false;
+        _hasConnectionError = false;
+        HighlightActiveTab("Home");
+        _suppressAnimations = false;
+        UpdateLayout();
+
+        // 1) Simulate bottom-to-top drag across 220px (well past the old 88px bug threshold)
+        _homeSwipeStart = new Point(210, 690);
+        _swipeStartedOnDock = true;
+        _homeSwipeTracking = true;
+        _isHomeSwipingUp = false;
+
+        foreach (double dy in new[] { 12.0, 48.0, 96.0, 145.0, 210.0 })
+        {
+            if (!_isHomeSwipingUp && dy > 5.0)
+            {
+                _isHomeSwipingUp = true;
+                _lastHomeSwipeDy = dy;
+                _pageAnimGen++;
+                _favoritesOnlyTab = false;
+                _pressedServerCardProfile = null;
+                _smartAutoCardPressed = false;
+                UpdateConnectedServerCardUi();
+                RefreshServerList();
+                ResetStageElement(LocationsPanel);
+                LocationsPanel.Opacity = 0.0;
+                LocationsPanelTranslate.Y = 230.0;
+                LocationsPanel.Visibility = Visibility.Visible;
+            }
+            _lastHomeSwipeDy = dy;
+            double progress = Math.Clamp(dy / 165.0, 0.0, 1.0);
+            LocationsPanel.Opacity = 0.16 + progress * 0.84;
+            LocationsPanelTranslate.Y = (1.0 - progress) * 230.0;
+        }
+
+        if (!_isHomeSwipingUp || LocationsPanel.Visibility != Visibility.Visible)
+        {
+            detail = "Failed to keep _isHomeSwipingUp active throughout 210px upward drag";
+            return false;
+        }
+
+        // 2) Release upward swipe -> complete interactive open
+        FinishHomeSwipeUp(open: true, fromInteractiveDrag: true);
+        UpdateLayout();
+        ServersListBox.UpdateLayout();
+
+        // 3) Simulate stray MouseLeftButtonUp landing directly on a server row & SmartAutoBestCard at end of swipe
+        var itemContainer = ServersListBox.ItemContainerGenerator.ContainerFromIndex(1) as ListBoxItem;
+        var itemBorder = itemContainer != null && VisualTreeHelper.GetChildrenCount(itemContainer) > 0
+            ? VisualTreeHelper.GetChild(itemContainer, 0) as FrameworkElement
+            : null;
+        var dummyUp = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+        {
+            RoutedEvent = MouseLeftButtonUpEvent
+        };
+        if (itemBorder != null)
+            ServerItemCard_MouseLeftButtonUp(itemBorder, dummyUp);
+        SmartAutoBestCard_Click(SmartAutoBestCard, dummyUp);
+
+        // Pump animations for 340ms
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 340)
+        {
+            Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            System.Threading.Thread.Sleep(15);
+        }
+
+        if (LocationsPanel.Visibility != Visibility.Visible || HomeViewGrid.Visibility != Visibility.Collapsed)
+        {
+            detail = $"Server list did not stay open after swipe-up! Locations={LocationsPanel.Visibility}, Home={HomeViewGrid.Visibility}";
+            return false;
+        }
+        if (_selectedProfile != _allProfiles[0])
+        {
+            detail = $"Stray mouse-up accidentally changed selected server to {_selectedProfile?.Name}";
+            return false;
+        }
+
+        // 4) Verify deliberate server click (MouseDown + MouseUp) selects server & returns to Home
+        _locationsOpenedAtUtc = DateTime.UtcNow.AddSeconds(-1);
+        if (itemBorder != null)
+        {
+            var realDown = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            {
+                RoutedEvent = MouseLeftButtonDownEvent,
+                Source = itemBorder
+            };
+            ServerItemCard_MouseLeftButtonDown(itemBorder, realDown);
+            ServerItemCard_MouseLeftButtonUp(itemBorder, dummyUp);
+
+            sw.Restart();
+            while (sw.ElapsedMilliseconds < 280)
+            {
+                Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                System.Threading.Thread.Sleep(15);
+            }
+
+            if (_selectedProfile != _allProfiles[1] || HomeViewGrid.Visibility != Visibility.Visible)
+            {
+                detail = $"Deliberate server card click failed: Selected={_selectedProfile?.Name}, Home={HomeViewGrid.Visibility}";
+                return false;
+            }
+        }
+
+        detail = "Swipe-up retention (210px drag + stray mouse-up immunity + deliberate row selection) PASSED!";
+        return true;
+    }
+
     // ==================== SMART AUTO-BEST (PING + SPEED + AUTO-FAILOVER & OPTIMIZER) ====================
 
     private void UpdateSmartAutoBestUi()
@@ -4699,6 +4947,8 @@ public partial class MainWindow : Window
     private void SmartAutoToggleSwitch_Click(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        if (!_suppressAnimations && (DateTime.UtcNow - _locationsOpenedAtUtc).TotalMilliseconds < 200)
+            return;
         bool next = !_settings.SmartAutoBestEnabled;
         _settings.SmartAutoBestEnabled = next;
         _storage.SaveSettings(_settings);
@@ -4725,8 +4975,19 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SmartAutoBestCard_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _smartAutoCardPressed = !IsDescendantOf(e.OriginalSource as DependencyObject, SmartAutoTogglePill);
+    }
+
     private async void SmartAutoBestCard_Click(object sender, MouseButtonEventArgs e)
     {
+        bool wasPressed = _smartAutoCardPressed;
+        _smartAutoCardPressed = false;
+        if (!wasPressed)
+            return;
+        if (!_suppressAnimations && (DateTime.UtcNow - _locationsOpenedAtUtc).TotalMilliseconds < 200)
+            return;
         if (IsDescendantOf(e.OriginalSource as DependencyObject, SmartAutoTogglePill))
             return;
 

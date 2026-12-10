@@ -1213,6 +1213,14 @@ class AnimatedPullUpOrbView(context: Context) : View(context) {
         syncAnim()
     }
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val def = context.dp(36f)
+        setMeasuredDimension(
+            resolveSize(def, widthMeasureSpec),
+            resolveSize(def, heightMeasureSpec)
+        )
+    }
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
@@ -1314,6 +1322,16 @@ class ServerDockShimmerView(context: Context) : View(context) {
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         syncAnim()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+            MeasureSpec.getSize(heightMeasureSpec)
+        } else {
+            0
+        }
+        setMeasuredDimension(w, h)
     }
 
     override fun onDraw(canvas: Canvas) {

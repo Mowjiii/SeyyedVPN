@@ -153,6 +153,19 @@ public static class SelfTestRunner
             }
 
             sb.AppendLine("ALL 42 CONFIG CHECKS (7 PROTOCOLS x 2 MODES x 3 WARP MODES) PASSED WITH EXIT CODE 0!");
+
+            var uiWin = new MainWindow();
+            uiWin.Show();
+            uiWin.UpdateLayout();
+            bool swipeOk = uiWin.VerifySwipeUpServerListRetention(out string swipeDetail);
+            uiWin.ForceCleanDisposeForTest();
+            sb.AppendLine(swipeDetail);
+            if (!swipeOk)
+            {
+                File.WriteAllText(logPath, sb.ToString());
+                return 6;
+            }
+
             File.WriteAllText(logPath, sb.ToString());
             return 0;
         }
