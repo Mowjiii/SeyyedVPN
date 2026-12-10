@@ -38,30 +38,30 @@
     }
 
     body.light {
-      --bg-canvas: #f1f5f9;
+      --bg-canvas: #eef2f6;
       --bg-sidebar: #ffffff;
       --bg-card: #ffffff;
-      --bg-card-alt: #f8fafc;
-      --bg-input: #f1f5f9;
-      --bg-hover: rgba(217, 119, 6, 0.07);
-      --border: rgba(15, 23, 42, 0.10);
-      --border-strong: rgba(217, 119, 6, 0.35);
+      --bg-card-alt: #f1f5f9;
+      --bg-input: #f8fafc;
+      --bg-hover: rgba(217, 119, 6, 0.09);
+      --border: rgba(15, 23, 42, 0.14);
+      --border-strong: rgba(217, 119, 6, 0.42);
       --text-primary: #0f172a;
-      --text-secondary: #334155;
-      --text-muted: #64748b;
+      --text-secondary: #1e293b;
+      --text-muted: #475569;
       --accent: #d97706;
       --accent-hover: #b45309;
-      --accent-soft: rgba(217, 119, 6, 0.11);
+      --accent-soft: rgba(217, 119, 6, 0.13);
       --accent-ink: #ffffff;
-      --ok: #059669;
-      --ok-soft: rgba(5, 150, 105, 0.11);
-      --info: #0284c7;
-      --info-soft: rgba(2, 132, 199, 0.11);
-      --warn: #d97706;
-      --warn-soft: rgba(217, 119, 6, 0.12);
-      --danger: #e11d48;
-      --danger-soft: rgba(225, 29, 72, 0.10);
-      --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.06);
+      --ok: #047857;
+      --ok-soft: rgba(4, 120, 87, 0.12);
+      --info: #0369a1;
+      --info-soft: rgba(3, 105, 161, 0.12);
+      --warn: #b45309;
+      --warn-soft: rgba(217, 119, 6, 0.14);
+      --danger: #be123c;
+      --danger-soft: rgba(190, 18, 60, 0.11);
+      --shadow-card: 0 6px 20px rgba(15, 23, 42, 0.06);
     }
 
     * {
@@ -543,6 +543,18 @@
       height: 40px;
     }
 
+    select option {
+      background: var(--bg-card);
+      color: var(--text-primary);
+    }
+
+    .search-box input:not([type="checkbox"]):not([type="file"]) {
+      margin-top: 0;
+      height: 38px;
+      padding-right: 38px;
+      padding-left: 12px;
+    }
+
     input[type="file"] {
       width: 100%;
       background: var(--bg-input);
@@ -687,7 +699,7 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      min-width: 820px;
+      min-width: 720px;
     }
 
     thead th {
@@ -695,14 +707,14 @@
       color: var(--text-muted);
       font-size: 11.8px;
       font-weight: 800;
-      padding: 12px 14px;
+      padding: 11px 12px;
       text-align: right;
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
     }
 
     tbody td {
-      padding: 13px 14px;
+      padding: 12px 12px;
       border-bottom: 1px solid var(--border);
       vertical-align: middle;
       text-align: right;
@@ -728,8 +740,8 @@
     .actions-wrap {
       display: flex;
       align-items: center;
-      flex-wrap: nowrap;
-      gap: 6px;
+      flex-wrap: wrap;
+      gap: 5px;
     }
 
     /* ==================== BADGES, PILLS & DEVICE CHIPS ==================== */
@@ -1271,7 +1283,7 @@
           <div class="stat-card" style="--stat-accent: #14b8a6;">
             <div class="stat-head"><span>پنل اصلی PasarGuard</span><span>⚡</span></div>
             <div id="stPgTotal" class="stat-val">—</div>
-            <div class="stat-foot">کل کاربران / آنلاین در پنل</div>
+            <div id="stPgOnlineSub" class="stat-foot">کل کاربران پنل</div>
           </div>
         </div>
 
@@ -1303,11 +1315,9 @@
             <table>
               <thead>
                 <tr>
-                  <th>حساب کاربری و نقش</th>
-                  <th>یوزرنیم ورود به اپ</th>
+                  <th>حساب کاربری، یوزرنیم اپ و نقش</th>
                   <th>کد اختصاصی / سهمیه زیرمجموعه</th>
                   <th>دستگاه‌های متصل و نسخه اپ</th>
-                  <th>وضعیت</th>
                   <th>مدیریت سریع</th>
                 </tr>
               </thead>
@@ -1787,7 +1797,7 @@
       return '<span class="badge bg-info">کد مجاز ثبت‌شده</span>';
     }
     if (!d.app_version && !d.app_version_code) {
-      return '<span class="badge bg-warn" title="قبل از نسخه ۳.۴.۳">قدیمی (&lt;3.4.3)</span>';
+      return '<span class="badge bg-warn" title="نسخه قبل از v3.4.3">⚠ نسخه قدیمی</span>';
     }
     const verTxt = `v${escHtml(d.app_version || '?')} (${d.app_version_code || 0})`;
     if (d.is_latest_version) {
@@ -1820,7 +1830,8 @@
       document.getElementById('stDevicesSub').textContent = `💻 ویندوز: ${d.stats.windows_devices ?? 0}  •  📱 اندروید: ${d.stats.android_devices ?? 0}`;
       document.getElementById('stAppLiveVer').textContent = `${d.stats.online_devices ?? 0} آنلاین`;
       document.getElementById('stOutdatedSub').textContent = `نسخه قدیمی اپ: ${d.stats.outdated_devices ?? 0} دستگاه`;
-      document.getElementById('stPgTotal').textContent = `${d.pasarguard?.total_user ?? '—'} / ${d.pasarguard?.online_users ?? '—'}`;
+      document.getElementById('stPgTotal').textContent = d.pasarguard?.total_user ?? '—';
+      document.getElementById('stPgOnlineSub').textContent = `🟢 آنلاین در پنل: ${d.pasarguard?.online_users ?? '—'} کاربر`;
 
       document.getElementById('navCntUsers').textContent = allAccountsCache.length;
       document.getElementById('navCntDevices').textContent = allDevicesCache.length;
@@ -1895,7 +1906,7 @@
     });
 
     if (!filtered.length) {
-      tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--text-muted);">حسابی مطابق فیلتر یا جستجوی فعلی یافت نشد.</td></tr>';
+      tb.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:28px;color:var(--text-muted);">حسابی مطابق فیلتر یا جستجوی فعلی یافت نشد.</td></tr>';
       return;
     }
 
@@ -1905,21 +1916,27 @@
       const maxDev = isSub ? 1 : (a.max_devices || 3);
       const hasOnline = devs.some(dv => dv.is_online_now);
 
-      // Column 1: Identity & Role Hierarchy
+      // Column 1: Combined Identity, App Username, Status & Role Hierarchy
       const titleName = isSub
         ? escHtml(a.parent_pg_username || 'اشتراک والد')
         : escHtml(a.pg_username);
+      const appUserChip = a.app_username
+        ? `<span class="badge bg-neutral mono">@${escHtml(a.app_username)}</span>`
+        : '<span class="badge bg-neutral">بدون یوزر اپ</span>';
+      const statusChip = a.is_blocked
+        ? '<span class="badge bg-err">⛔ مسدود</span>'
+        : '<span class="badge bg-ok">✓ فعال</span>';
       const roleBadges = isSub
         ? `<span class="badge bg-info">↳ 👤 زیرمجموعهٔ ${escHtml(a.parent_app_username || a.parent_pg_username || ('#' + a.parent_account_id))}</span>${a.note ? `<span class="badge bg-neutral">${escHtml(a.note)}</span>` : ''}`
         : `<span class="badge bg-ok">👑 ادمین اصلی لینک</span>`;
 
-      // Column 3: Access Code OR Sub-User Dedicated Quota Progress
-      let col3Html = '';
+      // Column 2: Access Code OR Sub-User Dedicated Quota Progress
+      let col2Html = '';
       if (isSub) {
         const usedB = Number(a.sub_used_bytes || 0);
         const quotaB = Number(a.sub_quota_bytes || 0);
         const pct = quotaB > 0 ? Math.min(100, Math.round((usedB / quotaB) * 100)) : 0;
-        col3Html = `
+        col2Html = `
           <div style="display:flex;flex-direction:column;gap:3px;">
             <div style="display:flex;align-items:center;gap:8px;">
               <span class="mono" style="font-size:12px;font-weight:800;color:var(--text-primary);">${fmtBytes(usedB)} / ${fmtBytes(quotaB)}</span>
@@ -1932,7 +1949,7 @@
       } else {
         const subCnt = a.sub_users_count || 0;
         const maxSub = a.max_sub_users ?? 3;
-        col3Html = `
+        col2Html = `
           <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;">
             <div style="display:flex;align-items:center;gap:6px;">
               <span class="code-pill" title="کلیک برای کپی کد ورود" onclick="copyText('${escHtml(a.access_code)}','کد اختصاصی کپی شد!')">📋 ${escHtml(a.access_code)}</span>
@@ -1945,7 +1962,7 @@
         `;
       }
 
-      // Column 4: Compact Non-Overlapping Device Stack (shows up to 2 inline + modal button)
+      // Column 3: Compact Non-Overlapping Device Stack (shows up to 2 inline + modal button)
       const shownDevs = devs.slice(0, 2);
       const extraCount = Math.max(0, devs.length - 2);
       const devPillsHtml = shownDevs.length
@@ -1967,37 +1984,29 @@
         <tr class="${rowClasses}">
           <td>
             <div class="user-cell">
-              <div class="user-primary">
+              <div class="user-primary" style="flex-wrap:wrap;gap:6px;">
                 ${hasOnline ? '<span class="dot-online" title="آنلاین"></span>' : ''}
                 <span>${titleName}</span>
+                ${appUserChip}
+                ${statusChip}
               </div>
               <div class="user-meta-row">${roleBadges}</div>
             </div>
           </td>
-          <td>
-            ${a.app_username
-              ? `<span class="mono" style="font-weight:800;font-size:13.2px;color:var(--text-primary);">@${escHtml(a.app_username)}</span>`
-              : '<span class="badge bg-neutral">ثبت‌نشده</span>'}
-          </td>
-          <td>${col3Html}</td>
+          <td>${col2Html}</td>
           <td>
             <div class="dev-stack">
               <div class="dev-summary-line">
-                <span class="badge ${a.active_devices >= maxDev ? 'bg-warn' : 'bg-ok'}">${a.active_devices} / ${maxDev} دستگاه</span>
+                <span class="badge ${a.active_devices >= maxDev ? 'bg-warn' : 'bg-ok'}">${a.active_devices} از ${maxDev} دستگاه</span>
                 <button type="button" class="btn btn-xs btn-ghost" onclick="openAccDevicesModal(${a.id})">📱 مدیریت و کدها</button>
               </div>
               ${devPillsHtml}
             </div>
           </td>
           <td>
-            ${a.is_blocked
-              ? '<span class="badge bg-err">⛔ مسدود</span>'
-              : '<span class="badge bg-ok">✓ فعال</span>'}
-          </td>
-          <td>
             <div class="actions-wrap">
               ${!isSub ? `<button type="button" class="btn btn-xs btn-ghost" title="تنظیم سقف کاربران زیرمجموعه" onclick="openMaxSubModal(${a.id}, ${a.max_sub_users ?? 3}, '${escHtml(a.app_username || a.pg_username)}')">👥 سقف</button>` : ''}
-              <button type="button" class="btn btn-xs btn-ghost" title="پاک‌سازی همه دستگاه‌های فعال این حساب" onclick="resetDevs(${a.id})">↺ ریست دیوایس</button>
+              <button type="button" class="btn btn-xs btn-ghost" title="پاک‌سازی همه دستگاه‌های فعال این حساب" onclick="resetDevs(${a.id})">↺ ریست</button>
               <button type="button" class="btn btn-xs ${a.is_blocked ? 'btn-ok-soft' : 'btn-ghost'}" onclick="toggleBlk(${a.id})">${a.is_blocked ? '▶ رفع مسدودی' : '⏸ مسدود'}</button>
               <button type="button" class="btn btn-xs btn-danger-soft" title="حذف کامل حساب" onclick="delAcc(${a.id})">🗑</button>
             </div>
