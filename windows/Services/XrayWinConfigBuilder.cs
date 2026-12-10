@@ -67,7 +67,13 @@ public static class XrayWinConfigBuilder
             ["tag"] = "local-in",
             ["port"] = localSocksOrMixedPort,
             ["listen"] = "127.0.0.1",
-            ["protocol"] = socksWithUdp ? "socks" : "mixed"
+            ["protocol"] = socksWithUdp ? "socks" : "mixed",
+            ["sniffing"] = new JsonObject
+            {
+                ["enabled"] = true,
+                ["routeOnly"] = false,
+                ["destOverride"] = new JsonArray("http", "tls")
+            }
         };
         if (socksWithUdp)
         {
@@ -96,10 +102,23 @@ public static class XrayWinConfigBuilder
             };
         }
 
+        var singleDnsServers = new JsonArray("tcp://8.8.8.8", "tcp://1.1.1.1");
+        if (isDomainAddr && string.IsNullOrWhiteSpace(preResolvedServerIp))
+        {
+            singleDnsServers.Add(new JsonObject
+            {
+                ["address"] = "8.8.4.4",
+                ["domains"] = new JsonArray($"full:{cleanAddr}"),
+                ["queryStrategy"] = "UseIP",
+                ["skipFallback"] = true
+            });
+        }
+
         var dnsObj = new JsonObject
         {
             ["tag"] = "dns-internal",
-            ["servers"] = new JsonArray("tcp://8.8.8.8", "tcp://1.1.1.1")
+            ["queryStrategy"] = "UseIPv4",
+            ["servers"] = singleDnsServers
         };
         if (!string.IsNullOrWhiteSpace(preResolvedServerIp) && isDomainAddr)
         {
@@ -124,7 +143,14 @@ public static class XrayWinConfigBuilder
                     {
                         ["type"] = "field",
                         ["inboundTag"] = new JsonArray("dns-internal"),
+                        ["ip"] = new JsonArray("8.8.4.4/32"),
                         ["outboundTag"] = "direct"
+                    },
+                    new JsonObject
+                    {
+                        ["type"] = "field",
+                        ["inboundTag"] = new JsonArray("dns-internal"),
+                        ["outboundTag"] = "proxy"
                     }
                 }
             }
@@ -252,6 +278,12 @@ public static class XrayWinConfigBuilder
                 ["port"] = proxySocksPort,
                 ["listen"] = "127.0.0.1",
                 ["protocol"] = "socks",
+                ["sniffing"] = new JsonObject
+                {
+                    ["enabled"] = true,
+                    ["routeOnly"] = false,
+                    ["destOverride"] = new JsonArray("http", "tls")
+                },
                 ["settings"] = new JsonObject
                 {
                     ["auth"] = "noauth",
@@ -297,18 +329,21 @@ public static class XrayWinConfigBuilder
             ["outboundTag"] = "warp-out"
         });
 
-        var dnsServers = new JsonArray();
+        var dnsServers = new JsonArray
+        {
+            "tcp://1.1.1.1",
+            "tcp://1.0.0.1"
+        };
         if (isDomainAddr && string.IsNullOrWhiteSpace(preResolvedServerIp))
         {
             dnsServers.Add(new JsonObject
             {
                 ["address"] = "8.8.4.4",
                 ["domains"] = new JsonArray($"full:{cleanAddr}"),
-                ["queryStrategy"] = "UseIP"
+                ["queryStrategy"] = "UseIP",
+                ["skipFallback"] = true
             });
         }
-        dnsServers.Add("tcp://1.1.1.1");
-        dnsServers.Add("tcp://1.0.0.1");
 
         var dnsObj = new JsonObject
         {

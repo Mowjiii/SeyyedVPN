@@ -699,6 +699,14 @@ public static class SingBoxConfigBuilder
             ? WarpService.BuildSmartDomainList(settings.CustomWarpDomains)
             : null;
 
+        string finalOutbound = (enableWarp && settings.WarpMode == WarpRoutingMode.Full)
+            ? "warp-out"
+            : "proxy";
+
+        string defaultResolverTag = (enableWarp && settings.WarpMode == WarpRoutingMode.Full)
+            ? "dns-warp"
+            : "dns-remote";
+
         if (enableWarp)
         {
             // Block UDP:443 (HTTP/3 QUIC) unconditionally whenever WARP (Smart or Full) is active so Chrome 131+
@@ -708,15 +716,6 @@ public static class SingBoxConfigBuilder
                 ["network"] = "udp",
                 ["port"] = 443,
                 ["action"] = "reject"
-            });
-        }
-
-        if (settings.BypassLan)
-        {
-            rules.Add(new JsonObject
-            {
-                ["ip_is_private"] = true,
-                ["outbound"] = "direct"
             });
         }
 
@@ -762,6 +761,23 @@ public static class SingBoxConfigBuilder
             });
         }
 
+        // Route Iran's 10.10.34.0/24 DNS-hijack censorship IP range into the proxy/WARP tunnel BEFORE ip_is_private->direct
+        // so Xray's destOverride replaces 10.10.34.35 with the sniffed TLS SNI (e.g. youtube.com / instagram.com)!
+        rules.Add(new JsonObject
+        {
+            ["ip_cidr"] = new JsonArray("10.10.34.0/24"),
+            ["outbound"] = finalOutbound
+        });
+
+        if (settings.BypassLan)
+        {
+            rules.Add(new JsonObject
+            {
+                ["ip_is_private"] = true,
+                ["outbound"] = "direct"
+            });
+        }
+
         if (hasGeoipSrs)
         {
             rules.Add(new JsonObject
@@ -770,14 +786,6 @@ public static class SingBoxConfigBuilder
                 ["outbound"] = "direct"
             });
         }
-
-        string finalOutbound = (enableWarp && settings.WarpMode == WarpRoutingMode.Full)
-            ? "warp-out"
-            : "proxy";
-
-        string defaultResolverTag = (enableWarp && settings.WarpMode == WarpRoutingMode.Full)
-            ? "dns-warp"
-            : "dns-remote";
 
         var routeObj = new JsonObject
         {

@@ -408,7 +408,7 @@ public partial class CoreProcessService : IDisposable
             ephemeralXrayCfg = Path.Combine(Path.GetTempPath(), $"~svpn_xr_{Guid.NewGuid():N}.json");
             await File.WriteAllTextAsync(ephemeralXrayCfg, xrayJson, Utf8NoBom, ct);
         }
-        else if (XrayWinConfigBuilder.NeedsXrayBridge(profile) && File.Exists(XrayExePath))
+        else if (XrayWinConfigBuilder.IsXrayProtocol(profile) && File.Exists(XrayExePath))
         {
             xrayBridgePort = FindFreeLocalPort(16100, exclude: settings.MixedPort);
             if (xrayBridgePort == settings.ClashApiPort)

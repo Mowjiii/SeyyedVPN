@@ -64,23 +64,8 @@ object XrayConfigBuilder {
         else rawDns
 
         val dnsServers = JSONArray()
-        if (isDomainProfileAddr) {
-            dnsServers.put(
-                JSONObject()
-                    .put("address", "8.8.4.4")
-                    .put("domains", JSONArray().put("full:$cleanProfileAddr"))
-                    .put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4")
-            )
-        }
-        if (settings.bypassIran) {
-            // Resolve all Iranian domains directly over physical network so domestic CDNs (Arvan/Sotoon/Shaparak) return local Tehran PoP IPs
-            dnsServers.put(
-                JSONObject()
-                    .put("address", "8.8.4.4")
-                    .put("domains", JSONArray().put("ext:sey_iran_domains.dat:ir"))
-                    .put("queryStrategy", "UseIPv4")
-            )
-        }
+        // CRITICAL: Put encrypted tunnel DNS servers FIRST and mark all domain-scoped DNS entries (especially direct 8.8.4.4)
+        // with skipFallback=true so Xray NEVER falls back to direct 8.8.4.4 (which Iranian ISPs hijack to 10.10.34.35 for YouTube/Instagram)!
         if (enableWarp && settings.warpMode == 2) {
             dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", "UseIP"))
             dnsServers.put(JSONObject().put("address", "tcp://1.0.0.1").put("queryStrategy", "UseIP"))
@@ -92,16 +77,36 @@ object XrayConfigBuilder {
                     .put("address", "tcp://1.1.1.1")
                     .put("domains", warpDnsDomArr)
                     .put("queryStrategy", "UseIP")
+                    .put("skipFallback", true)
             )
             dnsServers.put(JSONObject().put("address", "tcp://$nonWarpDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
         } else {
-            dnsServers.put(JSONObject().put("address", "tcp://$rawDns").put("queryStrategy", "UseIPv4"))
-            dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", "tcp://$rawDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
+        }
+        if (isDomainProfileAddr) {
+            dnsServers.put(
+                JSONObject()
+                    .put("address", "8.8.4.4")
+                    .put("domains", JSONArray().put("full:$cleanProfileAddr"))
+                    .put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4")
+                    .put("skipFallback", true)
+            )
+        }
+        if (settings.bypassIran) {
+            // Resolve all Iranian domains directly over physical network so domestic CDNs (Arvan/Sotoon/Shaparak) return local Tehran PoP IPs
+            dnsServers.put(
+                JSONObject()
+                    .put("address", "8.8.4.4")
+                    .put("domains", JSONArray().put("ext:sey_iran_domains.dat:ir"))
+                    .put("queryStrategy", "UseIPv4")
+                    .put("skipFallback", true)
+            )
         }
 
         val dnsObj = JSONObject()
             .put("tag", "dns-internal")
-            .put("queryStrategy", if (enableWarp || isIpv6Server) "UseIP" else "UseIPv4")
+            .put("queryStrategy", if ((enableWarp && settings.warpMode == 2) || isIpv6Server) "UseIP" else "UseIPv4")
             .put("servers", dnsServers)
         if (isDomainProfileAddr && !preResolvedServerIp.isNullOrBlank()) {
             dnsObj.put("hosts", JSONObject().put(cleanProfileAddr, preResolvedServerIp.trim()))
@@ -248,6 +253,14 @@ object XrayConfigBuilder {
                     .put("outboundTag", "block")
             )
         }
+
+        // Block Iran's 10.10.34.0/24 DNS-hijack censorship IP range before LAN 10.0.0.0/8 bypass
+        rules.put(
+            JSONObject()
+                .put("type", "field")
+                .put("ip", JSONArray().put("10.10.34.0/24"))
+                .put("outboundTag", "block")
+        )
 
         if (settings.bypassLan) {
             rules.put(
