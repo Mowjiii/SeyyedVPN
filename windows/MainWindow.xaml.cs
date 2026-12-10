@@ -130,6 +130,8 @@ public partial class MainWindow : Window
     private System.Drawing.Icon? _iconConnected;
     private System.Drawing.Icon? _iconError;
     private System.Windows.Forms.ToolStripMenuItem? _trayConnectItem;
+    private System.Windows.Forms.ToolStripMenuItem? _trayMiniWidgetItem;
+    private TrayMiniWidgetWindow? _trayMiniWidget;
     private bool _isExplicitExit;
     private bool _handingOffToAdmin;
     private bool _autoOpenSyncBusy;
@@ -504,6 +506,10 @@ public partial class MainWindow : Window
         ApplySubUsersLocalization();
         MenuSubUsersLbl.Text = CleanNavTitle(T("MenuSubUsers"));
         MenuTunAppsLbl.Text = CleanNavTitle(T("MenuTunApps"));
+        MenuLanShareLbl.Text = CleanNavTitle(T("MenuLanShare"));
+        MenuMiniWidgetLbl.Text = isFa ? "مینی‌پنل شیشه‌ای کنار ساعت" : "Glass Tray Mini-Panel";
+        if (_trayMiniWidgetItem != null)
+            _trayMiniWidgetItem.Text = isFa ? "⚡ مینی‌پنل شیشه‌ای کنار ساعت" : "⚡ Glass Tray Mini-Panel";
         MenuLogsLbl.Text = CleanNavTitle(T("MenuLogs"));
         MenuSpeedTestLbl.Text = CleanNavTitle(T("MenuSpeedTest"));
         MenuSettingsLbl.Text = CleanNavTitle(T("MenuSettings"));
@@ -511,6 +517,7 @@ public partial class MainWindow : Window
         MenuCheckUpdateLbl.Text = isFa ? "بررسی آپدیت" : "Check Update";
         MenuLogoutLbl.Text = CleanNavTitle(T("MenuLogout"));
         ApplyTunAppsLocalization();
+        ApplyLanShareLocalization();
         if (!_isConnected)
         {
             DownSpeedText.Text = UiDigitLocalizer.Digits("0.0 KB/s");
@@ -1159,6 +1166,15 @@ public partial class MainWindow : Window
         bool isFa = _settings.Language == "fa";
 
         bool isOwnerRole = acc == null || !acc.IsSubUser;
+        bool prevAdBlock = _settings.EnforceAdBlock;
+        bool prevFamily = _settings.EnforceFamilySafe;
+        _settings.EnforceAdBlock = acc?.AdblockEnabled == true;
+        _settings.EnforceFamilySafe = acc?.FamilySafeEnabled == true;
+        if (prevAdBlock != _settings.EnforceAdBlock || prevFamily != _settings.EnforceFamilySafe)
+        {
+            _storage.SaveSettings(_settings);
+        }
+
         if (MenuSubUsersBtn != null)
             MenuSubUsersBtn.Visibility = isOwnerRole ? Visibility.Visible : Visibility.Collapsed;
         if (!isOwnerRole && _activeTabName == "SubUsers")
@@ -1187,7 +1203,14 @@ public partial class MainWindow : Window
 
         if (acc.IsSubUser)
         {
-            DrawerRoleBadgeText.Text = isFa ? "👤 زیرمجموعه" : "👤 Sub-User";
+            string shieldSuffix = (acc.FamilySafeEnabled, acc.AdblockEnabled) switch
+            {
+                (true, true) => isFa ? " • 🛡️ سپر خانواده + ضدتبلیغ" : " • 🛡️ Family + AdBlock",
+                (true, false) => isFa ? " • 🛡️ سپر خانواده" : " • 🛡️ Family Safe",
+                (false, true) => isFa ? " • 🚫 ضدتبلیغ" : " • 🚫 AdBlock",
+                _ => ""
+            };
+            DrawerRoleBadgeText.Text = (isFa ? "👤 زیرمجموعه" : "👤 Sub-User") + shieldSuffix;
             DrawerRoleBadgeText.Foreground = BrushHex(_settings.IsLightTheme ? "#0369A1" : "#7DD3FC");
             DrawerRoleBadgeBorder.Background = BrushHex("#1E38BDF8");
             DrawerRoleBadgeBorder.BorderBrush = BrushHex("#4838BDF8");
@@ -2342,6 +2365,12 @@ public partial class MainWindow : Window
             System.Drawing.Color.FromArgb(0, 0, 0));
 
         var menu = new System.Windows.Forms.ContextMenuStrip();
+        _trayMiniWidgetItem = new System.Windows.Forms.ToolStripMenuItem(
+            _settings.Language == "fa" ? "⚡ مینی‌پنل شیشه‌ای کنار ساعت" : "⚡ Glass Tray Mini-Panel",
+            null,
+            (_, _) => Dispatcher.Invoke(ShowTrayMiniWidgetForce));
+        menu.Items.Add(_trayMiniWidgetItem);
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         _trayConnectItem = new System.Windows.Forms.ToolStripMenuItem("Connect / Disconnect", null, (_, _) =>
             Dispatcher.Invoke(() => PowerButton_Click(this, new RoutedEventArgs())));
         menu.Items.Add(_trayConnectItem);
@@ -2356,6 +2385,11 @@ public partial class MainWindow : Window
             Visible = true,
             ContextMenuStrip = menu
         };
+        _trayIcon.MouseClick += (_, ev) =>
+        {
+            if (ev.Button == System.Windows.Forms.MouseButtons.Left)
+                Dispatcher.Invoke(ToggleTrayMiniWidget);
+        };
         _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
     }
 
@@ -2368,6 +2402,8 @@ public partial class MainWindow : Window
 
     public void RestoreFromTray()
     {
+        if (_trayMiniWidget is { IsVisible: true })
+            _trayMiniWidget.Hide();
         bool shouldRefreshOnReopen = _wasHiddenToTray && (DateTime.UtcNow - _lastHiddenToTrayUtc).TotalSeconds >= 1.5;
         _wasHiddenToTray = false;
 
@@ -3598,6 +3634,7 @@ public partial class MainWindow : Window
         SetNavRow(MenuSubUsersBtn, MenuSubUsersActiveBar, MenuSubUsersLbl, tab == "SubUsers");
         SetNavRow(MenuExtSubsBtn, MenuExtSubsActiveBar, MenuExtSubsLbl, tab == "Subs");
         SetNavRow(MenuTunAppsBtn, MenuTunAppsActiveBar, MenuTunAppsLbl, tab == "TunApps");
+        SetNavRow(MenuLanShareBtn, MenuLanShareActiveBar, MenuLanShareLbl, tab == "LanShare");
         SetNavRow(MenuLogsBtn, MenuLogsActiveBar, MenuLogsLbl, tab == "Logs");
     }
 
@@ -3613,6 +3650,7 @@ public partial class MainWindow : Window
         ResetStageElement(SubUsersPanel);
         ResetStageElement(SubscriptionsPanel);
         ResetStageElement(TunAppsPanel);
+        ResetStageElement(LanSharePanel);
         ResetStageElement(LogsPanel);
 
         HomeViewGrid.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
@@ -3622,9 +3660,12 @@ public partial class MainWindow : Window
         SubUsersPanel.Visibility = tab == "SubUsers" ? Visibility.Visible : Visibility.Collapsed;
         SubscriptionsPanel.Visibility = tab == "Subs" ? Visibility.Visible : Visibility.Collapsed;
         TunAppsPanel.Visibility = tab == "TunApps" ? Visibility.Visible : Visibility.Collapsed;
+        LanSharePanel.Visibility = tab == "LanShare" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = tab == "Logs" ? Visibility.Visible : Visibility.Collapsed;
 
         SetTunAppsLivePollingActive(tab == "TunApps");
+        if (tab == "LanShare")
+            RefreshLanShareUi();
 
         if (LocationsPanel.Visibility == Visibility.Visible)
         {
@@ -5221,6 +5262,11 @@ public partial class MainWindow : Window
                 _storage.SaveSettings(_settings);
             }
 
+            if (_trayMiniWidget != null)
+            {
+                try { _trayMiniWidget.Close(); } catch { }
+                _trayMiniWidget = null;
+            }
             if (_trayIcon != null)
             {
                 _trayIcon.Visible = false;
@@ -7075,6 +7121,15 @@ public partial class MainWindow : Window
         SubGenPassChipTxt.Text = fa ? "🎲 رمز خودکار" : "🎲 Auto";
         SubQuotaFieldLbl.Text = fa ? "حجم اختصاصی (GB)" : "Dedicated Quota (GB)";
         SubNoteFieldLbl.Text = fa ? "نام شخص / عنوان (اختیاری)" : "Person Label (optional)";
+        SubShieldHeaderLbl.Text = fa
+            ? "🛡️ سپر حفاظت خانواده و حذف تبلیغات برای این کاربر"
+            : "🛡️ Family Safe & AdBlock Shield for this Sub-User";
+        SubUserAdBlockChk.Content = fa
+            ? "🚫 حذف تبلیغات مزاحم و ردیاب‌ها (AdBlock Shield)"
+            : "🚫 Block intrusive ads & trackers (AdBlock Shield)";
+        SubUserFamilySafeChk.Content = fa
+            ? "🛡️ سپر کودک و خانواده — مسدودسازی محتوای نامناسب و فیشینگ"
+            : "🛡️ Child & Family Safe — block adult content & phishing";
         SubSingleDeviceRuleText.Text = fa
             ? "🔒 محدود به ۱ دستگاه هم‌زمان • در صورت حذف کاربر، حجم مصرف‌شدهٔ او از اشتراک شما کسر باقی می‌ماند."
             : "🔒 1 active device at a time • Consumed traffic of deleted sub-users stays permanently deducted.";
@@ -7653,6 +7708,14 @@ public partial class MainWindow : Window
                 ? char.ToUpperInvariant(su.Username[0]).ToString()
                 : "U";
 
+            string shieldBadge = (su.FamilySafeEnabled, su.AdblockEnabled) switch
+            {
+                (true, true) => fa ? "🛡️ سپر کودک + 🚫 ضدتبلیغ" : "🛡️ Family + 🚫 AdBlock",
+                (true, false) => fa ? "🛡️ سپر کودک" : "🛡️ Family Safe",
+                (false, true) => fa ? "🚫 ضدتبلیغ" : "🚫 AdBlock",
+                _ => ""
+            };
+
             cards.Add(new SubUserManageCardVm
             {
                 Raw = su,
@@ -7662,6 +7725,8 @@ public partial class MainWindow : Window
                 UsernameDisplay = su.Username,
                 NoteText = su.Note,
                 NotePillVisibility = string.IsNullOrWhiteSpace(su.Note) ? Visibility.Collapsed : Visibility.Visible,
+                ShieldBadgeText = shieldBadge,
+                ShieldPillVisibility = string.IsNullOrEmpty(shieldBadge) ? Visibility.Collapsed : Visibility.Visible,
                 DeviceStatusLine = devLine,
                 StatusBadge = statusTxt,
                 StatusBgHex = statusBg,
@@ -7696,6 +7761,8 @@ public partial class MainWindow : Window
         SubUserPassBox.Text = "";
         SubUserQuotaGbBox.Text = "10";
         SubUserNoteBox.Text = "";
+        SubUserAdBlockChk.IsChecked = false;
+        SubUserFamilySafeChk.IsChecked = false;
         ApplySubUsersLocalization();
     }
 
@@ -7746,10 +7813,12 @@ public partial class MainWindow : Window
         try
         {
             bool wasCreate = _editingSubUserId == 0;
+            bool adBlockOn = SubUserAdBlockChk.IsChecked == true;
+            bool familySafeOn = SubUserFamilySafeChk.IsChecked == true;
             SubUsersOverviewDto dto;
             if (wasCreate)
             {
-                dto = await _apiClient.CreateSubUserAsync(_vault.SessionToken, _settings.DeviceId, uname, pwd, quotaGb, note);
+                dto = await _apiClient.CreateSubUserAsync(_vault.SessionToken, _settings.DeviceId, uname, pwd, quotaGb, note, adBlockOn, familySafeOn);
                 _recentSubPasswords[uname] = pwd;
                 try
                 {
@@ -7764,7 +7833,7 @@ public partial class MainWindow : Window
             }
             else
             {
-                dto = await _apiClient.UpdateSubUserAsync(_vault.SessionToken, _settings.DeviceId, _editingSubUserId, quotaGb, pwd, note);
+                dto = await _apiClient.UpdateSubUserAsync(_vault.SessionToken, _settings.DeviceId, _editingSubUserId, quotaGb, pwd, note, adBlockOn, familySafeOn);
                 if (!string.IsNullOrEmpty(pwd))
                     _recentSubPasswords[uname] = pwd;
                 ShowToast(fa ? $"تغییرات «{uname}» ذخیره شد ✓" : $"Updated '{uname}' ✓");
@@ -7815,6 +7884,8 @@ public partial class MainWindow : Window
         SubUserPassBox.Text = "";
         SubUserQuotaGbBox.Text = (vm.Raw.QuotaBytes / 1073741824.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         SubUserNoteBox.Text = vm.Raw.Note;
+        SubUserAdBlockChk.IsChecked = vm.Raw.AdblockEnabled;
+        SubUserFamilySafeChk.IsChecked = vm.Raw.FamilySafeEnabled;
         ApplySubUsersLocalization();
         ShowModalOverlayAnimated(SubUserFormModalOverlay);
     }
@@ -8379,6 +8450,426 @@ public partial class MainWindow : Window
     }
 
     #endregion
+
+    #region Console, Smart TV & iPhone Hotspot / LAN VPN Share
+
+    private string _selectedLanShareIp = "";
+    private int _lanShareGuideDeviceIdx = 0; // 0 = Console, 1 = iPhone/iPad, 2 = Smart TV
+    private bool _lanShareToggleBusy;
+
+    private void MenuLanShare_Click(object sender, RoutedEventArgs e)
+    {
+        DismissHamburgerDrawerImmediate();
+        NavigateToTabAnimated("LanShare");
+    }
+
+    private void BackFromLanShare_Click(object sender, RoutedEventArgs e)
+    {
+        NavigateToTabAnimated("Home");
+    }
+
+    private void RefreshLanShareIp_Click(object sender, RoutedEventArgs e)
+    {
+        _selectedLanShareIp = "";
+        RefreshLanShareUi();
+        ShowToast(_settings.Language == "fa" ? "آی‌پی شبکه محلی بروزرسانی شد ✓" : "Local network IP refreshed ✓");
+    }
+
+    private void ApplyLanShareLocalization()
+    {
+        bool fa = _settings.Language == "fa";
+        LanSharePageTitleText.Text = T("LanShareTitle");
+        LanSharePageSubText.Text = T("LanShareSub");
+        LanShareMasterTitle.Text = fa
+            ? "📡 اشتراک‌گذاری VPN در شبکه وای‌فای / هات‌اسپات"
+            : "📡 Share Unfiltered VPN over Wi-Fi / Hotspot";
+        LanShareMasterDesc.Text = fa
+            ? "امکان اتصال مستقیم PS5، Xbox، آیفون و تلویزیون هوشمند به اینترنت بدون فیلتر این سیستم"
+            : "Allow PS5, Xbox, iPhone & Smart TV on the same Wi-Fi/Hotspot to route through SeyyedVPN";
+        LanShareFirewallHintText.Text = fa
+            ? "برای اتصال دستگاه‌های دیگر روی شبکه وای‌فای، مجوز پورت فایروال ویندوز را یک‌بار تایید کنید."
+            : "Allow local Wi-Fi devices through Windows Firewall once if they cannot connect.";
+        LanShareGrantFwBtn.Content = fa ? "🔓 مجوز فایروال" : "🔓 Allow Firewall";
+        LanShareIpLabel.Text = fa ? "آی‌پی شبکه (Server IP):" : "Server IP Address:";
+        LanSharePortLabel.Text = fa ? "پورت HTTP / SOCKS5:" : "HTTP / SOCKS5 Port:";
+        LanShareCopyBtn.Content = fa ? "📋 کپی آی‌پی و پورت" : "📋 Copy IP & Port";
+        LanShareQrCaptionText.Text = fa
+            ? "📱 بارکد بالا آدرس پراکسی شبکه را برای اسکن سریع با دوربین گوشی نمایش می‌دهد"
+            : "📱 Scan QR code with phone camera to view or copy the local proxy endpoint";
+        LanShareGuideHeaderText.Text = fa
+            ? "⚡ راهنمای اتصال ۳۰ ثانیه‌ای دستگاه‌ها"
+            : "⚡ 30-Second Device Setup Guide";
+        LanTabConsoleText.Text = "🎮 PS5 / Xbox";
+        LanTabIphoneText.Text = fa ? "📱 آیفون / گوشی" : "📱 iPhone / iOS";
+        LanTabTvText.Text = fa ? "📺 تلویزیون هوشمند" : "📺 Smart TV";
+
+        UpdateDrawerLanShareBadge();
+        if (LanSharePanel.Visibility == Visibility.Visible)
+            RefreshLanShareUi();
+    }
+
+    private void UpdateDrawerLanShareBadge()
+    {
+        if (DrawerLanSharePillText == null) return;
+        bool fa = _settings.Language == "fa";
+        if (_settings.LanShareEnabled)
+        {
+            DrawerLanSharePillText.Text = fa ? "● فعال" : "● ON";
+            DrawerLanSharePillText.Foreground = BrushHex("#6EE7B7");
+            DrawerLanShareBadgeBorder.Background = BrushHex("#2010B981");
+            DrawerLanShareBadgeBorder.BorderBrush = BrushHex("#4D10B981");
+        }
+        else
+        {
+            DrawerLanSharePillText.Text = "LAN";
+            DrawerLanSharePillText.Foreground = BrushHex("#7DD3FC");
+            DrawerLanShareBadgeBorder.Background = BrushHex("#1C38BDF8");
+            DrawerLanShareBadgeBorder.BorderBrush = BrushHex("#4038BDF8");
+        }
+    }
+
+    private void RefreshLanShareUi()
+    {
+        bool fa = _settings.Language == "fa";
+        bool light = _settings.IsLightTheme;
+        var (bestIp, _, candidates) = LanShareQrService.DetectLanAddresses(fa);
+        if (string.IsNullOrWhiteSpace(_selectedLanShareIp) || !candidates.Any(c => c.Ip == _selectedLanShareIp))
+            _selectedLanShareIp = bestIp;
+
+        int port = _settings.MixedPort;
+        LanShareIpValueText.Text = _selectedLanShareIp;
+        LanSharePortValueText.Text = port.ToString();
+
+        // Update toggle pill visual state
+        if (_settings.LanShareEnabled)
+        {
+            LanShareTogglePill.Background = BrushHex("#2410B981");
+            LanShareTogglePill.BorderBrush = BrushHex("#6610B981");
+            LanShareToggleText.Text = fa ? "● فعال در شبکه" : "● Active on LAN";
+            LanShareToggleText.Foreground = BrushHex(light ? "#047857" : "#34D399");
+            LanShareMasterCard.BorderBrush = BrushHex("#5510B981");
+            LanShareFirewallBanner.Visibility = LanShareQrService.IsRunningAsAdmin() ? Visibility.Collapsed : Visibility.Visible;
+        }
+        else
+        {
+            LanShareTogglePill.Background = BrushHex("#2264748B");
+            LanShareTogglePill.BorderBrush = BrushHex("#4464748B");
+            LanShareToggleText.Text = fa ? "○ خاموش (فعال‌سازی)" : "○ Off (Tap to Enable)";
+            LanShareToggleText.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
+            LanShareMasterCard.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
+            LanShareFirewallBanner.Visibility = Visibility.Collapsed;
+        }
+        UpdateDrawerLanShareBadge();
+
+        // Render adapter selector chips
+        LanShareAdaptersWrap.Children.Clear();
+        foreach (var cand in candidates)
+        {
+            bool active = cand.Ip == _selectedLanShareIp;
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 3.5, 8, 3.5),
+                Margin = new Thickness(0, 0, 6, 4),
+                Cursor = Cursors.Hand,
+                Background = active ? BrushHex("#2638BDF8") : (SolidColorBrush)FindResource("ThemeBgInput"),
+                BorderBrush = active ? BrushHex("#7738BDF8") : (SolidColorBrush)FindResource("ThemeBorder"),
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock
+                {
+                    Text = $"📶 {cand.Label} ({cand.Ip})",
+                    FontSize = 9.6,
+                    FontWeight = active ? FontWeights.Bold : FontWeights.Normal,
+                    Foreground = active
+                        ? BrushHex(light ? "#0369A1" : "#7DD3FC")
+                        : (SolidColorBrush)FindResource("ThemeTextSecondary")
+                }
+            };
+            string capturedIp = cand.Ip;
+            chip.MouseLeftButtonUp += (_, _) =>
+            {
+                _selectedLanShareIp = capturedIp;
+                RefreshLanShareUi();
+            };
+            LanShareAdaptersWrap.Children.Add(chip);
+        }
+
+        // Render crisp offline QR Code
+        string proxyUrl = $"http://{_selectedLanShareIp}:{port}";
+        LanShareQrImage.Source = LanShareQrService.CreateQrBitmapSource(proxyUrl, 220);
+
+        UpdateLanShareGuideTabsUi();
+    }
+
+    private void UpdateLanShareGuideTabsUi()
+    {
+        bool fa = _settings.Language == "fa";
+        var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        var inactiveBg = (SolidColorBrush)FindResource("ThemeBgInput");
+        var inactiveBd = (SolidColorBrush)FindResource("ThemeBorder");
+        var inactiveFg = (SolidColorBrush)FindResource("ThemeTextSecondary");
+
+        void StylePill(Border b, TextBlock t, bool active)
+        {
+            b.Background = active ? accentGrad : inactiveBg;
+            b.BorderBrush = active ? BrushHex("#818CF8") : inactiveBd;
+            b.BorderThickness = new Thickness(1);
+            t.Foreground = active ? Brushes.White : inactiveFg;
+        }
+
+        StylePill(LanTabConsolePill, LanTabConsoleText, _lanShareGuideDeviceIdx == 0);
+        StylePill(LanTabIphonePill, LanTabIphoneText, _lanShareGuideDeviceIdx == 1);
+        StylePill(LanTabTvPill, LanTabTvText, _lanShareGuideDeviceIdx == 2);
+
+        string ip = _selectedLanShareIp;
+        int port = _settings.MixedPort;
+
+        LanShareGuideStepsText.Text = _lanShareGuideDeviceIdx switch
+        {
+            0 => fa
+                ? $"۱) کنسول PS5 یا Xbox را به همان وای‌فای (یا هات‌اسپات ویندوز) متصل کنید و کلید اشتراک بالا را روشن بگذارید.\n" +
+                  $"۲) در کنسول به Settings ❯ Network ❯ Set Up Internet Connection بروید و روی شبکه وای‌فای دکمه Options (Advanced Settings) را بزنید.\n" +
+                  $"۳) گزینه Proxy Server را روی Use قرار دهید، در بخش Address عدد \u200E{ip}\u200E و در بخش Port عدد \u200E{port}\u200E را وارد و تایید کنید!"
+                : $"1) Connect your PS5 or Xbox to the same Wi-Fi (or Windows Mobile Hotspot) and enable LAN Share above.\n" +
+                  $"2) Go to Settings ❯ Network ❯ Set Up Internet Connection ❯ Advanced Settings on your console.\n" +
+                  $"3) Set Proxy Server to 'Use', enter Address {ip} and Port {port}, then Save!",
+            1 => fa
+                ? $"۱) آیفون، آیپد یا گوشی دیگر را به همان مودم وای‌فای (یا هات‌اسپات این سیستم) وصل کنید.\n" +
+                  $"۲) در آیفون وارد Settings ❯ Wi-Fi شوید، روی علامت ⓘ کنار نام وای‌فای بزنید و پایین صفحه Configure Proxy ❯ Manual را انتخاب کنید.\n" +
+                  $"۳) در قسمت Server آدرس \u200E{ip}\u200E و در قسمت Port عدد \u200E{port}\u200E را بدون رمز وارد کرده و Save را بزنید!"
+                : $"1) Connect your iPhone or iPad to the same Wi-Fi network (or this PC's Hotspot).\n" +
+                  $"2) Open iOS Settings ❯ Wi-Fi ❯ tap ⓘ next to your Wi-Fi ❯ scroll down to Configure Proxy ❯ Manual.\n" +
+                  $"3) Enter Server {ip} and Port {port} (Authentication Off) and tap Save!",
+            _ => fa
+                ? $"۱) تلویزیون هوشمند (Android TV، ال‌جی، سامسونگ یا Apple TV) را به همان وای‌فای خانه متصل کنید.\n" +
+                  $"۲) وارد تنظیمات شبکه وای‌فای تلویزیون (Network ❯ Wi-Fi ❯ Advanced / Proxy Settings) شوید و حالت Manual را انتخاب کنید.\n" +
+                  $"۳) آدرس هاست پراکسی را \u200E{ip}\u200E و پورت را \u200E{port}\u200E ثبت کنید تا یوتیوب و تمام سرویس‌ها بدون فیلتر باز شوند!"
+                : $"1) Connect your Smart TV (Android TV, Samsung, LG, or Apple TV) to the same home Wi-Fi.\n" +
+                  $"2) Open TV Network Settings ❯ Wi-Fi Details ❯ Proxy Settings ❯ Manual.\n" +
+                  $"3) Enter Proxy Hostname {ip} and Port {port} to stream YouTube & apps unfiltered!"
+        };
+    }
+
+    private void LanTabConsole_Click(object sender, MouseButtonEventArgs e)
+    {
+        _lanShareGuideDeviceIdx = 0;
+        UpdateLanShareGuideTabsUi();
+    }
+
+    private void LanTabIphone_Click(object sender, MouseButtonEventArgs e)
+    {
+        _lanShareGuideDeviceIdx = 1;
+        UpdateLanShareGuideTabsUi();
+    }
+
+    private void LanTabTv_Click(object sender, MouseButtonEventArgs e)
+    {
+        _lanShareGuideDeviceIdx = 2;
+        UpdateLanShareGuideTabsUi();
+    }
+
+    private async void ToggleLanShare_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_lanShareToggleBusy) return;
+        _lanShareToggleBusy = true;
+        try
+        {
+            _settings.LanShareEnabled = !_settings.LanShareEnabled;
+            _storage.SaveSettings(_settings);
+            LanShareQrService.SyncFirewallRuleIfElevated(_settings.LanShareEnabled, _settings.MixedPort);
+            RefreshLanShareUi();
+
+            bool fa = _settings.Language == "fa";
+            if (_isConnected && (_connectedProfile ?? _selectedProfile) is { } activeSrv)
+            {
+                ShowToast(fa
+                    ? (_settings.LanShareEnabled ? "در حال باز کردن پورت اشتراک‌گذاری روی شبکه..." : "در حال بستن اشتراک‌گذاری شبکه...")
+                    : (_settings.LanShareEnabled ? "Activating LAN VPN sharing on local network..." : "Closing LAN VPN sharing..."));
+                await ConnectAsync(activeSrv);
+            }
+            else
+            {
+                ShowToast(fa
+                    ? (_settings.LanShareEnabled ? "اشتراک‌گذاری شبکه فعال شد (پس از اتصال VPN آماده استفاده است) ✓" : "اشتراک‌گذاری شبکه خاموش شد")
+                    : (_settings.LanShareEnabled ? "LAN Share enabled (ready once VPN connects) ✓" : "LAN Share turned off"));
+            }
+        }
+        finally
+        {
+            _lanShareToggleBusy = false;
+        }
+    }
+
+    private void LanShareGrantFirewall_Click(object sender, RoutedEventArgs e)
+    {
+        bool fa = _settings.Language == "fa";
+        bool ok = LanShareQrService.RequestFirewallRuleElevated(_settings.MixedPort);
+        if (ok)
+        {
+            LanShareFirewallBanner.Visibility = Visibility.Collapsed;
+            ShowToast(fa ? "✓ پورت اشتراک‌گذاری در فایروال ویندوز باز شد" : "✓ Local LAN Share port allowed in Windows Firewall");
+        }
+        else
+        {
+            ShowToast(fa ? "مجوز فایروال لغو شد" : "Firewall permission was canceled");
+        }
+    }
+
+    private void CopyLanShareEndpoint_Click(object sender, RoutedEventArgs e)
+    {
+        bool fa = _settings.Language == "fa";
+        string ip = string.IsNullOrWhiteSpace(_selectedLanShareIp) ? "192.168.1.100" : _selectedLanShareIp;
+        int port = _settings.MixedPort;
+        try
+        {
+            System.Windows.Clipboard.SetText($"{ip}:{port}");
+            ShowToast(fa ? $"آدرس {ip}:{port} کپی شد 📋" : $"Copied {ip}:{port} 📋");
+        }
+        catch { }
+    }
+
+    public void ToggleConnectFromMiniWidget()
+    {
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken))
+        {
+            ShowToast(_settings.Language == "fa" ? "ابتدا وارد حساب کاربری خود شوید" : "Please sign in first");
+            RestoreFromTray();
+            return;
+        }
+        PowerButton_Click(this, new RoutedEventArgs());
+    }
+
+    public async void QuickSelectOrSwitchServerFromMiniWidget(ServerProfile target)
+    {
+        if (target == null) return;
+        bool shouldInstantSwitch = (_isConnected && _connectedProfile?.Id != target.Id) ||
+                                   _isConnecting ||
+                                   _hasConnectionError;
+
+        _selectedProfile = target;
+        _settings.SelectedServerId = target.Id;
+        _storage.SaveSettings(_settings);
+        ServersListBox.SelectedItem = target;
+        UpdateActiveServerHeroUi();
+        UpdateHeroConnectionStateUi();
+
+        if (shouldInstantSwitch)
+            await ConnectAsync(target, allowInterruptConnecting: true);
+    }
+
+    public TrayWidgetStateSnapshot GetTrayWidgetSnapshot()
+    {
+        bool fa = _settings.Language == "fa";
+        var acc = _vault.Account;
+        string uName = acc != null
+            ? (!string.IsNullOrWhiteSpace(acc.AppUsername) ? acc.AppUsername : acc.PgUsername)
+            : (fa ? "حساب کاربری" : "Guest");
+
+        string quotaLine;
+        double quotaRatio = 0.05;
+        string quotaHex = "#4CD08A";
+        string daysBadge = "—";
+
+        if (acc != null)
+        {
+            if (acc.TotalBytes > 0)
+            {
+                double pct = Math.Clamp((acc.UsedBytes / (double)acc.TotalBytes) * 100.0, 0.0, 100.0);
+                quotaRatio = pct / 100.0;
+                quotaLine = $"{SubscriptionItem.FormatBytes(acc.UsedBytes)} / {SubscriptionItem.FormatBytes(acc.TotalBytes)}";
+                quotaHex = pct >= 90 ? "#FF5C5C" : (pct >= 75 ? "#FF9E2C" : "#4CD08A");
+            }
+            else
+            {
+                quotaLine = $"{SubscriptionItem.FormatBytes(acc.UsedBytes)} / {(fa ? "نامحدود" : "Unlimited")}";
+                quotaRatio = 0.18;
+            }
+
+            if (acc.ExpireUnix > 0)
+            {
+                long remSec = acc.ExpireUnix - DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (remSec <= 0)
+                    daysBadge = fa ? "منقضی" : "Expired";
+                else
+                {
+                    int days = (int)(remSec / 86400) + 1;
+                    daysBadge = fa ? $"{UiDigitLocalizer.Digits(days.ToString())} روز" : $"{days}d";
+                }
+            }
+            else
+            {
+                daysBadge = fa ? "نامحدود" : "Unlimited";
+            }
+        }
+        else
+        {
+            quotaLine = "0.00 GB / ∞";
+        }
+
+        string timerStr = _isConnected
+            ? TimerText.Text
+            : UiDigitLocalizer.Digits("00:00:00");
+        string downStr = _isConnected ? DownSpeedText.Text : UiDigitLocalizer.Digits("0.0 KB/s");
+        string upStr = _isConnected ? UpSpeedText.Text : UiDigitLocalizer.Digits("0.0 KB/s");
+
+        var activeSrv = _isConnected ? (_connectedProfile ?? _selectedProfile) : _selectedProfile;
+        activeSrv ??= _allProfiles.FirstOrDefault();
+
+        return new TrayWidgetStateSnapshot(
+            IsFa: fa,
+            IsLight: _settings.IsLightTheme,
+            IsConnected: _isConnected,
+            IsConnecting: _isConnecting,
+            HasError: _hasConnectionError,
+            TimerStr: timerStr,
+            DownStr: downStr,
+            UpStr: upStr,
+            Username: uName,
+            QuotaLine: quotaLine,
+            DaysBadge: daysBadge,
+            QuotaRatio: quotaRatio,
+            QuotaColorHex: quotaHex,
+            CurrentServer: activeSrv,
+            AllServers: _allProfiles);
+    }
+
+    private void MenuMiniWidget_Click(object sender, RoutedEventArgs e)
+    {
+        DismissHamburgerDrawerImmediate();
+        ShowTrayMiniWidgetForce();
+    }
+
+    private void ToggleTrayMiniWidget()
+    {
+        if (_trayMiniWidget != null)
+        {
+            if (_trayMiniWidget.IsVisible)
+            {
+                _trayMiniWidget.Hide();
+                return;
+            }
+            if ((DateTime.UtcNow - _trayMiniWidget.LastDeactivatedUtc).TotalMilliseconds < 260)
+                return;
+        }
+        ShowTrayMiniWidgetForce();
+    }
+
+    private void ShowTrayMiniWidgetForce()
+    {
+        try
+        {
+            if (_trayMiniWidget == null)
+                _trayMiniWidget = new TrayMiniWidgetWindow(this);
+            _trayMiniWidget.ShowAndRefreshNearClock();
+        }
+        catch
+        {
+            _trayMiniWidget = new TrayMiniWidgetWindow(this);
+            _trayMiniWidget.ShowAndRefreshNearClock();
+        }
+    }
+
+    #endregion
 }
 
 public sealed class CloudDeviceRowVm
@@ -8412,6 +8903,8 @@ public sealed class SubUserManageCardVm
     public string UsernameDisplay { get; set; } = "";
     public string NoteText { get; set; } = "";
     public Visibility NotePillVisibility { get; set; } = Visibility.Collapsed;
+    public string ShieldBadgeText { get; set; } = "";
+    public Visibility ShieldPillVisibility { get; set; } = Visibility.Collapsed;
     public string DeviceStatusLine { get; set; } = "";
     public string StatusBadge { get; set; } = "";
     public string StatusBgHex { get; set; } = "#1F818CF8";

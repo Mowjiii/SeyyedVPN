@@ -53,6 +53,73 @@ public static class SingBoxConfigBuilder
         return arr;
     }
 
+    private static readonly string[] AdBlockDomainSuffixes =
+    [
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "adnxs.com",
+        "taboola.com",
+        "outbrain.com",
+        "criteo.com",
+        "popads.net",
+        "popcash.net",
+        "propellerads.com",
+        "exoclick.com",
+        "juicyads.com",
+        "adcolony.com",
+        "unityads.unity3d.com",
+        "applovin.com",
+        "vungle.com",
+        "ironsrc.com",
+        "chartboost.com",
+        "yektanet.com",
+        "tapsell.ir",
+        "sabavision.com",
+        "mediaad.org",
+        "kaprila.com",
+        "najva.com"
+    ];
+
+    private static readonly string[] FamilySafeBlockDomainSuffixes =
+    [
+        ".xxx",
+        ".porn",
+        ".adult",
+        ".sex",
+        "pornhub.com",
+        "xvideos.com",
+        "xnxx.com",
+        "xhamster.com",
+        "redtube.com",
+        "youporn.com",
+        "spankbang.com",
+        "chaturbate.com",
+        "stripchat.com",
+        "onlyfans.com",
+        "brazzers.com",
+        "eporner.com",
+        "hqporner.com",
+        "beeg.com",
+        "nhentai.net",
+        "dns.google",
+        "cloudflare-dns.com",
+        "mozilla.cloudflare-dns.com",
+        "dns.quad9.net"
+    ];
+
+    private static string ResolveShieldedTunnelDns(AppSettings settings, string defaultDns)
+    {
+        if (settings.EnforceFamilySafe && settings.EnforceAdBlock)
+            return "94.140.14.15"; // AdGuard Family Protection + AdBlock + Anti-Phishing DNS
+        if (settings.EnforceFamilySafe)
+            return "1.1.1.3";      // Cloudflare Families (Malware + Phishing + Adult Block)
+        if (settings.EnforceAdBlock)
+            return "94.140.14.14"; // AdGuard AdBlock & Anti-Tracker DNS
+        return defaultDns;
+    }
+
     public static string BuildConfigJson(
         ServerProfile profile,
         AppSettings settings,
@@ -353,15 +420,17 @@ public static class SingBoxConfigBuilder
             });
         }
 
+        string shieldedRemoteDns = ResolveShieldedTunnelDns(settings, remoteServer);
+        string shieldedWarpDns = ResolveShieldedTunnelDns(settings, "1.1.1.1");
+
         if (enableWarp)
         {
-            // Resolve WARP-routed domains via Cloudflare 1.1.1.1 inside warp-out so local Iranian ISP/Shecan/Electro DNS
-            // (185.255.91.x / 85.208.254.x) and raw VPS EDNS NEVER poison or mis-geolocate Gemini, ChatGPT, or Claude!
+            // Resolve WARP-routed domains via Cloudflare 1.1.1.1 (or Family/AdBlock Shield DNS) inside warp-out
             servers.Add(new JsonObject
             {
                 ["type"] = "tcp",
                 ["tag"] = "dns-warp",
-                ["server"] = "1.1.1.1",
+                ["server"] = shieldedWarpDns,
                 ["detour"] = "warp-out"
             });
         }
@@ -370,7 +439,7 @@ public static class SingBoxConfigBuilder
         {
             ["type"] = "tcp",
             ["tag"] = "dns-remote",
-            ["server"] = remoteServer,
+            ["server"] = shieldedRemoteDns,
             ["detour"] = "proxy"
         });
         servers.Add(directDnsObj);
@@ -465,7 +534,7 @@ public static class SingBoxConfigBuilder
             {
                 ["type"] = "mixed",
                 ["tag"] = "mixed-in",
-                ["listen"] = "127.0.0.1",
+                ["listen"] = settings.LanShareEnabled ? "0.0.0.0" : "127.0.0.1",
                 ["listen_port"] = settings.MixedPort
             }
         };
@@ -806,12 +875,34 @@ public static class SingBoxConfigBuilder
             ? "dns-warp"
             : "dns-remote";
 
-        if (settings.BypassIran)
+        if (settings.BypassIran || settings.EnforceFamilySafe || settings.EnforceAdBlock)
         {
-            // Block Opportunistic DNS-over-TLS (port 853) so OS/browsers always use Split-DNS on port 53
+            // Block Opportunistic DNS-over-TLS (port 853) so OS/browsers always use Split-DNS / Family Shield DNS on port 53
             rules.Add(new JsonObject
             {
                 ["port"] = 853,
+                ["action"] = "reject"
+            });
+        }
+
+        if (settings.EnforceAdBlock)
+        {
+            var adArr = new JsonArray();
+            foreach (var d in AdBlockDomainSuffixes) adArr.Add(d);
+            rules.Add(new JsonObject
+            {
+                ["domain_suffix"] = adArr,
+                ["action"] = "reject"
+            });
+        }
+
+        if (settings.EnforceFamilySafe)
+        {
+            var famArr = new JsonArray();
+            foreach (var d in FamilySafeBlockDomainSuffixes) famArr.Add(d);
+            rules.Add(new JsonObject
+            {
+                ["domain_suffix"] = famArr,
                 ["action"] = "reject"
             });
         }

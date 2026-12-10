@@ -304,6 +304,22 @@ class MainActivity : Activity() {
     private var tunAppsPendingHotReload = false
     private var tunAppsPollJob: Job? = null
 
+    // Console, Smart TV & iPhone Hotspot / LAN VPN Share Views
+    private lateinit var lanShareContainer: LinearLayout
+    private lateinit var lanShareMasterCard: LinearLayout
+    private lateinit var lanShareToggleBtn: TextView
+    private lateinit var lanShareAdaptersRow: LinearLayout
+    private lateinit var lanShareQrView: com.seyyedvpn.client.ui.LanShareQrView
+    private lateinit var lanShareIpValueTxt: TextView
+    private lateinit var lanShareHttpPortTxt: TextView
+    private lateinit var lanShareSocksPortTxt: TextView
+    private lateinit var lanShareGuideStepsTxt: TextView
+    private lateinit var lanTabConsoleBtn: TextView
+    private lateinit var lanTabIphoneBtn: TextView
+    private lateinit var lanTabTvBtn: TextView
+    private var selectedLanShareIp: String = ""
+    private var lanShareGuideDeviceIdx: Int = 0
+
     // Screen 5: AI Compatibility & IP-Rejection Radar
     private data class AiCardUiRefs(
         val card: LinearLayout,
@@ -851,6 +867,7 @@ class MainActivity : Activity() {
         subUsersContainer = buildSubUsersScreen()
         subsContainer = buildSubsScreen()
         tunAppsContainer = buildTunAppsScreen()
+        lanShareContainer = buildLanShareScreen()
         logsContainer = buildLogsScreen()
 
         mainContentStack.addView(homeContainer)
@@ -860,6 +877,7 @@ class MainActivity : Activity() {
         mainContentStack.addView(subUsersContainer)
         mainContentStack.addView(subsContainer)
         mainContentStack.addView(tunAppsContainer)
+        mainContentStack.addView(lanShareContainer)
         mainContentStack.addView(logsContainer)
 
         drawerOverlay = buildSideDrawerOverlay()
@@ -3165,12 +3183,22 @@ class MainActivity : Activity() {
         val acc = vault.account
         val isFa = settings.language == "fa"
         if (acc == null) {
+            if (settings.enforceAdBlock || settings.enforceFamilySafe) {
+                settings.enforceAdBlock = false
+                settings.enforceFamilySafe = false
+                storage.saveSettings(settings)
+            }
             accountPillUserText.text = "—"
             accountPillExpText.text = T("UnlimitedLong")
             homeQuotaText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.00 GB / ∞")
             homeQuotaPctText.text = ""
             homeQuotaPctValue = 0
             return
+        }
+        if (settings.enforceAdBlock != acc.adblockEnabled || settings.enforceFamilySafe != acc.familySafeEnabled) {
+            settings.enforceAdBlock = acc.adblockEnabled
+            settings.enforceFamilySafe = acc.familySafeEnabled
+            storage.saveSettings(settings)
         }
         accountPillUserText.text = acc.appUsername.ifBlank { acc.pgUsername }
 
@@ -3233,6 +3261,7 @@ class MainActivity : Activity() {
             accountExpPillBox.background = makeRoundedBox("#1E4CD08A", "#554CD08A", 9f)
             homeAccDot.background = makeCircle("#4CD08A")
         }
+        com.seyyedvpn.client.service.SeyyedVpnWidgetProvider.refreshAll(this)
     }
 
     // ==================== 7-STEP INTERACTIVE SPOTLIGHT COACH-MARK POP-UP TOUR & UPDATER ====================
@@ -5457,6 +5486,11 @@ class MainActivity : Activity() {
                     canvas.drawRoundRect(RectF(3.6f * sx, 13.6f * sy, 10.4f * sx, 20.4f * sy), rad, rad, fillPaint)
                     canvas.drawRoundRect(RectF(13.6f * sx, 13.6f * sy, 20.4f * sx, 20.4f * sy), rad, rad, fillPaint)
                 }
+                "lanshare" -> {
+                    canvas.drawArc(RectF(3.0f * sx, 5.2f * sy, 21.0f * sx, 23.2f * sy), 215f, 110f, false, strokePaint)
+                    canvas.drawArc(RectF(6.5f * sx, 8.8f * sy, 17.5f * sx, 19.8f * sy), 215f, 110f, false, strokePaint)
+                    canvas.drawCircle(12f * sx, 17.2f * sy, 1.8f * minOf(sx, sy), fillPaint)
+                }
                 "logs" -> {
                     path.reset()
                     path.moveTo(2.5f * sx, 12f * sy)
@@ -5696,8 +5730,14 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
 
+            val shieldRoleSuffix = when {
+                acc.familySafeEnabled && acc.adblockEnabled -> " • 🛡️🚫"
+                acc.familySafeEnabled -> " • 🛡️"
+                acc.adblockEnabled -> " • 🚫"
+                else -> ""
+            }
             val roleText = if (acc.isSubUser) {
-                if (isFa) "👤 زیرمجموعه" else "👤 Sub-User"
+                (if (isFa) "👤 زیرمجموعه" else "👤 Sub-User") + shieldRoleSuffix
             } else {
                 if (isFa) "👑 ادمین لینک" else "👑 Link Owner"
             }
@@ -6032,6 +6072,20 @@ class MainActivity : Activity() {
             badgeBorderHex = "#4410B981",
             badgeFgHex = if (currentScreen == "TunApps") "#FFFFFF" else (if (light) "#059669" else "#34D399")
         ) { navigateToScreenAnimated("TunApps") }
+
+        val lanBadgeTxt = if (settings.lanShareEnabled) (if (isFa) "● فعال" else "● ON") else "LAN"
+        addNavRow(
+            iconKind = "lanshare",
+            orbBgHex = "#2038BDF8",
+            orbBorderHex = "#4838BDF8",
+            iconColorHex = "#38BDF8",
+            title = cleanNavTitleText(T("MenuLanShare")),
+            active = (currentScreen == "LanShare"),
+            badgeText = lanBadgeTxt,
+            badgeBgHex = if (settings.lanShareEnabled) "#2010B981" else "#1C38BDF8",
+            badgeBorderHex = if (settings.lanShareEnabled) "#4D10B981" else "#4038BDF8",
+            badgeFgHex = if (currentScreen == "LanShare") "#FFFFFF" else if (settings.lanShareEnabled) (if (light) "#047857" else "#6EE7B7") else (if (light) "#0284C7" else "#7DD3FC")
+        ) { navigateToScreenAnimated("LanShare") }
 
         addNavRow(
             iconKind = "speed",
@@ -7546,6 +7600,7 @@ class MainActivity : Activity() {
         "SubUsers" -> subUsersContainer
         "Subs" -> subsContainer
         "TunApps" -> tunAppsContainer
+        "LanShare" -> lanShareContainer
         "Logs" -> logsContainer
         else -> homeContainer
     }
@@ -7558,7 +7613,8 @@ class MainActivity : Activity() {
         "SubUsers" -> 4
         "Subs" -> 5
         "TunApps" -> 6
-        "Logs" -> 7
+        "LanShare" -> 7
+        "Logs" -> 8
         else -> 0
     }
 
@@ -7590,6 +7646,7 @@ class MainActivity : Activity() {
         resetPageTransforms(subUsersContainer)
         resetPageTransforms(subsContainer)
         resetPageTransforms(tunAppsContainer)
+        resetPageTransforms(lanShareContainer)
         resetPageTransforms(logsContainer)
 
         homeContainer.visibility = if (screen == "Home") View.VISIBLE else View.GONE
@@ -7599,6 +7656,7 @@ class MainActivity : Activity() {
         subUsersContainer.visibility = if (screen == "SubUsers") View.VISIBLE else View.GONE
         subsContainer.visibility = if (screen == "Subs") View.VISIBLE else View.GONE
         tunAppsContainer.visibility = if (screen == "TunApps") View.VISIBLE else View.GONE
+        lanShareContainer.visibility = if (screen == "LanShare") View.VISIBLE else View.GONE
         logsContainer.visibility = if (screen == "Logs") View.VISIBLE else View.GONE
 
         setTunAppsLivePolling(screen == "TunApps")
@@ -7627,6 +7685,8 @@ class MainActivity : Activity() {
             loadSubUsersOverviewAsync()
         } else if (screen == "TunApps") {
             refreshTunAppsSnapshotAsync(fullRebuild = true)
+        } else if (screen == "LanShare") {
+            refreshLanShareUi()
         }
         if (screen == "Subs") subsAdapter.notifyDataSetChanged()
     }
@@ -7655,7 +7715,7 @@ class MainActivity : Activity() {
         isSheetTransitioning = false
         currentScreen = target
 
-        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, tunAppsContainer, logsContainer)) {
+        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, tunAppsContainer, lanShareContainer, logsContainer)) {
             if (v !== outView && v !== inView) {
                 v.visibility = View.GONE
                 resetPageTransforms(v)
@@ -7688,6 +7748,8 @@ class MainActivity : Activity() {
             subsAdapter.notifyDataSetChanged()
         } else if (target == "TunApps") {
             refreshTunAppsSnapshotAsync(fullRebuild = true)
+        } else if (target == "LanShare") {
+            refreshLanShareUi()
         }
 
         val outSlideX = -dirSign * (if (forward) 1f else -1f) * dpF(38f)
@@ -9881,6 +9943,22 @@ class MainActivity : Activity() {
                     }
                 })
             }
+            if (su.adblockEnabled || su.familySafeEnabled) {
+                val shieldBadgeTxt = when {
+                    su.familySafeEnabled && su.adblockEnabled -> if (isFa) "🛡️ سپر کودک + 🚫 ضدتبلیغ" else "🛡️ Family + 🚫 AdBlock"
+                    su.familySafeEnabled -> if (isFa) "🛡️ سپر کودک" else "🛡️ Family Safe"
+                    else -> if (isFa) "🚫 ضدتبلیغ" else "🚫 AdBlock"
+                }
+                nameRow.addView(makeLabel(shieldBadgeTxt, 8.9f, if (light) "#047857" else "#6EE7B7", bold = true).apply {
+                    background = makeRoundedBox("#1E10B981", "#4D10B981", 6f)
+                    setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = dp(6f)
+                    }
+                })
+            }
             identCol.addView(nameRow)
 
             val devLine = su.activeDevice?.let { dv ->
@@ -10335,6 +10413,52 @@ class MainActivity : Activity() {
         })
         updatePresetHighlightAndPreview()
 
+        // Family Safe & AdBlock Shield Card
+        val shieldCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(if (light) "#ECFDF5" else "#1210B981", "#4410B981", 12f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        shieldCard.addView(
+            makeLabel(
+                if (isFa) "🛡️ سپر حفاظت خانواده و حذف تبلیغات برای این کاربر"
+                else "🛡️ Family Safe & AdBlock Shield for this Sub-User",
+                10.0f,
+                if (light) "#047857" else "#6EE7B7",
+                bold = true
+            ).apply {
+                setPadding(0, 0, 0, dp(5f))
+            }
+        )
+        val tintList = android.content.res.ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(Color.parseColor("#10B981"), Color.parseColor(txtMuted))
+        )
+        val modalAdBlockChk = android.widget.CheckBox(this).apply {
+            text = if (isFa) "🚫 حذف تبلیغات مزاحم و ردیاب‌ها (AdBlock Shield)" else "🚫 Block intrusive ads & trackers (AdBlock Shield)"
+            typeface = AppFonts.regular(this@MainActivity)
+            setTextColor(Color.parseColor(txtPrimary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.1f)
+            buttonTintList = tintList
+            isChecked = editingItem?.adblockEnabled == true
+            setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
+        }
+        val modalFamilySafeChk = android.widget.CheckBox(this).apply {
+            text = if (isFa) "🛡️ سپر کودک و خانواده — مسدودسازی محتوای نامناسب و فیشینگ" else "🛡️ Child & Family Safe — block adult content & phishing"
+            typeface = AppFonts.regular(this@MainActivity)
+            setTextColor(Color.parseColor(txtPrimary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.1f)
+            buttonTintList = tintList
+            isChecked = editingItem?.familySafeEnabled == true
+            setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
+        }
+        shieldCard.addView(modalAdBlockChk)
+        shieldCard.addView(modalFamilySafeChk)
+        modalCard.addView(shieldCard)
+
         // Compact Rule Strip
         modalCard.addView(
             makeLabel(
@@ -10422,20 +10546,34 @@ class MainActivity : Activity() {
                 return@setOnClickListener
             }
 
+            val adBlockOn = modalAdBlockChk.isChecked
+            val familySafeOn = modalFamilySafeChk.isChecked
             subUsersActionBusy = true
             submitModalBtn.alpha = 0.6f
             uiScope.launch {
                 try {
                     val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
                     val dto = if (!isEdit) {
-                        val created = BackendApi.createSubUser(vault.sessionToken, devId, uname, pwd, quotaGb, note)
+                        val created = BackendApi.createSubUser(vault.sessionToken, devId, uname, pwd, quotaGb, note, adBlockOn, familySafeOn)
                         recentSubPasswords[uname] = pwd
                         try {
                             val qBytes = kotlin.math.round(quotaGb * 1073741824.0).toLong()
+                            val shieldLineFa = when {
+                                familySafeOn && adBlockOn -> "\n🛡️ سپر کودک و حذف تبلیغات فعال"
+                                familySafeOn -> "\n🛡️ سپر حفاظت کودک فعال"
+                                adBlockOn -> "\n🚫 سپر حذف تبلیغات فعال"
+                                else -> ""
+                            }
+                            val shieldLineEn = when {
+                                familySafeOn && adBlockOn -> "\n🛡️ Family Safe & AdBlock Shield Active"
+                                familySafeOn -> "\n🛡️ Family Safe Shield Active"
+                                adBlockOn -> "\n🚫 AdBlock Shield Active"
+                                else -> ""
+                            }
                             val clip = if (isFa) {
-                                "🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: $uname\n🔑 رمز عبور: $pwd\n📦 حجم اختصاصی: ${formatSmartQuota(qBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال"
+                                "🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: $uname\n🔑 رمز عبور: $pwd\n📦 حجم اختصاصی: ${formatSmartQuota(qBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال$shieldLineFa"
                             } else {
-                                "🔐 SeyyedVPN Dedicated Access\n👤 Username: $uname\n🔑 Password: $pwd\n📦 Quota: ${formatSmartQuota(qBytes)}\n📱💻 Active on 1 device at a time"
+                                "🔐 SeyyedVPN Dedicated Access\n👤 Username: $uname\n🔑 Password: $pwd\n📦 Quota: ${formatSmartQuota(qBytes)}\n📱💻 Active on 1 device at a time$shieldLineEn"
                             }
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("SeyyedVPN Sub-User", clip))
@@ -10444,7 +10582,7 @@ class MainActivity : Activity() {
                         toast(if (isFa) "کاربر «$uname» ساخته شد و مشخصات کپی گردید ✓" else "Sub-user '$uname' created & copied ✓")
                         created
                     } else {
-                        val updated = BackendApi.updateSubUser(vault.sessionToken, devId, editingItem!!.id, quotaGb, pwd, note)
+                        val updated = BackendApi.updateSubUser(vault.sessionToken, devId, editingItem!!.id, quotaGb, pwd, note, adBlockOn, familySafeOn)
                         if (pwd.isNotEmpty()) recentSubPasswords[uname] = pwd
                         toast(if (isFa) "تغییرات «$uname» ذخیره شد ✓" else "Updated '$uname' ✓")
                         updated
@@ -11023,6 +11161,439 @@ class MainActivity : Activity() {
                 startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
             } catch (_: Exception) {
             }
+        }
+    }
+
+    // ==================== CONSOLE, SMART TV & IPHONE HOTSPOT / LAN VPN SHARE ====================
+
+    private fun buildLanShareScreen(): LinearLayout {
+        val isFa = settings.language == "fa"
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        // Top Chrome Header
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), dp(14f), dp(16f), dp(8f))
+        }
+        header.addView(makeChip("←", bgCardElevated, borderCol, txtPrimary).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f))
+            setOnClickListener { navigateToScreenAnimated("Home") }
+        })
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8f)
+                marginEnd = dp(8f)
+            }
+        }
+        titleCol.addView(
+            makeLabel(
+                if (isFa) "اشتراک‌گذاری کنسول و شبکه" else "Console & Hotspot VPN Share",
+                14.4f,
+                txtPrimary,
+                bold = true
+            ).apply { gravity = Gravity.CENTER }
+        )
+        titleCol.addView(
+            makeLabel(
+                if (isFa) "اتصال مستقیم PS5، Xbox، آیفون و تلویزیون هوشمند از طریق وای‌فای یا هات‌اسپات"
+                else "Share VPN over Wi-Fi or Phone Hotspot to PS5, Xbox, iPhone & Smart TV",
+                9.8f,
+                txtMuted
+            ).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+            }
+        )
+        header.addView(titleCol)
+        header.addView(makeChip("↻", bgCardElevated, borderCol, txtPrimary).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f))
+            setOnClickListener {
+                selectedLanShareIp = ""
+                refreshLanShareUi()
+                toast(if (isFa) "آی‌پی شبکه و هات‌اسپات بروزرسانی شد ✓" else "Wi-Fi / Hotspot IP refreshed ✓")
+            }
+        })
+        root.addView(header)
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(15f), dp(4f), dp(15f), dp(22f))
+        }
+
+        // 1. Master Toggle Card
+        lanShareMasterCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val masterTextCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(10f)
+            }
+        }
+        masterTextCol.addView(
+            makeLabel(
+                if (isFa) "📡 اشتراک‌گذاری VPN روی وای‌فای / هات‌اسپات"
+                else "📡 Share Unfiltered VPN on Wi-Fi / Hotspot",
+                12.0f,
+                txtPrimary,
+                bold = true
+            )
+        )
+        masterTextCol.addView(
+            makeLabel(
+                if (isFa) "باز کردن پورت پراکسی گوشی برای اتصال مستقیم کنسول، آیفون و تلویزیون"
+                else "Expose local VPN proxy on LAN/Hotspot for consoles, iOS & Smart TVs",
+                9.7f,
+                txtMuted
+            ).apply { setPadding(0, dp(3f), 0, 0) }
+        )
+        lanShareMasterCard.addView(masterTextCol)
+
+        lanShareToggleBtn = makeChip(
+            if (isFa) "○ خاموش" else "○ Off",
+            "#2264748B",
+            "#4464748B",
+            txtSecondary
+        ).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f)
+            setPadding(dp(13f), dp(7f), dp(13f), dp(7f))
+            setOnClickListener { toggleLanShareMode() }
+        }
+        lanShareMasterCard.addView(lanShareToggleBtn)
+        body.addView(lanShareMasterCard)
+
+        // 2. QR Code + Live IP & HTTP/SOCKS5 Ports Card
+        val qrCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+
+        val adaptersScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(9f)
+            }
+        }
+        lanShareAdaptersRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        adaptersScroll.addView(lanShareAdaptersRow)
+        qrCard.addView(adaptersScroll)
+
+        val qrMidRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        val qrBox = FrameLayout(this).apply {
+            background = makeRoundedBox("#FFFFFF", "#44818CF8", 14f)
+            setPadding(dp(5f), dp(5f), dp(5f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(dp(122f), dp(122f)).apply {
+                marginEnd = dp(11f)
+            }
+        }
+        lanShareQrView = com.seyyedvpn.client.ui.LanShareQrView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        qrBox.addView(lanShareQrView)
+        qrMidRow.addView(qrBox)
+
+        val endpointsCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        fun makeEndpointTile(title: String, valColor: String): Pair<LinearLayout, TextView> {
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBox(bgInput, borderCol, 9f)
+                setPadding(dp(9f), dp(5.5f), dp(9f), dp(5.5f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(5f)
+                }
+            }
+            tile.addView(makeLabel(title, 9.4f, txtMuted, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val vTxt = makeLabel("", 11.4f, valColor, bold = true).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }
+            tile.addView(vTxt)
+            return tile to vTxt
+        }
+
+        val (ipTile, ipVal) = makeEndpointTile(if (isFa) "آی‌پی (IP):" else "Server IP:", "#38BDF8")
+        lanShareIpValueTxt = ipVal
+        endpointsCol.addView(ipTile)
+
+        val (httpTile, httpVal) = makeEndpointTile(if (isFa) "پورت HTTP:" else "HTTP Port:", "#34D399")
+        lanShareHttpPortTxt = httpVal
+        endpointsCol.addView(httpTile)
+
+        val (socksTile, socksVal) = makeEndpointTile("SOCKS5:", "#A78BFA")
+        lanShareSocksPortTxt = socksVal
+        endpointsCol.addView(socksTile)
+
+        val copyEndpointBtn = TextView(this).apply {
+            text = if (isFa) "📋 کپی آی‌پی و پورت" else "📋 Copy IP & Port"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.4f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(10f)
+            setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
+            setOnClickListener {
+                val ip = selectedLanShareIp.ifBlank { "192.168.43.1" }
+                val ep = "$ip:10809"
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("SeyyedVPN LAN Proxy", ep))
+                    toast(if (isFa) "آدرس $ep کپی شد 📋" else "Copied $ep 📋")
+                } catch (_: Exception) {
+                }
+            }
+        }
+        endpointsCol.addView(copyEndpointBtn)
+        qrMidRow.addView(endpointsCol)
+        qrCard.addView(qrMidRow)
+
+        qrCard.addView(
+            makeLabel(
+                if (isFa) "📱 اسکن سریع با دوربین گوشی دیگر • پورت HTTP برای کنسول/آیفون/تلویزیون: 10809"
+                else "📱 Scan QR with another phone • Use HTTP Port 10809 for PS5/Xbox/iOS/TV",
+                9.2f,
+                txtMuted
+            ).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                setPadding(0, dp(8f), 0, 0)
+            }
+        )
+        body.addView(qrCard)
+
+        // 3. 30-Second Interactive Device Guide Card
+        val guideCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+        }
+        guideCard.addView(
+            makeLabel(
+                if (isFa) "⚡ راهنمای اتصال ۳۰ ثانیه‌ای دستگاه‌ها" else "⚡ 30-Second Device Setup Guide",
+                11.4f,
+                txtPrimary,
+                bold = true
+            ).apply { setPadding(0, 0, 0, dp(8f)) }
+        )
+
+        val tabsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(9f)
+            }
+        }
+        fun makeGuideTab(title: String, idx: Int): TextView {
+            return makeChip(title, bgInput, borderCol, txtSecondary).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
+                setPadding(dp(5f), dp(7f), dp(5f), dp(7f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx < 2) marginEnd = dp(5f)
+                }
+                setOnClickListener {
+                    lanShareGuideDeviceIdx = idx
+                    updateLanShareGuideTabsUi()
+                }
+            }
+        }
+        lanTabConsoleBtn = makeGuideTab("🎮 PS5 / Xbox", 0)
+        lanTabIphoneBtn = makeGuideTab(if (isFa) "📱 آیفون / گوشی" else "📱 iPhone / iOS", 1)
+        lanTabTvBtn = makeGuideTab(if (isFa) "📺 تلویزیون" else "📺 Smart TV", 2)
+        tabsRow.addView(lanTabConsoleBtn)
+        tabsRow.addView(lanTabIphoneBtn)
+        tabsRow.addView(lanTabTvBtn)
+        guideCard.addView(tabsRow)
+
+        val stepsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgInput, borderCol, 12f)
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        }
+        lanShareGuideStepsTxt = makeLabel("", 10.4f, txtSecondary).apply {
+            setLineSpacing(dpF(3.5f), 1f)
+        }
+        stepsBox.addView(lanShareGuideStepsTxt)
+        guideCard.addView(stepsBox)
+        body.addView(guideCard)
+
+        scroll.addView(body)
+        root.addView(scroll)
+        return root
+    }
+
+    private fun refreshLanShareUi() {
+        if (!::lanShareContainer.isInitialized) return
+        val isFa = settings.language == "fa"
+        val light = settings.isLightTheme
+
+        val (bestCand, candidates) = com.seyyedvpn.client.ui.LanShareNetworkHelper.detectLanAddresses(isFa)
+        if (selectedLanShareIp.isBlank() || candidates.none { it.ip == selectedLanShareIp }) {
+            selectedLanShareIp = bestCand.ip
+        }
+
+        lanShareIpValueTxt.text = selectedLanShareIp
+        lanShareHttpPortTxt.text = "10809"
+        lanShareSocksPortTxt.text = "10808"
+
+        if (settings.lanShareEnabled) {
+            lanShareToggleBtn.text = if (isFa) "● فعال در شبکه" else "● Active"
+            lanShareToggleBtn.background = makeRoundedBox("#2410B981", "#6610B981", 12f)
+            lanShareToggleBtn.setTextColor(Color.parseColor(if (light) "#047857" else "#34D399"))
+            lanShareMasterCard.background = makeRoundedBox(bgCard, "#5510B981", 16f)
+        } else {
+            lanShareToggleBtn.text = if (isFa) "○ خاموش (فعال‌سازی)" else "○ Off (Enable)"
+            lanShareToggleBtn.background = makeRoundedBox("#2264748B", "#4464748B", 12f)
+            lanShareToggleBtn.setTextColor(Color.parseColor(txtSecondary))
+            lanShareMasterCard.background = makeRoundedBox(bgCard, borderCol, 16f)
+        }
+
+        lanShareAdaptersRow.removeAllViews()
+        for (cand in candidates) {
+            val active = cand.ip == selectedLanShareIp
+            val chip = makeChip(
+                "📶 ${cand.label} (${cand.ip})",
+                if (active) "#2438BDF8" else bgInput,
+                if (active) "#7738BDF8" else borderCol,
+                if (active) (if (light) "#0369A1" else "#7DD3FC") else txtSecondary
+            ).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.4f)
+                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6f)
+                }
+                setOnClickListener {
+                    selectedLanShareIp = cand.ip
+                    refreshLanShareUi()
+                }
+            }
+            lanShareAdaptersRow.addView(chip)
+        }
+
+        lanShareQrView.setQrContent("http://$selectedLanShareIp:10809")
+        updateLanShareGuideTabsUi()
+    }
+
+    private fun updateLanShareGuideTabsUi() {
+        if (!::lanShareGuideStepsTxt.isInitialized) return
+        val isFa = settings.language == "fa"
+        fun styleTab(btn: TextView, active: Boolean) {
+            if (active) {
+                btn.background = makeAccentGradient(10f)
+                btn.setTextColor(Color.WHITE)
+            } else {
+                btn.background = makeRoundedBox(bgInput, borderCol, 10f)
+                btn.setTextColor(Color.parseColor(txtSecondary))
+            }
+        }
+        styleTab(lanTabConsoleBtn, lanShareGuideDeviceIdx == 0)
+        styleTab(lanTabIphoneBtn, lanShareGuideDeviceIdx == 1)
+        styleTab(lanTabTvBtn, lanShareGuideDeviceIdx == 2)
+
+        val ip = selectedLanShareIp.ifBlank { "192.168.43.1" }
+        lanShareGuideStepsTxt.text = when (lanShareGuideDeviceIdx) {
+            0 -> if (isFa) {
+                "۱) کنسول PS5 یا Xbox را به همان وای‌فای خانه یا هات‌اسپات این گوشی وصل کنید و کلید بالا را روشن کنید.\n" +
+                    "۲) در کنسول به Settings ❯ Network ❯ Set Up Internet Connection بروید و روی وای‌فای دکمه Options (Advanced Settings) را بزنید.\n" +
+                    "۳) گزینه Proxy Server را روی Use گذاشته، در Address آدرس \u200E$ip\u200E و در Port عدد \u200E10809\u200E را وارد کنید!"
+            } else {
+                "1) Connect your PS5 or Xbox to the same Wi-Fi (or this phone's Hotspot) and enable LAN Share above.\n" +
+                    "2) Open Console Settings ❯ Network ❯ Set Up Internet Connection ❯ Advanced Settings.\n" +
+                    "3) Set Proxy Server to 'Use', enter Address $ip and Port 10809, then Save!"
+            }
+            1 -> if (isFa) {
+                "۱) آیفون، آیپد یا گوشی دیگر را به همان وای‌فای یا هات‌اسپات این گوشی متصل کنید.\n" +
+                    "۲) در آیفون وارد Settings ❯ Wi-Fi شوید، روی علامت ⓘ کنار وای‌فای بزنید و پایین صفحه Configure Proxy ❯ Manual را انتخاب کنید.\n" +
+                    "۳) در بخش Server آدرس \u200E$ip\u200E و در بخش Port عدد \u200E10809\u200E را بدون رمز وارد کرده و Save را بزنید!"
+            } else {
+                "1) Connect your iPhone or iPad to the same Wi-Fi (or this phone's Hotspot).\n" +
+                    "2) Open iOS Settings ❯ Wi-Fi ❯ tap ⓘ next to Wi-Fi ❯ Configure Proxy ❯ Manual.\n" +
+                    "3) Enter Server $ip and Port 10809 (Authentication Off) and tap Save!"
+            }
+            else -> if (isFa) {
+                "۱) تلویزیون هوشمند (Android TV، سامسونگ، ال‌جی یا Apple TV) را به همان وای‌فای یا هات‌اسپات گوشی وصل کنید.\n" +
+                    "۲) وارد تنظیمات شبکه وای‌فای تلویزیون (Network ❯ Wi-Fi ❯ Proxy Settings) شوید و حالت Manual را انتخاب کنید.\n" +
+                    "۳) آدرس هاست پراکسی را \u200E$ip\u200E و پورت را \u200E10809\u200E وارد کنید تا یوتیوب و تمام سرویس‌ها بدون فیلتر باز شوند!"
+            } else {
+                "1) Connect your Smart TV (Android TV, Samsung, LG, or Apple TV) to the same Wi-Fi or Hotspot.\n" +
+                    "2) Open TV Network Settings ❯ Wi-Fi Details ❯ Proxy Settings ❯ Manual.\n" +
+                    "3) Enter Proxy Hostname $ip and Port 10809 to stream YouTube & apps unfiltered!"
+            }
+        }
+    }
+
+    private fun toggleLanShareMode() {
+        val isFa = settings.language == "fa"
+        settings.lanShareEnabled = !settings.lanShareEnabled
+        storage.saveSettings(settings)
+        refreshLanShareUi()
+        if (isDrawerOpen) populateSideDrawerContent()
+
+        if (latestSnapshot.state == TunnelState.CONNECTED) {
+            toast(
+                if (isFa) {
+                    if (settings.lanShareEnabled) "در حال فعال‌سازی اشتراک‌گذاری روی شبکه..." else "در حال بستن اشتراک‌گذاری شبکه..."
+                } else {
+                    if (settings.lanShareEnabled) "Activating LAN/Hotspot VPN sharing..." else "Closing LAN/Hotspot VPN sharing..."
+                }
+            )
+            val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
+            if (activeId.isNotBlank()) launchVpnService(activeId)
+        } else {
+            toast(
+                if (isFa) {
+                    if (settings.lanShareEnabled) "اشتراک‌گذاری شبکه روشن شد (با اتصال VPN فعال می‌شود) ✓" else "اشتراک‌گذاری شبکه خاموش شد"
+                } else {
+                    if (settings.lanShareEnabled) "LAN Share enabled (active once VPN connects) ✓" else "LAN Share turned off"
+                }
+            )
         }
     }
 }

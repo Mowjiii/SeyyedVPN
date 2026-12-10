@@ -8,6 +8,35 @@ import org.json.JSONObject
 
 object XrayConfigBuilder {
 
+    private val ADBLOCK_DOMAINS = listOf(
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
+        "adnxs.com", "rubiconproject.com", "pubmatic.com", "openx.net", "criteo.com", "criteo.net",
+        "taboola.com", "outbrain.com", "adcolony.com", "unityads.unity3d.com", "applovin.com",
+        "vungle.com", "chartboost.com", "ironsrc.com", "inmobi.com", "startappservice.com",
+        "mopub.com", "flurry.com", "adjust.com", "appsflyer.com", "branch.io", "scorecardresearch.com",
+        "quantserve.com", "moatads.com", "popads.net", "popcash.net", "propellerads.com",
+        "adsterra.com", "exoclick.com", "juicyads.com", "trafficjunky.net", "tapsell.ir",
+        "yektanet.com", "mediaad.org", "sabavision.com", "kaprila.com", "najva.com"
+    )
+
+    private val FAMILY_SAFE_BLOCK_DOMAINS = listOf(
+        "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com",
+        "youporn.com", "tube8.com", "spankbang.com", "eporner.com", "chaturbate.com",
+        "stripchat.com", "bongacams.com", "livejasmin.com", "cam4.com", "onlyfans.com",
+        "fansly.com", "brazzers.com", "naughtyamerica.com", "realitykings.com", "rule34.xxx",
+        "nhentai.net", "hanime.tv", "motherless.com", "txxx.com", "hqporner.com",
+        "beeg.com", "daftsex.com", "1xbet.com", "bet365.com", "melbet.com"
+    )
+
+    private fun resolveShieldedDnsPair(settings: AppSettings): Pair<String, String>? {
+        return when {
+            settings.enforceFamilySafe && settings.enforceAdBlock -> "94.140.14.15" to "94.140.15.16"
+            settings.enforceFamilySafe -> "1.1.1.3" to "1.0.0.3"
+            settings.enforceAdBlock -> "94.140.14.14" to "94.140.15.15"
+            else -> null
+        }
+    }
+
     fun buildConfig(
         profile: ServerProfile,
         settings: AppSettings,
@@ -59,7 +88,13 @@ object XrayConfigBuilder {
         // 2) Pre-resolved clean server IP is injected into dns.hosts for instant 0ms dial without DNS roundtrip.
         // 3) WARP domains resolve via Cloudflare 1.1.1.1 inside warp-out so ISP/Shecan/Electro DNS never poisons AI/geo sites.
         val rawDns = settings.remoteDns.trim().ifBlank { "8.8.8.8" }
-        val nonWarpDns = if (enableWarp && (rawDns == "1.1.1.1" || rawDns == "1.0.0.1" || rawDns == "8.8.4.4")) "8.8.8.8"
+        val shieldDns = resolveShieldedDnsPair(settings)
+        val primaryTunnelDns = shieldDns?.first ?: rawDns
+        val secondaryTunnelDns = shieldDns?.second ?: "1.1.1.1"
+        val warpDnsIp = shieldDns?.first ?: "1.1.1.1"
+        val warpSecondaryDnsIp = shieldDns?.second ?: "1.0.0.1"
+        val nonWarpDns = if (shieldDns != null) shieldDns.second
+        else if (enableWarp && (rawDns == "1.1.1.1" || rawDns == "1.0.0.1" || rawDns == "8.8.4.4")) "8.8.8.8"
         else if (rawDns == "8.8.4.4") "8.8.8.8"
         else rawDns
 
@@ -67,22 +102,22 @@ object XrayConfigBuilder {
         // CRITICAL: Put encrypted tunnel DNS servers FIRST and mark all domain-scoped DNS entries (especially direct 8.8.4.4)
         // with skipFallback=true so Xray NEVER falls back to direct 8.8.4.4 (which Iranian ISPs hijack to 10.10.34.35 for YouTube/Instagram)!
         if (enableWarp && settings.warpMode == 2) {
-            dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", "UseIP"))
-            dnsServers.put(JSONObject().put("address", "tcp://1.0.0.1").put("queryStrategy", "UseIP"))
+            dnsServers.put(JSONObject().put("address", "tcp://$warpDnsIp").put("queryStrategy", "UseIP"))
+            dnsServers.put(JSONObject().put("address", "tcp://$warpSecondaryDnsIp").put("queryStrategy", "UseIP"))
         } else if (enableWarp && settings.warpMode == 1) {
             val warpDnsDomArr = JSONArray()
             smartWarpDomains.forEach { d -> warpDnsDomArr.put("domain:$d") }
             dnsServers.put(
                 JSONObject()
-                    .put("address", "tcp://1.1.1.1")
+                    .put("address", "tcp://$warpDnsIp")
                     .put("domains", warpDnsDomArr)
                     .put("queryStrategy", "UseIP")
                     .put("skipFallback", true)
             )
             dnsServers.put(JSONObject().put("address", "tcp://$nonWarpDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
         } else {
-            dnsServers.put(JSONObject().put("address", "tcp://$rawDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
-            dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", "tcp://$primaryTunnelDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", "tcp://$secondaryTunnelDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
         }
         if (isDomainProfileAddr) {
             dnsServers.put(
@@ -131,11 +166,12 @@ object XrayConfigBuilder {
             .put("routeOnly", false)
             .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
 
+        val listenAddr = if (settings.lanShareEnabled) "0.0.0.0" else "127.0.0.1"
         val inbounds = JSONArray()
         inbounds.put(
             JSONObject()
                 .put("tag", "socks")
-                .put("listen", "127.0.0.1")
+                .put("listen", listenAddr)
                 .put("port", socksPort)
                 .put("protocol", "socks")
                 .put(
@@ -150,7 +186,7 @@ object XrayConfigBuilder {
         inbounds.put(
             JSONObject()
                 .put("tag", "http")
-                .put("listen", "127.0.0.1")
+                .put("listen", listenAddr)
                 .put("port", httpPort)
                 .put("protocol", "http")
                 .put("settings", JSONObject().put("userLevel", 8))
@@ -237,7 +273,7 @@ object XrayConfigBuilder {
                     JSONObject()
                         .put("type", "field")
                         .put("inboundTag", JSONArray().put("dns-internal"))
-                        .put("ip", JSONArray().put("1.1.1.1/32"))
+                        .put("ip", JSONArray().put("$warpDnsIp/32"))
                         .put("outboundTag", "warp-out")
                 )
             }
@@ -253,19 +289,45 @@ object XrayConfigBuilder {
         rules.put(
             JSONObject()
                 .put("type", "field")
-                .put("inboundTag", JSONArray().put("tun").put("socks"))
+                .put("inboundTag", JSONArray().put("tun").put("socks").put("http"))
                 .put("port", 53)
                 .put("outboundTag", "dns-out")
         )
 
-        // Block Opportunistic DNS-over-TLS (port 853) when Bypass Iran is active so Android netd / browsers
-        // always use port 53 Split-DNS and never resolve .ir / banking domains via foreign DoT servers.
-        if (settings.bypassIran) {
+        // Block Opportunistic DNS-over-TLS (port 853) when Bypass Iran or Family/AdBlock Shields are active so Android netd / browsers
+        // always use port 53 Split-DNS / Shielded DNS and never bypass policies via external DoT servers.
+        if (settings.bypassIran || settings.enforceAdBlock || settings.enforceFamilySafe) {
             rules.put(
                 JSONObject()
                     .put("type", "field")
-                    .put("inboundTag", JSONArray().put("tun").put("socks"))
+                    .put("inboundTag", JSONArray().put("tun").put("socks").put("http"))
                     .put("port", 853)
+                    .put("outboundTag", "block")
+            )
+        }
+
+        // Enforce Sub-User AdBlock & Family Safe Shield rules at domain/SNI layer across TUN, SOCKS5, and LAN-Shared HTTP!
+        if (settings.enforceAdBlock) {
+            val adBlockDomArr = JSONArray()
+            for (d in ADBLOCK_DOMAINS) {
+                adBlockDomArr.put("domain:$d")
+            }
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("domain", adBlockDomArr)
+                    .put("outboundTag", "block")
+            )
+        }
+        if (settings.enforceFamilySafe) {
+            val familyBlockDomArr = JSONArray()
+            for (d in FAMILY_SAFE_BLOCK_DOMAINS) {
+                familyBlockDomArr.put("domain:$d")
+            }
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("domain", familyBlockDomArr)
                     .put("outboundTag", "block")
             )
         }

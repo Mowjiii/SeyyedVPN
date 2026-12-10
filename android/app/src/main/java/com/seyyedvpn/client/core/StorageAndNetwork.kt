@@ -143,7 +143,10 @@ class StorageManager(private val context: Context) {
                 warpMode = o.optInt("warpMode", 0).coerceIn(0, 2),
                 customWarpDomains = o.optString("customWarpDomains", ""),
                 customBypassPackages = o.optString("customBypassPackages", ""),
-                excludedAutoBypassPackages = o.optString("excludedAutoBypassPackages", "")
+                excludedAutoBypassPackages = o.optString("excludedAutoBypassPackages", ""),
+                lanShareEnabled = o.optBoolean("lanShareEnabled", false),
+                enforceAdBlock = o.optBoolean("enforceAdBlock", false),
+                enforceFamilySafe = o.optBoolean("enforceFamilySafe", false)
             )
             if (rawDevId.isBlank()) saveSettings(loaded)
             loaded
@@ -171,6 +174,9 @@ class StorageManager(private val context: Context) {
                 .put("customWarpDomains", s.customWarpDomains)
                 .put("customBypassPackages", s.customBypassPackages)
                 .put("excludedAutoBypassPackages", s.excludedAutoBypassPackages)
+                .put("lanShareEnabled", s.lanShareEnabled)
+                .put("enforceAdBlock", s.enforceAdBlock)
+                .put("enforceFamilySafe", s.enforceFamilySafe)
             writeBytesAtomic(settingsFile, o.toString().toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
         }
@@ -206,7 +212,9 @@ class StorageManager(private val context: Context) {
                     allocatedToSubsBytes = accObj.optLong("allocatedToSubsBytes", 0L),
                     deletedSubsUsedBytes = accObj.optLong("deletedSubsUsedBytes", 0L),
                     rawPlanTotalBytes = accObj.optLong("rawPlanTotalBytes", 0L),
-                    rawPlanUsedBytes = accObj.optLong("rawPlanUsedBytes", 0L)
+                    rawPlanUsedBytes = accObj.optLong("rawPlanUsedBytes", 0L),
+                    adblockEnabled = accObj.optBoolean("adblockEnabled", false),
+                    familySafeEnabled = accObj.optBoolean("familySafeEnabled", false)
                 )
             } else null
 
@@ -317,6 +325,8 @@ class StorageManager(private val context: Context) {
                         .put("deletedSubsUsedBytes", a.deletedSubsUsedBytes)
                         .put("rawPlanTotalBytes", a.rawPlanTotalBytes)
                         .put("rawPlanUsedBytes", a.rawPlanUsedBytes)
+                        .put("adblockEnabled", a.adblockEnabled)
+                        .put("familySafeEnabled", a.familySafeEnabled)
                 )
             }
 
@@ -859,8 +869,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 357
-    const val CURRENT_VERSION_NAME = "3.5.7"
+    const val CURRENT_VERSION_CODE = 358
+    const val CURRENT_VERSION_NAME = "3.5.8"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -1149,6 +1159,8 @@ object BackendApi {
             windowsBytes = o.optLong("windows_bytes"),
             connectedSeconds = o.optLong("connected_seconds"),
             isBlocked = o.optBoolean("is_blocked", false),
+            adblockEnabled = o.optBoolean("adblock_enabled", false),
+            familySafeEnabled = o.optBoolean("family_safe_enabled", false),
             activeDevice = actDev
         )
     }
@@ -1187,13 +1199,17 @@ object BackendApi {
         username: String,
         password: String,
         quotaGb: Double,
-        note: String
+        note: String,
+        adblockEnabled: Boolean = false,
+        familySafeEnabled: Boolean = false
     ): SubUsersOverview = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("username", username)
             .put("password", password)
             .put("quota_gb", quotaGb)
             .put("note", note)
+            .put("adblock_enabled", adblockEnabled)
+            .put("family_safe_enabled", familySafeEnabled)
         parseSubUsersOverview(requestAuthedJson("POST", "/api/v1/client/sub-users/create", sessionToken, deviceId, body))
     }
 
@@ -1203,12 +1219,16 @@ object BackendApi {
         subId: Int,
         quotaGb: Double,
         password: String,
-        note: String
+        note: String,
+        adblockEnabled: Boolean = false,
+        familySafeEnabled: Boolean = false
     ): SubUsersOverview = withContext(Dispatchers.IO) {
         val body = JSONObject()
             .put("quota_gb", quotaGb)
             .put("password", password)
             .put("note", note)
+            .put("adblock_enabled", adblockEnabled)
+            .put("family_safe_enabled", familySafeEnabled)
         parseSubUsersOverview(requestAuthedJson("POST", "/api/v1/client/sub-users/$subId/update", sessionToken, deviceId, body))
     }
 
@@ -1717,7 +1737,9 @@ object BackendApi {
             allocatedToSubsBytes = accObj.optLong("allocated_to_subs_bytes", 0L),
             deletedSubsUsedBytes = accObj.optLong("deleted_subs_used_bytes", 0L),
             rawPlanTotalBytes = accObj.optLong("raw_plan_total_bytes", 0L),
-            rawPlanUsedBytes = accObj.optLong("raw_plan_used_bytes", 0L)
+            rawPlanUsedBytes = accObj.optLong("raw_plan_used_bytes", 0L),
+            adblockEnabled = accObj.optBoolean("adblock_enabled", false),
+            familySafeEnabled = accObj.optBoolean("family_safe_enabled", false)
         )
         val enc = obj.optString("encrypted_payload")
         val profiles = decryptAndParseProfiles(enc, tok, deviceId)

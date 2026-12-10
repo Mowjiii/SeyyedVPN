@@ -194,6 +194,64 @@ public static class SelfTestRunner
 
             sb.AppendLine("ALL 42 CONFIG CHECKS (7 PROTOCOLS x 2 MODES x 3 WARP MODES) PASSED WITH EXIT CODE 0!");
 
+            // Verify v3.5.8 LAN Share (0.0.0.0) + Family Safe & AdBlock Shield sing-box config + ISO/IEC 18004 QR encoder
+            {
+                var shieldSettings = new AppSettings
+                {
+                    Mode = ConnectionMode.Tun,
+                    WarpMode = WarpRoutingMode.Smart,
+                    LanShareEnabled = true,
+                    EnforceAdBlock = true,
+                    EnforceFamilySafe = true
+                };
+                string shieldCfg = SingBoxConfigBuilder.BuildConfigJson(
+                    profiles[0],
+                    shieldSettings,
+                    19080,
+                    ["1.2.3.4/32"],
+                    "1.2.3.4",
+                    physDns,
+                    sampleWarpAcc,
+                    xrayWarpSocksPort: 19081);
+                if (!shieldCfg.Contains("\"0.0.0.0\"", StringComparison.Ordinal) ||
+                    !shieldCfg.Contains("94.140.14.15", StringComparison.Ordinal))
+                {
+                    sb.AppendLine("FAILED v3.5.8 LAN Share / Family+AdBlock Shield JSON assertion!");
+                    File.WriteAllText(logPath, sb.ToString());
+                    return 9;
+                }
+
+                string tmpShield = Path.Combine(Path.GetTempPath(), $"windray_shield_{Guid.NewGuid():N}.json");
+                File.WriteAllText(tmpShield, shieldCfg, utf8NoBom);
+                using var sProc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = coreExe,
+                    Arguments = $"check -c \"{tmpShield}\"",
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardError = true,
+                    RedirectStandardOutput = true
+                })!;
+                string sErr = sProc.StandardError.ReadToEnd();
+                sProc.WaitForExit();
+                File.Delete(tmpShield);
+                if (sProc.ExitCode != 0)
+                {
+                    sb.AppendLine($"FAILED sing-box check for v3.5.8 Shield+LanShare config: {sErr}");
+                    File.WriteAllText(logPath, sb.ToString());
+                    return 9;
+                }
+
+                var qr = LanShareQrService.EncodeQrMatrix("http://192.168.1.105:15808");
+                if (qr.GetLength(0) != 25 || !qr[17, 8] || !qr[3, 3] || !qr[3, 21] || !qr[21, 3])
+                {
+                    sb.AppendLine("FAILED v3.5.8 ISO/IEC 18004 QR Code matrix verification!");
+                    File.WriteAllText(logPath, sb.ToString());
+                    return 10;
+                }
+                sb.AppendLine("v3.5.8 Family+AdBlock Shield, LAN Share (0.0.0.0) & ISO QR Matrix VERIFIED!");
+            }
+
             var (geositeSrs, geoipSrs) = StorageService.ResolveAndEnsureIranRuleSets();
             var irIntervals = StorageService.LoadIranIpv4Intervals();
             if (string.IsNullOrWhiteSpace(geositeSrs) || !File.Exists(geositeSrs) || new FileInfo(geositeSrs).Length < 200_000 ||

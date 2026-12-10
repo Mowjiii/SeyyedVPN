@@ -307,6 +307,13 @@ class SeyyedVpnService : VpnService() {
             val settings = storage.loadSettings()
             if (settings.bypassIran) ensureIranGeoAssetsExtracted(this)
             val vault = storage.loadVault()
+            val enforceAd = vault.account?.adblockEnabled == true
+            val enforceFam = vault.account?.familySafeEnabled == true
+            if (settings.enforceAdBlock != enforceAd || settings.enforceFamilySafe != enforceFam) {
+                settings.enforceAdBlock = enforceAd
+                settings.enforceFamilySafe = enforceFam
+                storage.saveSettings(settings)
+            }
             val profiles = (vault.accountProfiles + vault.externalProfiles).toMutableList()
             CountryDetector.applyCleanCountryNames(profiles, settings.language)
             val targetId = requestedId.ifBlank { settings.selectedServerId }
@@ -330,6 +337,7 @@ class SeyyedVpnService : VpnService() {
                     lastError = ""
                 )
             }
+            SeyyedVpnWidgetProvider.refreshAll(this@SeyyedVpnService)
             VpnStateBus.appendLog("[WINDRAY] Connecting to '${profile.name}' (${profile.protocol.uppercase()})...")
 
             // Pre-resolve server hostname BEFORE establishing VpnService TUN so carrier DNS / Circular Xray DNS
@@ -622,6 +630,7 @@ class SeyyedVpnService : VpnService() {
                     lastError = ""
                 )
             }
+            SeyyedVpnWidgetProvider.refreshAll(this@SeyyedVpnService)
             VpnStateBus.appendLog("[WINDRAY] Connected to '${profile.name}' (TUN fd=${pfd.fd})")
 
             val notifTitle = if (settings.smartAutoBest) "Connected ⚡ AUTO • ${profile.name}" else "Connected • ${profile.name}"
@@ -656,6 +665,7 @@ class SeyyedVpnService : VpnService() {
                     smartSwitchNotice = uiErr
                 )
             }
+            SeyyedVpnWidgetProvider.refreshAll(this@SeyyedVpnService)
             if (s.smartAutoBest && !userDisconnectedExplicitly) {
                 ensureSmartWatchdogRunning()
             } else {
@@ -999,6 +1009,7 @@ class SeyyedVpnService : VpnService() {
                 upBps = 0L
             )
         }
+        SeyyedVpnWidgetProvider.refreshAll(this)
         stopForegroundCompat()
         stopSelf()
     }

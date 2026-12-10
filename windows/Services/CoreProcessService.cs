@@ -576,6 +576,7 @@ public partial class CoreProcessService : IDisposable
             }
 
             FlushWindowsDnsCacheSilent();
+            LanShareQrService.SyncFirewallRuleIfElevated(settings.LanShareEnabled, settings.MixedPort);
             StartTrafficMonitor(settings.ClashApiPort);
             return (true, "");
         }

@@ -120,6 +120,7 @@ object I18n {
         "MenuSpeed" to ("⏱ سرعت‌سنج دانلود و آپلود" to "⏱ Speedometer Lab"),
         "MenuSettings" to ("⚙ تنظیمات پیشرفته" to "⚙ Preferences"),
         "MenuTunApps" to ("🧩 برنامه‌های فعال TUN" to "🧩 TUN Live Apps"),
+        "MenuLanShare" to ("📡 اشتراک‌گذاری کنسول و شبکه" to "📡 Console & Hotspot Share"),
         "TunAppsShort" to ("⊞ برنامه‌ها" to "⊞ Apps"),
         "TunAppsTitle" to ("برنامه‌های فعال TUN" to "TUN Live Apps"),
         "TunAppsSub" to ("تیک روشن = عبور از تونل TUN  •  بدون تیک = اتصال مستقیم" to "Checked = Route via TUN  •  Unchecked = Direct"),

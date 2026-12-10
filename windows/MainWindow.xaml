@@ -1854,6 +1854,311 @@
                     </Grid>
 
                     <!-- ===================================================================== -->
+                    <!-- SCREEN 4B: CONSOLE, TV & IPHONE HOTSPOT / LAN VPN SHARE + QR CODE     -->
+                    <!-- ===================================================================== -->
+                    <Grid x:Name="LanSharePanel" Visibility="Collapsed" Background="{DynamicResource ThemeBgCanvas}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Top Chrome Header -->
+                        <Grid Grid.Row="0" FlowDirection="LeftToRight" Margin="18,14,18,6" Background="Transparent" MouseLeftButtonDown="HeroHeader_MouseLeftButtonDown">
+                            <Button x:Name="BackFromLanShareBtn" Width="36" Height="36" Style="{StaticResource FlatActionButton}" Padding="0" HorizontalAlignment="Left" Click="BackFromLanShare_Click">
+                                <TextBlock Text="←" FontSize="15" FontWeight="Bold"/>
+                            </Button>
+                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <TextBlock x:Name="LanSharePageTitleText"
+                                           Text="اشتراک‌گذاری کنسول و شبکه"
+                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                           FontSize="14.5"
+                                           FontWeight="ExtraBold"
+                                           HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="LanSharePageSubText"
+                                           Text="اتصال PS5، Xbox، آیفون و تلویزیون هوشمند از طریق وای‌فای"
+                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                           FontSize="10.0"
+                                           HorizontalAlignment="Center"
+                                           Margin="0,1,0,0"/>
+                            </StackPanel>
+                            <Button x:Name="RefreshLanShareIpBtn" Width="36" Height="36" Style="{StaticResource FlatActionButton}" Padding="0" HorizontalAlignment="Right" Click="RefreshLanShareIp_Click">
+                                <TextBlock Text="↻" FontSize="15" FontWeight="Bold"/>
+                            </Button>
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="16,4,16,18">
+                            <StackPanel>
+                                <!-- 1. Master LAN Share Toggle Card -->
+                                <Border x:Name="LanShareMasterCard"
+                                        Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="16"
+                                        Padding="14,12"
+                                        Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="LanShareMasterTitle"
+                                                               Text="📡 اشتراک‌گذاری VPN در شبکه وای‌فای / هات‌اسپات"
+                                                               Foreground="{DynamicResource ThemeTextPrimary}"
+                                                               FontSize="12.2"
+                                                               FontWeight="ExtraBold"/>
+                                                </StackPanel>
+                                                <TextBlock x:Name="LanShareMasterDesc"
+                                                           Text="باز کردن پورت پراکسی سیستم روی شبکه محلی برای کنسول و گوشی"
+                                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                                           FontSize="10.0"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,3,0,0"/>
+                                            </StackPanel>
+
+                                            <Border x:Name="LanShareTogglePill"
+                                                    Grid.Column="1"
+                                                    CornerRadius="14"
+                                                    Background="#2264748B"
+                                                    BorderBrush="#5564748B"
+                                                    BorderThickness="1"
+                                                    Padding="12,6"
+                                                    VerticalAlignment="Center"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonUp="ToggleLanShare_Click">
+                                                <TextBlock x:Name="LanShareToggleText"
+                                                           Text="○ خاموش"
+                                                           Foreground="{DynamicResource ThemeTextSecondary}"
+                                                           FontSize="10.8"
+                                                           FontWeight="ExtraBold"/>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Firewall Helper Row when not running elevated -->
+                                        <Border x:Name="LanShareFirewallBanner"
+                                                Visibility="Collapsed"
+                                                Background="#18F59E0B"
+                                                BorderBrush="#45F59E0B"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="10,7"
+                                                Margin="0,9,0,0">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="LanShareFirewallHintText"
+                                                           Grid.Column="0"
+                                                           Text="اگر دستگاه دیگر وصل نشد، مجوز پورت فایروال ویندوز را یک‌بار تایید کنید."
+                                                           Foreground="#FCD34D"
+                                                           FontSize="9.8"
+                                                           VerticalAlignment="Center"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,0,8,0"/>
+                                                <Button x:Name="LanShareGrantFwBtn"
+                                                        Grid.Column="1"
+                                                        Content="🔓 مجوز فایروال"
+                                                        Style="{StaticResource FlatActionButton}"
+                                                        Padding="9,4"
+                                                        FontSize="9.8"
+                                                        VerticalAlignment="Center"
+                                                        Click="LanShareGrantFirewall_Click"/>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 2. QR Code + Live IP & Ports Card -->
+                                <Border Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="16"
+                                        Padding="14,13"
+                                        Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <!-- Adapter selector pills when multiple NICs exist -->
+                                        <WrapPanel x:Name="LanShareAdaptersWrap" Margin="0,0,0,8"/>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- Crisp Native QR Code Box -->
+                                            <Border Grid.Column="0"
+                                                    Width="128"
+                                                    Height="128"
+                                                    CornerRadius="14"
+                                                    Background="#FFFFFF"
+                                                    BorderBrush="#44818CF8"
+                                                    BorderThickness="1.5"
+                                                    Padding="6"
+                                                    VerticalAlignment="Center"
+                                                    Margin="0,0,12,0">
+                                                <Image x:Name="LanShareQrImage"
+                                                       Stretch="Uniform"
+                                                       RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                            </Border>
+
+                                            <!-- IP & Port Readout Tiles -->
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <Border Background="{DynamicResource ThemeBgInput}"
+                                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Padding="10,6"
+                                                        Margin="0,0,0,6">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="LanShareIpLabel"
+                                                                   Grid.Column="0"
+                                                                   Text="آی‌پی شبکه (IP):"
+                                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                                   FontSize="9.8"
+                                                                   FontWeight="Bold"
+                                                                   VerticalAlignment="Center"/>
+                                                        <TextBlock x:Name="LanShareIpValueText"
+                                                                   Grid.Column="1"
+                                                                   Text="192.168.1.100"
+                                                                   FlowDirection="LeftToRight"
+                                                                   HorizontalAlignment="Right"
+                                                                   Foreground="#38BDF8"
+                                                                   FontFamily="Consolas"
+                                                                   FontSize="12.5"
+                                                                   FontWeight="ExtraBold"
+                                                                   VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+
+                                                <Border Background="{DynamicResource ThemeBgInput}"
+                                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="10"
+                                                        Padding="10,6"
+                                                        Margin="0,0,0,8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="LanSharePortLabel"
+                                                                   Grid.Column="0"
+                                                                   Text="پورت HTTP / SOCKS5:"
+                                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                                   FontSize="9.8"
+                                                                   FontWeight="Bold"
+                                                                   VerticalAlignment="Center"/>
+                                                        <TextBlock x:Name="LanSharePortValueText"
+                                                                   Grid.Column="1"
+                                                                   Text="15808"
+                                                                   FlowDirection="LeftToRight"
+                                                                   HorizontalAlignment="Right"
+                                                                   Foreground="#34D399"
+                                                                   FontFamily="Consolas"
+                                                                   FontSize="12.5"
+                                                                   FontWeight="ExtraBold"
+                                                                   VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Border>
+
+                                                <Button x:Name="LanShareCopyBtn"
+                                                        Content="📋 کپی آی‌پی و پورت"
+                                                        Style="{StaticResource GoldPrimaryButton}"
+                                                        Height="32"
+                                                        FontSize="10.8"
+                                                        Click="CopyLanShareEndpoint_Click"/>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <TextBlock x:Name="LanShareQrCaptionText"
+                                                   Text="📱 بارکد بالا حاوی آدرس پراکسی شبکه محلی برای اسکن سریع با دوربین گوشی است"
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontSize="9.5"
+                                                   TextAlignment="Center"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,9,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 3. 30-Second Console / iPhone / Smart TV Setup Guide -->
+                                <Border Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="16"
+                                        Padding="14,12">
+                                    <StackPanel>
+                                        <TextBlock x:Name="LanShareGuideHeaderText"
+                                                   Text="⚡ راهنمای اتصال ۳۰ ثانیه‌ای دستگاه‌ها"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                   FontSize="11.6"
+                                                   FontWeight="ExtraBold"
+                                                   Margin="0,0,0,8"/>
+
+                                        <!-- 3 Device Selector Tabs -->
+                                        <UniformGrid Columns="3" Margin="0,0,0,10">
+                                            <Border x:Name="LanTabConsolePill"
+                                                    CornerRadius="10"
+                                                    Padding="6,6"
+                                                    Margin="0,0,3,0"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonUp="LanTabConsole_Click">
+                                                <TextBlock x:Name="LanTabConsoleText"
+                                                           Text="🎮 PS5 / Xbox"
+                                                           FontSize="10.2"
+                                                           FontWeight="Bold"
+                                                           HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <Border x:Name="LanTabIphonePill"
+                                                    CornerRadius="10"
+                                                    Padding="6,6"
+                                                    Margin="3,0,3,0"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonUp="LanTabIphone_Click">
+                                                <TextBlock x:Name="LanTabIphoneText"
+                                                           Text="📱 آیفون / آیپد"
+                                                           FontSize="10.2"
+                                                           FontWeight="Bold"
+                                                           HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <Border x:Name="LanTabTvPill"
+                                                    CornerRadius="10"
+                                                    Padding="6,6"
+                                                    Margin="3,0,0,0"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonUp="LanTabTv_Click">
+                                                <TextBlock x:Name="LanTabTvText"
+                                                           Text="📺 تلویزیون"
+                                                           FontSize="10.2"
+                                                           FontWeight="Bold"
+                                                           HorizontalAlignment="Center"/>
+                                            </Border>
+                                        </UniformGrid>
+
+                                        <Border Background="{DynamicResource ThemeBgInput}"
+                                                BorderBrush="{DynamicResource ThemeBorder}"
+                                                BorderThickness="1"
+                                                CornerRadius="12"
+                                                Padding="12,10">
+                                            <TextBlock x:Name="LanShareGuideStepsText"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}"
+                                                       FontSize="10.6"
+                                                       LineHeight="19"
+                                                       TextWrapping="Wrap"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- ===================================================================== -->
                     <!-- SCREEN 5: AI COMPATIBILITY & IP REJECTION RADAR                       -->
                     <!-- ===================================================================== -->
                     <Grid x:Name="AiRadarPanel" Visibility="Collapsed" Background="{DynamicResource ThemeBgCanvas}">
@@ -3313,6 +3618,19 @@
                                                                                FontSize="9.6"
                                                                                FontWeight="SemiBold"/>
                                                                 </Border>
+                                                                <Border Visibility="{Binding ShieldPillVisibility}"
+                                                                        CornerRadius="6"
+                                                                        Background="#1810B981"
+                                                                        BorderBrush="#4510B981"
+                                                                        BorderThickness="1"
+                                                                        Padding="6,1.5"
+                                                                        Margin="6,0,0,0"
+                                                                        VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding ShieldBadgeText}"
+                                                                               Foreground="#34D399"
+                                                                               FontSize="9.2"
+                                                                               FontWeight="Bold"/>
+                                                                </Border>
                                                             </StackPanel>
                                                             <TextBlock Text="{Binding DeviceStatusLine}"
                                                                        Foreground="{DynamicResource ThemeTextMuted}"
@@ -3652,6 +3970,32 @@
                                                FontWeight="SemiBold"
                                                TextAlignment="Center"
                                                TextWrapping="Wrap"/>
+                                </Border>
+
+                                <!-- Family Safe & AdBlock Shield Options -->
+                                <Border CornerRadius="12"
+                                        Background="{DynamicResource ThemeBgInput}"
+                                        BorderBrush="#3510B981"
+                                        BorderThickness="1"
+                                        Padding="10,8"
+                                        Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <TextBlock x:Name="SubShieldHeaderLbl"
+                                                   Text="🛡️ سپر حفاظت خانواده و حذف تبلیغات (اعمال خودکار روی اکانت)"
+                                                   Foreground="#34D399"
+                                                   FontSize="9.9"
+                                                   FontWeight="ExtraBold"
+                                                   Margin="0,0,0,5"/>
+                                        <CheckBox x:Name="SubUserAdBlockChk"
+                                                  Content="🚫 حذف تبلیغات مزاحم و ردیاب‌ها (AdBlock Shield)"
+                                                  Foreground="{DynamicResource ThemeTextPrimary}"
+                                                  FontSize="10.2"
+                                                  Margin="0,0,0,4"/>
+                                        <CheckBox x:Name="SubUserFamilySafeChk"
+                                                  Content="🛡️ سپر کودک و خانواده (مسدودسازی محتوای نامناسب و فیشینگ)"
+                                                  Foreground="{DynamicResource ThemeTextPrimary}"
+                                                  FontSize="10.2"/>
+                                    </StackPanel>
                                 </Border>
 
                                 <!-- Compact Single-Device & Burned Quota Notice -->
@@ -4503,6 +4847,50 @@
                                                     <TextBlock x:Name="MenuTunAppsLbl" Grid.Column="2" Text="برنامه‌های فعال TUN" FontSize="11.6" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                     <Border Grid.Column="3" CornerRadius="6" Background="#1E10B981" BorderBrush="#4410B981" BorderThickness="1" Padding="5.5,1" VerticalAlignment="Center">
                                                         <TextBlock x:Name="DrawerTunAppsPillText" Text="TUN" FlowDirection="LeftToRight" Foreground="#34D399" FontFamily="Consolas" FontSize="8.8" FontWeight="ExtraBold"/>
+                                                    </Border>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 7B. Console, Smart TV & iPhone LAN / Hotspot VPN Share -->
+                                            <Button x:Name="MenuLanShareBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuLanShare_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="MenuLanShareActiveBar" Grid.Column="0" Width="3.5" Height="18" CornerRadius="2" Background="#FFFFFF" Margin="0,0,6,0" Visibility="Collapsed"/>
+                                                    <Border Grid.Column="1" Width="30" Height="30" CornerRadius="9" Background="#2038BDF8" BorderBrush="#4838BDF8" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 4,10 C 8.4,5.6 15.6,5.6 20,10 M 7,13.2 C 9.8,10.4 14.2,10.4 17,13.2 M 12,17 A 1.5,1.5 0 1 1 11.99,17 Z"
+                                                              Stroke="#38BDF8" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="14.5" Height="13.5" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuLanShareLbl" Grid.Column="2" Text="اشتراک‌گذاری کنسول و شبکه" FontSize="11.6" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <Border x:Name="DrawerLanShareBadgeBorder" Grid.Column="3" CornerRadius="6" Background="#1C38BDF8" BorderBrush="#4038BDF8" BorderThickness="1" Padding="5.5,1" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="DrawerLanSharePillText" Text="LAN" FlowDirection="LeftToRight" Foreground="#7DD3FC" FontFamily="Consolas" FontSize="8.8" FontWeight="ExtraBold"/>
+                                                    </Border>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 7C. Glass Tray Mini-Panel beside Windows Clock -->
+                                            <Button x:Name="MenuMiniWidgetBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuMiniWidget_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" Width="30" Height="30" CornerRadius="9" Background="#20C084FC" BorderBrush="#48C084FC" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 4,5 L 20,5 C 20.6,5 21,5.4 21,6 L 21,18 C 21,18.6 20.6,19 20,19 L 4,19 C 3.4,19 3,18.6 3,18 L 3,6 C 3,5.4 3.4,5 4,5 Z M 13,11 L 19,11 L 19,17 L 13,17 Z"
+                                                              Stroke="#C084FC" StrokeThickness="1.8" StrokeLineJoin="Round" Width="14.5" Height="13.5" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuMiniWidgetLbl" Grid.Column="1" Text="مینی‌پنل شیشه‌ای کنار ساعت" FontSize="11.6" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <Border Grid.Column="2" CornerRadius="6" Background="#20C084FC" BorderBrush="#48C084FC" BorderThickness="1" Padding="5.5,1" VerticalAlignment="Center">
+                                                        <TextBlock Text="MINI" FlowDirection="LeftToRight" Foreground="#E9D5FF" FontFamily="Consolas" FontSize="8.6" FontWeight="ExtraBold"/>
                                                     </Border>
                                                 </Grid>
                                             </Button>

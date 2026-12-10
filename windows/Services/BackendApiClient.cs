@@ -30,6 +30,8 @@ public class AccountQuotaInfo
     [JsonPropertyName("deleted_subs_used_bytes")] public long DeletedSubsUsedBytes { get; set; }
     [JsonPropertyName("raw_plan_total_bytes")] public long RawPlanTotalBytes { get; set; }
     [JsonPropertyName("raw_plan_used_bytes")] public long RawPlanUsedBytes { get; set; }
+    [JsonPropertyName("adblock_enabled")] public bool AdblockEnabled { get; set; }
+    [JsonPropertyName("family_safe_enabled")] public bool FamilySafeEnabled { get; set; }
 }
 
 public class SubUserActiveDeviceDto
@@ -53,6 +55,8 @@ public class SubUserItemDto
     [JsonPropertyName("windows_bytes")] public long WindowsBytes { get; set; }
     [JsonPropertyName("connected_seconds")] public long ConnectedSeconds { get; set; }
     [JsonPropertyName("is_blocked")] public bool IsBlocked { get; set; }
+    [JsonPropertyName("adblock_enabled")] public bool AdblockEnabled { get; set; }
+    [JsonPropertyName("family_safe_enabled")] public bool FamilySafeEnabled { get; set; }
     [JsonPropertyName("active_device")] public SubUserActiveDeviceDto? ActiveDevice { get; set; }
 }
 
@@ -766,9 +770,25 @@ public class BackendApiClient
                ?? throw new InvalidOperationException("Invalid sub-users response");
     }
 
-    public async Task<SubUsersOverviewDto> CreateSubUserAsync(string sessionToken, string deviceId, string username, string password, double quotaGb, string note)
+    public async Task<SubUsersOverviewDto> CreateSubUserAsync(
+        string sessionToken,
+        string deviceId,
+        string username,
+        string password,
+        double quotaGb,
+        string note,
+        bool adblockEnabled = false,
+        bool familySafeEnabled = false)
     {
-        string json = JsonSerializer.Serialize(new { username, password, quota_gb = quotaGb, note }, JsonOpts);
+        string json = JsonSerializer.Serialize(new
+        {
+            username,
+            password,
+            quota_gb = quotaGb,
+            note,
+            adblock_enabled = adblockEnabled,
+            family_safe_enabled = familySafeEnabled
+        }, JsonOpts);
         string body = await SendWithFallbackAsync(() =>
         {
             var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sub-users/create")
@@ -783,9 +803,24 @@ public class BackendApiClient
                ?? throw new InvalidOperationException("Invalid sub-user creation response");
     }
 
-    public async Task<SubUsersOverviewDto> UpdateSubUserAsync(string sessionToken, string deviceId, int subId, double quotaGb, string password, string note)
+    public async Task<SubUsersOverviewDto> UpdateSubUserAsync(
+        string sessionToken,
+        string deviceId,
+        int subId,
+        double quotaGb,
+        string password,
+        string note,
+        bool adblockEnabled = false,
+        bool familySafeEnabled = false)
     {
-        string json = JsonSerializer.Serialize(new { quota_gb = quotaGb, password, note }, JsonOpts);
+        string json = JsonSerializer.Serialize(new
+        {
+            quota_gb = quotaGb,
+            password,
+            note,
+            adblock_enabled = adblockEnabled,
+            family_safe_enabled = familySafeEnabled
+        }, JsonOpts);
         string body = await SendWithFallbackAsync(() =>
         {
             var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sub-users/{subId}/update")

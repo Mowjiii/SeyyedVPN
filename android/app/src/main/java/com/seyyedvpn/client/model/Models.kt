@@ -79,7 +79,9 @@ data class AccountQuota(
     var allocatedToSubsBytes: Long = 0L,
     var deletedSubsUsedBytes: Long = 0L,
     val rawPlanTotalBytes: Long = 0L,
-    val rawPlanUsedBytes: Long = 0L
+    val rawPlanUsedBytes: Long = 0L,
+    val adblockEnabled: Boolean = false,
+    val familySafeEnabled: Boolean = false
 )
 
 data class SubUserActiveDevice(
@@ -101,6 +103,8 @@ data class SubUserItem(
     val windowsBytes: Long = 0L,
     val connectedSeconds: Long = 0L,
     val isBlocked: Boolean = false,
+    val adblockEnabled: Boolean = false,
+    val familySafeEnabled: Boolean = false,
     val activeDevice: SubUserActiveDevice? = null
 )
 
@@ -408,5 +412,8 @@ data class AppSettings(
     var warpMode: Int = 0, // 0 = Off, 1 = Smart WARP, 2 = Full WARP
     var customWarpDomains: String = "",
     var customBypassPackages: String = "",
-    var excludedAutoBypassPackages: String = ""
+    var excludedAutoBypassPackages: String = "",
+    var lanShareEnabled: Boolean = false,
+    var enforceAdBlock: Boolean = false,
+    var enforceFamilySafe: Boolean = false
 )

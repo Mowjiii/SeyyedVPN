@@ -136,6 +136,8 @@ def init_db():
             ("sub_quota_bytes", "INTEGER NOT NULL DEFAULT 0"),
             ("sub_used_bytes", "INTEGER NOT NULL DEFAULT 0"),
             ("deleted_sub_used_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("adblock_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("family_safe_enabled", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             if col_def[0] not in existing_cols:
                 db.execute(f"ALTER TABLE accounts ADD COLUMN {col_def[0]} {col_def[1]}")
@@ -1256,6 +1258,8 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 "deleted_subs_used_bytes": 0,
                 "raw_plan_total_bytes": max(0, int(fresh_acc["sub_quota_bytes"] or 0)),
                 "raw_plan_used_bytes": max(0, int(fresh_acc["sub_used_bytes"] or 0)),
+                "adblock_enabled": bool(fresh_acc["adblock_enabled"]),
+                "family_safe_enabled": bool(fresh_acc["family_safe_enabled"]),
             }
         else:
             q_info = compute_owner_quota_breakdown(db, fresh_acc, pg_raw_used, pg_raw_total)
@@ -1275,6 +1279,8 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 "deleted_subs_used_bytes": q_info["deleted_sub_used"],
                 "raw_plan_total_bytes": pg_raw_total,
                 "raw_plan_used_bytes": pg_raw_used,
+                "adblock_enabled": bool(fresh_acc["adblock_enabled"]),
+                "family_safe_enabled": bool(fresh_acc["family_safe_enabled"]),
             }
 
     return {
@@ -1859,11 +1865,15 @@ class SubUserCreateReq(BaseModel):
     password: str
     quota_gb: float
     note: str = ""
+    adblock_enabled: bool = False
+    family_safe_enabled: bool = False
 
 class SubUserUpdateReq(BaseModel):
     quota_gb: float
     password: str = ""
     note: str = ""
+    adblock_enabled: bool = False
+    family_safe_enabled: bool = False
 
 def _build_owner_sub_users_payload(db: sqlite3.Connection, owner_acc: sqlite3.Row, pg_used: int, pg_total: int) -> dict:
     now = int(time.time())
@@ -1906,6 +1916,8 @@ def _build_owner_sub_users_payload(db: sqlite3.Connection, owner_acc: sqlite3.Ro
             "windows_bytes": win_b,
             "connected_seconds": conn_s,
             "is_blocked": bool(sr["is_blocked"]),
+            "adblock_enabled": bool(sr["adblock_enabled"]),
+            "family_safe_enabled": bool(sr["family_safe_enabled"]),
             "created_at": int(sr["created_at"] or 0),
             "last_login_at": int(sr["last_login_at"] or 0),
             "active_device": active_dev,
@@ -1972,8 +1984,9 @@ async def client_create_sub_user(req: SubUserCreateReq, authorization: Optional[
         db.execute(
             """INSERT INTO accounts
                (app_username, password_hash, pg_username, sub_url, access_code, allow_direct_code,
-                max_devices, max_sub_users, parent_account_id, sub_quota_bytes, sub_used_bytes, note, created_at)
-               VALUES (?, ?, ?, '', ?, 0, 1, 0, ?, ?, 0, ?, ?)""",
+                max_devices, max_sub_users, parent_account_id, sub_quota_bytes, sub_used_bytes,
+                adblock_enabled, family_safe_enabled, note, created_at)
+               VALUES (?, ?, ?, '', ?, 0, 1, 0, ?, ?, 0, ?, ?, ?, ?)""",
             (
                 uname,
                 hash_password(req.password),
@@ -1981,6 +1994,8 @@ async def client_create_sub_user(req: SubUserCreateReq, authorization: Optional[
                 generate_access_code(),
                 owner["id"],
                 quota_bytes,
+                1 if req.adblock_enabled else 0,
+                1 if req.family_safe_enabled else 0,
                 (req.note or "").strip()[:100],
                 now,
             )
@@ -2015,17 +2030,19 @@ async def client_update_sub_user(sub_id: int, req: SubUserUpdateReq, authorizati
             max_possible_gb = (cur_quota + q_info["max_allocatable_new"]) / (1024 ** 3)
             raise HTTPException(status_code=400, detail=f"حداکثر حجم قابل تنظیم برای این کاربر {max_possible_gb:.2f} GB است")
 
+        adb_val = 1 if req.adblock_enabled else 0
+        fam_val = 1 if req.family_safe_enabled else 0
         if req.password and len(req.password.strip()) > 0:
             if len(req.password.strip()) < 4:
                 raise HTTPException(status_code=400, detail="رمز عبور باید حداقل ۴ کاراکتر باشد")
             db.execute(
-                "UPDATE accounts SET sub_quota_bytes = ?, password_hash = ?, note = ? WHERE id = ?",
-                (new_quota, hash_password(req.password.strip()), (req.note or "").strip()[:100], sub_id)
+                "UPDATE accounts SET sub_quota_bytes = ?, password_hash = ?, note = ?, adblock_enabled = ?, family_safe_enabled = ? WHERE id = ?",
+                (new_quota, hash_password(req.password.strip()), (req.note or "").strip()[:100], adb_val, fam_val, sub_id)
             )
         else:
             db.execute(
-                "UPDATE accounts SET sub_quota_bytes = ?, note = ? WHERE id = ?",
-                (new_quota, (req.note or "").strip()[:100], sub_id)
+                "UPDATE accounts SET sub_quota_bytes = ?, note = ?, adblock_enabled = ?, family_safe_enabled = ? WHERE id = ?",
+                (new_quota, (req.note or "").strip()[:100], adb_val, fam_val, sub_id)
             )
         db.commit()
         return _build_owner_sub_users_payload(db, owner, pg_used, pg_total)

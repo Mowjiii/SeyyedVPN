@@ -1,9 +1,10 @@
 ﻿param(
     [string]$VersionName = "",
     [int]$VersionCode = 0,
-    [string]$ChangelogFa = "بهبود عملکرد، سرعت و پایداری اتصال",
+    [string]$ChangelogFa = "Performance, speed, and connection stability improvements",
     [string]$ChangelogEn = "Performance, speed, and connection stability improvements",
-    [switch]$ForceUpdate
+    [switch]$ForceUpdate,
+    [switch]$PreRelease
 )
 
 $ErrorActionPreference = "Stop"
@@ -159,6 +160,8 @@ if (Get-NetTCPConnection -LocalPort 15808 -State Listen -ErrorAction SilentlyCon
     $proxyArgs = @("-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort=10808", "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=10808")
 }
 Push-Location $AndSrc
+& .\gradlew.bat --stop 2>$null | Out-Null
+Remove-Item "$AndSrc\app\build\intermediates\incremental\packageRelease" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item "$AndSrc\app\build\outputs\apk\release\*" -Recurse -Force -ErrorAction SilentlyContinue
 & .\gradlew.bat assembleRelease --no-daemon @proxyArgs
 $gradleExit = $LASTEXITCODE
@@ -178,7 +181,8 @@ git add -A
 git update-index --chmod=+x android/gradlew 2>$null
 $status = git status --porcelain
 if ($status) {
-    git commit -m "Release v$VersionName (code $VersionCode): $ChangelogEn [skip-ota]"
+    $commitPrefix = if ($PreRelease.IsPresent) { "Pre-Release" } else { "Release" }
+    git commit -m "$commitPrefix v$VersionName (code $VersionCode): $ChangelogEn [skip-ota]"
 }
 $gitProxyArgs = @()
 if (Get-NetTCPConnection -LocalPort 15808 -State Listen -ErrorAction SilentlyContinue) {
@@ -193,18 +197,20 @@ $ErrorActionPreference = $prevEap
 
 # 8. Publish GitHub Release & Attach All 4 Binaries
 if ($GhToken) {
-    Write-Host ">>> Publishing GitHub Release v$VersionName..."
+    $isPre = [bool]$PreRelease.IsPresent
+    $tag = if ($isPre) { "v$VersionName-pre" } else { "v$VersionName" }
+    $relTitle = if ($isPre) { "SeyyedVPN v$VersionName Pre-Release (Build $VersionCode)" } else { "SeyyedVPN v$VersionName (Build $VersionCode)" }
+    Write-Host ">>> Publishing GitHub Release $tag (PreRelease=$isPre)..."
     $ghHeaders = @{ Authorization = "Bearer $GhToken"; Accept = "application/vnd.github+json"; "User-Agent" = "SeyyedVPN-Publisher" }
-    $tag = "v$VersionName"
     try {
         $relObj = Invoke-RestMethod -Uri "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases/tags/$tag" -Headers $ghHeaders -Method Get
     } catch {
         $relBody = @{
             tag_name   = $tag
-            name       = "SeyyedVPN v$VersionName (Build $VersionCode)"
-            body       = "### 🇮🇷 تغییرات نسخه $VersionName (کد `$VersionCode`)\n$ChangelogFa\n\n### 🌐 Release Notes\n$ChangelogEn"
+            name       = $relTitle
+            body       = "### Persian Release Notes (v$VersionName - Build $VersionCode)`n$ChangelogFa`n`n### English Release Notes`n$ChangelogEn"
             draft      = $false
-            prerelease = $false
+            prerelease = $isPre
         } | ConvertTo-Json
         $relObj = Invoke-RestMethod -Uri "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases" -Headers $ghHeaders -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($relBody)) -ContentType "application/json; charset=utf-8"
     }
@@ -247,8 +253,10 @@ if ($GhToken) {
     $ErrorActionPreference = $prevEap
 }
 
-# 9. Directly Push Live In-App OTA Update to BOTH Windows & Android!
-if ($GhToken) {
+# 9. Directly Push Live In-App OTA Update to BOTH Windows & Android (Skipped for Pre-Releases!)
+if ($PreRelease.IsPresent) {
+    Write-Host ">>> SUCCESS: Pre-Release v$VersionName-pre (code $VersionCode) published on GitHub Releases! Live production OTA skipped as requested. <<<" -ForegroundColor Green
+} elseif ($GhToken) {
     Write-Host ">>> Dispatching High-Speed Cloud OTA Sync (sync-release-ota.yml) for v$VersionName (code $VersionCode)..."
     $ghHeaders = @{ Authorization = "Bearer $GhToken"; Accept = "application/vnd.github+json"; "User-Agent" = "SeyyedVPN-Publisher" }
     $forceStr = if ($ForceUpdate.IsPresent) { "true" } else { "false" }
