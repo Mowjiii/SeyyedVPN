@@ -3447,6 +3447,7 @@ public partial class MainWindow : Window
         SpeedTestOverlay.Visibility == Visibility.Visible ||
         SettingsOverlay.Visibility == Visibility.Visible ||
         ExtSubModalOverlay.Visibility == Visibility.Visible ||
+        SubUserFormModalOverlay.Visibility == Visibility.Visible ||
         AdminElevationOverlay.Visibility == Visibility.Visible ||
         UpdateOverlay.Visibility == Visibility.Visible;
 
@@ -5034,6 +5035,16 @@ public partial class MainWindow : Window
             _cachedSubUsersOverview = BuildDemoSubUsersOverviewForPreview();
             HighlightActiveTab("SubUsers");
             ApplySubUsersOverviewToUi(_cachedSubUsersOverview);
+            if (viewMode.Contains("modal", StringComparison.OrdinalIgnoreCase))
+            {
+                ResetSubUserFormMode();
+                SubUserNameBox.Text = "mowji2";
+                SubUserPassBox.Text = "Svpn8429";
+                SubUserQuotaGbBox.Text = "20";
+                SubUserNoteBox.Text = "برادر";
+                UpdateSubPresetChipsHighlightAndPreview();
+                SubUserFormModalOverlay.Visibility = Visibility.Visible;
+            }
         }
         else if (viewMode.StartsWith("tour", StringComparison.OrdinalIgnoreCase))
         {
@@ -6515,29 +6526,45 @@ public partial class MainWindow : Window
         UsageGoSubUsersBtn.Content = fa ? "👥 مدیریت زیرمجموعه" : "👥 Manage Sub-Users";
         UsageSubUsersEmptyHint.Text = fa ? "هنوز کاربر زیرمجموعه‌ای نساخته‌اید." : "No sub-users created yet.";
 
-        // Sub-Users Management Screen
+        // Sub-Users Management Screen & Modal
         SubUsersTitleText.Text = T("SubUsersTitle");
         SubUsersSubText.Text = T("SubUsersSub");
-        SubOwnerShareLbl.Text = fa ? "سهم شخصی شما" : "Your Personal Share";
-        SubAllocatedLbl.Text = fa ? "اختصاص‌یافته به زیرمجموعه" : "Allocated to Sub-Users";
-        SubUserFieldLbl.Text = fa ? "نام کاربری (انگلیسی/عدد)" : "Username (a-z, 0-9)";
-        SubPassFieldLbl.Text = _editingSubUserId > 0
-            ? (fa ? "رمز جدید (خالی = بدون تغییر)" : "New Password (empty = keep)")
-            : (fa ? "رمز عبور" : "Password");
-        SubQuotaFieldLbl.Text = fa ? "حجم اختصاصی (گیگابایت)" : "Dedicated Quota (GB)";
-        SubNoteFieldLbl.Text = fa ? "عنوان / نام شخص (اختیاری)" : "Label / Person Name (optional)";
-        SubSingleDeviceRuleText.Text = fa
-            ? "🔒 هر کاربر زیرمجموعه فقط روی ۱ دستگاه هم‌زمان فعال می‌شود (برای جابه‌جایی بین اندروید و ویندوز ابتدا باید از دستگاه قبلی خارج شود). در صورت حذف کاربر، حجم مصرف‌شدهٔ او از اشتراک شما کسر باقی می‌ماند."
-            : "🔒 Each sub-user can only be logged into 1 device at a time (must log out before switching Android/Windows). Consumed traffic of deleted sub-users stays deducted from your plan.";
-        SubFormHeaderText.Text = _editingSubUserId > 0
-            ? (fa ? "✎ ویرایش حجم یا رمز کاربر زیرمجموعه" : "✎ Edit Sub-User Quota / Password")
-            : (fa ? "➕ ساخت کاربر زیرمجموعه جدید" : "➕ Create New Sub-User");
-        SubUserSubmitBtn.Content = _editingSubUserId > 0
-            ? (fa ? "💾 ذخیره تغییرات کاربر زیرمجموعه" : "💾 Save Sub-User Changes")
-            : (fa ? "✨ ساخت کاربر زیرمجموعه و اختصاص حجم" : "✨ Create Sub-User & Allocate Quota");
-        SubUserCancelEditBtn.Content = fa ? "انصراف" : "Cancel";
+        SubPoolHeaderText.Text = fa ? "💎 استخر حجم اشتراک شما" : "💎 Your Subscription Quota Pool";
+        SubLegPersonalTxt.Text = fa ? "مصرف شما" : "Your Usage";
+        SubLegAllocTxt.Text = fa ? "سهم زیرمجموعه" : "Sub-Users";
+        SubLegFreeTxt.Text = fa ? "آزاد و قابل اختصاص" : "Allocatable";
+        SubOwnerShareLbl.Text = fa ? "سقف شخصی شما" : "Personal Cap";
+        SubAllocatedLbl.Text = fa ? "سهم زیرمجموعه" : "Allocated";
+        SubFreePoolLbl.Text = fa ? "قابل اختصاص" : "Available";
+        OpenCreateSubUserModalBtn.Content = fa ? "＋ ساخت کاربر زیرمجموعه جدید" : "＋ Create New Sub-User";
         SubListHeaderText.Text = fa ? "👥 لیست کاربران زیرمجموعه شما" : "👥 Your Sub-Users";
-        SubUsersEmptyText.Text = fa ? "هنوز کاربر زیرمجموعه‌ای ثبت نکرده‌اید." : "You haven't created any sub-users yet.";
+        SubSingleDeviceMiniBadge.Text = fa ? "🔒 قفل ۱ دیوایس فعال" : "🔒 1-Device Lock";
+        SubUsersEmptyText.Text = fa ? "هنوز کاربر زیرمجموعه‌ای ثبت نکرده‌اید" : "No sub-users created yet";
+        SubUsersEmptyDescText.Text = fa
+            ? "با دکمه بالا یک نام کاربری و حجم اختصاصی بسازید و به دوستان یا خانواده بدهید."
+            : "Tap Create above to carve out a dedicated single-device GB slice for friends or family.";
+
+        SubUserFieldLbl.Text = fa ? "نام کاربری (انگلیسی)" : "Username (a-z, 0-9)";
+        SubPassFieldLbl.Text = _editingSubUserId > 0
+            ? (fa ? "رمز جدید (اختیاری)" : "New Pass (optional)")
+            : (fa ? "رمز عبور" : "Password");
+        SubGenPassChipTxt.Text = fa ? "🎲 رمز خودکار" : "🎲 Auto";
+        SubQuotaFieldLbl.Text = fa ? "حجم اختصاصی (GB)" : "Dedicated Quota (GB)";
+        SubNoteFieldLbl.Text = fa ? "نام شخص / عنوان (اختیاری)" : "Person Label (optional)";
+        SubSingleDeviceRuleText.Text = fa
+            ? "🔒 محدود به ۱ دستگاه هم‌زمان • در صورت حذف کاربر، حجم مصرف‌شدهٔ او از اشتراک شما کسر باقی می‌ماند."
+            : "🔒 1 active device at a time • Consumed traffic of deleted sub-users stays permanently deducted.";
+        SubFormHeaderText.Text = _editingSubUserId > 0
+            ? (fa ? $"✎ ویرایش کاربر «{SubUserNameBox.Text}»" : $"✎ Edit Sub-User '{SubUserNameBox.Text}'")
+            : (fa ? "✨ ساخت کاربر زیرمجموعه جدید" : "✨ Create New Sub-User");
+        SubFormSubHeaderText.Text = _editingSubUserId > 0
+            ? (fa ? "تغییر حجم اختصاصی، عنوان یا رمز عبور کاربر" : "Update allocated GB quota, label, or password")
+            : (fa ? "اختصاص اکانت تک‌دیوایسی مجزا از حجم اشتراک شما" : "Carve out a dedicated single-device account from your plan");
+        SubUserSubmitBtn.Content = _editingSubUserId > 0
+            ? (fa ? "💾 ذخیره تغییرات" : "💾 Save Changes")
+            : (fa ? "✨ ساخت کاربر و اختصاص حجم" : "✨ Create & Allocate Quota");
+        SubUserCancelEditBtn.Content = fa ? "انصراف" : "Cancel";
+        UpdateSubPresetChipsHighlightAndPreview();
 
         if (_cachedSubUsersOverview != null && SubUsersPanel.Visibility == Visibility.Visible)
             ApplySubUsersOverviewToUi(_cachedSubUsersOverview);
@@ -6777,10 +6804,117 @@ public partial class MainWindow : Window
     private async void RefreshSubUsersList_Click(object sender, RoutedEventArgs e) =>
         await LoadSubUsersOverviewAsync(showToast: true);
 
+    private void OpenCreateSubUserModal_Click(object sender, RoutedEventArgs e)
+    {
+        bool fa = _settings.Language == "fa";
+        if (_cachedSubUsersOverview != null &&
+            _cachedSubUsersOverview.ActiveSubUsersCount >= _cachedSubUsersOverview.MaxSubUsers)
+        {
+            ShowToast(fa
+                ? $"ظرفیت ساخت زیرمجموعه تکمیل است ({_cachedSubUsersOverview.ActiveSubUsersCount}/{_cachedSubUsersOverview.MaxSubUsers})"
+                : $"Maximum sub-users limit reached ({_cachedSubUsersOverview.ActiveSubUsersCount}/{_cachedSubUsersOverview.MaxSubUsers})");
+            return;
+        }
+        ResetSubUserFormMode();
+        GenerateCleanRandomSubPassword();
+        ShowModalOverlayAnimated(SubUserFormModalOverlay);
+        SubUserNameBox.Focus();
+    }
+
+    private void SubUserFormOverlay_BackdropClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, SubUserFormModalOverlay))
+            HideModalOverlayAnimated(SubUserFormModalOverlay);
+    }
+
+    private void GenerateRandomSubPass_Click(object sender, MouseButtonEventArgs e) =>
+        GenerateCleanRandomSubPassword();
+
+    private void GenerateCleanRandomSubPassword()
+    {
+        const string chars = "abcdefghjkmnpqrstuvwxyz23456789";
+        Span<char> buf = stackalloc char[6];
+        for (int i = 0; i < buf.Length; i++)
+            buf[i] = chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(chars.Length)];
+        SubUserPassBox.Text = $"Sv{new string(buf)}";
+    }
+
     private void SubQuotaPreset_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is string gb && !string.IsNullOrWhiteSpace(gb))
+        {
             SubUserQuotaGbBox.Text = gb;
+            UpdateSubPresetChipsHighlightAndPreview();
+        }
+    }
+
+    private void SubUserQuotaGbBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) =>
+        UpdateSubPresetChipsHighlightAndPreview();
+
+    private void UpdateSubPresetChipsHighlightAndPreview()
+    {
+        if (SubPreset5Btn == null || SubUserQuotaGbBox == null || SubLiveQuotaPreviewText == null)
+            return;
+
+        string curText = SubUserQuotaGbBox.Text.Trim().Replace(',', '.');
+        double.TryParse(curText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double gbVal);
+
+        bool light = _settings.IsLightTheme;
+        foreach (var btn in new[] { SubPreset5Btn, SubPreset10Btn, SubPreset20Btn, SubPreset50Btn, SubPreset100Btn })
+        {
+            bool active = btn.Tag is string tg && double.TryParse(tg, out double pVal) && Math.Abs(gbVal - pVal) < 0.01;
+            if (active)
+            {
+                btn.Background = BrushHex(light ? "#EDE9FE" : "#28818CF8");
+                btn.BorderBrush = BrushHex("#818CF8");
+                btn.Foreground = BrushHex(light ? "#4F46E5" : "#E0E7FF");
+            }
+            else
+            {
+                btn.Background = (SolidColorBrush)FindResource("ThemeBgInput");
+                btn.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
+                btn.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
+            }
+        }
+
+        bool fa = _settings.Language == "fa";
+        var dto = _cachedSubUsersOverview;
+        if (gbVal <= 0.05)
+        {
+            SubLiveQuotaPreviewText.Text = fa
+                ? "💡 حجم مورد نظر به گیگابایت را وارد یا از دکمه‌های بالا انتخاب کنید."
+                : "💡 Enter or pick a GB quota slice above.";
+            return;
+        }
+
+        long reqBytes = (long)Math.Round(gbVal * 1073741824.0);
+        if (dto == null || dto.IsUnlimitedPlan)
+        {
+            SubLiveQuotaPreviewText.Text = fa
+                ? $"💡 حجم اختصاصی این کاربر: {FormatSmartQuota(reqBytes)} (اشتراک اصلی شما نامحدود است)"
+                : $"💡 Dedicated slice: {FormatSmartQuota(reqBytes)} (Your main plan is unlimited)";
+            return;
+        }
+
+        long prevEditingQuota = 0;
+        if (_editingSubUserId > 0)
+        {
+            prevEditingQuota = dto.SubUsers.FirstOrDefault(x => x.Id == _editingSubUserId)?.QuotaBytes ?? 0;
+        }
+        long maxAllowedForThis = dto.MaxAllocatableNewBytes + prevEditingQuota;
+        if (reqBytes > maxAllowedForThis)
+        {
+            SubLiveQuotaPreviewText.Text = fa
+                ? $"⚠ این مقدار از سقف قابل اختصاص شما ({FormatSmartQuota(maxAllowedForThis)}) بیشتر است!"
+                : $"⚠ Exceeds your maximum allocatable balance ({FormatSmartQuota(maxAllowedForThis)})!";
+        }
+        else
+        {
+            long newOwnerCap = Math.Max(0, dto.OwnerEffectiveTotalBytes + prevEditingQuota - reqBytes);
+            SubLiveQuotaPreviewText.Text = fa
+                ? $"💡 پس از ثبت {FormatSmartQuota(reqBytes)}، سقف شخصی شما {FormatSmartQuota(newOwnerCap)} خواهد بود."
+                : $"💡 After allocating {FormatSmartQuota(reqBytes)}, your personal cap will be {FormatSmartQuota(newOwnerCap)}.";
+        }
     }
 
     private async Task LoadSubUsersOverviewAsync(bool showToast = false)
@@ -6817,31 +6951,90 @@ public partial class MainWindow : Window
     }
 
     private static string FormatGbClean(long bytes) =>
-        $"{bytes / 1073741824.0:0.##} GB";
+        FormatSmartQuota(bytes);
+
+    private static string FormatSmartQuota(long bytes)
+    {
+        if (bytes <= 0) return "\u200E0 MB\u200E";
+        const double KB = 1024.0;
+        const double MB = 1048576.0;
+        const double GB = 1073741824.0;
+        const double TB = 1099511627776.0;
+
+        string raw;
+        if (bytes >= 1000L * 1073741824L)
+            raw = $"{(bytes / TB).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} TB";
+        else if (bytes >= 100L * 1073741824L)
+            raw = $"{(bytes / GB).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} GB";
+        else if (bytes >= 1073741824L)
+            raw = $"{(bytes / GB).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} GB";
+        else if (bytes >= 1048576L)
+            raw = $"{(bytes / MB).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} MB";
+        else
+            raw = $"{Math.Max(1.0, bytes / KB).ToString("0", System.Globalization.CultureInfo.InvariantCulture)} KB";
+
+        return $"\u200E{raw}\u200E";
+    }
 
     private void ApplySubUsersOverviewToUi(SubUsersOverviewDto dto)
     {
         bool fa = _settings.Language == "fa";
         bool light = _settings.IsLightTheme;
-        string lang = _settings.Language;
 
-        SubUsersSlotsBadgeText.Text = $"{dto.ActiveSubUsersCount} / {dto.MaxSubUsers}";
+        SubUsersSlotsBadgeText.Text = fa
+            ? $"ظرفیت: {dto.ActiveSubUsersCount} از {dto.MaxSubUsers}"
+            : $"Slots: {dto.ActiveSubUsersCount} / {dto.MaxSubUsers}";
 
-        string ownerCapTxt = dto.IsUnlimitedPlan ? "∞" : FormatGbClean(dto.OwnerEffectiveTotalBytes);
-        SubOwnerShareVal.Text = $"{FormatGbClean(dto.OwnerPersonalUsedBytes)} / {ownerCapTxt}";
-
-        if (dto.DeletedSubsUsedBytes > 0)
-            SubAllocatedVal.Text = $"{FormatGbClean(dto.AllocatedToSubsBytes)} (+{FormatGbClean(dto.DeletedSubsUsedBytes)})";
+        if (dto.IsUnlimitedPlan)
+        {
+            SubPoolRawPlanText.Text = fa
+                ? $"کل بسته اصلی: نامحدود  •  مصرف کل پنل: {FormatSmartQuota(dto.RawPlanUsedBytes)}"
+                : $"Main Plan: Unlimited  •  Total Used: {FormatSmartQuota(dto.RawPlanUsedBytes)}";
+            SubSegPersonalCol.Width = new GridLength(0.25, GridUnitType.Star);
+            SubSegAllocatedCol.Width = new GridLength(0.15, GridUnitType.Star);
+            SubSegFreeCol.Width = new GridLength(0.60, GridUnitType.Star);
+        }
         else
-            SubAllocatedVal.Text = FormatGbClean(dto.AllocatedToSubsBytes);
+        {
+            SubPoolRawPlanText.Text = fa
+                ? $"کل بسته اصلی: {FormatSmartQuota(dto.RawPlanTotalBytes)}  •  مصرف کل پنل: {FormatSmartQuota(dto.RawPlanUsedBytes)}"
+                : $"Main Plan: {FormatSmartQuota(dto.RawPlanTotalBytes)}  •  Total Used: {FormatSmartQuota(dto.RawPlanUsedBytes)}";
+
+            double rawTotal = Math.Max(1.0, dto.RawPlanTotalBytes);
+            double pShare = Math.Clamp(dto.OwnerPersonalUsedBytes / rawTotal, 0.03, 0.94);
+            double aShare = (dto.AllocatedToSubsBytes + dto.DeletedSubsUsedBytes) > 0
+                ? Math.Clamp((dto.AllocatedToSubsBytes + dto.DeletedSubsUsedBytes) / rawTotal, 0.04, 1.0 - pShare)
+                : 0.0;
+            double fShare = Math.Max(0.02, 1.0 - pShare - aShare);
+            SubSegPersonalCol.Width = new GridLength(pShare, GridUnitType.Star);
+            SubSegAllocatedCol.Width = new GridLength(aShare, GridUnitType.Star);
+            SubSegFreeCol.Width = new GridLength(fShare, GridUnitType.Star);
+        }
+
+        // 3 Equal Compact Stat Tiles (Never clips even on 15+ TB accounts!)
+        SubOwnerShareVal.Text = dto.IsUnlimitedPlan ? "∞" : FormatSmartQuota(dto.OwnerEffectiveTotalBytes);
+        SubOwnerUsedSub.Text = fa
+            ? $"مصرف شما: {FormatSmartQuota(dto.OwnerPersonalUsedBytes)}"
+            : $"Used: {FormatSmartQuota(dto.OwnerPersonalUsedBytes)}";
+
+        SubAllocatedVal.Text = FormatSmartQuota(dto.AllocatedToSubsBytes);
+        SubAllocatedSub.Text = dto.DeletedSubsUsedBytes > 0
+            ? (fa ? $"+ {FormatSmartQuota(dto.DeletedSubsUsedBytes)} حذف‌شده" : $"+ {FormatSmartQuota(dto.DeletedSubsUsedBytes)} burned")
+            : (fa ? $"{dto.ActiveSubUsersCount} کاربر فعال" : $"{dto.ActiveSubUsersCount} active users");
 
         int remSlots = Math.Max(0, dto.MaxSubUsers - dto.ActiveSubUsersCount);
-        string allocCapTxt = dto.IsUnlimitedPlan ? (fa ? "نامحدود" : "Unlimited") : FormatGbClean(dto.MaxAllocatableNewBytes);
+        SubFreePoolVal.Text = dto.IsUnlimitedPlan ? "∞" : FormatSmartQuota(dto.MaxAllocatableNewBytes);
         SubAllocatableHintText.Text = fa
-            ? $"ظرفیت باقی‌مانده ساخت کاربر: {remSlots} از {dto.MaxSubUsers}  •  حجم قابل اختصاص جدید: {allocCapTxt}"
-            : $"Remaining user slots: {remSlots}/{dto.MaxSubUsers}  •  Available to allocate: {allocCapTxt}";
+            ? $"{remSlots} ظرفیت خالی"
+            : $"{remSlots} slots free";
 
-        // Sync top Home AccountQuotaInfo immediately so Owner's 40 GB ceiling stays accurate everywhere
+        bool slotsFull = dto.ActiveSubUsersCount >= dto.MaxSubUsers;
+        OpenCreateSubUserModalBtn.Opacity = slotsFull ? 0.65 : 1.0;
+        OpenCreateSubUserModalBtn.Content = slotsFull
+            ? (fa ? $"ظرفیت ساخت زیرمجموعه تکمیل است ({dto.ActiveSubUsersCount}/{dto.MaxSubUsers})" : $"Sub-User Slots Full ({dto.ActiveSubUsersCount}/{dto.MaxSubUsers})")
+            : (fa ? "＋ ساخت کاربر زیرمجموعه جدید" : "＋ Create New Sub-User");
+
+        // Sync top Home AccountQuotaInfo immediately
         if (_vault.Account != null && !dto.IsUnlimitedPlan)
         {
             _vault.Account.TotalBytes = dto.OwnerEffectiveTotalBytes;
@@ -6853,14 +7046,16 @@ public partial class MainWindow : Window
             UpdateAccountQuotaUi();
         }
 
+        UpdateSubPresetChipsHighlightAndPreview();
+
         if (dto.SubUsers.Count == 0)
         {
-            SubUsersEmptyText.Visibility = Visibility.Visible;
+            SubUsersEmptyCard.Visibility = Visibility.Visible;
             SubUsersListItemsControl.ItemsSource = null;
             return;
         }
 
-        SubUsersEmptyText.Visibility = Visibility.Collapsed;
+        SubUsersEmptyCard.Visibility = Visibility.Collapsed;
         var cards = new List<SubUserManageCardVm>();
         foreach (var su in dto.SubUsers)
         {
@@ -6873,13 +7068,17 @@ public partial class MainWindow : Window
             string statusFg;
             string barColor;
             string cardBorder;
+            string avatarBg;
+            string avatarBorder;
             if (su.IsBlocked)
             {
-                statusTxt = fa ? "⛔ متوقف‌شده" : "⛔ Paused";
+                statusTxt = fa ? "⛔ متوقف" : "⛔ Paused";
                 statusBg = "#24FB7185";
                 statusFg = "#FB7185";
                 barColor = "#FB7185";
                 cardBorder = "#55FB7185";
+                avatarBg = "#1FFB7185";
+                avatarBorder = "#4DFB7185";
             }
             else if (exhausted)
             {
@@ -6888,6 +7087,8 @@ public partial class MainWindow : Window
                 statusFg = "#FBBF24";
                 barColor = "#F59E0B";
                 cardBorder = "#55F59E0B";
+                avatarBg = "#1FF59E0B";
+                avatarBorder = "#4DF59E0B";
             }
             else if (su.ActiveDevice is { IsOnlineNow: true })
             {
@@ -6896,6 +7097,8 @@ public partial class MainWindow : Window
                 statusFg = "#34D399";
                 barColor = "#2ACC8A";
                 cardBorder = "#4D2ACC8A";
+                avatarBg = "#1C2ACC8A";
+                avatarBorder = "#4D2ACC8A";
             }
             else
             {
@@ -6904,6 +7107,8 @@ public partial class MainWindow : Window
                 statusFg = "#A78BFA";
                 barColor = "#818CF8";
                 cardBorder = light ? "#241A1512" : "#262D42";
+                avatarBg = "#1C818CF8";
+                avatarBorder = "#44818CF8";
             }
 
             string devLine;
@@ -6911,36 +7116,47 @@ public partial class MainWindow : Window
             {
                 string pIcon = su.ActiveDevice.Platform.Equals("android", StringComparison.OrdinalIgnoreCase) ? "📱" : "💻";
                 string model = !string.IsNullOrWhiteSpace(su.ActiveDevice.DeviceModel) ? su.ActiveDevice.DeviceModel : su.ActiveDevice.Platform;
-                devLine = fa
-                    ? $"🔒 دستگاه قفل‌شده: {pIcon} {model} ({su.ActiveDevice.DeviceCode})"
-                    : $"🔒 Locked Device: {pIcon} {model} ({su.ActiveDevice.DeviceCode})";
+                devLine = $"🔒 {pIcon} {model}  •  {su.ActiveDevice.DeviceCode}";
             }
             else
             {
-                devLine = fa ? "🔓 بدون دستگاه فعال (آماده ورود در ۱ دستگاه)" : "🔓 No locked device (ready for 1 device login)";
+                devLine = fa ? "🔓 آماده ورود در ۱ دستگاه" : "🔓 Ready for 1-device login";
             }
 
-            string platSplit = fa
-                ? $"📱 اندروید: {UsageAnalyticsService.FormatBytesLocalized(su.AndroidBytes, lang, true)}  •  💻 ویندوز: {UsageAnalyticsService.FormatBytesLocalized(su.WindowsBytes, lang, true)}"
-                : $"📱 Android: {UsageAnalyticsService.FormatBytesLocalized(su.AndroidBytes, lang, true)}  •  💻 Windows: {UsageAnalyticsService.FormatBytesLocalized(su.WindowsBytes, lang, true)}";
+            string initial = !string.IsNullOrWhiteSpace(su.Username)
+                ? char.ToUpperInvariant(su.Username[0]).ToString()
+                : "U";
 
             cards.Add(new SubUserManageCardVm
             {
                 Raw = su,
-                HeaderTitle = string.IsNullOrWhiteSpace(su.Note) ? $"👤 {su.Username}" : $"👤 {su.Username}  ({su.Note})",
+                AvatarInitial = initial,
+                AvatarBgHex = avatarBg,
+                AvatarBorderHex = avatarBorder,
+                UsernameDisplay = su.Username,
+                NoteText = su.Note,
+                NotePillVisibility = string.IsNullOrWhiteSpace(su.Note) ? Visibility.Collapsed : Visibility.Visible,
+                DeviceStatusLine = devLine,
                 StatusBadge = statusTxt,
                 StatusBgHex = statusBg,
                 StatusFgHex = statusFg,
                 CardBorderHex = cardBorder,
-                QuotaLine = $"{FormatGbClean(su.UsedBytes)} / {FormatGbClean(su.QuotaBytes)}",
+                QuotaCaption = fa ? "مصرف حجم اختصاصی" : "Allocated Quota Usage",
+                QuotaLine = $"{FormatSmartQuota(su.UsedBytes)} / {FormatSmartQuota(su.QuotaBytes)}",
                 PercentBadge = $"{pct:0.#}%",
                 BarColorHex = barColor,
                 FillRatio = su.UsedBytes > 0 ? ratio : 0.015,
                 IsLightMode = light,
-                DeviceAndPlatformLine = $"{devLine}\n{platSplit}",
+                AndroidLabel = fa ? "📱 اندروید" : "📱 Android",
+                AndroidUsageText = FormatSmartQuota(su.AndroidBytes),
+                WindowsLabel = fa ? "💻 ویندوز" : "💻 Windows",
+                WindowsUsageText = FormatSmartQuota(su.WindowsBytes),
+                CopyBtnText = fa ? "📋 کپی" : "📋 Copy",
+                EditBtnText = fa ? "✎ ویرایش" : "✎ Edit",
+                ReleaseBtnText = fa ? "🔓 دستگاه" : "🔓 Device",
                 BlockActionText = su.IsBlocked
-                    ? (fa ? "▶ فعال‌سازی" : "▶ Unblock")
-                    : (fa ? "⏸ قطع دسترسی" : "⏸ Pause")
+                    ? (fa ? "▶ فعال" : "▶ Resume")
+                    : (fa ? "⏸ توقف" : "⏸ Pause")
             });
         }
         SubUsersListItemsControl.ItemsSource = cards;
@@ -6954,12 +7170,14 @@ public partial class MainWindow : Window
         SubUserPassBox.Text = "";
         SubUserQuotaGbBox.Text = "10";
         SubUserNoteBox.Text = "";
-        SubUserCancelEditBtn.Visibility = Visibility.Collapsed;
         ApplySubUsersLocalization();
     }
 
-    private void CancelSubUserEdit_Click(object sender, RoutedEventArgs e) =>
+    private void CancelSubUserEdit_Click(object sender, RoutedEventArgs e)
+    {
+        HideModalOverlayAnimated(SubUserFormModalOverlay);
         ResetSubUserFormMode();
+    }
 
     private async void SubmitSubUserForm_Click(object sender, RoutedEventArgs e)
     {
@@ -7001,12 +7219,22 @@ public partial class MainWindow : Window
         SubUserSubmitBtn.IsEnabled = false;
         try
         {
+            bool wasCreate = _editingSubUserId == 0;
             SubUsersOverviewDto dto;
-            if (_editingSubUserId == 0)
+            if (wasCreate)
             {
                 dto = await _apiClient.CreateSubUserAsync(_vault.SessionToken, _settings.DeviceId, uname, pwd, quotaGb, note);
                 _recentSubPasswords[uname] = pwd;
-                ShowToast(fa ? $"کاربر «{uname}» با حجم {quotaGb:0.##} GB ساخته شد ✓" : $"Sub-user '{uname}' ({quotaGb:0.##} GB) created ✓");
+                try
+                {
+                    long qBytes = (long)Math.Round(quotaGb * 1073741824.0);
+                    string clip = fa
+                        ? $"🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: {uname}\n🔑 رمز عبور: {pwd}\n📦 حجم اختصاصی: {FormatSmartQuota(qBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال"
+                        : $"🔐 SeyyedVPN Dedicated Access\n👤 Username: {uname}\n🔑 Password: {pwd}\n📦 Quota: {FormatSmartQuota(qBytes)}\n📱💻 Active on 1 device at a time";
+                    System.Windows.Clipboard.SetText(clip);
+                }
+                catch { }
+                ShowToast(fa ? $"کاربر «{uname}» ساخته شد و مشخصات در کلیپ‌بورد کپی گردید ✓" : $"Sub-user '{uname}' created & copied to clipboard ✓");
             }
             else
             {
@@ -7017,6 +7245,7 @@ public partial class MainWindow : Window
             }
 
             _cachedSubUsersOverview = dto;
+            HideModalOverlayAnimated(SubUserFormModalOverlay);
             ResetSubUserFormMode();
             ApplySubUsersOverviewToUi(dto);
             _ = RefreshCloudUsageOverviewAsync();
@@ -7041,8 +7270,8 @@ public partial class MainWindow : Window
             ? cachedPwd
             : (fa ? "(رمز تعیین‌شده توسط شما)" : "(Password set by you)");
         string text = fa
-            ? $"🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: {vm.Raw.Username}\n🔑 رمز عبور: {pwdPart}\n📦 حجم اختصاصی: {FormatGbClean(vm.Raw.QuotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
-            : $"🔐 SeyyedVPN Dedicated Access\n👤 Username: {vm.Raw.Username}\n🔑 Password: {pwdPart}\n📦 Quota: {FormatGbClean(vm.Raw.QuotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)";
+            ? $"🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: {vm.Raw.Username}\n🔑 رمز عبور: {pwdPart}\n📦 حجم اختصاصی: {FormatSmartQuota(vm.Raw.QuotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
+            : $"🔐 SeyyedVPN Dedicated Access\n👤 Username: {vm.Raw.Username}\n🔑 Password: {pwdPart}\n📦 Quota: {FormatSmartQuota(vm.Raw.QuotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)";
         try
         {
             System.Windows.Clipboard.SetText(text);
@@ -7060,9 +7289,8 @@ public partial class MainWindow : Window
         SubUserPassBox.Text = "";
         SubUserQuotaGbBox.Text = (vm.Raw.QuotaBytes / 1073741824.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         SubUserNoteBox.Text = vm.Raw.Note;
-        SubUserCancelEditBtn.Visibility = Visibility.Visible;
         ApplySubUsersLocalization();
-        ShowToast(_settings.Language == "fa" ? $"در حال ویرایش «{vm.Raw.Username}»" : $"Editing '{vm.Raw.Username}'");
+        ShowModalOverlayAnimated(SubUserFormModalOverlay);
     }
 
     private async void ReleaseSubUserDevice_Click(object sender, RoutedEventArgs e)
@@ -7117,8 +7345,8 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(_vault.SessionToken)) return;
         bool fa = _settings.Language == "fa";
 
-        string usedStr = FormatGbClean(vm.Raw.UsedBytes);
-        string freeReturnStr = FormatGbClean(Math.Max(0, vm.Raw.QuotaBytes - vm.Raw.UsedBytes));
+        string usedStr = FormatSmartQuota(vm.Raw.UsedBytes);
+        string freeReturnStr = FormatSmartQuota(Math.Max(0, vm.Raw.QuotaBytes - vm.Raw.UsedBytes));
         var ans = MessageBox.Show(
             this,
             fa
@@ -7201,30 +7429,45 @@ public partial class MainWindow : Window
     private static SubUsersOverviewDto BuildDemoSubUsersOverviewForPreview()
     {
         const long GB = 1073741824L;
+        const long MB = 1048576L;
+        // Test with real 15,000 GB (14.65 TB) PasarGuard plan scale so TB auto-scaling & zero clipping are proven!
         return new SubUsersOverviewDto
         {
             Ok = true,
             MaxSubUsers = 3,
             ActiveSubUsersCount = 2,
             IsUnlimitedPlan = false,
-            RawPlanTotalBytes = 50 * GB,
-            RawPlanUsedBytes = (long)(14.6 * GB),
-            OwnerEffectiveTotalBytes = 35 * GB,
-            OwnerPersonalUsedBytes = (long)(8.9 * GB),
-            AllocatedToSubsBytes = 15 * GB,
+            RawPlanTotalBytes = 15000L * GB,
+            RawPlanUsedBytes = 11836L * GB,
+            OwnerEffectiveTotalBytes = 14975L * GB,
+            OwnerPersonalUsedBytes = 11831L * GB + 890L * MB,
+            AllocatedToSubsBytes = 25L * GB,
             DeletedSubsUsedBytes = 0,
-            MaxAllocatableNewBytes = 26 * GB,
+            MaxAllocatableNewBytes = 3143L * GB,
             SubUsers =
             [
                 new SubUserItemDto
                 {
                     Id = 101,
-                    Username = "brother_ali",
+                    Username = "mowji1",
                     Note = "داداش علی",
                     QuotaBytes = 10 * GB,
-                    UsedBytes = (long)(4.25 * GB),
-                    AndroidBytes = (long)(3.10 * GB),
-                    WindowsBytes = (long)(1.15 * GB),
+                    UsedBytes = 346 * MB,
+                    AndroidBytes = 346 * MB,
+                    WindowsBytes = 0,
+                    ConnectedSeconds = 4200,
+                    IsBlocked = false,
+                    ActiveDevice = null
+                },
+                new SubUserItemDto
+                {
+                    Id = 102,
+                    Username = "brother_reza",
+                    Note = "رضا",
+                    QuotaBytes = 15 * GB,
+                    UsedBytes = (long)(6.40 * GB),
+                    AndroidBytes = (long)(4.25 * GB),
+                    WindowsBytes = (long)(2.15 * GB),
                     ConnectedSeconds = 18400,
                     IsBlocked = false,
                     ActiveDevice = new SubUserActiveDeviceDto
@@ -7233,29 +7476,8 @@ public partial class MainWindow : Window
                         DeviceModel = "Xiaomi 14T Pro",
                         Platform = "android",
                         OsVersion = "Android 15",
-                        AppVersion = "3.5.0",
+                        AppVersion = "3.5.1",
                         IsOnlineNow = true
-                    }
-                },
-                new SubUserItemDto
-                {
-                    Id = 102,
-                    Username = "friend_reza",
-                    Note = "رضا",
-                    QuotaBytes = 5 * GB,
-                    UsedBytes = (long)(1.45 * GB),
-                    AndroidBytes = 0,
-                    WindowsBytes = (long)(1.45 * GB),
-                    ConnectedSeconds = 6200,
-                    IsBlocked = false,
-                    ActiveDevice = new SubUserActiveDeviceDto
-                    {
-                        DeviceCode = "SVPN-WIN-44D91E7C2A",
-                        DeviceModel = "ASUS ROG Zephyrus",
-                        Platform = "windows",
-                        OsVersion = "Windows 11",
-                        AppVersion = "3.5.0",
-                        IsOnlineNow = false
                     }
                 }
             ]
@@ -7356,16 +7578,29 @@ public sealed class CloudSubUserUsageRowVm
 public sealed class SubUserManageCardVm
 {
     public SubUserItemDto Raw { get; set; } = new();
-    public string HeaderTitle { get; set; } = "";
+    public string AvatarInitial { get; set; } = "U";
+    public string AvatarBgHex { get; set; } = "#1C818CF8";
+    public string AvatarBorderHex { get; set; } = "#44818CF8";
+    public string UsernameDisplay { get; set; } = "";
+    public string NoteText { get; set; } = "";
+    public Visibility NotePillVisibility { get; set; } = Visibility.Collapsed;
+    public string DeviceStatusLine { get; set; } = "";
     public string StatusBadge { get; set; } = "";
     public string StatusBgHex { get; set; } = "#1F818CF8";
     public string StatusFgHex { get; set; } = "#A78BFA";
     public string CardBorderHex { get; set; } = "#262D42";
+    public string QuotaCaption { get; set; } = "";
     public string QuotaLine { get; set; } = "";
     public string PercentBadge { get; set; } = "";
     public string BarColorHex { get; set; } = "#818CF8";
     public double FillRatio { get; set; }
     public bool IsLightMode { get; set; }
-    public string DeviceAndPlatformLine { get; set; } = "";
-    public string BlockActionText { get; set; } = "";
+    public string AndroidLabel { get; set; } = "📱 اندروید";
+    public string AndroidUsageText { get; set; } = "0 MB";
+    public string WindowsLabel { get; set; } = "💻 ویندوز";
+    public string WindowsUsageText { get; set; } = "0 MB";
+    public string CopyBtnText { get; set; } = "📋 کپی";
+    public string EditBtnText { get; set; } = "✎ ویرایش";
+    public string ReleaseBtnText { get; set; } = "🔓 دستگاه";
+    public string BlockActionText { get; set; } = "⏸ توقف";
 }

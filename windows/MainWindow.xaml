@@ -2736,7 +2736,7 @@
                     </Grid>
 
                     <!-- ===================================================================== -->
-                    <!-- SCREEN 7: LINK OWNER SUB-USERS & QUOTA SHARING MANAGER                -->
+                    <!-- SCREEN 7: LINK OWNER SUB-USERS & QUOTA POOL STUDIO (v3.5.1 REDESIGN)  -->
                     <!-- ===================================================================== -->
                     <Grid x:Name="SubUsersPanel" Visibility="Collapsed" Background="{DynamicResource ThemeBgCanvas}">
                         <Grid.RowDefinitions>
@@ -2769,156 +2769,144 @@
                                            HorizontalAlignment="Center"/>
                             </StackPanel>
 
-                            <Border x:Name="SubUsersSlotsPill"
+                            <Button Style="{StaticResource FlatActionButton}"
+                                    Padding="0"
+                                    Width="36" Height="36"
                                     HorizontalAlignment="Right"
-                                    VerticalAlignment="Center"
-                                    CornerRadius="10"
-                                    Background="#1F818CF8"
-                                    BorderBrush="#55818CF8"
-                                    BorderThickness="1"
-                                    Padding="9,3.5">
-                                <TextBlock x:Name="SubUsersSlotsBadgeText"
-                                           Text="0 / 3"
-                                           FlowDirection="LeftToRight"
-                                           Foreground="#A78BFA"
-                                           FontFamily="Consolas"
-                                           FontSize="10.8"
-                                           FontWeight="ExtraBold"/>
-                            </Border>
+                                    ToolTip="بروزرسانی / Refresh"
+                                    Click="RefreshSubUsersList_Click">
+                                <TextBlock Text="↻" FontSize="14.5" FontWeight="Bold"/>
+                            </Button>
                         </Grid>
 
                         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="14,2,14,18">
                             <StackPanel>
-                                <!-- 1. Quota Allocation Overview Card -->
-                                <Border CornerRadius="16"
+                                <!-- 1. Visual Quota Pool Hero Card -->
+                                <Border CornerRadius="18"
                                         Background="{DynamicResource ThemeBgCardElevated}"
-                                        BorderBrush="#4D6D4AFF"
+                                        BorderBrush="#446D4AFF"
                                         BorderThickness="1.2"
-                                        Padding="13,11"
-                                        Margin="0,0,0,10">
+                                        Padding="14,13"
+                                        Margin="0,0,0,12">
                                     <StackPanel>
-                                        <Grid Margin="0,0,0,7">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="7"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-
-                                            <Border Grid.Column="0" CornerRadius="11" Background="{DynamicResource ThemeBgInput}" BorderBrush="#442ACC8A" BorderThickness="1" Padding="9,7">
-                                                <StackPanel>
-                                                    <TextBlock x:Name="SubOwnerShareLbl" Text="سهم شخصی شما" Foreground="#2ACC8A" FontSize="9.8" FontWeight="Bold"/>
-                                                    <TextBlock x:Name="SubOwnerShareVal" Text="0 GB / ∞" FlowDirection="LeftToRight" TextAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" FontFamily="Consolas" FontSize="12.2" FontWeight="ExtraBold" Margin="0,3,0,0"/>
-                                                </StackPanel>
-                                            </Border>
-
-                                            <Border Grid.Column="2" CornerRadius="11" Background="{DynamicResource ThemeBgInput}" BorderBrush="#44FFA640" BorderThickness="1" Padding="9,7">
-                                                <StackPanel>
-                                                    <TextBlock x:Name="SubAllocatedLbl" Text="اختصاص‌یافته به زیرمجموعه" Foreground="#FFA640" FontSize="9.8" FontWeight="Bold"/>
-                                                    <TextBlock x:Name="SubAllocatedVal" Text="0.00 GB" FlowDirection="LeftToRight" TextAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" FontFamily="Consolas" FontSize="12.2" FontWeight="ExtraBold" Margin="0,3,0,0"/>
-                                                </StackPanel>
-                                            </Border>
-                                        </Grid>
-
-                                        <TextBlock x:Name="SubAllocatableHintText"
-                                                   Text="حجم قابل اختصاص برای ساخت کاربر جدید: —"
-                                                   Foreground="#C4B5FD"
-                                                   FontSize="10.4"
-                                                   FontWeight="Bold"
-                                                   TextAlignment="Center"
-                                                   TextWrapping="Wrap"/>
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- 2. Create / Edit Sub-User Form Card -->
-                                <Border CornerRadius="16"
-                                        Background="{DynamicResource ThemeBgCard}"
-                                        BorderBrush="{DynamicResource ThemeBorder}"
-                                        BorderThickness="1.1"
-                                        Padding="13,12"
-                                        Margin="0,0,0,10">
-                                    <StackPanel>
-                                        <TextBlock x:Name="SubFormHeaderText"
-                                                   Text="➕ ساخت کاربر زیرمجموعه جدید"
-                                                   Foreground="#A78BFA"
-                                                   FontSize="12.5"
-                                                   FontWeight="ExtraBold"
-                                                   Margin="0,0,0,8"/>
-
-                                        <Grid Margin="0,0,0,8">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="8"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0">
-                                                <TextBlock x:Name="SubUserFieldLbl" Text="نام کاربری (انگلیسی/عدد)" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="10.8" Margin="0,0,0,4"/>
-                                                <TextBox x:Name="SubUserNameBox" FlowDirection="LeftToRight" Style="{StaticResource DarkInputBox}"/>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="2">
-                                                <TextBlock x:Name="SubPassFieldLbl" Text="رمز عبور" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="10.8" Margin="0,0,0,4"/>
-                                                <TextBox x:Name="SubUserPassBox" FlowDirection="LeftToRight" Style="{StaticResource DarkInputBox}"/>
-                                            </StackPanel>
-                                        </Grid>
-
-                                        <Grid Margin="0,0,0,7">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="0.95*"/>
-                                                <ColumnDefinition Width="8"/>
-                                                <ColumnDefinition Width="1.15*"/>
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel Grid.Column="0">
-                                                <TextBlock x:Name="SubQuotaFieldLbl" Text="حجم اختصاصی (گیگابایت)" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="10.8" Margin="0,0,0,4"/>
-                                                <TextBox x:Name="SubUserQuotaGbBox" Text="10" FlowDirection="LeftToRight" Style="{StaticResource DarkInputBox}"/>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="2">
-                                                <TextBlock x:Name="SubNoteFieldLbl" Text="عنوان / نام شخص (اختیاری)" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="10.8" Margin="0,0,0,4"/>
-                                                <TextBox x:Name="SubUserNoteBox" Style="{StaticResource DarkInputBox}"/>
-                                            </StackPanel>
-                                        </Grid>
-
-                                        <!-- Quick GB Preset Chips -->
-                                        <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" Margin="0,0,0,9">
-                                            <Button Content="5 GB" Tag="5" Style="{StaticResource FlatActionButton}" Padding="9,3.5" FontSize="10" Margin="3,0" Click="SubQuotaPreset_Click"/>
-                                            <Button Content="10 GB" Tag="10" Style="{StaticResource FlatActionButton}" Padding="9,3.5" FontSize="10" Margin="3,0" Click="SubQuotaPreset_Click"/>
-                                            <Button Content="20 GB" Tag="20" Style="{StaticResource FlatActionButton}" Padding="9,3.5" FontSize="10" Margin="3,0" Click="SubQuotaPreset_Click"/>
-                                            <Button Content="50 GB" Tag="50" Style="{StaticResource FlatActionButton}" Padding="9,3.5" FontSize="10" Margin="3,0" Click="SubQuotaPreset_Click"/>
-                                        </StackPanel>
-
-                                        <Border CornerRadius="9" Background="#14F59E0B" BorderBrush="#33F59E0B" BorderThickness="1" Padding="9,6" Margin="0,0,0,9">
-                                            <TextBlock x:Name="SubSingleDeviceRuleText"
-                                                       Text="🔒 هر کاربر زیرمجموعه فقط روی ۱ دستگاه هم‌زمان فعال می‌شود (برای جابه‌جایی بین اندروید و ویندوز ابتدا باید از دستگاه قبلی خارج شود). در صورت حذف کاربر، حجم مصرف‌شدهٔ او از اشتراک شما کسر باقی می‌ماند."
-                                                       Foreground="#FCD34D"
-                                                       FontSize="9.8"
-                                                       LineHeight="15.5"
-                                                       TextWrapping="Wrap"/>
-                                        </Border>
-
-                                        <Grid>
+                                        <!-- Pool Header Row -->
+                                        <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <Button x:Name="SubUserSubmitBtn"
-                                                    Grid.Column="0"
-                                                    Content="✨ ساخت کاربر زیرمجموعه و اختصاص حجم"
-                                                    Style="{StaticResource GoldPrimaryButton}"
-                                                    Padding="12,9.5"
-                                                    FontSize="11.3"
-                                                    Click="SubmitSubUserForm_Click"/>
-                                            <Button x:Name="SubUserCancelEditBtn"
-                                                    Grid.Column="1"
-                                                    Content="انصراف"
-                                                    Style="{StaticResource FlatActionButton}"
-                                                    Padding="11,9.5"
-                                                    Margin="7,0,0,0"
-                                                    Visibility="Collapsed"
-                                                    Click="CancelSubUserEdit_Click"/>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="SubPoolHeaderText"
+                                                           Text="💎 استخر حجم اشتراک شما"
+                                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                                           FontSize="12.6"
+                                                           FontWeight="ExtraBold"/>
+                                                <TextBlock x:Name="SubPoolRawPlanText"
+                                                           Text="کل بسته اصلی: —"
+                                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                                           FontSize="9.8"
+                                                           Margin="0,1,0,0"/>
+                                            </StackPanel>
+
+                                            <Border Grid.Column="1"
+                                                    CornerRadius="9"
+                                                    Background="#1F818CF8"
+                                                    BorderBrush="#55818CF8"
+                                                    BorderThickness="1"
+                                                    Padding="9,4"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock x:Name="SubUsersSlotsBadgeText"
+                                                           Text="ظرفیت: 0 / 3"
+                                                           Foreground="#C4B5FD"
+                                                           FontSize="10.2"
+                                                           FontWeight="ExtraBold"/>
+                                            </Border>
                                         </Grid>
+
+                                        <!-- 3-Segment Visual Quota Distribution Track -->
+                                        <Border Height="9"
+                                                CornerRadius="4.5"
+                                                Background="{DynamicResource ThemeBgInput}"
+                                                ClipToBounds="True"
+                                                Margin="0,0,0,7">
+                                            <Grid FlowDirection="LeftToRight">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition x:Name="SubSegPersonalCol" Width="0.25*"/>
+                                                    <ColumnDefinition x:Name="SubSegAllocatedCol" Width="0.15*"/>
+                                                    <ColumnDefinition x:Name="SubSegFreeCol" Width="0.60*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0" Background="#2ACC8A"/>
+                                                <Border Grid.Column="1" Background="#FFA640"/>
+                                                <Border Grid.Column="2" Background="#5538BDF8"/>
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- Legend Strip -->
+                                        <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">
+                                            <StackPanel Orientation="Horizontal" Margin="6,0">
+                                                <Border Width="7" Height="7" CornerRadius="3.5" Background="#2ACC8A" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBlock x:Name="SubLegPersonalTxt" Text="مصرف شما" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.3" FontWeight="SemiBold"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="6,0">
+                                                <Border Width="7" Height="7" CornerRadius="3.5" Background="#FFA640" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBlock x:Name="SubLegAllocTxt" Text="سهم زیرمجموعه" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.3" FontWeight="SemiBold"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="6,0">
+                                                <Border Width="7" Height="7" CornerRadius="3.5" Background="#38BDF8" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBlock x:Name="SubLegFreeTxt" Text="آزاد و قابل اختصاص" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.3" FontWeight="SemiBold"/>
+                                            </StackPanel>
+                                        </WrapPanel>
+
+                                        <!-- 3 Equal Compact Stat Tiles (Never Clips Multi-TB Values!) -->
+                                        <Grid Margin="0,0,0,11">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="6"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="6"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- Tile 1: Owner Personal Ceiling & Used -->
+                                            <Border Grid.Column="0" CornerRadius="12" Background="{DynamicResource ThemeBgInput}" BorderBrush="#3D2ACC8A" BorderThickness="1" Padding="8,7">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="SubOwnerShareLbl" Text="سقف شخصی شما" Foreground="#2ACC8A" FontSize="9.3" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="SubOwnerShareVal" Text="∞" FlowDirection="LeftToRight" TextAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="12.4" FontWeight="ExtraBold" Margin="0,2,0,1" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="SubOwnerUsedSub" Text="مصرف: 0 MB" Foreground="{DynamicResource ThemeTextMuted}" FontSize="8.9" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Tile 2: Allocated to Sub-Users -->
+                                            <Border Grid.Column="2" CornerRadius="12" Background="{DynamicResource ThemeBgInput}" BorderBrush="#3DFFA640" BorderThickness="1" Padding="8,7">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="SubAllocatedLbl" Text="سهم زیرمجموعه" Foreground="#FFA640" FontSize="9.3" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="SubAllocatedVal" Text="0 MB" FlowDirection="LeftToRight" TextAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="12.4" FontWeight="ExtraBold" Margin="0,2,0,1" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="SubAllocatedSub" Text="0 کاربر فعال" Foreground="{DynamicResource ThemeTextMuted}" FontSize="8.9" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Tile 3: Available to Allocate -->
+                                            <Border Grid.Column="4" CornerRadius="12" Background="{DynamicResource ThemeBgInput}" BorderBrush="#3D38BDF8" BorderThickness="1" Padding="8,7">
+                                                <StackPanel>
+                                                    <TextBlock x:Name="SubFreePoolLbl" Text="قابل اختصاص" Foreground="#38BDF8" FontSize="9.3" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="SubFreePoolVal" Text="∞" FlowDirection="LeftToRight" TextAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="12.4" FontWeight="ExtraBold" Margin="0,2,0,1" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="SubAllocatableHintText" Text="3 ظرفیت خالی" Foreground="{DynamicResource ThemeTextMuted}" FontSize="8.9" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Primary CTA: Open Create Sub-User Modal -->
+                                        <Button x:Name="OpenCreateSubUserModalBtn"
+                                                Content="＋ ساخت کاربر زیرمجموعه جدید"
+                                                Style="{StaticResource GoldPrimaryButton}"
+                                                Padding="14,10"
+                                                FontSize="11.6"
+                                                Click="OpenCreateSubUserModal_Click"/>
                                     </StackPanel>
                                 </Border>
 
-                                <!-- 3. Created Sub-Users List -->
-                                <Grid Margin="2,2,2,8">
+                                <!-- 2. Sub-Users Section Header -->
+                                <Grid Margin="2,0,2,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
@@ -2926,50 +2914,117 @@
                                     <TextBlock x:Name="SubListHeaderText"
                                                Grid.Column="0"
                                                Text="👥 لیست کاربران زیرمجموعه شما"
-                                               Foreground="#A78BFA"
-                                               FontSize="12.2"
+                                               Foreground="{DynamicResource ThemeTextPrimary}"
+                                               FontSize="12.4"
                                                FontWeight="ExtraBold"
                                                VerticalAlignment="Center"/>
-                                    <Button Content="↻ بروزرسانی"
-                                            Grid.Column="1"
-                                            Style="{StaticResource FlatActionButton}"
-                                            Padding="8,3.5"
-                                            FontSize="10"
-                                            Click="RefreshSubUsersList_Click"/>
+                                    <TextBlock x:Name="SubSingleDeviceMiniBadge"
+                                               Grid.Column="1"
+                                               Text="🔒 قفل ۱ دیوایس فعال"
+                                               Foreground="{DynamicResource ThemeTextMuted}"
+                                               FontSize="9.8"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center"/>
                                 </Grid>
 
-                                <TextBlock x:Name="SubUsersEmptyText"
-                                           Text="هنوز کاربر زیرمجموعه‌ای ثبت نکرده‌اید."
-                                           Foreground="{DynamicResource ThemeTextMuted}"
-                                           FontSize="11"
-                                           TextAlignment="Center"
-                                           Margin="0,12,0,12"/>
+                                <!-- Empty State Card -->
+                                <Border x:Name="SubUsersEmptyCard"
+                                        CornerRadius="16"
+                                        Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        Padding="20,24"
+                                        Margin="0,2,0,8"
+                                        Visibility="Collapsed">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <Border Width="48" Height="48" CornerRadius="15" Background="#1A818CF8" BorderBrush="#44818CF8" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,10">
+                                            <TextBlock Text="👥" FontSize="21" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <TextBlock x:Name="SubUsersEmptyText"
+                                                   Text="هنوز کاربر زیرمجموعه‌ای ثبت نکرده‌اید"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                   FontSize="12.5"
+                                                   FontWeight="ExtraBold"
+                                                   TextAlignment="Center"/>
+                                        <TextBlock x:Name="SubUsersEmptyDescText"
+                                                   Text="با دکمه بالا یک نام کاربری و حجم اختصاصی بسازید و به دوستان یا خانواده بدهید."
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontSize="10.4"
+                                                   TextAlignment="Center"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </Border>
 
+                                <!-- 3. Modern Sub-User Cards List -->
                                 <ItemsControl x:Name="SubUsersListItemsControl">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border CornerRadius="15"
+                                            <Border CornerRadius="16"
                                                     Background="{DynamicResource ThemeBgCard}"
                                                     BorderBrush="{Binding CardBorderHex}"
-                                                    BorderThickness="1.1"
-                                                    Padding="11,10"
-                                                    Margin="0,0,0,8">
+                                                    BorderThickness="1.15"
+                                                    Padding="12,11"
+                                                    Margin="0,0,0,10">
                                                 <StackPanel>
-                                                    <Grid Margin="0,0,0,5">
+                                                    <!-- Row 1: Avatar Orb + Username/Note + Status Pill -->
+                                                    <Grid Margin="0,0,0,9">
                                                         <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
                                                             <ColumnDefinition Width="*"/>
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Grid.Column="0"
-                                                                   Text="{Binding HeaderTitle}"
-                                                                   Foreground="{DynamicResource ThemeTextPrimary}"
-                                                                   FontSize="12.5"
-                                                                   FontWeight="ExtraBold"
-                                                                   TextTrimming="CharacterEllipsis"/>
-                                                        <Border Grid.Column="1"
-                                                                CornerRadius="7"
+
+                                                        <Border Grid.Column="0"
+                                                                Width="36" Height="36"
+                                                                CornerRadius="11"
+                                                                Background="{Binding AvatarBgHex}"
+                                                                BorderBrush="{Binding AvatarBorderHex}"
+                                                                BorderThickness="1"
+                                                                Margin="0,0,9,0"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding AvatarInitial}"
+                                                                       Foreground="{Binding BarColorHex}"
+                                                                       FontSize="14.5"
+                                                                       FontWeight="ExtraBold"
+                                                                       HorizontalAlignment="Center"
+                                                                       VerticalAlignment="Center"/>
+                                                        </Border>
+
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="{Binding UsernameDisplay}"
+                                                                           FlowDirection="LeftToRight"
+                                                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                                                           FontSize="13.2"
+                                                                           FontWeight="ExtraBold"
+                                                                           VerticalAlignment="Center"/>
+                                                                <Border Visibility="{Binding NotePillVisibility}"
+                                                                        CornerRadius="6"
+                                                                        Background="{DynamicResource ThemeBgInput}"
+                                                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                                                        BorderThickness="1"
+                                                                        Padding="6,1.5"
+                                                                        Margin="6,0,0,0"
+                                                                        VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding NoteText}"
+                                                                               Foreground="{DynamicResource ThemeTextSecondary}"
+                                                                               FontSize="9.6"
+                                                                               FontWeight="SemiBold"/>
+                                                                </Border>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding DeviceStatusLine}"
+                                                                       Foreground="{DynamicResource ThemeTextMuted}"
+                                                                       FontSize="9.8"
+                                                                       Margin="0,2,0,0"
+                                                                       TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+
+                                                        <Border Grid.Column="2"
+                                                                CornerRadius="8"
                                                                 Background="{Binding StatusBgHex}"
-                                                                Padding="7,2.5">
+                                                                Padding="8,3.5"
+                                                                VerticalAlignment="Top">
                                                             <TextBlock Text="{Binding StatusBadge}"
                                                                        Foreground="{Binding StatusFgHex}"
                                                                        FontSize="9.8"
@@ -2977,77 +3032,136 @@
                                                         </Border>
                                                     </Grid>
 
-                                                    <Grid Margin="0,0,0,4">
-                                                        <TextBlock Text="{Binding QuotaLine}"
-                                                                   FlowDirection="LeftToRight"
-                                                                   HorizontalAlignment="Left"
-                                                                   Foreground="{DynamicResource ThemeTextSecondary}"
-                                                                   FontFamily="Consolas"
-                                                                   FontSize="11"
-                                                                   FontWeight="Bold"/>
-                                                        <TextBlock Text="{Binding PercentBadge}"
-                                                                   FlowDirection="LeftToRight"
-                                                                   HorizontalAlignment="Right"
-                                                                   Foreground="{Binding BarColorHex}"
-                                                                   FontFamily="Consolas"
-                                                                   FontSize="10.8"
-                                                                   FontWeight="ExtraBold"/>
-                                                    </Grid>
+                                                    <!-- Row 2: Inset Quota & Platform Telemetry Box -->
+                                                    <Border CornerRadius="11"
+                                                            Background="{DynamicResource ThemeBgInput}"
+                                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                                            BorderThickness="1"
+                                                            Padding="9,8"
+                                                            Margin="0,0,0,9">
+                                                        <StackPanel>
+                                                            <Grid Margin="0,0,0,5">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Grid.Column="0"
+                                                                           Text="{Binding QuotaCaption}"
+                                                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                                                           FontSize="9.6"
+                                                                           FontWeight="SemiBold"
+                                                                           VerticalAlignment="Center"/>
+                                                                <StackPanel Grid.Column="1" Orientation="Horizontal" FlowDirection="LeftToRight" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding QuotaLine}"
+                                                                               Foreground="{DynamicResource ThemeTextPrimary}"
+                                                                               FontFamily="Consolas"
+                                                                               FontSize="11.2"
+                                                                               FontWeight="ExtraBold"
+                                                                               VerticalAlignment="Center"/>
+                                                                    <Border CornerRadius="5"
+                                                                            Background="{Binding StatusBgHex}"
+                                                                            Padding="5,1"
+                                                                            Margin="6,0,0,0"
+                                                                            VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding PercentBadge}"
+                                                                                   Foreground="{Binding BarColorHex}"
+                                                                                   FontFamily="Consolas"
+                                                                                   FontSize="9.6"
+                                                                                   FontWeight="ExtraBold"/>
+                                                                    </Border>
+                                                                </StackPanel>
+                                                            </Grid>
 
-                                                    <controls:VibeFarsiHorizontalBar Height="7"
-                                                                                     FillRatio="{Binding FillRatio}"
-                                                                                     DownShare="1.0"
-                                                                                     BarColorHex="{Binding BarColorHex}"
-                                                                                     IsLightMode="{Binding IsLightMode}"
-                                                                                     Margin="0,0,0,6"/>
+                                                            <controls:VibeFarsiHorizontalBar Height="7"
+                                                                                             FillRatio="{Binding FillRatio}"
+                                                                                             DownShare="1.0"
+                                                                                             BarColorHex="{Binding BarColorHex}"
+                                                                                             IsLightMode="{Binding IsLightMode}"
+                                                                                             Margin="0,0,0,7"/>
 
-                                                    <TextBlock Text="{Binding DeviceAndPlatformLine}"
-                                                               Foreground="{DynamicResource ThemeTextMuted}"
-                                                               FontSize="10"
-                                                               TextWrapping="Wrap"
-                                                               Margin="0,0,0,8"/>
+                                                            <!-- Clean 2-Tile Platform Usage Split -->
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="6"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <Border Grid.Column="0" CornerRadius="7" Background="{DynamicResource ThemeBgCard}" Padding="7,4">
+                                                                    <Grid>
+                                                                        <TextBlock Text="{Binding AndroidLabel}" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.4" FontWeight="SemiBold"/>
+                                                                        <TextBlock Text="{Binding AndroidUsageText}" FlowDirection="LeftToRight" HorizontalAlignment="Right" Foreground="#FFA640" FontFamily="Consolas" FontSize="10" FontWeight="Bold"/>
+                                                                    </Grid>
+                                                                </Border>
+                                                                <Border Grid.Column="2" CornerRadius="7" Background="{DynamicResource ThemeBgCard}" Padding="7,4">
+                                                                    <Grid>
+                                                                        <TextBlock Text="{Binding WindowsLabel}" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.4" FontWeight="SemiBold"/>
+                                                                        <TextBlock Text="{Binding WindowsUsageText}" FlowDirection="LeftToRight" HorizontalAlignment="Right" Foreground="#4895EF" FontFamily="Consolas" FontSize="10" FontWeight="Bold"/>
+                                                                    </Grid>
+                                                                </Border>
+                                                            </Grid>
+                                                        </StackPanel>
+                                                    </Border>
 
-                                                    <WrapPanel Orientation="Horizontal">
-                                                        <Button Content="📋 کپی"
+                                                    <!-- Row 3: Uniform Single-Row 5-Action Dock (Zero Ragged Wrapping!) -->
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="0.95*"/>
+                                                            <ColumnDefinition Width="5"/>
+                                                            <ColumnDefinition Width="1.05*"/>
+                                                            <ColumnDefinition Width="5"/>
+                                                            <ColumnDefinition Width="1.15*"/>
+                                                            <ColumnDefinition Width="5"/>
+                                                            <ColumnDefinition Width="1.05*"/>
+                                                            <ColumnDefinition Width="5"/>
+                                                            <ColumnDefinition Width="34"/>
+                                                        </Grid.ColumnDefinitions>
+
+                                                        <Button Grid.Column="0"
+                                                                Content="{Binding CopyBtnText}"
                                                                 Tag="{Binding}"
                                                                 Style="{StaticResource FlatActionButton}"
-                                                                Padding="8,4"
+                                                                Height="30"
+                                                                Padding="4,0"
                                                                 FontSize="9.8"
-                                                                Margin="0,0,5,4"
                                                                 Click="CopySubUserCreds_Click"/>
-                                                        <Button Content="✎ ویرایش حجم/رمز"
+                                                        <Button Grid.Column="2"
+                                                                Content="{Binding EditBtnText}"
                                                                 Tag="{Binding}"
                                                                 Style="{StaticResource FlatActionButton}"
-                                                                Padding="8,4"
+                                                                Height="30"
+                                                                Padding="4,0"
                                                                 FontSize="9.8"
-                                                                Margin="0,0,5,4"
                                                                 Click="EditSubUserRow_Click"/>
-                                                        <Button Content="🔓 خروج دستگاه"
+                                                        <Button Grid.Column="4"
+                                                                Content="{Binding ReleaseBtnText}"
                                                                 Tag="{Binding}"
                                                                 Style="{StaticResource FlatActionButton}"
-                                                                Padding="8,4"
+                                                                Height="30"
+                                                                Padding="4,0"
                                                                 FontSize="9.8"
-                                                                Margin="0,0,5,4"
-                                                                ToolTip="آزادسازی دستگاه فعال برای ورود در دستگاه جدید"
+                                                                ToolTip="آزادسازی قفل دستگاه فعال"
                                                                 Click="ReleaseSubUserDevice_Click"/>
-                                                        <Button Content="{Binding BlockActionText}"
+                                                        <Button Grid.Column="6"
+                                                                Content="{Binding BlockActionText}"
                                                                 Tag="{Binding}"
                                                                 Style="{StaticResource FlatActionButton}"
-                                                                Padding="8,4"
+                                                                Height="30"
+                                                                Padding="4,0"
                                                                 FontSize="9.8"
-                                                                Margin="0,0,5,4"
                                                                 Click="ToggleBlockSubUserRow_Click"/>
-                                                        <Button Content="🗑 حذف"
+                                                        <Button Grid.Column="8"
+                                                                Content="🗑"
                                                                 Tag="{Binding}"
                                                                 Style="{StaticResource FlatActionButton}"
                                                                 Background="#1AFB7185"
                                                                 BorderBrush="#55FB7185"
                                                                 Foreground="#FB7185"
-                                                                Padding="8,4"
-                                                                FontSize="9.8"
-                                                                Margin="0,0,0,4"
+                                                                Height="30"
+                                                                Padding="0"
+                                                                FontSize="11.5"
+                                                                ToolTip="حذف کاربر زیرمجموعه"
                                                                 Click="DeleteSubUserRow_Click"/>
-                                                    </WrapPanel>
+                                                    </Grid>
                                                 </StackPanel>
                                             </Border>
                                         </DataTemplate>
@@ -3055,6 +3169,233 @@
                                 </ItemsControl>
                             </StackPanel>
                         </ScrollViewer>
+                    </Grid>
+
+                    <!-- ===================================================================== -->
+                    <!-- MODAL: CREATE / EDIT SUB-USER SHEET (FOCUSED, CLEAN & MODERN)         -->
+                    <!-- ===================================================================== -->
+                    <Grid x:Name="SubUserFormModalOverlay"
+                          Background="{DynamicResource ThemeOverlayBg}"
+                          Visibility="Collapsed"
+                          MouseLeftButtonDown="SubUserFormOverlay_BackdropClick">
+                        <Border x:Name="SubUserFormModalCard"
+                                VerticalAlignment="Center"
+                                Margin="18"
+                                CornerRadius="22"
+                                Background="{DynamicResource ThemeBgCard}"
+                                BorderBrush="#66818CF8"
+                                BorderThickness="1.3"
+                                Padding="18,16">
+                            <StackPanel>
+                                <!-- Modal Header -->
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="SubFormHeaderText"
+                                                   Text="✨ ساخت کاربر زیرمجموعه جدید"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                   FontSize="14"
+                                                   FontWeight="ExtraBold"/>
+                                        <TextBlock x:Name="SubFormSubHeaderText"
+                                                   Text="اختصاص اکانت تک‌دیوایسی مجزا از حجم اشتراک شما"
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontSize="9.8"
+                                                   Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1"
+                                            Content="✕"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Width="30" Height="30"
+                                            Padding="0"
+                                            Click="CancelSubUserEdit_Click"/>
+                                </Grid>
+
+                                <!-- Username + Password Row -->
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0">
+                                        <Grid Height="22" Margin="0,0,0,4">
+                                            <TextBlock x:Name="SubUserFieldLbl"
+                                                       Text="نام کاربری (انگلیسی)"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}"
+                                                       FontSize="10.6"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"/>
+                                        </Grid>
+                                        <TextBox x:Name="SubUserNameBox"
+                                                 FlowDirection="LeftToRight"
+                                                 Height="38"
+                                                 VerticalContentAlignment="Center"
+                                                 Padding="10,0"
+                                                 Style="{StaticResource DarkInputBox}"/>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2">
+                                        <Grid Height="22" Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="SubPassFieldLbl"
+                                                       Grid.Column="0"
+                                                       Text="رمز عبور"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}"
+                                                       FontSize="10.6"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"/>
+                                            <Border Grid.Column="1"
+                                                    CornerRadius="6"
+                                                    Background="#1F818CF8"
+                                                    BorderBrush="#4D818CF8"
+                                                    BorderThickness="1"
+                                                    Padding="6,1.5"
+                                                    VerticalAlignment="Center"
+                                                    Cursor="Hand"
+                                                    ToolTip="تولید رمز عبور تصادفی"
+                                                    MouseLeftButtonUp="GenerateRandomSubPass_Click">
+                                                <TextBlock x:Name="SubGenPassChipTxt"
+                                                           Text="🎲 رمز خودکار"
+                                                           Foreground="#C4B5FD"
+                                                           FontSize="9.2"
+                                                           FontWeight="Bold"/>
+                                            </Border>
+                                        </Grid>
+                                        <TextBox x:Name="SubUserPassBox"
+                                                 FlowDirection="LeftToRight"
+                                                 Height="38"
+                                                 VerticalContentAlignment="Center"
+                                                 Padding="10,0"
+                                                 Style="{StaticResource DarkInputBox}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Quota GB + Person Label Row -->
+                                <Grid Margin="0,0,0,9">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock x:Name="SubQuotaFieldLbl"
+                                                   Text="حجم اختصاصی (GB)"
+                                                   Foreground="{DynamicResource ThemeTextSecondary}"
+                                                   FontSize="10.6"
+                                                   FontWeight="SemiBold"
+                                                   Margin="0,0,0,4"/>
+                                        <TextBox x:Name="SubUserQuotaGbBox"
+                                                 Text="10"
+                                                 FlowDirection="LeftToRight"
+                                                 TextAlignment="Center"
+                                                 FontWeight="ExtraBold"
+                                                 Height="38"
+                                                 VerticalContentAlignment="Center"
+                                                 Padding="10,0"
+                                                 TextChanged="SubUserQuotaGbBox_TextChanged"
+                                                 Style="{StaticResource DarkInputBox}"/>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock x:Name="SubNoteFieldLbl"
+                                                   Text="نام شخص / عنوان (اختیاری)"
+                                                   Foreground="{DynamicResource ThemeTextSecondary}"
+                                                   FontSize="10.6"
+                                                   FontWeight="SemiBold"
+                                                   Margin="0,0,0,4"/>
+                                        <TextBox x:Name="SubUserNoteBox"
+                                                 Height="38"
+                                                 VerticalContentAlignment="Center"
+                                                 Padding="10,0"
+                                                 Style="{StaticResource DarkInputBox}"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Interactive Highlighted Quick GB Chips -->
+                                <Grid x:Name="SubPresetChipsGrid" FlowDirection="LeftToRight" Margin="0,0,0,9">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="5"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="5"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="5"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="5"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="SubPreset5Btn" Grid.Column="0" Content="5 GB" Tag="5" Style="{StaticResource FlatActionButton}" Height="29" Padding="0" FontSize="9.8" Click="SubQuotaPreset_Click"/>
+                                    <Button x:Name="SubPreset10Btn" Grid.Column="2" Content="10 GB" Tag="10" Style="{StaticResource FlatActionButton}" Height="29" Padding="0" FontSize="9.8" Click="SubQuotaPreset_Click"/>
+                                    <Button x:Name="SubPreset20Btn" Grid.Column="4" Content="20 GB" Tag="20" Style="{StaticResource FlatActionButton}" Height="29" Padding="0" FontSize="9.8" Click="SubQuotaPreset_Click"/>
+                                    <Button x:Name="SubPreset50Btn" Grid.Column="6" Content="50 GB" Tag="50" Style="{StaticResource FlatActionButton}" Height="29" Padding="0" FontSize="9.8" Click="SubQuotaPreset_Click"/>
+                                    <Button x:Name="SubPreset100Btn" Grid.Column="8" Content="100 GB" Tag="100" Style="{StaticResource FlatActionButton}" Height="29" Padding="0" FontSize="9.8" Click="SubQuotaPreset_Click"/>
+                                </Grid>
+
+                                <!-- Live Balance Impact Strip -->
+                                <Border CornerRadius="10"
+                                        Background="#122ACC8A"
+                                        BorderBrush="#332ACC8A"
+                                        BorderThickness="1"
+                                        Padding="10,6.5"
+                                        Margin="0,0,0,8">
+                                    <TextBlock x:Name="SubLiveQuotaPreviewText"
+                                               Text="💡 با اختصاص 10 GB، سقف شخصی شما بروزرسانی می‌شود."
+                                               Foreground="#6EE7B7"
+                                               FontSize="9.9"
+                                               FontWeight="SemiBold"
+                                               TextAlignment="Center"
+                                               TextWrapping="Wrap"/>
+                                </Border>
+
+                                <!-- Compact Single-Device & Burned Quota Notice -->
+                                <Border CornerRadius="10"
+                                        Background="#12F59E0B"
+                                        BorderBrush="#2EF59E0B"
+                                        BorderThickness="1"
+                                        Padding="10,6"
+                                        Margin="0,0,0,12">
+                                    <TextBlock x:Name="SubSingleDeviceRuleText"
+                                               Text="🔒 محدود به ۱ دستگاه هم‌زمان • در صورت حذف کاربر، حجم مصرف‌شدهٔ او از اشتراک شما کسر باقی می‌ماند."
+                                               Foreground="#FCD34D"
+                                               FontSize="9.4"
+                                               LineHeight="14.5"
+                                               TextAlignment="Center"
+                                               TextWrapping="Wrap"/>
+                                </Border>
+
+                                <!-- Footer Actions -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="SubUserSubmitBtn"
+                                            Grid.Column="0"
+                                            Content="✨ ساخت کاربر و اختصاص حجم"
+                                            Style="{StaticResource GoldPrimaryButton}"
+                                            Height="40"
+                                            Padding="12,0"
+                                            FontSize="11.5"
+                                            Click="SubmitSubUserForm_Click"/>
+                                    <Button x:Name="SubUserCancelEditBtn"
+                                            Grid.Column="2"
+                                            Content="انصراف"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Height="40"
+                                            Padding="14,0"
+                                            Click="CancelSubUserEdit_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                     </Grid>
 
                     <!-- ===================================================================== -->

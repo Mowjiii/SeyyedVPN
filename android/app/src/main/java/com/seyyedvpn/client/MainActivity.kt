@@ -370,21 +370,21 @@ class MainActivity : Activity() {
     // Screen 7: Link-Owner Sub-Users & Quota Sharing Manager Views
     private lateinit var subUsersContainer: LinearLayout
     private lateinit var subUsersScrollView: ScrollView
+    private lateinit var subPoolRawPlanView: TextView
     private lateinit var subSlotsPillView: TextView
+    private lateinit var subSegPersonalView: View
+    private lateinit var subSegAllocatedView: View
+    private lateinit var subSegFreeView: View
     private lateinit var subOwnerShareValView: TextView
+    private lateinit var subOwnerUsedSubView: TextView
     private lateinit var subAllocatedValView: TextView
+    private lateinit var subAllocatedSubView: TextView
+    private lateinit var subFreePoolValView: TextView
     private lateinit var subAllocatableHintView: TextView
-    private lateinit var subFormHeaderView: TextView
-    private lateinit var subUserInput: EditText
-    private lateinit var subPassLabelView: TextView
-    private lateinit var subPassInput: EditText
-    private lateinit var subQuotaInput: EditText
-    private lateinit var subNoteInput: EditText
-    private lateinit var subSubmitBtnView: TextView
-    private lateinit var subCancelEditBtnView: TextView
-    private lateinit var subEmptyHintView: TextView
+    private lateinit var subOpenCreateModalBtn: TextView
+    private lateinit var subEmptyCardView: LinearLayout
     private lateinit var subUsersListBox: LinearLayout
-    private var editingSubUserId = 0
+    private var activeSubUserEditorDialog: AlertDialog? = null
     private var subUsersActionBusy = false
     private var cachedSubUsersOverview: SubUsersOverview? = null
     private val recentSubPasswords = HashMap<String, String>()
@@ -3047,7 +3047,8 @@ class MainActivity : Activity() {
         storage.saveVault(vault)
         cachedCloudUsage = null
         cachedSubUsersOverview = null
-        editingSubUserId = 0
+        activeSubUserEditorDialog?.dismiss()
+        activeSubUserEditorDialog = null
         rebuildCombinedProfiles()
         refreshVisibleServers()
         switchScreen("Home")
@@ -7654,9 +7655,28 @@ class MainActivity : Activity() {
 
     // ==================== CLOUD MULTI-DEVICE ANALYTICS & SCREEN 7: LINK-OWNER SUB-USERS ====================
 
-    private fun formatGbClean(bytes: Long): String =
-        String.format(Locale.US, "%.2f GB", bytes.toDouble() / 1073741824.0)
-            .replace(".00 GB", " GB")
+    private fun formatGbClean(bytes: Long): String = formatSmartQuota(bytes)
+
+    private fun trimQuotaNum(value: Double, maxDecimals: Int): String {
+        val fmt = String.format(Locale.US, "%.${maxDecimals}f", value)
+        return if ('.' in fmt) fmt.trimEnd('0').trimEnd('.') else fmt
+    }
+
+    private fun formatSmartQuota(bytes: Long): String {
+        if (bytes <= 0L) return "\u200E0 MB\u200E"
+        val kb = 1024.0
+        val mb = 1048576.0
+        val gb = 1073741824.0
+        val tb = 1099511627776.0
+        val raw = when {
+            bytes >= 1000L * 1073741824L -> "${trimQuotaNum(bytes / tb, 2)} TB"
+            bytes >= 100L * 1073741824L -> "${trimQuotaNum(bytes / gb, 1)} GB"
+            bytes >= 1073741824L -> "${trimQuotaNum(bytes / gb, 2)} GB"
+            bytes >= 1048576L -> "${trimQuotaNum(bytes / mb, 1)} MB"
+            else -> "${trimQuotaNum((bytes / kb).coerceAtLeast(1.0), 0)} KB"
+        }
+        return "\u200E$raw\u200E"
+    }
 
     private fun refreshCloudUsageOverviewAsync(showToast: Boolean = false) {
         if (cloudUsageFetchBusy || vault.sessionToken.isBlank()) {
@@ -7929,12 +7949,13 @@ class MainActivity : Activity() {
         val isFa = settings.language == "fa"
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             setBackgroundColor(Color.parseColor(bgCanvas))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
-        // Top Chrome Header
+        // Top Chrome Header (Matches Windows v3.5.1 1:1)
         val hdr = FrameLayout(this).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             setPadding(dp(14f), dp(10f), dp(14f), dp(8f))
@@ -7950,17 +7971,16 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
         }
-        titleCol.addView(makeLabel(T("SubUsersTitle"), 14.2f, txtPrimary, bold = true).apply { gravity = Gravity.CENTER })
+        titleCol.addView(makeLabel(T("SubUsersTitle"), 14.4f, txtPrimary, bold = true).apply { gravity = Gravity.CENTER })
         titleCol.addView(makeLabel(T("SubUsersSub"), 9.4f, txtMuted).apply { gravity = Gravity.CENTER })
         hdr.addView(titleCol)
 
-        subSlotsPillView = makeChip("0 / 3", "#1F818CF8", "#55818CF8", "#A78BFA").apply {
-            typeface = android.graphics.Typeface.MONOSPACE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.4f)
-            setPadding(dp(9f), dp(4f), dp(9f), dp(4f))
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL)
-        }
-        hdr.addView(subSlotsPillView)
+        hdr.addView(makeChip("↻", bgCard, borderCol, txtPrimary).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            layoutParams = FrameLayout.LayoutParams(dp(36f), dp(36f), Gravity.END or Gravity.CENTER_VERTICAL)
+            setOnClickListener { loadSubUsersOverviewAsync(showToast = true) }
+        })
         root.addView(hdr)
 
         subUsersScrollView = ScrollView(this).apply {
@@ -7969,243 +7989,291 @@ class MainActivity : Activity() {
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14f), dp(4f), dp(14f), dp(24f))
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(14f), dp(4f), dp(14f), dp(26f))
         }
 
-        // 1. Quota Allocation Overview Card
-        val overviewCard = LinearLayout(this).apply {
+        // 1. Visual Quota Pool Hero Card (3-Segment Distribution Track + 3 Compact Tiles + Create Modal CTA)
+        val heroCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeRoundedBox(bgCardElevated, "#4D6D4AFF", 16f)
-            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            background = makeRoundedBox(bgCardElevated, "#4D6D4AFF", 20f)
+            setPadding(dp(13f), dp(12f), dp(13f), dp(12f))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10f)
+                bottomMargin = dp(12f)
             }
         }
-        val splitRow = LinearLayout(this).apply {
+
+        val heroHdr = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(7f)
-            }
-        }
-        val ownCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = makeRoundedBox(bgInput, "#442ACC8A", 11f)
-            setPadding(dp(9f), dp(7f), dp(9f), dp(7f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
-        }
-        ownCard.addView(makeLabel(if (isFa) "سهم شخصی شما" else "Your Personal Share", 9.6f, "#2ACC8A", bold = true))
-        subOwnerShareValView = makeLabel("0 GB / ∞", 12.0f, txtPrimary, bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setPadding(0, dp(3f), 0, 0)
-        }
-        ownCard.addView(subOwnerShareValView)
-
-        val allocCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = makeRoundedBox(bgInput, "#44FFA640", 11f)
-            setPadding(dp(9f), dp(7f), dp(9f), dp(7f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
-        }
-        allocCard.addView(makeLabel(if (isFa) "اختصاص‌یافته به زیرمجموعه" else "Allocated to Sub-Users", 9.6f, "#FFA640", bold = true))
-        subAllocatedValView = makeLabel("0 GB", 12.0f, txtPrimary, bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setPadding(0, dp(3f), 0, 0)
-        }
-        allocCard.addView(subAllocatedValView)
-        splitRow.addView(ownCard)
-        splitRow.addView(allocCard)
-        overviewCard.addView(splitRow)
-
-        subAllocatableHintView = makeLabel(
-            if (isFa) "حجم قابل اختصاص برای ساخت کاربر جدید: —" else "Available to allocate: —",
-            10.2f,
-            "#C4B5FD",
-            bold = true
-        ).apply {
-            gravity = Gravity.CENTER
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-        }
-        overviewCard.addView(subAllocatableHintView)
-        content.addView(overviewCard)
-
-        // 2. Create / Edit Sub-User Form Card
-        val formCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = makeRoundedBox(bgCard, borderCol, 16f)
-            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10f)
-            }
-        }
-        subFormHeaderView = makeLabel(
-            if (isFa) "➕ ساخت کاربر زیرمجموعه جدید" else "➕ Create New Sub-User",
-            12.3f,
-            "#A78BFA",
-            bold = true
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            }
-        }
-        formCard.addView(subFormHeaderView)
-
-        val rowCreds = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            }
-        }
-        val colUser = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
-        }
-        colUser.addView(makeLabel(if (isFa) "نام کاربری (انگلیسی/عدد)" else "Username (a-z, 0-9)", 10.4f, txtSecondary).apply {
-            setPadding(0, 0, 0, dp(3f))
-        })
-        subUserInput = makeEdit("", ltr = true)
-        colUser.addView(subUserInput)
-
-        val colPass = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
-        }
-        subPassLabelView = makeLabel(if (isFa) "رمز عبور" else "Password", 10.4f, txtSecondary).apply {
-            setPadding(0, 0, 0, dp(3f))
-        }
-        colPass.addView(subPassLabelView)
-        subPassInput = makeEdit("", ltr = true)
-        colPass.addView(subPassInput)
-        rowCreds.addView(colUser)
-        rowCreds.addView(colPass)
-        formCard.addView(rowCreds)
-
-        val rowQuota = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(7f)
-            }
-        }
-        val colGb = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.92f).apply { marginEnd = dp(4f) }
-        }
-        colGb.addView(makeLabel(if (isFa) "حجم اختصاصی (GB)" else "Dedicated Quota (GB)", 10.4f, txtSecondary).apply {
-            setPadding(0, 0, 0, dp(3f))
-        })
-        subQuotaInput = makeEdit("10", ltr = true).apply { setText("10") }
-        colGb.addView(subQuotaInput)
-
-        val colNote = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginStart = dp(4f) }
-        }
-        colNote.addView(makeLabel(if (isFa) "عنوان / نام شخص (اختیاری)" else "Person Label (optional)", 10.4f, txtSecondary).apply {
-            setPadding(0, 0, 0, dp(3f))
-        })
-        subNoteInput = makeEdit("", ltr = false)
-        colNote.addView(subNoteInput)
-        rowQuota.addView(colGb)
-        rowQuota.addView(colNote)
-        formCard.addView(rowQuota)
-
-        val presetsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            }
-        }
-        for (gb in listOf("5", "10", "20", "50")) {
-            presetsRow.addView(makeChip("$gb GB", bgCardElevated, borderCol, txtSecondary).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.0f)
-                setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    setMargins(dp(3f), 0, dp(3f), 0)
-                }
-                setOnClickListener {
-                    subQuotaInput.setText(gb)
-                    subQuotaInput.setSelection(gb.length)
-                }
-            })
-        }
-        formCard.addView(presetsRow)
-
-        formCard.addView(makeLabel(
-            if (isFa) {
-                "🔒 هر کاربر زیرمجموعه فقط روی ۱ دستگاه هم‌زمان فعال می‌شود (برای جابه‌جایی بین اندروید و ویندوز ابتدا باید از دستگاه قبلی خارج شود). در صورت حذف کاربر، حجم مصرف‌شدهٔ او از اشتراک شما کسر باقی می‌ماند."
-            } else {
-                "🔒 Each sub-user can only log into 1 device at a time (must log out before switching Android/Windows). Consumed traffic of deleted sub-users stays deducted from your plan."
-            },
-            9.6f,
-            "#FCD34D"
-        ).apply {
-            background = makeRoundedBox("#14F59E0B", "#33F59E0B", 9f)
-            setPadding(dp(9f), dp(6f), dp(9f), dp(6f))
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(9f)
             }
-        })
-
-        val submitRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
         }
-        subSubmitBtnView = TextView(this).apply {
-            text = if (isFa) "✨ ساخت کاربر زیرمجموعه و اختصاص حجم" else "✨ Create Sub-User & Allocate Quota"
+        val heroTitleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8f)
+            }
+        }
+        heroTitleCol.addView(
+            makeLabel(
+                if (isFa) "💎 استخر حجم اشتراک شما" else "💎 Your Subscription Quota Pool",
+                12.6f,
+                txtPrimary,
+                bold = true
+            )
+        )
+        subPoolRawPlanView = makeLabel(
+            if (isFa) "کل بسته اصلی: —" else "Main Plan: —",
+            9.8f,
+            txtMuted
+        ).apply {
+            setPadding(0, dp(2f), 0, 0)
+        }
+        heroTitleCol.addView(subPoolRawPlanView)
+        heroHdr.addView(heroTitleCol)
+
+        subSlotsPillView = makeChip(
+            if (isFa) "ظرفیت: 0 از 3" else "Slots: 0 / 3",
+            "#1F818CF8",
+            "#55818CF8",
+            "#C4B5FD"
+        ).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+            setPadding(dp(9f), dp(4f), dp(9f), dp(4f))
+        }
+        heroHdr.addView(subSlotsPillView)
+        heroCard.addView(heroHdr)
+
+        // 3-Segment Visual Quota Distribution Track
+        val segTrack = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = GradientDrawable().apply {
+                cornerRadius = dp(5f).toFloat()
+                setColor(Color.parseColor(bgInput))
+            }
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(9f)).apply {
+                bottomMargin = dp(7f)
+            }
+        }
+        subSegPersonalView = View(this).apply {
+            setBackgroundColor(Color.parseColor("#2ACC8A"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.25f)
+        }
+        subSegAllocatedView = View(this).apply {
+            setBackgroundColor(Color.parseColor("#FFA640"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.15f)
+        }
+        subSegFreeView = View(this).apply {
+            setBackgroundColor(Color.parseColor("#5538BDF8"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.60f)
+        }
+        segTrack.addView(subSegPersonalView)
+        segTrack.addView(subSegAllocatedView)
+        segTrack.addView(subSegFreeView)
+        heroCard.addView(segTrack)
+
+        // 3-Dot Legend Strip
+        val legendRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        fun makeLegendDotItem(colorHex: String, text: String): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(dp(5f), 0, dp(5f), 0)
+                }
+                addView(View(this@MainActivity).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor(colorHex))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(dp(7f), dp(7f)).apply {
+                        marginEnd = dp(4f)
+                    }
+                })
+                addView(makeLabel(text, 9.2f, txtMuted, bold = true))
+            }
+        }
+        legendRow.addView(makeLegendDotItem("#2ACC8A", if (isFa) "مصرف شما" else "Your Usage"))
+        legendRow.addView(makeLegendDotItem("#FFA640", if (isFa) "سهم زیرمجموعه" else "Sub-Users Share"))
+        legendRow.addView(makeLegendDotItem("#38BDF8", if (isFa) "آزاد و قابل اختصاص" else "Free Allocatable"))
+        heroCard.addView(legendRow)
+
+        // 3 Equal Compact Stat Tiles (Zero Multi-TB Clipping!)
+        val tilesRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(11f)
+            }
+        }
+
+        fun makeStatTile(
+            borderHex: String,
+            labelColor: String,
+            labelText: String,
+            valOut: (TextView) -> Unit,
+            subOut: (TextView) -> Unit,
+            mEnd: Float = 0f,
+            mStart: Float = 0f
+        ): LinearLayout {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBox(bgInput, borderHex, 12f)
+                setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(mEnd)
+                    marginStart = dp(mStart)
+                }
+            }
+            box.addView(makeLabel(labelText, 9.2f, labelColor, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            val valTv = makeLabel("—", 12.2f, txtPrimary, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2f), 0, dp(1f))
+            }
+            valOut(valTv)
+            box.addView(valTv)
+            val subTv = makeLabel("—", 8.8f, txtMuted).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            subOut(subTv)
+            box.addView(subTv)
+            return box
+        }
+
+        tilesRow.addView(
+            makeStatTile(
+                borderHex = "#3D2ACC8A",
+                labelColor = "#2ACC8A",
+                labelText = if (isFa) "سقف شخصی شما" else "Your Personal Cap",
+                valOut = { subOwnerShareValView = it },
+                subOut = { subOwnerUsedSubView = it },
+                mEnd = 3f
+            )
+        )
+        tilesRow.addView(
+            makeStatTile(
+                borderHex = "#3DFFA640",
+                labelColor = "#FFA640",
+                labelText = if (isFa) "سهم زیرمجموعه" else "Sub-Users Share",
+                valOut = { subAllocatedValView = it },
+                subOut = { subAllocatedSubView = it },
+                mStart = 3f,
+                mEnd = 3f
+            )
+        )
+        tilesRow.addView(
+            makeStatTile(
+                borderHex = "#3D38BDF8",
+                labelColor = "#38BDF8",
+                labelText = if (isFa) "قابل اختصاص" else "Available Pool",
+                valOut = { subFreePoolValView = it },
+                subOut = { subAllocatableHintView = it },
+                mStart = 3f
+            )
+        )
+        heroCard.addView(tilesRow)
+
+        subOpenCreateModalBtn = TextView(this).apply {
+            text = if (isFa) "＋ ساخت کاربر زیرمجموعه جدید" else "＋ Create New Sub-User"
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.4f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.6f)
             gravity = Gravity.CENTER
-            background = makeAccentGradient(12f)
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { submitSubUserForm() }
-        }
-        subCancelEditBtnView = makeChip(if (isFa) "انصراف" else "Cancel", bgCardElevated, borderCol, txtSecondary).apply {
-            visibility = View.GONE
-            setPadding(dp(11f), dp(10f), dp(11f), dp(10f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(7f)
+            background = makeAccentGradient(13f)
+            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setOnClickListener {
+                val dto = cachedSubUsersOverview
+                if (dto != null && dto.activeSubUsersCount >= dto.maxSubUsers) {
+                    toast(
+                        if (settings.language == "fa")
+                            "ظرفیت ساخت کاربر زیرمجموعه تکمیل است (${dto.activeSubUsersCount} از ${dto.maxSubUsers})"
+                        else
+                            "Sub-user slots are full (${dto.activeSubUsersCount}/${dto.maxSubUsers})"
+                    )
+                } else {
+                    showSubUserEditorDialog(null)
+                }
             }
-            setOnClickListener { resetSubUserFormMode() }
         }
-        submitRow.addView(subSubmitBtnView)
-        submitRow.addView(subCancelEditBtnView)
-        formCard.addView(submitRow)
-        content.addView(formCard)
+        heroCard.addView(subOpenCreateModalBtn)
+        content.addView(heroCard)
 
-        // 3. Created Sub-Users List Header + Container
+        // 2. Sub-Users List Section Header
         val listHdr = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(2f), 0, dp(2f), dp(8f))
+            }
+        }
+        listHdr.addView(makeLabel(if (isFa) "👥 لیست کاربران زیرمجموعه شما" else "👥 Your Sub-Users", 12.3f, txtPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        listHdr.addView(makeLabel(if (isFa) "🔒 قفل ۱ دیوایس فعال" else "🔒 1-Device Lock Active", 9.6f, txtMuted, bold = true))
+        content.addView(listHdr)
+
+        // Illustrated Empty-State Card
+        subEmptyCardView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(20f), dp(24f), dp(20f), dp(24f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(8f)
             }
         }
-        listHdr.addView(makeLabel(if (isFa) "👥 لیست کاربران زیرمجموعه شما" else "👥 Your Sub-Users", 12.0f, "#A78BFA", bold = true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        listHdr.addView(makeChip(if (isFa) "↻ بروزرسانی" else "↻ Refresh", bgCardElevated, borderCol, txtSecondary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
-            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
-            setOnClickListener { loadSubUsersOverviewAsync(showToast = true) }
-        })
-        content.addView(listHdr)
-
-        subEmptyHintView = makeLabel(
-            if (isFa) "هنوز کاربر زیرمجموعه‌ای ثبت نکرده‌اید." else "You haven't created any sub-users yet.",
-            10.8f,
-            txtMuted
-        ).apply {
+        subEmptyCardView.addView(TextView(this).apply {
+            text = "👥"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
             gravity = Gravity.CENTER
-            textAlignment = View.TEXT_ALIGNMENT_CENTER
-            setPadding(0, dp(12f), 0, dp(12f))
-        }
-        content.addView(subEmptyHintView)
+            background = makeRoundedBox("#1A818CF8", "#44818CF8", 15f)
+            layoutParams = LinearLayout.LayoutParams(dp(48f), dp(48f)).apply {
+                bottomMargin = dp(10f)
+            }
+        })
+        subEmptyCardView.addView(
+            makeLabel(
+                if (isFa) "هنوز کاربر زیرمجموعه‌ای ثبت نکرده‌اید" else "No sub-users created yet",
+                12.4f,
+                txtPrimary,
+                bold = true
+            ).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+            }
+        )
+        subEmptyCardView.addView(
+            makeLabel(
+                if (isFa) "با دکمه بالا یک نام کاربری و حجم اختصاصی بسازید و به دوستان یا خانواده بدهید."
+                else "Tap the button above to carve a dedicated username and GB quota from your plan.",
+                10.3f,
+                txtMuted
+            ).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                setPadding(0, dp(4f), 0, 0)
+            }
+        )
+        content.addView(subEmptyCardView)
 
+        // 3. Modern Sub-User Cards Container
         subUsersListBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -8250,24 +8318,82 @@ class MainActivity : Activity() {
     private fun applySubUsersOverviewToUi(dto: SubUsersOverview) {
         if (!::subUsersListBox.isInitialized) return
         val isFa = settings.language == "fa"
-        val lang = settings.language
         val light = settings.isLightTheme
 
-        subSlotsPillView.text = "${dto.activeSubUsersCount} / ${dto.maxSubUsers}"
-        val ownerCapTxt = if (dto.isUnlimitedPlan) "∞" else formatGbClean(dto.ownerEffectiveTotalBytes)
-        subOwnerShareValView.text = "${formatGbClean(dto.ownerPersonalUsedBytes)} / $ownerCapTxt"
-        subAllocatedValView.text = if (dto.deletedSubsUsedBytes > 0L) {
-            "${formatGbClean(dto.allocatedToSubsBytes)} (+${formatGbClean(dto.deletedSubsUsedBytes)})"
+        subSlotsPillView.text = if (isFa) {
+            "ظرفیت: ${dto.activeSubUsersCount} از ${dto.maxSubUsers}"
         } else {
-            formatGbClean(dto.allocatedToSubsBytes)
+            "Slots: ${dto.activeSubUsersCount} / ${dto.maxSubUsers}"
+        }
+
+        val pWeight: Float
+        val aWeight: Float
+        val fWeight: Float
+        if (dto.isUnlimitedPlan) {
+            subPoolRawPlanView.text = if (isFa) {
+                "کل بسته اصلی: نامحدود  •  مصرف کل پنل: ${formatSmartQuota(dto.rawPlanUsedBytes)}"
+            } else {
+                "Main Plan: Unlimited  •  Total Used: ${formatSmartQuota(dto.rawPlanUsedBytes)}"
+            }
+            pWeight = 0.25f
+            aWeight = 0.15f
+            fWeight = 0.60f
+        } else {
+            subPoolRawPlanView.text = if (isFa) {
+                "کل بسته اصلی: ${formatSmartQuota(dto.rawPlanTotalBytes)}  •  مصرف کل پنل: ${formatSmartQuota(dto.rawPlanUsedBytes)}"
+            } else {
+                "Main Plan: ${formatSmartQuota(dto.rawPlanTotalBytes)}  •  Total Used: ${formatSmartQuota(dto.rawPlanUsedBytes)}"
+            }
+            val rawTotal = dto.rawPlanTotalBytes.coerceAtLeast(1L).toDouble()
+            val p = (dto.ownerPersonalUsedBytes.toDouble() / rawTotal).coerceIn(0.03, 0.94)
+            val subSum = dto.allocatedToSubsBytes + dto.deletedSubsUsedBytes
+            val a = if (subSum > 0L) (subSum.toDouble() / rawTotal).coerceIn(0.04, 1.0 - p) else 0.0
+            val f = (1.0 - p - a).coerceAtLeast(0.02)
+            pWeight = p.toFloat()
+            aWeight = a.toFloat()
+            fWeight = f.toFloat()
+        }
+        (subSegPersonalView.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.weight = pWeight
+            subSegPersonalView.layoutParams = it
+        }
+        (subSegAllocatedView.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.weight = aWeight
+            subSegAllocatedView.layoutParams = it
+        }
+        (subSegFreeView.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.weight = fWeight
+            subSegFreeView.layoutParams = it
+        }
+
+        // 3 Equal Compact Stat Tiles
+        subOwnerShareValView.text = if (dto.isUnlimitedPlan) "∞" else formatSmartQuota(dto.ownerEffectiveTotalBytes)
+        subOwnerUsedSubView.text = if (isFa) {
+            "مصرف شما: ${formatSmartQuota(dto.ownerPersonalUsedBytes)}"
+        } else {
+            "Used: ${formatSmartQuota(dto.ownerPersonalUsedBytes)}"
+        }
+
+        subAllocatedValView.text = formatSmartQuota(dto.allocatedToSubsBytes)
+        subAllocatedSubView.text = if (dto.deletedSubsUsedBytes > 0L) {
+            if (isFa) "+ ${formatSmartQuota(dto.deletedSubsUsedBytes)} حذف‌شده"
+            else "+ ${formatSmartQuota(dto.deletedSubsUsedBytes)} burned"
+        } else {
+            if (isFa) "${dto.activeSubUsersCount} کاربر فعال"
+            else "${dto.activeSubUsersCount} active users"
         }
 
         val remSlots = (dto.maxSubUsers - dto.activeSubUsersCount).coerceAtLeast(0)
-        val allocCapTxt = if (dto.isUnlimitedPlan) (if (isFa) "نامحدود" else "Unlimited") else formatGbClean(dto.maxAllocatableNewBytes)
-        subAllocatableHintView.text = if (isFa) {
-            "ظرفیت باقی‌مانده ساخت کاربر: $remSlots از ${dto.maxSubUsers}  •  حجم قابل اختصاص جدید: $allocCapTxt"
+        subFreePoolValView.text = if (dto.isUnlimitedPlan) "∞" else formatSmartQuota(dto.maxAllocatableNewBytes)
+        subAllocatableHintView.text = if (isFa) "$remSlots ظرفیت خالی" else "$remSlots slots free"
+
+        val slotsFull = dto.activeSubUsersCount >= dto.maxSubUsers
+        subOpenCreateModalBtn.alpha = if (slotsFull) 0.65f else 1.0f
+        subOpenCreateModalBtn.text = if (slotsFull) {
+            if (isFa) "ظرفیت ساخت زیرمجموعه تکمیل است (${dto.activeSubUsersCount}/${dto.maxSubUsers})"
+            else "Sub-User Slots Full (${dto.activeSubUsersCount}/${dto.maxSubUsers})"
         } else {
-            "Remaining user slots: $remSlots/${dto.maxSubUsers}  •  Available to allocate: $allocCapTxt"
+            if (isFa) "＋ ساخت کاربر زیرمجموعه جدید" else "＋ Create New Sub-User"
         }
 
         // Sync Owner's effective personal ceiling (e.g. 50 GB -> 40 GB) on Home card immediately
@@ -8286,237 +8412,702 @@ class MainActivity : Activity() {
 
         subUsersListBox.removeAllViews()
         if (dto.subUsers.isEmpty()) {
-            subEmptyHintView.visibility = View.VISIBLE
+            subEmptyCardView.visibility = View.VISIBLE
             return
         }
-        subEmptyHintView.visibility = View.GONE
+        subEmptyCardView.visibility = View.GONE
 
         for (su in dto.subUsers) {
             val pct = if (su.quotaBytes > 0L) (su.usedBytes.toDouble() * 100.0 / su.quotaBytes.toDouble()).coerceIn(0.0, 100.0) else 0.0
             val ratio = if (su.quotaBytes > 0L) (su.usedBytes.toFloat() / su.quotaBytes.toFloat()).coerceIn(0.02f, 1f) else 0.02f
             val exhausted = su.quotaBytes > 0L && su.usedBytes >= su.quotaBytes
 
-            val (statusTxt, statusBg, statusFg, barColor, cardBorder) = when {
-                su.isBlocked -> Quintuple(if (isFa) "⛔ متوقف‌شده" else "⛔ Paused", "#24FB7185", "#FB7185", "#FB7185", "#55FB7185")
-                exhausted -> Quintuple(if (isFa) "⚠ اتمام حجم" else "⚠ Quota Full", "#24F59E0B", "#FBBF24", "#F59E0B", "#55F59E0B")
-                su.activeDevice?.isOnlineNow == true -> Quintuple(if (isFa) "🟢 آنلاین" else "🟢 Online", "#222ACC8A", "#34D399", "#2ACC8A", "#4D2ACC8A")
-                else -> Quintuple(if (isFa) "✓ فعال" else "✓ Active", "#1F818CF8", "#A78BFA", "#818CF8", borderCol)
+            val statusTxt: String
+            val statusBg: String
+            val statusFg: String
+            val barColor: String
+            val cardBorder: String
+            val avatarBg: String
+            val avatarBorder: String
+            when {
+                su.isBlocked -> {
+                    statusTxt = if (isFa) "⛔ متوقف" else "⛔ Paused"
+                    statusBg = "#24FB7185"
+                    statusFg = "#FB7185"
+                    barColor = "#FB7185"
+                    cardBorder = "#55FB7185"
+                    avatarBg = "#1FFB7185"
+                    avatarBorder = "#4DFB7185"
+                }
+                exhausted -> {
+                    statusTxt = if (isFa) "⚠ اتمام حجم" else "⚠ Quota Full"
+                    statusBg = "#24F59E0B"
+                    statusFg = "#FBBF24"
+                    barColor = "#F59E0B"
+                    cardBorder = "#55F59E0B"
+                    avatarBg = "#1FF59E0B"
+                    avatarBorder = "#4DF59E0B"
+                }
+                su.activeDevice?.isOnlineNow == true -> {
+                    statusTxt = if (isFa) "🟢 آنلاین" else "🟢 Online"
+                    statusBg = "#222ACC8A"
+                    statusFg = "#34D399"
+                    barColor = "#2ACC8A"
+                    cardBorder = "#4D2ACC8A"
+                    avatarBg = "#1C2ACC8A"
+                    avatarBorder = "#4D2ACC8A"
+                }
+                else -> {
+                    statusTxt = if (isFa) "✓ فعال" else "✓ Active"
+                    statusBg = "#1F818CF8"
+                    statusFg = "#A78BFA"
+                    barColor = "#818CF8"
+                    cardBorder = borderCol
+                    avatarBg = "#1C818CF8"
+                    avatarBorder = "#44818CF8"
+                }
             }
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = makeRoundedBox(bgCard, cardBorder, 15f)
-                setPadding(dp(11f), dp(10f), dp(11f), dp(10f))
+                background = makeRoundedBox(bgCard, cardBorder, 16f)
+                setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8f)
+                    bottomMargin = dp(10f)
                 }
             }
 
+            // Row 1: Avatar Initial Orb + Username/Note + Top Status Pill
             val headRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(5f)
+                    bottomMargin = dp(9f)
                 }
             }
-            val titleTxt = if (su.note.isBlank()) "👤 ${su.username}" else "👤 ${su.username}  (${su.note})"
-            headRow.addView(makeLabel(titleTxt, 12.3f, txtPrimary, bold = true).apply {
+
+            val initial = su.username.firstOrNull()?.uppercaseChar()?.toString() ?: "U"
+            headRow.addView(TextView(this).apply {
+                text = initial
+                typeface = AppFonts.bold(this@MainActivity)
+                setTextColor(Color.parseColor(barColor))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                gravity = Gravity.CENTER
+                background = makeRoundedBox(avatarBg, avatarBorder, 11f)
+                layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f)).apply {
+                    marginEnd = dp(9f)
+                }
+            })
+
+            val identCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(6f)
+                }
+            }
+            val nameRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            nameRow.addView(makeLabel(su.username, 13.2f, txtPrimary, bold = true).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            headRow.addView(makeLabel(statusTxt, 9.5f, statusFg, bold = true).apply {
-                background = makeRoundedBox(statusBg, "#00000000", 7f)
-                setPadding(dp(7f), dp(2.5f), dp(7f), dp(2.5f))
-            })
-            card.addView(headRow)
-
-            val qRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutDirection = View.LAYOUT_DIRECTION_LTR
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(4f)
-                }
+            if (su.note.isNotBlank()) {
+                nameRow.addView(makeLabel(su.note, 9.4f, txtSecondary, bold = true).apply {
+                    background = makeRoundedBox(bgInput, borderCol, 6f)
+                    setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = dp(6f)
+                    }
+                })
             }
-            qRow.addView(makeLabel("${formatGbClean(su.usedBytes)} / ${formatGbClean(su.quotaBytes)}", 10.8f, txtSecondary, bold = true).apply {
-                typeface = android.graphics.Typeface.MONOSPACE
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            qRow.addView(makeLabel(String.format(Locale.US, "%.1f%%", pct), 10.6f, barColor, bold = true).apply {
-                typeface = android.graphics.Typeface.MONOSPACE
-            })
-            card.addView(qRow)
-
-            card.addView(VibeFarsiHorizontalBarView(this).apply {
-                configure(if (su.usedBytes > 0L) ratio else 0.015f, 1f, barColor, false, light, isFa)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(7f)).apply {
-                    bottomMargin = dp(6f)
-                }
-            })
+            identCol.addView(nameRow)
 
             val devLine = su.activeDevice?.let { dv ->
                 val pIcon = if (dv.platform.equals("android", true)) "📱" else "💻"
                 val mdl = dv.deviceModel.ifBlank { dv.platform }
-                if (isFa) "🔒 دستگاه قفل‌شده: $pIcon $mdl (${dv.deviceCode})"
-                else "🔒 Locked Device: $pIcon $mdl (${dv.deviceCode})"
-            } ?: (if (isFa) "🔓 بدون دستگاه فعال (آماده ورود در ۱ دستگاه)" else "🔓 No locked device (ready for 1 device login)")
+                "🔒 $pIcon $mdl  •  ${dv.deviceCode}"
+            } ?: (if (isFa) "🔓 آماده ورود در ۱ دستگاه" else "🔓 Ready for 1-device login")
 
-            val platSplit = if (isFa) {
-                "📱 اندروید: ${UsageAnalyticsManager.formatBytesLocalized(su.androidBytes, lang, true)}  •  💻 ویندوز: ${UsageAnalyticsManager.formatBytesLocalized(su.windowsBytes, lang, true)}"
-            } else {
-                "📱 Android: ${UsageAnalyticsManager.formatBytesLocalized(su.androidBytes, lang, true)}  •  💻 Windows: ${UsageAnalyticsManager.formatBytesLocalized(su.windowsBytes, lang, true)}"
-            }
-            card.addView(makeLabel("$devLine\n$platSplit", 9.7f, txtMuted).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8f)
-                }
+            identCol.addView(makeLabel(devLine, 9.6f, txtMuted).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2f), 0, 0)
             })
+            headRow.addView(identCol)
 
-            // Action Buttons (2 tidy horizontal rows so buttons never clip on narrow screens)
-            val actRow1 = LinearLayout(this).apply {
+            headRow.addView(makeLabel(statusTxt, 9.6f, statusFg, bold = true).apply {
+                background = makeRoundedBox(statusBg, "#00000000", 8f)
+                setPadding(dp(8f), dp(3.5f), dp(8f), dp(3.5f))
+            })
+            card.addView(headRow)
+
+            // Row 2: Inset Quota & 2-Tile Platform Telemetry Box
+            val telemetryBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBox(bgInput, borderCol, 11f)
+                setPadding(dp(9f), dp(8f), dp(9f), dp(8f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(9f)
+                }
+            }
+
+            val qHdrRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(5f)
                 }
             }
-            actRow1.addView(makeChip(if (isFa) "📋 کپی" else "📋 Copy", bgCardElevated, borderCol, txtPrimary).apply {
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
-                setPadding(dp(7f), dp(5.5f), dp(7f), dp(5.5f))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginEnd = dp(4f) }
-                setOnClickListener { copySubUserCreds(su) }
-            })
-            actRow1.addView(makeChip(if (isFa) "✎ ویرایش حجم/رمز" else "✎ Edit", bgCardElevated, borderCol, txtPrimary).apply {
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
-                setPadding(dp(7f), dp(5.5f), dp(7f), dp(5.5f))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(4f) }
-                setOnClickListener { startEditSubUser(su) }
-            })
-            actRow1.addView(makeChip(if (isFa) "🔓 خروج دستگاه" else "🔓 Free Device", bgCardElevated, borderCol, txtPrimary).apply {
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
-                setPadding(dp(7f), dp(5.5f), dp(7f), dp(5.5f))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f)
-                setOnClickListener { releaseSubUserDevice(su) }
-            })
-            card.addView(actRow1)
+            qHdrRow.addView(
+                makeLabel(
+                    if (isFa) "مصرف حجم اختصاصی" else "Allocated Quota Usage",
+                    9.5f,
+                    txtMuted,
+                    bold = true
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+            )
 
-            val actRow2 = LinearLayout(this).apply {
+            val qNumsWrap = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            qNumsWrap.addView(makeLabel("${formatSmartQuota(su.usedBytes)} / ${formatSmartQuota(su.quotaBytes)}", 10.8f, txtPrimary, bold = true).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+            })
+            qNumsWrap.addView(makeLabel("${trimQuotaNum(pct, 1)}%", 9.4f, barColor, bold = true).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                background = makeRoundedBox(statusBg, "#00000000", 5f)
+                setPadding(dp(5f), dp(1f), dp(5f), dp(1f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(6f)
+                }
+            })
+            qHdrRow.addView(qNumsWrap)
+            telemetryBox.addView(qHdrRow)
+
+            telemetryBox.addView(VibeFarsiHorizontalBarView(this).apply {
+                configure(if (su.usedBytes > 0L) ratio else 0.015f, 1f, barColor, false, light, isFa)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(7f)).apply {
+                    bottomMargin = dp(7f)
+                }
+            })
+
+            val platRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
-            val blockLabel = if (su.isBlocked) {
-                if (isFa) "▶ فعال‌سازی دسترسی" else "▶ Unblock Access"
-            } else {
-                if (isFa) "⏸ قطع دسترسی کاربر" else "⏸ Pause Access"
+            fun makePlatMiniTile(label: String, valStr: String, valHex: String, isFirst: Boolean): LinearLayout {
+                return LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = makeRoundedBox(bgCard, "#00000000", 7f)
+                    setPadding(dp(7f), dp(4f), dp(7f), dp(4f))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (isFirst) marginEnd = dp(3f) else marginStart = dp(3f)
+                    }
+                    addView(makeLabel(label, 9.3f, txtMuted, bold = true).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    addView(makeLabel(valStr, 9.8f, valHex, bold = true).apply {
+                        typeface = android.graphics.Typeface.MONOSPACE
+                        layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    })
+                }
             }
-            actRow2.addView(makeChip(blockLabel, bgCardElevated, borderCol, txtPrimary).apply {
+            platRow.addView(makePlatMiniTile(if (isFa) "📱 اندروید" else "📱 Android", formatSmartQuota(su.androidBytes), "#FFA640", isFirst = true))
+            platRow.addView(makePlatMiniTile(if (isFa) "💻 ویندوز" else "💻 Windows", formatSmartQuota(su.windowsBytes), "#4895EF", isFirst = false))
+            telemetryBox.addView(platRow)
+            card.addView(telemetryBox)
+
+            // Row 3: Uniform Single-Row 5-Action Dock (Zero Ragged Wrapping!)
+            val actRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            fun makeDockBtn(label: String, weight: Float, onClick: () -> Unit): TextView {
+                return makeChip(label, bgCardElevated, borderCol, txtPrimary).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f)
+                    setPadding(dp(4f), 0, dp(4f), 0)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(31f), weight).apply {
+                        marginEnd = dp(4f)
+                    }
+                    setOnClickListener { onClick() }
+                }
+            }
+            actRow.addView(makeDockBtn(if (isFa) "📋 کپی" else "📋 Copy", 0.95f) { copySubUserCreds(su) })
+            actRow.addView(makeDockBtn(if (isFa) "✎ ویرایش" else "✎ Edit", 1.05f) { showSubUserEditorDialog(su) })
+            actRow.addView(makeDockBtn(if (isFa) "🔓 دستگاه" else "🔓 Device", 1.15f) { releaseSubUserDevice(su) })
+            val blockShortLabel = if (su.isBlocked) {
+                if (isFa) "▶ فعال" else "▶ Resume"
+            } else {
+                if (isFa) "⏸ توقف" else "⏸ Pause"
+            }
+            actRow.addView(makeDockBtn(blockShortLabel, 1.05f) { toggleBlockSubUser(su) })
+            actRow.addView(makeChip("🗑", "#1AFB7185", "#55FB7185", "#FB7185").apply {
                 gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
-                setPadding(dp(8f), dp(5.5f), dp(8f), dp(5.5f))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply { marginEnd = dp(5f) }
-                setOnClickListener { toggleBlockSubUser(su) }
-            })
-            actRow2.addView(makeChip(if (isFa) "🗑 حذف کاربر" else "🗑 Delete", "#1AFB7185", "#55FB7185", "#FB7185").apply {
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
-                setPadding(dp(8f), dp(5.5f), dp(8f), dp(5.5f))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(0, 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(31f))
                 setOnClickListener { confirmDeleteSubUser(su) }
             })
-            card.addView(actRow2)
+            card.addView(actRow)
 
             subUsersListBox.addView(card)
         }
     }
 
-    private data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
-
-    private fun resetSubUserFormMode() {
-        val isFa = settings.language == "fa"
-        editingSubUserId = 0
-        subUserInput.isEnabled = true
-        subUserInput.setText("")
-        subPassInput.setText("")
-        subQuotaInput.setText("10")
-        subNoteInput.setText("")
-        subCancelEditBtnView.visibility = View.GONE
-        subFormHeaderView.text = if (isFa) "➕ ساخت کاربر زیرمجموعه جدید" else "➕ Create New Sub-User"
-        subPassLabelView.text = if (isFa) "رمز عبور" else "Password"
-        subSubmitBtnView.text = if (isFa) "✨ ساخت کاربر زیرمجموعه و اختصاص حجم" else "✨ Create Sub-User & Allocate Quota"
+    private fun generateCleanRandomSubPassword(): String {
+        val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+        val sb = StringBuilder("Sv")
+        val rnd = java.security.SecureRandom()
+        repeat(6) {
+            sb.append(alphabet[rnd.nextInt(alphabet.length)])
+        }
+        return sb.toString()
     }
 
-    private fun startEditSubUser(su: SubUserItem) {
+    private fun showSubUserEditorDialog(editingItem: SubUserItem?) {
+        activeSubUserEditorDialog?.dismiss()
         val isFa = settings.language == "fa"
-        editingSubUserId = su.id
-        subUserInput.setText(su.username)
-        subUserInput.isEnabled = false
-        subPassInput.setText("")
-        val gbVal = String.format(Locale.US, "%.2f", su.quotaBytes.toDouble() / 1073741824.0).removeSuffix(".00")
-        subQuotaInput.setText(gbVal)
-        subNoteInput.setText(su.note)
-        subCancelEditBtnView.visibility = View.VISIBLE
-        subFormHeaderView.text = if (isFa) "✎ ویرایش حجم یا رمز کاربر زیرمجموعه" else "✎ Edit Sub-User Quota / Password"
-        subPassLabelView.text = if (isFa) "رمز جدید (خالی = بدون تغییر)" else "New Password (empty = keep)"
-        subSubmitBtnView.text = if (isFa) "💾 ذخیره تغییرات کاربر زیرمجموعه" else "💾 Save Sub-User Changes"
-        subUsersScrollView.post { subUsersScrollView.smoothScrollTo(0, 0) }
-        toast(if (isFa) "در حال ویرایش «${su.username}»" else "Editing '${su.username}'")
-    }
+        val light = settings.isLightTheme
+        val isEdit = editingItem != null
 
-    private fun submitSubUserForm() {
-        if (subUsersActionBusy || vault.sessionToken.isBlank()) return
-        val isFa = settings.language == "fa"
-        val uname = subUserInput.text?.toString()?.trim()?.lowercase().orEmpty()
-        val pwd = subPassInput.text?.toString()?.trim().orEmpty()
-        val note = subNoteInput.text?.toString()?.trim().orEmpty()
-        val quotaGb = subQuotaInput.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
-        if (quotaGb == null || quotaGb < 0.1) {
-            toast(if (isFa) "لطفاً حجم معتبر به گیگابایت (مثلاً 10) وارد کنید" else "Enter a valid GB quota (e.g. 10)")
-            return
-        }
-        if (editingSubUserId == 0) {
-            if (uname.length < 3) {
-                toast(if (isFa) "نام کاربری حداقل ۳ کاراکتر انگلیسی/عدد باشد" else "Username must be at least 3 chars")
-                return
-            }
-            if (pwd.length < 4) {
-                toast(if (isFa) "رمز عبور حداقل ۴ کاراکتر باشد" else "Password must be at least 4 chars")
-                return
-            }
-        } else if (pwd.isNotEmpty() && pwd.length < 4) {
-            toast(if (isFa) "رمز عبور جدید باید حداقل ۴ کاراکتر باشد" else "New password must be at least 4 chars")
-            return
+        val modalCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCard, "#66818CF8", 22f)
+            setPadding(dp(17f), dp(15f), dp(17f), dp(15f))
         }
 
-        subUsersActionBusy = true
-        subSubmitBtnView.alpha = 0.6f
-        uiScope.launch {
-            try {
-                val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
-                val dto = if (editingSubUserId == 0) {
-                    val created = BackendApi.createSubUser(vault.sessionToken, devId, uname, pwd, quotaGb, note)
-                    recentSubPasswords[uname] = pwd
-                    toast(if (isFa) "کاربر «$uname» با حجم ${String.format(Locale.US, "%.1f", quotaGb).removeSuffix(".0")} GB ساخته شد ✓" else "Created '$uname' ✓")
-                    created
+        // Modal Header
+        val hdrRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        }
+        val hdrTitleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8f)
+            }
+        }
+        hdrTitleCol.addView(
+            makeLabel(
+                if (isEdit) {
+                    if (isFa) "✎ ویرایش کاربر «${editingItem!!.username}»" else "✎ Edit Sub-User '${editingItem!!.username}'"
                 } else {
-                    val updated = BackendApi.updateSubUser(vault.sessionToken, devId, editingSubUserId, quotaGb, pwd, note)
-                    if (pwd.isNotEmpty()) recentSubPasswords[uname] = pwd
-                    toast(if (isFa) "تغییرات «$uname» ذخیره شد ✓" else "Updated '$uname' ✓")
-                    updated
-                }
-                cachedSubUsersOverview = dto
-                resetSubUserFormMode()
-                applySubUsersOverviewToUi(dto)
-                refreshCloudUsageOverviewAsync()
-            } catch (e: Exception) {
-                toast(e.message ?: "Error")
-            } finally {
-                subUsersActionBusy = false
-                subSubmitBtnView.alpha = 1f
+                    if (isFa) "✨ ساخت کاربر زیرمجموعه جدید" else "✨ Create New Sub-User"
+                },
+                13.8f,
+                txtPrimary,
+                bold = true
+            )
+        )
+        hdrTitleCol.addView(
+            makeLabel(
+                if (isEdit) {
+                    if (isFa) "تغییر حجم اختصاصی، رمز عبور یا عنوان کاربر" else "Adjust dedicated GB quota, password, or label"
+                } else {
+                    if (isFa) "اختصاص اکانت تک‌دیوایسی مجزا از حجم اشتراک شما" else "Carve a 1-device account from your subscription pool"
+                },
+                9.6f,
+                txtMuted
+            ).apply { setPadding(0, dp(2f), 0, 0) }
+        )
+        hdrRow.addView(hdrTitleCol)
+
+        val closeXBtn = makeChip("✕", bgInput, borderCol, txtSecondary).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f))
+        }
+        hdrRow.addView(closeXBtn)
+        modalCard.addView(hdrRow)
+
+        // Row 1: Username + Password (with equal 24dp header height so inputs align pixel-perfectly!)
+        val rowCreds = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
             }
         }
+        val colUser = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(4f)
+            }
+        }
+        val userHdrWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24f)).apply {
+                bottomMargin = dp(4f)
+            }
+        }
+        userHdrWrap.addView(makeLabel(if (isFa) "نام کاربری (انگلیسی)" else "Username (a-z, 0-9)", 10.3f, txtSecondary, bold = true))
+        colUser.addView(userHdrWrap)
+
+        val modalUserInput = makeEdit("", ltr = true).apply {
+            if (isEdit) {
+                setText(editingItem!!.username)
+                isEnabled = false
+                alpha = 0.65f
+            }
+        }
+        colUser.addView(modalUserInput)
+
+        val colPass = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(4f)
+            }
+        }
+        val passHdrWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(24f)).apply {
+                bottomMargin = dp(4f)
+            }
+        }
+        passHdrWrap.addView(
+            makeLabel(
+                if (isEdit) {
+                    if (isFa) "رمز جدید (اختیاری)" else "New Pass (opt)"
+                } else {
+                    if (isFa) "رمز عبور" else "Password"
+                },
+                10.3f,
+                txtSecondary,
+                bold = true
+            ).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+        )
+        val modalPassInput = makeEdit("", ltr = true).apply {
+            if (!isEdit) {
+                setText(generateCleanRandomSubPassword())
+            }
+        }
+        passHdrWrap.addView(makeChip(if (isFa) "🎲 خودکار" else "🎲 Auto", "#1F818CF8", "#4D818CF8", "#C4B5FD").apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.9f)
+            setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
+            setOnClickListener {
+                val rnd = generateCleanRandomSubPassword()
+                modalPassInput.setText(rnd)
+                modalPassInput.setSelection(rnd.length)
+            }
+        })
+        colPass.addView(passHdrWrap)
+        colPass.addView(modalPassInput)
+
+        rowCreds.addView(colUser)
+        rowCreds.addView(colPass)
+        modalCard.addView(rowCreds)
+
+        // Row 2: Symmetric Quota GB + Person Label
+        val rowQuota = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(9f)
+            }
+        }
+        val colGb = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(4f)
+            }
+        }
+        colGb.addView(makeLabel(if (isFa) "حجم اختصاصی (GB)" else "Dedicated Quota (GB)", 10.3f, txtSecondary, bold = true).apply {
+            setPadding(0, 0, 0, dp(4f))
+        })
+        val initialGbStr = if (isEdit) {
+            trimQuotaNum(editingItem!!.quotaBytes.toDouble() / 1073741824.0, 2)
+        } else {
+            "10"
+        }
+        val modalQuotaInput = makeEdit("10", ltr = true).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setText(initialGbStr)
+        }
+        colGb.addView(modalQuotaInput)
+
+        val colNote = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(4f)
+            }
+        }
+        colNote.addView(makeLabel(if (isFa) "نام شخص / عنوان (اختیاری)" else "Person Label (optional)", 10.3f, txtSecondary, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(4f))
+        })
+        val modalNoteInput = makeEdit("", ltr = false).apply {
+            if (isEdit) setText(editingItem!!.note)
+        }
+        colNote.addView(modalNoteInput)
+
+        rowQuota.addView(colGb)
+        rowQuota.addView(colNote)
+        modalCard.addView(rowQuota)
+
+        // 5-Chip Interactive Highlighted Preset Bar (5 / 10 / 20 / 50 / 100 GB)
+        val presetsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(9f)
+            }
+        }
+        val presetValues = listOf(5.0 to "5", 10.0 to "10", 20.0 to "20", 50.0 to "50", 100.0 to "100")
+        val presetChips = ArrayList<Pair<Double, TextView>>()
+        for ((idx, pair) in presetValues.withIndex()) {
+            val (pNum, pStr) = pair
+            val chip = makeChip("$pStr GB", bgInput, borderCol, txtSecondary).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f)
+                setPadding(dp(4f), dp(6f), dp(4f), dp(6f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = dp(4f)
+                }
+                setOnClickListener {
+                    modalQuotaInput.setText(pStr)
+                    modalQuotaInput.setSelection(pStr.length)
+                }
+            }
+            presetChips.add(pNum to chip)
+            presetsRow.addView(chip)
+        }
+        modalCard.addView(presetsRow)
+
+        // Live Balance Impact Preview Strip
+        val livePreviewTxt = makeLabel("", 9.8f, "#34D399", bold = true).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            background = makeRoundedBox("#142ACC8A", "#382ACC8A", 11f)
+            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        modalCard.addView(livePreviewTxt)
+
+        fun updatePresetHighlightAndPreview() {
+            val gbVal = modalQuotaInput.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: 0.0
+            for ((pNum, chip) in presetChips) {
+                val active = kotlin.math.abs(gbVal - pNum) < 0.01
+                if (active) {
+                    chip.background = makeRoundedBox(if (light) "#EDE9FE" else "#28818CF8", "#818CF8", 11f)
+                    chip.setTextColor(Color.parseColor(if (light) "#4F46E5" else "#E0E7FF"))
+                } else {
+                    chip.background = makeRoundedBox(bgInput, borderCol, 11f)
+                    chip.setTextColor(Color.parseColor(txtSecondary))
+                }
+            }
+
+            val dto = cachedSubUsersOverview
+            if (gbVal <= 0.05) {
+                livePreviewTxt.setTextColor(Color.parseColor("#34D399"))
+                livePreviewTxt.background = makeRoundedBox("#142ACC8A", "#382ACC8A", 11f)
+                livePreviewTxt.text = if (isFa) {
+                    "💡 حجم مورد نظر به گیگابایت را وارد یا از دکمه‌های بالا انتخاب کنید."
+                } else {
+                    "💡 Enter or pick a GB quota slice above."
+                }
+                return
+            }
+
+            val reqBytes = kotlin.math.round(gbVal * 1073741824.0).toLong()
+            if (dto == null || dto.isUnlimitedPlan) {
+                livePreviewTxt.setTextColor(Color.parseColor("#34D399"))
+                livePreviewTxt.background = makeRoundedBox("#142ACC8A", "#382ACC8A", 11f)
+                livePreviewTxt.text = if (isFa) {
+                    "💡 حجم اختصاصی این کاربر: ${formatSmartQuota(reqBytes)} (اشتراک اصلی شما نامحدود است)"
+                } else {
+                    "💡 Dedicated slice: ${formatSmartQuota(reqBytes)} (Your main plan is unlimited)"
+                }
+                return
+            }
+
+            val prevEditingQuota = editingItem?.quotaBytes ?: 0L
+            val maxAllowed = dto.maxAllocatableNewBytes + prevEditingQuota
+            if (reqBytes > maxAllowed) {
+                livePreviewTxt.setTextColor(Color.parseColor("#FB7185"))
+                livePreviewTxt.background = makeRoundedBox("#1FFB7185", "#4DFB7185", 11f)
+                livePreviewTxt.text = if (isFa) {
+                    "⚠ این مقدار از سقف قابل اختصاص شما (${formatSmartQuota(maxAllowed)}) بیشتر است!"
+                } else {
+                    "⚠ Exceeds your maximum allocatable balance (${formatSmartQuota(maxAllowed)})!"
+                }
+            } else {
+                val newOwnerCap = (dto.ownerEffectiveTotalBytes + prevEditingQuota - reqBytes).coerceAtLeast(0L)
+                livePreviewTxt.setTextColor(Color.parseColor("#34D399"))
+                livePreviewTxt.background = makeRoundedBox("#142ACC8A", "#382ACC8A", 11f)
+                livePreviewTxt.text = if (isFa) {
+                    "💡 پس از ثبت ${formatSmartQuota(reqBytes)}، سقف شخصی شما ${formatSmartQuota(newOwnerCap)} خواهد بود."
+                } else {
+                    "💡 After allocating ${formatSmartQuota(reqBytes)}, your personal cap will be ${formatSmartQuota(newOwnerCap)}."
+                }
+            }
+        }
+
+        modalQuotaInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                updatePresetHighlightAndPreview()
+            }
+        })
+        updatePresetHighlightAndPreview()
+
+        // Compact Rule Strip
+        modalCard.addView(
+            makeLabel(
+                if (isFa) "🔒 محدود به ۱ دستگاه هم‌زمان • در صورت حذف کاربر، حجم مصرف‌شدهٔ او از اشتراک شما کسر باقی می‌ماند."
+                else "🔒 1 active device at a time • Consumed traffic of deleted sub-users stays deducted.",
+                9.3f,
+                "#FCD34D"
+            ).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                background = makeRoundedBox("#12F59E0B", "#30F59E0B", 11f)
+                setPadding(dp(9f), dp(6.5f), dp(9f), dp(6.5f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(12f)
+                }
+            }
+        )
+
+        // Submit + Cancel Buttons Row
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val submitModalBtn = TextView(this).apply {
+            text = if (isEdit) {
+                if (isFa) "💾 ذخیره تغییرات کاربر" else "💾 Save Changes"
+            } else {
+                if (isFa) "✨ ساخت کاربر و اختصاص حجم" else "✨ Create & Allocate Quota"
+            }
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.6f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(13f)
+            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(7f)
+            }
+        }
+        val cancelModalBtn = makeChip(if (isFa) "انصراف" else "Cancel", bgCardElevated, borderCol, txtSecondary).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.0f)
+            setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
+        }
+        actionRow.addView(submitModalBtn)
+        actionRow.addView(cancelModalBtn)
+        modalCard.addView(actionRow)
+
+        val scrollWrap = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(modalCard)
+        }
+
+        @Suppress("DEPRECATION")
+        val dlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setView(scrollWrap)
+            .setCancelable(true)
+            .create()
+
+        closeXBtn.setOnClickListener { dlg.dismiss() }
+        cancelModalBtn.setOnClickListener { dlg.dismiss() }
+
+        submitModalBtn.setOnClickListener {
+            if (subUsersActionBusy || vault.sessionToken.isBlank()) return@setOnClickListener
+            val uname = modalUserInput.text?.toString()?.trim()?.lowercase().orEmpty()
+            val pwd = modalPassInput.text?.toString()?.trim().orEmpty()
+            val note = modalNoteInput.text?.toString()?.trim().orEmpty()
+            val quotaGb = modalQuotaInput.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+            if (quotaGb == null || quotaGb < 0.1) {
+                toast(if (isFa) "لطفاً حجم معتبر به گیگابایت (مثلاً 10) وارد کنید" else "Enter a valid GB quota (e.g. 10)")
+                return@setOnClickListener
+            }
+            if (!isEdit) {
+                if (uname.length < 3) {
+                    toast(if (isFa) "نام کاربری حداقل ۳ کاراکتر انگلیسی/عدد باشد" else "Username must be at least 3 chars")
+                    return@setOnClickListener
+                }
+                if (pwd.length < 4) {
+                    toast(if (isFa) "رمز عبور حداقل ۴ کاراکتر باشد" else "Password must be at least 4 chars")
+                    return@setOnClickListener
+                }
+            } else if (pwd.isNotEmpty() && pwd.length < 4) {
+                toast(if (isFa) "رمز عبور جدید باید حداقل ۴ کاراکتر باشد" else "New password must be at least 4 chars")
+                return@setOnClickListener
+            }
+
+            subUsersActionBusy = true
+            submitModalBtn.alpha = 0.6f
+            uiScope.launch {
+                try {
+                    val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                    val dto = if (!isEdit) {
+                        val created = BackendApi.createSubUser(vault.sessionToken, devId, uname, pwd, quotaGb, note)
+                        recentSubPasswords[uname] = pwd
+                        try {
+                            val qBytes = kotlin.math.round(quotaGb * 1073741824.0).toLong()
+                            val clip = if (isFa) {
+                                "🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: $uname\n🔑 رمز عبور: $pwd\n📦 حجم اختصاصی: ${formatSmartQuota(qBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال"
+                            } else {
+                                "🔐 SeyyedVPN Dedicated Access\n👤 Username: $uname\n🔑 Password: $pwd\n📦 Quota: ${formatSmartQuota(qBytes)}\n📱💻 Active on 1 device at a time"
+                            }
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("SeyyedVPN Sub-User", clip))
+                        } catch (_: Exception) {
+                        }
+                        toast(if (isFa) "کاربر «$uname» ساخته شد و مشخصات کپی گردید ✓" else "Sub-user '$uname' created & copied ✓")
+                        created
+                    } else {
+                        val updated = BackendApi.updateSubUser(vault.sessionToken, devId, editingItem!!.id, quotaGb, pwd, note)
+                        if (pwd.isNotEmpty()) recentSubPasswords[uname] = pwd
+                        toast(if (isFa) "تغییرات «$uname» ذخیره شد ✓" else "Updated '$uname' ✓")
+                        updated
+                    }
+                    cachedSubUsersOverview = dto
+                    dlg.dismiss()
+                    applySubUsersOverviewToUi(dto)
+                    refreshCloudUsageOverviewAsync()
+                } catch (e: Exception) {
+                    toast(e.message ?: "Error")
+                } finally {
+                    subUsersActionBusy = false
+                    submitModalBtn.alpha = 1f
+                }
+            }
+        }
+
+        activeSubUserEditorDialog = dlg
+        dlg.show()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        animateDialogCardEntrance(modalCard)
     }
 
     private fun copySubUserCreds(su: SubUserItem) {
@@ -8524,9 +9115,9 @@ class MainActivity : Activity() {
         val pwdPart = recentSubPasswords[su.username.lowercase()]
             ?: (if (isFa) "(رمز تعیین‌شده توسط شما)" else "(Password set by you)")
         val text = if (isFa) {
-            "🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: ${su.username}\n🔑 رمز عبور: $pwdPart\n📦 حجم اختصاصی: ${formatGbClean(su.quotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
+            "🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: ${su.username}\n🔑 رمز عبور: $pwdPart\n📦 حجم اختصاصی: ${formatSmartQuota(su.quotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
         } else {
-            "🔐 SeyyedVPN Dedicated Access\n👤 Username: ${su.username}\n🔑 Password: $pwdPart\n📦 Quota: ${formatGbClean(su.quotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)"
+            "🔐 SeyyedVPN Dedicated Access\n👤 Username: ${su.username}\n🔑 Password: $pwdPart\n📦 Quota: ${formatSmartQuota(su.quotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)"
         }
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -8577,8 +9168,8 @@ class MainActivity : Activity() {
     private fun confirmDeleteSubUser(su: SubUserItem) {
         if (subUsersActionBusy || vault.sessionToken.isBlank()) return
         val isFa = settings.language == "fa"
-        val usedStr = formatGbClean(su.usedBytes)
-        val freeReturnStr = formatGbClean((su.quotaBytes - su.usedBytes).coerceAtLeast(0L))
+        val usedStr = formatSmartQuota(su.usedBytes)
+        val freeReturnStr = formatSmartQuota((su.quotaBytes - su.usedBytes).coerceAtLeast(0L))
 
         @Suppress("DEPRECATION")
         AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
@@ -8597,7 +9188,6 @@ class MainActivity : Activity() {
                         val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
                         val dto = BackendApi.deleteSubUser(vault.sessionToken, devId, su.id)
                         cachedSubUsersOverview = dto
-                        if (editingSubUserId == su.id) resetSubUserFormMode()
                         applySubUsersOverviewToUi(dto)
                         refreshCloudUsageOverviewAsync()
                         toast(if (isFa) "کاربر «${su.username}» حذف شد 🗑" else "Deleted '${su.username}' 🗑")
