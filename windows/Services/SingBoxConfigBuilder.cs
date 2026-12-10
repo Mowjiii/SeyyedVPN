@@ -314,11 +314,23 @@ public static class SingBoxConfigBuilder
 
         if (settings.BypassIran)
         {
-            rules.Add(new JsonObject
+            var (geositePath, _) = StorageService.ResolveAndEnsureIranRuleSets();
+            if (!string.IsNullOrWhiteSpace(geositePath) && System.IO.File.Exists(geositePath))
             {
-                ["domain_suffix"] = new JsonArray(".ir", "digikala.com", "snapp.ir", "aparat.com", "shaparak.ir"),
-                ["server"] = "dns-direct"
-            });
+                rules.Add(new JsonObject
+                {
+                    ["rule_set"] = new JsonArray("geosite-ir"),
+                    ["server"] = "dns-direct"
+                });
+            }
+            else
+            {
+                rules.Add(new JsonObject
+                {
+                    ["domain_suffix"] = new JsonArray(".ir", ".xn--mgba3a4f16a", "digikala.com", "snapp.ir", "aparat.com", "shaparak.ir"),
+                    ["server"] = "dns-direct"
+                });
+            }
         }
 
         if (enableWarp && settings.WarpMode == WarpRoutingMode.Smart)
@@ -706,13 +718,33 @@ public static class SingBoxConfigBuilder
             });
         }
 
+        string? geositeIrPath = null;
+        string? geoipIrPath = null;
         if (settings.BypassIran)
         {
-            rules.Add(new JsonObject
+            (geositeIrPath, geoipIrPath) = StorageService.ResolveAndEnsureIranRuleSets();
+        }
+        bool hasGeositeSrs = settings.BypassIran && !string.IsNullOrWhiteSpace(geositeIrPath) && System.IO.File.Exists(geositeIrPath);
+        bool hasGeoipSrs = settings.BypassIran && !string.IsNullOrWhiteSpace(geoipIrPath) && System.IO.File.Exists(geoipIrPath);
+
+        if (settings.BypassIran)
+        {
+            if (hasGeositeSrs)
             {
-                ["domain_suffix"] = new JsonArray(".ir", "digikala.com", "snapp.ir", "aparat.com", "shaparak.ir"),
-                ["outbound"] = "direct"
-            });
+                rules.Add(new JsonObject
+                {
+                    ["rule_set"] = new JsonArray("geosite-ir"),
+                    ["outbound"] = "direct"
+                });
+            }
+            else
+            {
+                rules.Add(new JsonObject
+                {
+                    ["domain_suffix"] = new JsonArray(".ir", ".xn--mgba3a4f16a", "digikala.com", "snapp.ir", "aparat.com", "shaparak.ir"),
+                    ["outbound"] = "direct"
+                });
+            }
         }
 
         if (enableWarp && settings.WarpMode == WarpRoutingMode.Smart && smartDomainsList is { Count: > 0 })
@@ -728,6 +760,15 @@ public static class SingBoxConfigBuilder
             });
         }
 
+        if (hasGeoipSrs)
+        {
+            rules.Add(new JsonObject
+            {
+                ["rule_set"] = new JsonArray("geoip-ir"),
+                ["outbound"] = "direct"
+            });
+        }
+
         string finalOutbound = (enableWarp && settings.WarpMode == WarpRoutingMode.Full)
             ? "warp-out"
             : "proxy";
@@ -736,7 +777,7 @@ public static class SingBoxConfigBuilder
             ? "dns-warp"
             : "dns-remote";
 
-        return new JsonObject
+        var routeObj = new JsonObject
         {
             // CRITICAL: Never use dns-direct (local ISP / Shecan / Electro DNS) as default_domain_resolver!
             // Always resolve proxied & WARP domains via encrypted tunnel DNS (dns-warp / dns-remote).
@@ -749,5 +790,33 @@ public static class SingBoxConfigBuilder
             ["final"] = finalOutbound,
             ["rules"] = rules
         };
+
+        if (hasGeositeSrs || hasGeoipSrs)
+        {
+            var ruleSets = new JsonArray();
+            if (hasGeositeSrs)
+            {
+                ruleSets.Add(new JsonObject
+                {
+                    ["tag"] = "geosite-ir",
+                    ["type"] = "local",
+                    ["format"] = "binary",
+                    ["path"] = geositeIrPath!.Replace('\\', '/')
+                });
+            }
+            if (hasGeoipSrs)
+            {
+                ruleSets.Add(new JsonObject
+                {
+                    ["tag"] = "geoip-ir",
+                    ["type"] = "local",
+                    ["format"] = "binary",
+                    ["path"] = geoipIrPath!.Replace('\\', '/')
+                });
+            }
+            routeObj["rule_set"] = ruleSets;
+        }
+
+        return routeObj;
     }
 }

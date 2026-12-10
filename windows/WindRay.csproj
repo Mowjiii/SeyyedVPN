@@ -12,9 +12,9 @@
     <AssemblyName>SeyyedVPN</AssemblyName>
     <RootNamespace>WindRay</RootNamespace>
     <ApplicationIcon>Assets\seyyedvpn.ico</ApplicationIcon>
-    <Version>3.2.1</Version>
-    <AssemblyVersion>3.2.1.0</AssemblyVersion>
-    <FileVersion>3.2.1.321</FileVersion>
+    <Version>3.3.0</Version>
+    <AssemblyVersion>3.3.0.0</AssemblyVersion>
+    <FileVersion>3.3.0.330</FileVersion>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <Authors>SeyyedVPN</Authors>
     <Product>SeyyedVPN Client</Product>
@@ -34,6 +34,9 @@
     <Resource Include="Assets\Fonts\Vazirmatn-Bold.ttf" />
     <Resource Include="Assets\Fonts\Vazirmatn-ExtraBold.ttf" />
     <EmbeddedResource Include="Assets\intro.mp4" Condition="Exists('Assets\intro.mp4')" />
+    <EmbeddedResource Include="Assets\geosite-ir.srs" Condition="Exists('Assets\geosite-ir.srs')" />
+    <EmbeddedResource Include="Assets\geoip-ir.srs" Condition="Exists('Assets\geoip-ir.srs')" />
+    <EmbeddedResource Include="Assets\geoip-ir-v4.bin" Condition="Exists('Assets\geoip-ir-v4.bin')" />
     <EmbeddedResource Include="Assets\sing-box.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\sing-box.gz')" />
     <EmbeddedResource Include="Assets\xray.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\xray.gz')" />
     <None Include="core\sing-box.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\sing-box.exe')" />

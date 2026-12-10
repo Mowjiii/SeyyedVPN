@@ -72,6 +72,15 @@ object XrayConfigBuilder {
                     .put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4")
             )
         }
+        if (settings.bypassIran) {
+            // Resolve all Iranian domains directly over physical network so domestic CDNs (Arvan/Sotoon/Shaparak) return local Tehran PoP IPs
+            dnsServers.put(
+                JSONObject()
+                    .put("address", "8.8.4.4")
+                    .put("domains", JSONArray().put("ext:sey_iran_domains.dat:ir"))
+                    .put("queryStrategy", "UseIPv4")
+            )
+        }
         if (enableWarp && settings.warpMode == 2) {
             dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", "UseIPv4"))
             dnsServers.put(JSONObject().put("address", "tcp://1.0.0.1").put("queryStrategy", "UseIPv4"))
@@ -181,9 +190,9 @@ object XrayConfigBuilder {
         // Routing
         val rules = JSONArray()
 
-        // Top-priority bootstrap DNS rule: 8.8.4.4 (used ONLY for full:<profile.address>) always exits via direct
-        // so proxy outbound NEVER deadlocks on warp-out or proxy!
-        if (isDomainProfileAddr) {
+        // Top-priority bootstrap & Iran-direct DNS rule: 8.8.4.4 always exits via direct
+        // so proxy outbound NEVER deadlocks on warp-out or proxy, and Iranian domains get domestic GeoDNS!
+        if (isDomainProfileAddr || settings.bypassIran) {
             rules.put(
                 JSONObject()
                     .put("type", "field")
@@ -271,18 +280,11 @@ object XrayConfigBuilder {
         }
 
         if (settings.bypassIran) {
+            // 1) Complete 57,574+ Iranian domains (.ir, .ایران, and all Iranian-hosted .com/.net/.org/.app/.ai/banks/PSPs/exchanges/CDNs)
             rules.put(
                 JSONObject()
                     .put("type", "field")
-                    .put(
-                        "domain",
-                        JSONArray()
-                            .put("domain:ir")
-                            .put("domain:digikala.com")
-                            .put("domain:snapp.ir")
-                            .put("domain:aparat.com")
-                            .put("domain:shaparak.ir")
-                    )
+                    .put("domain", JSONArray().put("ext:sey_iran_domains.dat:ir"))
                     .put("outboundTag", "direct")
             )
         }
@@ -297,6 +299,16 @@ object XrayConfigBuilder {
                     .put("type", "field")
                     .put("domain", warpDomArr)
                     .put("outboundTag", "warp-out")
+            )
+        }
+
+        if (settings.bypassIran) {
+            // 2) Complete 2,334 official RIPE NCC Iranian IPv4 + IPv6 CIDR ranges (minus Shecan/Electro SNI-proxy blocks)
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("ip", JSONArray().put("ext:sey_iran_ip.dat:ir"))
+                    .put("outboundTag", "direct")
             )
         }
 

@@ -4,7 +4,7 @@
         xmlns:controls="clr-namespace:WindRay.Controls"
         Title="SeyyedVPN"
         Width="432"
-        Height="764"
+        Height="796"
         FontFamily="{StaticResource VazirFont}"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
@@ -456,17 +456,10 @@
                                 </Grid>
                             </Border>
 
-                            <!-- 4. Compact Mode (Proxy / TUN) & Firewall Strip -->
-                            <Grid x:Name="HomeModeFirewallRow" Grid.Row="3">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="8"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-
+                            <!-- 4. Compact Mode (Proxy / TUN) + Symmetric Iran (.ir) Direct Bypass & Firewall Strip -->
+                            <StackPanel x:Name="HomeModeFirewallRow" Grid.Row="3">
                                 <!-- Mode Segmented Pill -->
-                                <Border Grid.Column="0"
-                                        Background="{DynamicResource ThemeBgCard}"
+                                <Border Background="{DynamicResource ThemeBgCard}"
                                         BorderBrush="{DynamicResource ThemeBorder}"
                                         BorderThickness="1"
                                         CornerRadius="12"
@@ -507,37 +500,103 @@
                                     </Grid>
                                 </Border>
 
-                                <!-- Kill Switch Pill -->
-                                <Border Grid.Column="2"
-                                        Background="{DynamicResource ThemeBgCard}"
-                                        BorderBrush="{DynamicResource ThemeBorder}"
-                                        BorderThickness="1"
-                                        CornerRadius="12"
-                                        Padding="10,5"
-                                        Cursor="Hand"
-                                        MouseLeftButtonUp="FirewallToggle_Click">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock x:Name="FirewallLabelText"
-                                                   Text="🛡 فایروال"
-                                                   Foreground="{DynamicResource ThemeTextPrimary}"
-                                                   FontSize="10.8"
-                                                   FontWeight="SemiBold"
-                                                   VerticalAlignment="Center"
-                                                   Margin="0,0,7,0"/>
-                                        <Border x:Name="FirewallSwitchBg"
-                                                Width="32" Height="17"
-                                                CornerRadius="8.5"
-                                                Background="#223354"
-                                                FlowDirection="LeftToRight"
-                                                Padding="2">
-                                            <Ellipse x:Name="FirewallSwitchKnob"
-                                                     Width="13" Height="13"
-                                                     Fill="#CBD5E1"
-                                                     HorizontalAlignment="Left"/>
-                                        </Border>
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
+                                <!-- Symmetric 2-Column Direct Iran (.ir + All IR Domains & IPs) & Kill Switch Firewall Row -->
+                                <Grid Margin="0,6,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Direct Iran (.ir) Split-Tunnel Pill -->
+                                    <Border x:Name="BypassIranHomePill"
+                                            Grid.Column="0"
+                                            Background="{DynamicResource ThemeBgCard}"
+                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="12"
+                                            Padding="10,5.5"
+                                            Cursor="Hand"
+                                            ToolTip="عبور مستقیم تمامی دامنه‌ها، بانک‌ها و کل رنج آی‌پی‌های ایران بدون عبور از VPN"
+                                            MouseLeftButtonUp="BypassIranToggle_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <controls:CountryFlagBadge Grid.Column="0"
+                                                                       CountryCode="IR"
+                                                                       IsCircular="False"
+                                                                       Width="19" Height="13"
+                                                                       VerticalAlignment="Center"
+                                                                       Margin="0,0,6,0"/>
+                                            <TextBlock x:Name="BypassIranHomeLabelText"
+                                                       Grid.Column="1"
+                                                       Text="عبور مستقیم .ir"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                       FontSize="10.6"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="0,0,5,0"/>
+                                            <Border x:Name="BypassIranSwitchBg"
+                                                    Grid.Column="2"
+                                                    Width="32" Height="17"
+                                                    CornerRadius="8.5"
+                                                    Background="#22C55E"
+                                                    FlowDirection="LeftToRight"
+                                                    VerticalAlignment="Center"
+                                                    Padding="2">
+                                                <Ellipse x:Name="BypassIranSwitchKnob"
+                                                         Width="13" Height="13"
+                                                         Fill="#FFFFFF"
+                                                         HorizontalAlignment="Right"/>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Kill Switch Pill -->
+                                    <Border x:Name="FirewallHomePill"
+                                            Grid.Column="2"
+                                            Background="{DynamicResource ThemeBgCard}"
+                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="12"
+                                            Padding="10,5.5"
+                                            Cursor="Hand"
+                                            MouseLeftButtonUp="FirewallToggle_Click">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="FirewallLabelText"
+                                                       Grid.Column="0"
+                                                       Text="🛡 فایروال ضد نشت"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                       FontSize="10.6"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="0,0,5,0"/>
+                                            <Border x:Name="FirewallSwitchBg"
+                                                    Grid.Column="1"
+                                                    Width="32" Height="17"
+                                                    CornerRadius="8.5"
+                                                    Background="#223354"
+                                                    FlowDirection="LeftToRight"
+                                                    VerticalAlignment="Center"
+                                                    Padding="2">
+                                                <Ellipse x:Name="FirewallSwitchKnob"
+                                                         Width="13" Height="13"
+                                                         Fill="#CBD5E1"
+                                                         HorizontalAlignment="Left"/>
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </StackPanel>
 
                             <!-- 5. Cloudflare WARP Chain Bar (Off | Smart WARP | Full WARP) -->
                             <Border x:Name="HomeWarpBar"

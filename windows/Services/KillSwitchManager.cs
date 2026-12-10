@@ -12,6 +12,7 @@ public static class KillSwitchManager
 {
     private const string RuleNameBlockv4 = "WindRay_KS_BlockPublicV4";
     private const string RuleNameBlockv6 = "WindRay_KS_BlockPublicV6";
+    private const int MaxV4RuleChunks = 6;
 
     // Public IPv4 ranges excluding loopback, RFC1918 private LANs, link-local, and multicast
     private static readonly (uint Start, uint End)[] PublicIpv4Ranges =
@@ -27,37 +28,55 @@ public static class KillSwitchManager
     public static bool IsLocked { get; private set; }
 
     /// <summary>
-    /// Locks public internet traffic while allowing LAN/Loopback and optionally the specified VPN Server IPs.
+    /// Locks public internet traffic while allowing LAN/Loopback and optionally the specified VPN Server IPs
+    /// (and official Iranian IPv4 ranges when BypassIran is active on a live tunnel).
     /// Pass empty list to lock all public internet (e.g. when VPN crashes while Kill Switch is armed).
     /// </summary>
-    public static async Task<bool> EnableFirewallLockAsync(IEnumerable<IPAddress>? allowedServerIps = null)
+    public static async Task<bool> EnableFirewallLockAsync(IEnumerable<IPAddress>? allowedServerIps = null, bool allowIranDirect = false)
     {
         if (!AdminHelper.IsAdministrator())
             return false;
 
         await DisableFirewallLockAsync();
 
-        var excludedV4 = new HashSet<uint>();
+        var excludedIntervals = new List<(uint Start, uint End)>();
+        bool hasServerIps = false;
         if (allowedServerIps != null)
         {
             foreach (var ip in allowedServerIps)
             {
                 if (ip.AddressFamily == AddressFamily.InterNetwork)
-                    excludedV4.Add(IpToUint(ip));
+                {
+                    uint u = IpToUint(ip);
+                    excludedIntervals.Add((u, u));
+                    hasServerIps = true;
+                }
             }
         }
 
-        string remoteIpList = BuildExcludedRangeString(excludedV4);
+        if (allowIranDirect && hasServerIps)
+        {
+            var irIntervals = StorageService.LoadIranIpv4Intervals();
+            if (irIntervals.Count > 0)
+                excludedIntervals.AddRange(irIntervals);
+        }
 
-        bool ok1 = await RunNetshAsync(
-            $"advfirewall firewall add rule name=\"{RuleNameBlockv4}\" dir=out action=block protocol=any remoteip={remoteIpList} enable=yes");
+        var chunks = BuildExcludedRangeChunks(excludedIntervals, maxSegmentsPerChunk: 480);
+        bool okAll = chunks.Count > 0;
+        for (int i = 0; i < chunks.Count && i < MaxV4RuleChunks; i++)
+        {
+            string rName = i == 0 ? RuleNameBlockv4 : $"{RuleNameBlockv4}_{i}";
+            bool ok = await RunNetshAsync(
+                $"advfirewall firewall add rule name=\"{rName}\" dir=out action=block protocol=any remoteip={chunks[i]} enable=yes");
+            if (!ok) okAll = false;
+        }
 
         // Block global IPv6 leaks (2000::/3) when Kill Switch lock is active
         await RunNetshAsync(
             $"advfirewall firewall add rule name=\"{RuleNameBlockv6}\" dir=out action=block protocol=any remoteip=2000::/3 enable=yes");
 
-        IsLocked = ok1;
-        return ok1;
+        IsLocked = okAll;
+        return okAll;
     }
 
     public static async Task DisableFirewallLockAsync()
@@ -67,6 +86,8 @@ public static class KillSwitchManager
             return;
 
         await RunNetshAsync($"advfirewall firewall delete rule name=\"{RuleNameBlockv4}\"");
+        for (int i = 1; i < MaxV4RuleChunks; i++)
+            await RunNetshAsync($"advfirewall firewall delete rule name=\"{RuleNameBlockv4}_{i}\"");
         await RunNetshAsync($"advfirewall firewall delete rule name=\"{RuleNameBlockv6}\"");
     }
 
@@ -77,6 +98,8 @@ public static class KillSwitchManager
             return;
 
         RunNetshSync($"advfirewall firewall delete rule name=\"{RuleNameBlockv4}\"");
+        for (int i = 1; i < MaxV4RuleChunks; i++)
+            RunNetshSync($"advfirewall firewall delete rule name=\"{RuleNameBlockv4}_{i}\"");
         RunNetshSync($"advfirewall firewall delete rule name=\"{RuleNameBlockv6}\"");
     }
 
@@ -260,32 +283,63 @@ public static class KillSwitchManager
         return buf.Length;
     }
 
-    private static string BuildExcludedRangeString(HashSet<uint> excludedIps)
+    private static List<string> BuildExcludedRangeChunks(List<(uint Start, uint End)> excludedIntervals, int maxSegmentsPerChunk)
     {
         var segments = new List<(uint Start, uint End)>(PublicIpv4Ranges);
 
-        foreach (uint ex in excludedIps.OrderBy(x => x))
+        if (excludedIntervals.Count > 0)
         {
-            var next = new List<(uint Start, uint End)>();
-            foreach (var (s, e) in segments)
+            var sorted = excludedIntervals.OrderBy(x => x.Start).ThenBy(x => x.End).ToList();
+            var mergedEx = new List<(uint Start, uint End)>(sorted.Count);
+            foreach (var cur in sorted)
             {
-                if (ex < s || ex > e)
+                if (mergedEx.Count == 0)
                 {
-                    next.Add((s, e));
+                    mergedEx.Add(cur);
+                    continue;
                 }
+                var last = mergedEx[^1];
+                if ((ulong)cur.Start <= (ulong)last.End + 1UL)
+                    mergedEx[^1] = (last.Start, Math.Max(last.End, cur.End));
                 else
+                    mergedEx.Add(cur);
+            }
+
+            // O(N + M) linear two-pointer interval subtraction
+            var next = new List<(uint Start, uint End)>(segments.Count + mergedEx.Count + 8);
+            int exIdx = 0;
+            foreach (var seg in segments)
+            {
+                ulong curS = seg.Start;
+                ulong curE = seg.End;
+                while (exIdx < mergedEx.Count && mergedEx[exIdx].End < curS)
+                    exIdx++;
+
+                int j = exIdx;
+                while (j < mergedEx.Count && mergedEx[j].Start <= curE && curS <= curE)
                 {
-                    if (ex > s) next.Add((s, ex - 1));
-                    if (ex < e) next.Add((ex + 1, e));
+                    var ex = mergedEx[j];
+                    if (ex.Start > curS)
+                        next.Add(((uint)curS, ex.Start - 1));
+                    curS = (ulong)ex.End + 1UL;
+                    j++;
                 }
+                if (curS <= curE)
+                    next.Add(((uint)curS, (uint)curE));
             }
             segments = next;
         }
 
-        return string.Join(",", segments.Select(seg =>
-            seg.Start == seg.End
-                ? UintToIp(seg.Start)
-                : $"{UintToIp(seg.Start)}-{UintToIp(seg.End)}"));
+        var chunks = new List<string>();
+        for (int i = 0; i < segments.Count; i += maxSegmentsPerChunk)
+        {
+            int take = Math.Min(maxSegmentsPerChunk, segments.Count - i);
+            chunks.Add(string.Join(",", segments.Skip(i).Take(take).Select(seg =>
+                seg.Start == seg.End
+                    ? UintToIp(seg.Start)
+                    : $"{UintToIp(seg.Start)}-{UintToIp(seg.End)}")));
+        }
+        return chunks;
     }
 
     private static uint IpToUint(string ip) => IpToUint(IPAddress.Parse(ip));

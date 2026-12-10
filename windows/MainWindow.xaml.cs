@@ -217,6 +217,7 @@ public partial class MainWindow : Window
 
         RefreshServerList();
         UpdateModePillsUi();
+        UpdateBypassIranUi();
         UpdateFirewallUi();
         UpdateWarpPillsUi();
         UpdateSmartAutoBestUi();
@@ -393,6 +394,7 @@ public partial class MainWindow : Window
             aiCard.SetLanguageAndTheme(_settings.Language, _settings.IsLightTheme);
         UpdateAiWarpModeToggleUi();
         UpdateSmartAutoBestUi();
+        UpdateBypassIranUi();
         SetLoginTabUi(_loginMode, _signUpStep);
     }
 
@@ -406,6 +408,7 @@ public partial class MainWindow : Window
         CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
 
         ConnectingTimeCaption.Text = T("ConnectingTimeLabel");
+        BypassIranHomeLabelText.Text = T("BypassIranHome");
         FirewallLabelText.Text = $"🛡 {T("Firewall")}";
         ModeProxyText.Text = T("SystemProxy");
         ModeTunText.Text = isFa ? "حالت TUN" : "TUN VPN";
@@ -2146,12 +2149,12 @@ public partial class MainWindow : Window
 
             if (_settings.Mode == ConnectionMode.SystemProxy)
             {
-                SystemProxyManager.EnableSystemProxy(_settings.MixedPort);
+                SystemProxyManager.EnableSystemProxy(_settings.MixedPort, _settings.BypassIran);
                 _settings.SystemProxyWasDirty = true;
 
                 if (_settings.KillSwitchEnabled && AdminHelper.IsAdministrator())
                 {
-                    await KillSwitchManager.EnableFirewallLockAsync(serverIps);
+                    await KillSwitchManager.EnableFirewallLockAsync(serverIps, allowIranDirect: _settings.BypassIran);
                     _settings.KillSwitchWasArmed = true;
                     KillSwitchLockBanner.Visibility = Visibility.Collapsed;
                 }
@@ -2322,6 +2325,31 @@ public partial class MainWindow : Window
             await ConnectAsync(_selectedProfile);
     }
 
+    private async void BypassIranToggle_Click(object sender, MouseButtonEventArgs e)
+    {
+        bool next = !_settings.BypassIran;
+        _settings.BypassIran = next;
+        if (SetBypassIranChk != null)
+            SetBypassIranChk.IsChecked = next;
+        _storage.SaveSettings(_settings);
+        UpdateBypassIranUi();
+
+        bool isFa = _settings.Language == "fa";
+        ShowToast(next
+            ? (isFa
+                ? "✓ عبور مستقیم ایران فعال شد (تمامی سایت‌ها، بانک‌ها و آی‌پی‌های ایران مستقیم)"
+                : "✓ Direct Iran Bypass enabled (All Iranian domains, banks & IPs direct)")
+            : (isFa
+                ? "عبور مستقیم ایران غیرفعال شد (عبور کل ترافیک از VPN)"
+                : "Direct Iran Bypass disabled (All traffic routed via VPN)"));
+
+        var activeTarget = _connectedProfile ?? _selectedProfile;
+        if ((_isConnected || _isConnecting) && activeTarget != null)
+        {
+            await ConnectAsync(activeTarget, allowInterruptConnecting: true);
+        }
+    }
+
     private async void FirewallToggle_Click(object sender, MouseButtonEventArgs e)
     {
         bool next = !_settings.KillSwitchEnabled;
@@ -2337,6 +2365,13 @@ public partial class MainWindow : Window
         {
             await KillSwitchManager.DisableFirewallLockAsync();
             KillSwitchLockBanner.Visibility = Visibility.Collapsed;
+        }
+        else if (_isConnected && _connectedProfile != null && _settings.Mode == ConnectionMode.SystemProxy && AdminHelper.IsAdministrator())
+        {
+            var sIps = await KillSwitchManager.ResolveServerIpsAsync(_connectedProfile.Address);
+            await KillSwitchManager.EnableFirewallLockAsync(sIps, allowIranDirect: _settings.BypassIran);
+            _settings.KillSwitchWasArmed = true;
+            _storage.SaveSettings(_settings);
         }
     }
 
@@ -2789,6 +2824,27 @@ public partial class MainWindow : Window
             ModeProxyText.Foreground = Brushes.White;
             ModeTunPill.Background = Brushes.Transparent;
             ModeTunText.Foreground = secText;
+        }
+    }
+
+    private void UpdateBypassIranUi()
+    {
+        if (BypassIranSwitchBg == null || BypassIranSwitchKnob == null || BypassIranHomePill == null)
+            return;
+
+        if (_settings.BypassIran)
+        {
+            BypassIranSwitchBg.Background = BrushHex("#22C55E");
+            BypassIranSwitchKnob.Fill = Brushes.White;
+            BypassIranSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+            BypassIranHomePill.BorderBrush = BrushHex("#5522C55E");
+        }
+        else
+        {
+            BypassIranSwitchBg.Background = BrushHex("#223354");
+            BypassIranSwitchKnob.Fill = BrushHex("#CBD5E1");
+            BypassIranSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+            BypassIranHomePill.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
         }
     }
 
@@ -4393,6 +4449,7 @@ public partial class MainWindow : Window
         _settings.AutoConnectOnStartup = SetAutoConnectChk.IsChecked == true;
         _settings.CustomWarpDomains = SetCustomWarpDomainsBox.Text.Trim();
         _storage.SaveSettings(_settings);
+        UpdateBypassIranUi();
         HideModalOverlayAnimated(SettingsOverlay);
         ShowToast(_settings.Language == "fa" ? "تنظیمات ذخیره شد" : "Saved");
 
@@ -4575,6 +4632,7 @@ public partial class MainWindow : Window
 
         UpdateHeroConnectionStateUi();
         UpdateModePillsUi();
+        UpdateBypassIranUi();
         UpdateFirewallUi();
         UpdateWarpPillsUi();
         UpdateSmartAutoBestUi();

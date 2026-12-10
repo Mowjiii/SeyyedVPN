@@ -1094,11 +1094,16 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = makeRoundedBox(bgCard, borderCol, 12f)
-            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+            setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
             setOnClickListener { toggleBypassIranQuick() }
         }
-        splitPill.addView(makeLabel(T("BypassIr"), 11f, txtPrimary, bold = true).apply {
+        splitPill.addView(CountryFlagView(this).apply {
+            countryCode = "IR"
+            isCircular = false
+            layoutParams = LinearLayout.LayoutParams(dp(19f), dp(13f)).apply { marginEnd = dp(6f) }
+        })
+        splitPill.addView(makeLabel(T("BypassIr"), 10.8f, txtPrimary, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         bypassIrSwitchBg = FrameLayout(this).apply {
@@ -4516,8 +4521,19 @@ class MainActivity : Activity() {
         settings.bypassIran = !settings.bypassIran
         storage.saveSettings(settings)
         updateBypassSwitchUi()
-        if (latestSnapshot.state == TunnelState.CONNECTED && selectedProfile != null) {
-            launchVpnService(selectedProfile!!.id)
+        val isFa = settings.language == "fa"
+        toast(
+            if (settings.bypassIran) {
+                if (isFa) "✓ عبور مستقیم ایران فعال شد (تمامی دامنه‌ها و آی‌پی‌های ایران مستقیم)"
+                else "✓ Direct Iran Bypass enabled (All Iranian domains & IPs direct)"
+            } else {
+                if (isFa) "عبور مستقیم ایران غیرفعال شد (عبور کل ترافیک از VPN)"
+                else "Direct Iran Bypass disabled (All traffic routed via VPN)"
+            }
+        )
+        if ((latestSnapshot.state == TunnelState.CONNECTED || latestSnapshot.state == TunnelState.CONNECTING) && selectedProfile != null) {
+            val targetId = latestSnapshot.activeServerId.ifBlank { selectedProfile!!.id }
+            launchVpnService(targetId)
         }
     }
 

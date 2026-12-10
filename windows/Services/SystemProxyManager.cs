@@ -12,16 +12,20 @@ public static class SystemProxyManager
     private const string LocalBypassList =
         "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
 
+    private const string IranWinInetQuickBypass =
+        ";*.ir;*.xn--mgba3a4f16a;*.shaparak.com;*.digikala.com;*.aparat.com;*.filimo.com;*.zarinpal.com;*.behpardakht.com;*.blubank.com;*.bankpasargad.com;*.arvancloud.com;*.telewebion.com;*.varzesh3.com;*.bale.ai;*.eitaa.com";
+
     [DllImport("wininet.dll", SetLastError = true)]
     private static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);
 
-    public static void EnableSystemProxy(int port)
+    public static void EnableSystemProxy(int port, bool bypassIran = false)
     {
         using var key = Registry.CurrentUser.OpenSubKey(InternetSettingsKey, writable: true);
         if (key == null) return;
 
+        string overrideList = bypassIran ? LocalBypassList + IranWinInetQuickBypass : LocalBypassList;
         key.SetValue("ProxyServer", $"127.0.0.1:{port}", RegistryValueKind.String);
-        key.SetValue("ProxyOverride", LocalBypassList, RegistryValueKind.String);
+        key.SetValue("ProxyOverride", overrideList, RegistryValueKind.String);
         key.SetValue("ProxyEnable", 1, RegistryValueKind.DWord);
 
         RefreshWinInet();

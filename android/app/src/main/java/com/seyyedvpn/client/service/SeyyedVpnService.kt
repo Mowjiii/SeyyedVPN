@@ -37,8 +37,11 @@ import kotlinx.coroutines.sync.withLock
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
+import java.io.File
+import java.io.FileOutputStream
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.GZIPInputStream
 
 class SeyyedVpnService : VpnService() {
 
@@ -60,7 +63,48 @@ class SeyyedVpnService : VpnService() {
         @Volatile
         private var didForceRefreshWarpKeySession = false
 
+        private const val IRAN_GEO_BUNDLE_REV = "v330_full_ir"
+
+        fun ensureIranGeoAssetsExtracted(context: Context): Boolean {
+            return try {
+                val appCtx = context.applicationContext
+                val prefs = appCtx.getSharedPreferences("windray_core", Context.MODE_PRIVATE)
+                val domTarget = File(appCtx.filesDir, "sey_iran_domains.dat")
+                val ipTarget = File(appCtx.filesDir, "sey_iran_ip.dat")
+                val stamped = prefs.getString("iran_geo_rev", null)
+
+                if (stamped == IRAN_GEO_BUNDLE_REV &&
+                    domTarget.exists() && domTarget.length() > 500_000L &&
+                    ipTarget.exists() && ipTarget.length() > 10_000L
+                ) {
+                    return true
+                }
+
+                fun unpackGzAsset(assetName: String, dst: File) {
+                    val tmp = File(dst.parentFile, "${dst.name}.tmp")
+                    appCtx.assets.open(assetName).use { rawIn ->
+                        GZIPInputStream(rawIn).use { gzIn ->
+                            FileOutputStream(tmp).use { fos ->
+                                gzIn.copyTo(fos, 32 * 1024)
+                            }
+                        }
+                    }
+                    if (dst.exists()) dst.delete()
+                    tmp.renameTo(dst)
+                }
+
+                unpackGzAsset("sey_iran_domains.bin", domTarget)
+                unpackGzAsset("sey_iran_ip.bin", ipTarget)
+                prefs.edit().putString("iran_geo_rev", IRAN_GEO_BUNDLE_REV).apply()
+                true
+            } catch (e: Exception) {
+                VpnStateBus.appendLog("[GEO-IR WARN] ${e.message}")
+                false
+            }
+        }
+
         fun ensureCoreInitialized(context: Context) {
+            ensureIranGeoAssetsExtracted(context)
             if (coreEnvInitialized.compareAndSet(false, true)) {
                 try {
                     Seq.setContext(context.applicationContext)
@@ -258,6 +302,7 @@ class SeyyedVpnService : VpnService() {
 
             val storage = StorageManager(this)
             val settings = storage.loadSettings()
+            if (settings.bypassIran) ensureIranGeoAssetsExtracted(this)
             val vault = storage.loadVault()
             val profiles = (vault.accountProfiles + vault.externalProfiles).toMutableList()
             CountryDetector.applyCleanCountryNames(profiles, settings.language)

@@ -68,7 +68,7 @@ object I18n {
         "Connecting" to ("در حال اتصال..." to "Connecting..."),
         "Connected" to ("متصل شد" to "Connected"),
         "Disconnect" to ("برای قطع اتصال بکشید" to "Slide to Disconnect"),
-        "BypassIr" to ("🛡 عبور مستقیم .ir" to "🛡 Bypass .ir"),
+        "BypassIr" to ("عبور مستقیم \u200E.ir\u200E" to "Iran Direct .ir"),
         "KillSwitch" to ("🔒 کیل‌سوئیچ" to "🔒 Kill Switch"),
         "NoLocation" to ("سروری انتخاب نشده است" to "No Location Selected"),
         "SelectBelow" to ("برای انتخاب کشور لمس کنید" to "Tap to choose location"),

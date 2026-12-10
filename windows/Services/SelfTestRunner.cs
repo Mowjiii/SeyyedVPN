@@ -154,6 +154,18 @@ public static class SelfTestRunner
 
             sb.AppendLine("ALL 42 CONFIG CHECKS (7 PROTOCOLS x 2 MODES x 3 WARP MODES) PASSED WITH EXIT CODE 0!");
 
+            var (geositeSrs, geoipSrs) = StorageService.ResolveAndEnsureIranRuleSets();
+            var irIntervals = StorageService.LoadIranIpv4Intervals();
+            if (string.IsNullOrWhiteSpace(geositeSrs) || !File.Exists(geositeSrs) || new FileInfo(geositeSrs).Length < 200_000 ||
+                string.IsNullOrWhiteSpace(geoipSrs) || !File.Exists(geoipSrs) || new FileInfo(geoipSrs).Length < 10_000 ||
+                irIntervals.Count < 1500)
+            {
+                sb.AppendLine($"FAILED Iran rule-set extraction check: geosite={geositeSrs}, geoip={geoipSrs}, v4Intervals={irIntervals.Count}");
+                File.WriteAllText(logPath, sb.ToString());
+                return 7;
+            }
+            sb.AppendLine($"Iran Direct Rule-Sets VERIFIED: geosite={new FileInfo(geositeSrs).Length}B, geoip={new FileInfo(geoipSrs).Length}B, v4Intervals={irIntervals.Count}");
+
             var uiWin = new MainWindow();
             uiWin.Show();
             uiWin.UpdateLayout();

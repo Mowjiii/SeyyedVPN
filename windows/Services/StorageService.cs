@@ -94,6 +94,109 @@ public class StorageService
 
     public static string ResolveAndEnsureXrayBinary() => ResolveAndEnsureCoreBinary("xray.exe", "xray.gz");
 
+    private static IReadOnlyList<(uint Start, uint End)>? _cachedIranV4Intervals;
+    private static readonly object IranRuleLock = new();
+
+    public static (string? GeositeSrsPath, string? GeoipSrsPath) ResolveAndEnsureIranRuleSets()
+    {
+        lock (IranRuleLock)
+        {
+            string? geosite = ExtractEmbeddedBinaryRule("geosite-ir.srs", "geosite_ir_v330.srs");
+            string? geoip = ExtractEmbeddedBinaryRule("geoip-ir.srs", "geoip_ir_v330.srs");
+            return (geosite, geoip);
+        }
+    }
+
+    private static string? ExtractEmbeddedBinaryRule(string resourceSuffix, string targetFileName)
+    {
+        try
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string diskAsset = Path.Combine(baseDir, "Assets", resourceSuffix);
+            string dataDir = ResolveWritableDataDirectory();
+            string targetFile = Path.Combine(dataDir, targetFileName);
+
+            var asm = typeof(StorageService).Assembly;
+            string? resName = asm.GetManifestResourceNames()
+                .FirstOrDefault(n => n.EndsWith(resourceSuffix, StringComparison.OrdinalIgnoreCase));
+            if (resName != null)
+            {
+                using var resStream = asm.GetManifestResourceStream(resName);
+                if (resStream != null)
+                {
+                    if (File.Exists(targetFile) && new FileInfo(targetFile).Length == resStream.Length)
+                        return targetFile;
+
+                    string tmpOut = targetFile + ".tmp";
+                    using (var fs = File.Create(tmpOut))
+                    {
+                        resStream.CopyTo(fs);
+                    }
+                    File.Move(tmpOut, targetFile, overwrite: true);
+                    return targetFile;
+                }
+            }
+
+            if (File.Exists(diskAsset) && new FileInfo(diskAsset).Length > 1024)
+            {
+                File.Copy(diskAsset, targetFile, overwrite: true);
+                return targetFile;
+            }
+
+            return File.Exists(targetFile) ? targetFile : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static IReadOnlyList<(uint Start, uint End)> LoadIranIpv4Intervals()
+    {
+        if (_cachedIranV4Intervals != null)
+            return _cachedIranV4Intervals;
+
+        lock (IranRuleLock)
+        {
+            if (_cachedIranV4Intervals != null)
+                return _cachedIranV4Intervals;
+
+            var list = new List<(uint Start, uint End)>(1700);
+            try
+            {
+                var asm = typeof(StorageService).Assembly;
+                string? resName = asm.GetManifestResourceNames()
+                    .FirstOrDefault(n => n.EndsWith("geoip-ir-v4.bin", StringComparison.OrdinalIgnoreCase));
+                Stream? stream = resName != null ? asm.GetManifestResourceStream(resName) : null;
+                string diskFallback = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "geoip-ir-v4.bin");
+                if (stream == null && File.Exists(diskFallback))
+                    stream = File.OpenRead(diskFallback);
+
+                if (stream != null)
+                {
+                    using (stream)
+                    using (var br = new BinaryReader(stream))
+                    {
+                        long pairs = stream.Length / 8;
+                        for (long i = 0; i < pairs; i++)
+                        {
+                            uint s = br.ReadUInt32();
+                            uint e = br.ReadUInt32();
+                            list.Add((s, e));
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback empty if unavailable
+            }
+
+            _cachedIranV4Intervals = list;
+            return _cachedIranV4Intervals;
+        }
+    }
+
     public static string? ResolveAndEnsureIntroVideo()
     {
         try
