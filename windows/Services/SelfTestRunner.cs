@@ -204,13 +204,20 @@ public static class SelfTestRunner
             uiWin.Show();
             uiWin.UpdateLayout();
             bool swipeOk = uiWin.VerifySwipeUpServerListRetention(out string swipeDetail);
+            uiWin.LoadPreviewSampleForScreenshot(false, "airadar");
+            uiWin.ClearAllAiRadarScanResults(resetToChecking: false, notifyToast: false);
+            bool aiClearOk = uiWin.AiLeaderboardSection.Visibility == System.Windows.Visibility.Collapsed &&
+                             uiWin.AiRecommendationCard.Visibility == System.Windows.Visibility.Collapsed &&
+                             uiWin.AiHeaderScoreText.Text == "AI RADAR";
             uiWin.ForceCleanDisposeForTest();
             sb.AppendLine(swipeDetail);
-            if (!swipeOk)
+            if (!swipeOk || !aiClearOk)
             {
+                sb.AppendLine($"aiClearOk={aiClearOk}");
                 File.WriteAllText(logPath, sb.ToString());
                 return 6;
             }
+            sb.AppendLine("AI Radar clear history & UI reset VERIFIED!");
 
             // Verify vault + BoundDeviceId round-trip & false-kick immunity
             {

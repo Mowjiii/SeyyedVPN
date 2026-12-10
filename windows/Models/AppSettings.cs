@@ -18,8 +18,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 341;
-    public const string CurrentVersionName = "3.4.1";
+    public const int CurrentVersionCode = 342;
+    public const string CurrentVersionName = "3.4.2";
 
     public static string ComputeDefaultHardwareDeviceId()
     {

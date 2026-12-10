@@ -56,6 +56,8 @@ public static class LocalizationService
         ["AiModeWarp"] = ("☁ تست همراه با وارپ", "☁ Test With WARP"),
         ["AiBtnTestOne"] = ("▶ تست همین لینک", "▶ Test This Link"),
         ["AiBtnScanAll"] = ("⚡ اسکن همه لینک‌ها", "⚡ Scan All Links"),
+        ["AiBtnClear"] = ("🗑 پاک‌سازی", "🗑 Clear"),
+        ["AiClearedToast"] = ("✓ نتایج پایش‌های قبلی پاک‌سازی شد", "✓ Previous AI scan results cleared"),
         ["AiBtnStop"] = ("⏹ توقف پایش", "⏹ Stop Scan"),
         ["AiBtnConnectDirect"] = ("⚡ اتصال به همین لینک", "⚡ Connect to This Link"),
         ["AiBtnConnectWarp"] = ("☁ اتصال با وارپ هوشمند", "☁ Connect with Smart WARP"),

@@ -478,6 +478,8 @@ public partial class MainWindow : Window
         AiRadarTitleText.Text = T("AiRadarTitle");
         AiPickServerChipText.Text = T("AiPickServer");
         AiLeaderboardTitleText.Text = T("AiLeaderboardTitle");
+        AiClearResultsBtn.Content = T("AiBtnClear");
+        AiLeaderboardClearBtn.Content = T("AiBtnClear");
         if (!_isAiScanning)
         {
             AiRunSingleBtn.Content = T("AiBtnTestOne");
@@ -4846,6 +4848,16 @@ public partial class MainWindow : Window
             AiRecommendationText.Text = "💡 ۵ سرویس کاملاً باز هستند؛ برای رفع کپچای Grok کافیست با «وارپ هوشمند» متصل شوید.";
             AiConnectRecommendedBtn.Content = T("AiBtnConnectWarp");
             AiRecommendationCard.Visibility = Visibility.Visible;
+            UpsertAiSummaryAndRefreshLeaderboard(new ServerAiScanSummary
+            {
+                Profile = demoSrv,
+                ExitIp = "143.246.136.125",
+                ExitCountry = "TR",
+                UsedWarp = false,
+                OpenCount = 5,
+                ChallengeCount = 1,
+                AvgLatencyMs = 174
+            });
         }
         else if (viewMode.Equals("smartauto", StringComparison.OrdinalIgnoreCase))
         {
@@ -5674,6 +5686,47 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SetAiMatrixToCheckingUi()
+    {
+        bool isFa = _settings.Language == "fa";
+        AiHeaderScoreText.Text = isFa ? "⏳ در حال پایش" : "⏳ SCANNING";
+        AiHeaderScorePill.Background = BrushHex("#1F818CF8");
+        AiHeaderScorePill.BorderBrush = BrushHex("#55818CF8");
+        AiHeaderScoreText.Foreground = BrushHex("#A78BFA");
+        AiRecommendationCard.Visibility = Visibility.Collapsed;
+        foreach (var c in _aiMatrixCards)
+        {
+            c.LatencyMs = 0;
+            c.DetailFa = "در حال تست پاسخگویی...";
+            c.DetailEn = "Probing AI edge...";
+            c.State = AiAccessState.Checking;
+        }
+    }
+
+    internal void ClearAllAiRadarScanResults(bool resetToChecking = false, bool notifyToast = false)
+    {
+        _aiTestedSummaries.Clear();
+        AiLeaderboardItemsControl.ItemsSource = null;
+        AiLeaderboardSection.Visibility = Visibility.Collapsed;
+
+        if (resetToChecking)
+            SetAiMatrixToCheckingUi();
+        else
+            ResetAiMatrixToIdle();
+
+        if (notifyToast)
+            ShowToast(T("AiClearedToast"));
+    }
+
+    private void ClearAiRadarHistory_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isAiScanning)
+        {
+            _aiScanCts?.Cancel();
+        }
+        ClearAllAiRadarScanResults(resetToChecking: false, notifyToast: true);
+    }
+
     private void ResetAiMatrixToIdle()
     {
         AiDetectedExitIpText.Text = "🌐 IP: ---.---.---.---";
@@ -5719,6 +5772,9 @@ public partial class MainWindow : Window
         _aiTargetProfile = target;
         AiInlinePickerBorder.Visibility = Visibility.Collapsed;
         RefreshAiTargetServerHeaderUi();
+
+        // Automatically wipe all previous cached AI scan results whenever starting a new scan
+        ClearAllAiRadarScanResults(resetToChecking: true, notifyToast: false);
 
         _aiScanCts = new CancellationTokenSource();
         var ct = _aiScanCts.Token;
@@ -5800,6 +5856,10 @@ public partial class MainWindow : Window
         }
 
         AiInlinePickerBorder.Visibility = Visibility.Collapsed;
+
+        // Automatically wipe all previous cached AI scan results before starting a fresh batch scan
+        ClearAllAiRadarScanResults(resetToChecking: true, notifyToast: false);
+
         _aiScanCts = new CancellationTokenSource();
         var ct = _aiScanCts.Token;
         _isAiScanning = true;

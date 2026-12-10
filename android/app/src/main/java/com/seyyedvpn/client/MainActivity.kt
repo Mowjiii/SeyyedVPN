@@ -296,6 +296,7 @@ class MainActivity : Activity() {
     private lateinit var aiWarpToggleChip: TextView
     private lateinit var aiRunSingleBtn: TextView
     private lateinit var aiRunAllBtn: TextView
+    private lateinit var aiClearResultsBtn: TextView
     private lateinit var aiScanStatusView: TextView
     private lateinit var aiScanProgBar: ProgressBar
     private lateinit var aiRecommendationCard: LinearLayout
@@ -2007,35 +2008,47 @@ class MainActivity : Activity() {
         ipModeRow.addView(aiWarpToggleChip)
         ctrlCard.addView(ipModeRow)
 
-        // Dual Action Buttons: Test This Link | Scan All Links
+        // Action Buttons: Test This Link | Scan All Links | Clear Previous Scans
         val btnsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         aiRunSingleBtn = TextView(this).apply {
             text = T("AiBtnTestOne")
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.7f)
             gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             background = makeEmeraldGradient(13f)
-            setPadding(dp(8f), dp(9.5f), dp(8f), dp(9.5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.12f).apply { marginEnd = dp(7f) }
+            setPadding(dp(5f), dp(9.5f), dp(5f), dp(9.5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f).apply { marginEnd = dp(5f) }
             setOnClickListener { onRunSingleAiAuditClicked() }
         }
         aiRunAllBtn = TextView(this).apply {
             text = T("AiBtnScanAll")
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.7f)
             gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             background = makeAccentGradient(13f)
-            setPadding(dp(8f), dp(9.5f), dp(8f), dp(9.5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(dp(5f), dp(9.5f), dp(5f), dp(9.5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(5f) }
             setOnClickListener { onRunBatchAiAuditClicked() }
+        }
+        aiClearResultsBtn = makeChip(T("AiBtnClear"), "#1AFB7185", "#55FB7185", "#FB7185").apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.4f)
+            setPadding(dp(8.5f), dp(9.5f), dp(8.5f), dp(9.5f))
+            maxLines = 1
+            setOnClickListener { clearAiRadarHistory(resetToChecking = false, notifyUser = true) }
         }
         btnsRow.addView(aiRunSingleBtn)
         btnsRow.addView(aiRunAllBtn)
+        btnsRow.addView(aiClearResultsBtn)
         ctrlCard.addView(btnsRow)
 
         aiScanStatusView = makeLabel(T("AiRadarSub"), 10.8f, txtMuted).apply {
@@ -2167,9 +2180,21 @@ class MainActivity : Activity() {
                 topMargin = dp(2f)
             }
         }
-        aiLeaderboardSection.addView(makeLabel(T("AiLeaderboardTitle"), 12.2f, "#A78BFA", bold = true).apply {
+        val lbHdrRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2f), 0, dp(2f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        lbHdrRow.addView(makeLabel(T("AiLeaderboardTitle"), 12.2f, "#A78BFA", bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
+        lbHdrRow.addView(makeChip(T("AiBtnClear"), "#16FB7185", "#44FB7185", "#FB7185").apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+            setPadding(dp(8f), dp(3.5f), dp(8f), dp(3.5f))
+            setOnClickListener { clearAiRadarHistory(resetToChecking = false, notifyUser = true) }
+        })
+        aiLeaderboardSection.addView(lbHdrRow)
         aiLeaderboardListBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -5547,6 +5572,37 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun clearAiRadarHistory(resetToChecking: Boolean = false, notifyUser: Boolean = false) {
+        if (!resetToChecking && aiScanJob?.isActive == true) {
+            aiScanJob?.cancel()
+            aiScanProgBar.isIndeterminate = false
+            aiScanProgBar.visibility = View.GONE
+            aiRunSingleBtn.isEnabled = true
+            aiRunAllBtn.isEnabled = true
+            aiRunSingleBtn.text = T("AiBtnTestOne")
+            aiRunAllBtn.text = T("AiBtnScanAll")
+        }
+        aiTestedSummaries.clear()
+        if (::aiLeaderboardListBox.isInitialized) aiLeaderboardListBox.removeAllViews()
+        if (::aiLeaderboardSection.isInitialized) aiLeaderboardSection.visibility = View.GONE
+
+        if (resetToChecking) {
+            if (::aiHeaderScorePill.isInitialized) {
+                aiHeaderScorePill.text = if (settings.language == "fa") "⏳ در حال پایش" else "⏳ SCANNING"
+                aiHeaderScorePill.background = makeRoundedBox("#1F818CF8", "#55818CF8", 11f)
+                aiHeaderScorePill.setTextColor(Color.parseColor("#A78BFA"))
+            }
+            if (::aiRecommendationCard.isInitialized) aiRecommendationCard.visibility = View.GONE
+            setAiMatrixToChecking()
+        } else {
+            resetAiMatrixToIdle()
+        }
+
+        if (notifyUser) {
+            toast(T("AiClearedToast"))
+        }
+    }
+
     private fun setAiMatrixToChecking() {
         for ((bId, _, _) in AiRadarTester.BRAND_CATALOG) {
             applySnapshotToAiCardUi(
@@ -5632,6 +5688,9 @@ class MainActivity : Activity() {
         aiInlinePickerScroll.visibility = View.GONE
         refreshAiTargetHeaderUi()
 
+        // Automatically wipe all previous cached AI scan results whenever starting a new scan
+        clearAiRadarHistory(resetToChecking = true, notifyUser = false)
+
         val isFa = settings.language == "fa"
         aiRunSingleBtn.text = T("AiBtnStop")
         aiRunAllBtn.isEnabled = false
@@ -5644,7 +5703,6 @@ class MainActivity : Activity() {
         } else {
             "Testing 6 AI platforms via '${target.name}'..."
         }
-        setAiMatrixToChecking()
 
         aiScanJob = uiScope.launch {
             try {
@@ -5707,6 +5765,10 @@ class MainActivity : Activity() {
         }
 
         aiInlinePickerScroll.visibility = View.GONE
+
+        // Automatically wipe all previous cached AI scan results before starting a fresh batch scan
+        clearAiRadarHistory(resetToChecking = true, notifyUser = false)
+
         val isFa = settings.language == "fa"
         aiRunAllBtn.text = T("AiBtnStop")
         aiRunSingleBtn.isEnabled = false

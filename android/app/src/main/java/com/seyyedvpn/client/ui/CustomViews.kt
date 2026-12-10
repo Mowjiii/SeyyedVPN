@@ -109,6 +109,8 @@ object I18n {
         "AiModeWarp" to ("☁ تست همراه با وارپ" to "☁ Test With WARP"),
         "AiBtnTestOne" to ("▶ تست همین لینک" to "▶ Test This Link"),
         "AiBtnScanAll" to ("⚡ اسکن همه لینک‌ها" to "⚡ Scan All Links"),
+        "AiBtnClear" to ("🗑 پاک‌سازی" to "🗑 Clear"),
+        "AiClearedToast" to ("✓ نتایج پایش‌های قبلی پاک‌سازی شد" to "✓ Previous AI scan results cleared"),
         "AiBtnStop" to ("⏹ توقف پایش" to "⏹ Stop Scan"),
         "AiBtnConnectDirect" to ("⚡ اتصال به همین لینک" to "⚡ Connect to This Link"),
         "AiBtnConnectWarp" to ("☁ اتصال با وارپ هوشمند" to "☁ Connect with Smart WARP"),
