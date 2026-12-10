@@ -160,6 +160,10 @@ class MainActivity : Activity() {
     private lateinit var rootStack: FrameLayout
     private lateinit var globeView: CyberGlobeView
     private lateinit var mainContentStack: FrameLayout
+    private lateinit var drawerOverlay: FrameLayout
+    private lateinit var drawerBackdropView: View
+    private lateinit var drawerSheetCard: FrameLayout
+    private var isDrawerOpen = false
     private lateinit var tutorialOverlay: FrameLayout
     private lateinit var loginOverlay: FrameLayout
 
@@ -514,6 +518,10 @@ class MainActivity : Activity() {
             dismissIntroOverlay(immediate = false)
             return
         }
+        if (isDrawerOpen && ::drawerOverlay.isInitialized && drawerOverlay.visibility == View.VISIBLE) {
+            closeSideNavigationDrawer(animated = true)
+            return
+        }
         if (isTutorialOpen && ::tutorialOverlay.isInitialized && tutorialOverlay.visibility == View.VISIBLE) {
             if (activeTutorialStep > 1) showTutorialStep(activeTutorialStep - 1)
             else finishSpotlightTour()
@@ -823,10 +831,12 @@ class MainActivity : Activity() {
         mainContentStack.addView(subsContainer)
         mainContentStack.addView(logsContainer)
 
+        drawerOverlay = buildSideDrawerOverlay()
         tutorialOverlay = buildTutorialOverlay()
         loginOverlay = buildLoginOverlay()
 
         rootStack.addView(mainContentStack)
+        rootStack.addView(drawerOverlay)
         rootStack.addView(tutorialOverlay)
         rootStack.addView(loginOverlay)
 
@@ -891,9 +901,26 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
 
-        val menuBtn = makeChip("☰", bgCard, borderCol, txtPrimary).apply {
-            setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
-            setOnClickListener { showHamburgerMenuDialog() }
+        val menuBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCard, borderCol, 10f)
+            setPadding(dp(10f), 0, dp(10f), 0)
+            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f))
+            addView(View(this@MainActivity).apply {
+                background = makeRoundedBox(txtPrimary, txtPrimary, 1f)
+                layoutParams = LinearLayout.LayoutParams(dp(16f), dp(2f)).apply { bottomMargin = dp(3.5f) }
+            })
+            addView(View(this@MainActivity).apply {
+                background = makeRoundedBox("#818CF8", "#818CF8", 1f)
+                layoutParams = LinearLayout.LayoutParams(dp(11f), dp(2f)).apply { bottomMargin = dp(3.5f) }
+            })
+            addView(View(this@MainActivity).apply {
+                background = makeRoundedBox(txtPrimary, txtPrimary, 1f)
+                layoutParams = LinearLayout.LayoutParams(dp(14f), dp(2f))
+            })
+            setOnClickListener { openSideNavigationDrawer() }
         }
         tourMenuBtn = menuBtn
         header.addView(menuBtn)
@@ -3049,6 +3076,7 @@ class MainActivity : Activity() {
         cachedSubUsersOverview = null
         activeSubUserEditorDialog?.dismiss()
         activeSubUserEditorDialog = null
+        closeSideNavigationDrawer(animated = false)
         rebuildCombinedProfiles()
         refreshVisibleServers()
         switchScreen("Home")
@@ -4902,154 +4930,850 @@ class MainActivity : Activity() {
         showSpeedTestDialog(autoStartTarget = target)
     }
 
-    // ==================== NAVIGATION MENU & MODALS ====================
+    // ==================== KINETIC SIDE NAVIGATION DRAWER & MODALS ====================
 
-    private fun showHamburgerMenuDialog() {
+    private fun cleanNavTitleText(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return ""
+        val sp = s.indexOf(' ')
+        if (sp in 1..3 && !s[0].isLetterOrDigit()) {
+            return s.substring(sp + 1).trim()
+        }
+        return s
+    }
+
+    private inner class DrawerVectorIconView(
+        context: Context,
+        private val kind: String,
+        private val colorHex: String
+    ) : View(context) {
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val path = Path()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val col = Color.parseColor(colorHex)
+            strokePaint.color = col
+            strokePaint.strokeWidth = dp(1.75f).toFloat()
+            fillPaint.color = col
+
+            val sx = w / 24f
+            val sy = h / 24f
+
+            when (kind) {
+                "home" -> {
+                    path.reset()
+                    path.moveTo(12f * sx, 2.5f * sy)
+                    path.lineTo(4.5f * sx, 6f * sy)
+                    path.lineTo(4.5f * sx, 12f * sy)
+                    path.cubicTo(4.5f * sx, 17f * sy, 7.6f * sx, 20.8f * sy, 12f * sx, 22f * sy)
+                    path.cubicTo(16.4f * sx, 20.8f * sy, 19.5f * sx, 17f * sy, 19.5f * sx, 12f * sy)
+                    path.lineTo(19.5f * sx, 6f * sy)
+                    path.close()
+                    strokePaint.strokeWidth = dp(1.7f).toFloat()
+                    canvas.drawPath(path, strokePaint)
+
+                    path.reset()
+                    path.moveTo(13f * sx, 7.2f * sy)
+                    path.lineTo(9.4f * sx, 12.6f * sy)
+                    path.lineTo(12.1f * sx, 12.6f * sy)
+                    path.lineTo(11f * sx, 17.2f * sy)
+                    path.lineTo(14.8f * sx, 11.7f * sy)
+                    path.lineTo(12.1f * sx, 11.7f * sy)
+                    path.close()
+                    canvas.drawPath(path, fillPaint)
+                }
+                "servers" -> {
+                    val cx = 12f * sx
+                    val cy = 12f * sy
+                    val r = 8.6f * minOf(sx, sy)
+                    canvas.drawCircle(cx, cy, r, strokePaint)
+                    canvas.drawOval(RectF(cx - r * 0.52f, cy - r, cx + r * 0.52f, cy + r), strokePaint)
+                    canvas.drawLine(cx - r, cy, cx + r, cy, strokePaint)
+                }
+                "ai" -> {
+                    path.reset()
+                    path.moveTo(12f * sx, 2f * sy)
+                    path.lineTo(14.7f * sx, 9.3f * sy)
+                    path.lineTo(22f * sx, 12f * sy)
+                    path.lineTo(14.7f * sx, 14.7f * sy)
+                    path.lineTo(12f * sx, 22f * sy)
+                    path.lineTo(9.3f * sx, 14.7f * sy)
+                    path.lineTo(2f * sx, 12f * sy)
+                    path.lineTo(9.3f * sx, 9.3f * sy)
+                    path.close()
+                    canvas.drawPath(path, fillPaint)
+                }
+                "usage" -> {
+                    val rad = dp(1.3f).toFloat()
+                    canvas.drawRoundRect(RectF(4.2f * sx, 12.5f * sy, 8.2f * sx, 20f * sy), rad, rad, fillPaint)
+                    canvas.drawRoundRect(RectF(10f * sx, 5f * sy, 14f * sx, 20f * sy), rad, rad, fillPaint)
+                    canvas.drawRoundRect(RectF(15.8f * sx, 8.8f * sy, 19.8f * sx, 20f * sy), rad, rad, fillPaint)
+                }
+                "subusers" -> {
+                    canvas.drawCircle(9.2f * sx, 7.6f * sy, 3.2f * minOf(sx, sy), fillPaint)
+                    path.reset()
+                    path.moveTo(3.2f * sx, 19.2f * sy)
+                    path.cubicTo(3.2f * sx, 15.3f * sy, 5.9f * sx, 13.4f * sy, 9.2f * sx, 13.4f * sy)
+                    path.cubicTo(12.5f * sx, 13.4f * sy, 15.2f * sx, 15.3f * sy, 15.2f * sx, 19.2f * sy)
+                    path.close()
+                    canvas.drawPath(path, fillPaint)
+
+                    canvas.drawCircle(16.8f * sx, 8.6f * sy, 2.4f * minOf(sx, sy), fillPaint)
+                    path.reset()
+                    path.moveTo(15.8f * sx, 13.8f * sy)
+                    path.cubicTo(18.4f * sx, 14.1f * sy, 20.6f * sx, 15.8f * sy, 20.6f * sx, 19.2f * sy)
+                    path.lineTo(16.6f * sx, 19.2f * sy)
+                    path.close()
+                    canvas.drawPath(path, fillPaint)
+                }
+                "extsubs" -> {
+                    canvas.drawCircle(5.5f * sx, 18.5f * sy, 2.1f * minOf(sx, sy), fillPaint)
+                    canvas.drawArc(RectF(-3.5f * sx, 9.5f * sy, 14.5f * sx, 27.5f * sy), 270f, 90f, false, strokePaint)
+                    canvas.drawArc(RectF(-9.5f * sx, 3.5f * sy, 20.5f * sx, 33.5f * sy), 270f, 90f, false, strokePaint)
+                }
+                "speed" -> {
+                    canvas.drawArc(RectF(3.2f * sx, 5f * sy, 20.8f * sx, 22.6f * sy), 180f, 180f, false, strokePaint)
+                    canvas.drawLine(12f * sx, 14.5f * sy, 16.8f * sx, 8.8f * sy, strokePaint)
+                    canvas.drawCircle(12f * sx, 14.5f * sy, 1.8f * minOf(sx, sy), fillPaint)
+                }
+                "logs" -> {
+                    path.reset()
+                    path.moveTo(2.5f * sx, 12f * sy)
+                    path.lineTo(6.8f * sx, 12f * sy)
+                    path.lineTo(9.5f * sx, 5.2f * sy)
+                    path.lineTo(13.8f * sx, 18.8f * sy)
+                    path.lineTo(16.8f * sx, 12f * sy)
+                    path.lineTo(21.5f * sx, 12f * sy)
+                    canvas.drawPath(path, strokePaint)
+                }
+                "settings" -> {
+                    canvas.drawLine(3.5f * sx, 6.5f * sy, 20.5f * sx, 6.5f * sy, strokePaint)
+                    canvas.drawLine(3.5f * sx, 12f * sy, 20.5f * sx, 12f * sy, strokePaint)
+                    canvas.drawLine(3.5f * sx, 17.5f * sy, 20.5f * sx, 17.5f * sy, strokePaint)
+                    canvas.drawLine(8.5f * sx, 4.3f * sy, 8.5f * sx, 8.7f * sy, strokePaint)
+                    canvas.drawLine(15.8f * sx, 9.8f * sy, 15.8f * sx, 14.2f * sy, strokePaint)
+                    canvas.drawLine(10.2f * sx, 15.3f * sy, 10.2f * sx, 19.7f * sy, strokePaint)
+                }
+                "tutorial" -> {
+                    path.reset()
+                    path.moveTo(3.5f * sx, 5.5f * sy)
+                    path.cubicTo(6.5f * sx, 4.4f * sy, 9.6f * sx, 4.8f * sy, 12f * sx, 6.8f * sy)
+                    path.cubicTo(14.4f * sx, 4.8f * sy, 17.5f * sx, 4.4f * sy, 20.5f * sx, 5.5f * sy)
+                    path.lineTo(20.5f * sx, 18.6f * sy)
+                    path.cubicTo(17.5f * sx, 17.6f * sy, 14.4f * sx, 18f * sy, 12f * sx, 19.8f * sy)
+                    path.cubicTo(9.6f * sx, 18f * sy, 6.5f * sx, 17.6f * sy, 3.5f * sx, 18.6f * sy)
+                    path.close()
+                    canvas.drawPath(path, strokePaint)
+                    canvas.drawLine(12f * sx, 6.8f * sy, 12f * sx, 19.8f * sy, strokePaint)
+                }
+            }
+        }
+    }
+
+    private fun buildSideDrawerOverlay(): FrameLayout {
+        val overlay = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        drawerBackdropView = View(this).apply {
+            setBackgroundColor(Color.parseColor(if (settings.isLightTheme) "#880F172A" else "#D806080E"))
+            alpha = 0f
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setOnClickListener { closeSideNavigationDrawer(animated = true) }
+        }
+        overlay.addView(drawerBackdropView)
+
+        val screenW = resources.displayMetrics.widthPixels
+        val drawerW = minOf(dp(296f), (screenW * 0.85f).toInt())
+
+        drawerSheetCard = FrameLayout(this).apply {
+            background = makeRoundedBox(bgCard, "#4D818CF8", 22f)
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+            elevation = dp(18f).toFloat()
+            isClickable = true
+            isFocusable = true
+            layoutParams = FrameLayout.LayoutParams(drawerW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT).apply {
+                setMargins(dp(10f), dp(10f), dp(10f), dp(10f))
+            }
+        }
+
+        // Interactive leftward swipe-to-dismiss gesture on the drawer sheet
+        var touchDownX = 0f
+        var touchDownY = 0f
+        var swipingDrawer = false
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        drawerSheetCard.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touchDownX = ev.rawX
+                    touchDownY = ev.rawY
+                    swipingDrawer = false
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - touchDownX
+                    val dy = ev.rawY - touchDownY
+                    if (!swipingDrawer && dx < -slop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f) {
+                        swipingDrawer = true
+                    }
+                    if (swipingDrawer) {
+                        val clamped = dx.coerceAtMost(0f)
+                        drawerSheetCard.translationX = clamped
+                        val progress = (1f - kotlin.math.abs(clamped) / drawerW.toFloat()).coerceIn(0.15f, 1f)
+                        drawerBackdropView.alpha = progress
+                        true
+                    } else false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (swipingDrawer) {
+                        val dx = ev.rawX - touchDownX
+                        swipingDrawer = false
+                        if (dx < -dp(62f)) {
+                            closeSideNavigationDrawer(animated = true)
+                        } else {
+                            drawerSheetCard.animate()
+                                .translationX(0f)
+                                .setDuration(170L)
+                                .setInterpolator(DecelerateInterpolator(1.5f))
+                                .start()
+                            drawerBackdropView.animate().alpha(1f).setDuration(170L).start()
+                        }
+                        true
+                    } else false
+                }
+                else -> false
+            }
+        }
+
+        overlay.addView(drawerSheetCard)
+        return overlay
+    }
+
+    private fun populateSideDrawerContent(): List<View> {
+        drawerSheetCard.removeAllViews()
         val isFa = settings.language == "fa"
-        val container = LinearLayout(this).apply {
+        val light = settings.isLightTheme
+        val cascadeViews = ArrayList<View>()
+
+        drawerSheetCard.background = makeRoundedBox(bgCard, "#4D818CF8", 22f)
+        drawerBackdropView.setBackgroundColor(Color.parseColor(if (light) "#7A0F172A" else "#DC06080E"))
+
+        // Top Ambient Aurora Wash
+        val auroraWash = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor("#2B6D4AFF"),
+                    Color.parseColor("#1438BDF8"),
+                    Color.TRANSPARENT
+                )
+            )
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(128f), Gravity.TOP)
+        }
+        drawerSheetCard.addView(auroraWash)
+
+        val innerCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            background = makeRoundedBox(bgCard, "#7C5CFC", 20f)
-            setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
+            setPadding(dp(13f), dp(12f), dp(13f), dp(11f))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
-        val head = LinearLayout(this).apply {
+        // ROW 0: Brand Header + Rich Account Identity Card
+        val hdrRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(2f), 0, dp(2f), dp(10f))
+            }
         }
-        head.addView(ImageView(this).apply {
+        val logoWrap = FrameLayout(this).apply {
+            background = makeRoundedBox("#226D4AFF", "#66818CF8", 11f)
+            setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f)).apply {
+                marginEnd = dp(9f)
+            }
+        }
+        logoWrap.addView(ImageView(this).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             setImageResource(R.drawable.seyyed_logo)
-            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f)).apply { marginEnd = dp(10f) }
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         })
-        val headCol = LinearLayout(this).apply {
+        hdrRow.addView(logoWrap)
+
+        val brandCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val brandRow = LinearLayout(this).apply {
+        val brandWordRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        brandRow.addView(makeLabel("SEYYED", 15f, txtPrimary, bold = true))
-        brandRow.addView(makeLabel("VPN", 15f, "#818CF8", bold = true))
-        headCol.addView(brandRow)
-        val verInfo = "v${BackendApi.getInstalledVersionName(this)} (${BackendApi.getInstalledVersionCode(this)})"
-        headCol.addView(makeLabel("${T("MenuTitle")} • $verInfo", 11f, txtMuted))
-        head.addView(headCol)
-        container.addView(head)
+        brandWordRow.addView(makeLabel("SEYYED", 13.8f, txtPrimary, bold = true))
+        brandWordRow.addView(makeLabel("VPN", 13.8f, "#818CF8", bold = true))
+        brandCol.addView(brandWordRow)
 
-        // Account Quota Box inside Menu
+        val verInfo = "\u200Ev${BackendApi.getInstalledVersionName(this)} (${BackendApi.getInstalledVersionCode(this)})\u200E"
+        brandCol.addView(makeLabel("${T("MenuTitle")} • $verInfo", 9.6f, txtMuted, bold = true))
+        hdrRow.addView(brandCol)
+
+        hdrRow.addView(makeChip("✕", bgInput, borderCol, txtSecondary).apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f))
+            setOnClickListener { closeSideNavigationDrawer(animated = true) }
+        })
+        innerCol.addView(hdrRow)
+
+        // Rich Account Identity & Smart Quota Card
         vault.account?.let { acc ->
-            val qBox = LinearLayout(this).apply {
+            val profCard = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = makeRoundedBox(bgInput, borderCol, 13f)
+                background = makeRoundedBox(bgInput, "#3D818CF8", 15f)
                 setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(12f)
+                    bottomMargin = dp(8f)
                 }
             }
-            val qTxt = if (acc.totalBytes > 0) {
-                "${SubscriptionItem.formatBytes(acc.usedBytes)} / ${SubscriptionItem.formatBytes(acc.totalBytes)}"
-            } else "${SubscriptionItem.formatBytes(acc.usedBytes)} / ∞"
-            val roleBadge = if (acc.isSubUser) {
-                if (isFa) "👤 کاربر زیرمجموعه (۱ دستگاه)" else "👤 Sub-User (1 Device)"
-            } else {
-                if (isFa) "👑 ادمین اصلی لینک" else "👑 Link Owner"
+
+            // Line 1: Dot + Username + Role Pill + Sync
+            val idRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(6f)
+                }
             }
-            qBox.addView(makeLabel("$roleBadge   •   ${acc.appUsername}   •   $qTxt", 10.6f, txtSecondary).apply {
+            val nowSec = System.currentTimeMillis() / 1000L
+            val daysLeft = if (acc.expireUnix > 0L) kotlin.math.ceil((acc.expireUnix - nowSec) / 86400.0).toInt() else Int.MAX_VALUE
+            val dotHex = when {
+                acc.expireUnix > 0L && daysLeft <= 0 -> "#FF5C5C"
+                acc.expireUnix > 0L && daysLeft <= 5 -> "#FF9E2C"
+                else -> "#2ACC8A"
+            }
+            idRow.addView(View(this).apply {
+                background = makeCircle(dotHex)
+                layoutParams = LinearLayout.LayoutParams(dp(7.5f), dp(7.5f)).apply { marginEnd = dp(6f) }
+            })
+            val uName = acc.appUsername.ifBlank { acc.pgUsername.ifBlank { "user" } }
+            idRow.addView(makeLabel(uName, 12.2f, txtPrimary, bold = true).apply {
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            val pct = if (acc.totalBytes > 0) ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 20
-            qBox.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100; progress = pct
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5f)).apply { topMargin = dp(6f) }
+
+            val roleText = if (acc.isSubUser) {
+                if (isFa) "👤 زیرمجموعه" else "👤 Sub-User"
+            } else {
+                if (isFa) "👑 ادمین لینک" else "👑 Link Owner"
+            }
+            val roleBg = if (acc.isSubUser) "#1E38BDF8" else "#1FA855F7"
+            val roleBd = if (acc.isSubUser) "#4838BDF8" else "#4DA855F7"
+            val roleFg = if (acc.isSubUser) {
+                if (light) "#0369A1" else "#7DD3FC"
+            } else {
+                if (light) "#7E22CE" else "#D8B4FE"
+            }
+            idRow.addView(makeLabel(roleText, 9.1f, roleFg, bold = true).apply {
+                background = makeRoundedBox(roleBg, roleBd, 6f)
+                setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(5f)
+                    marginEnd = dp(5f)
+                }
             })
-            val drawerCodeChip = makeChip("🔑 ${BackendApi.hardwareDeviceCode}", "#16818CF8", "#33818CF8", "#C4B5FD").apply {
+
+            idRow.addView(makeChip("↻", "#18818CF8", "#3D818CF8", "#A78BFA").apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(0, 0, 0, 0)
+                layoutParams = LinearLayout.LayoutParams(dp(24f), dp(22f))
+                setOnClickListener {
+                    uiScope.launch {
+                        syncAccountSilent(notifyUser = true)
+                        if (isDrawerOpen) populateSideDrawerContent()
+                    }
+                }
+            })
+            profCard.addView(idRow)
+
+            // Line 2: Smart Quota + Expiry/Percent
+            val pct = if (acc.totalBytes > 0L) ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).coerceIn(0.0, 100.0) else 0.0
+            val qStr = if (acc.totalBytes > 0L) {
+                "${formatSmartQuota(acc.usedBytes)} / ${formatSmartQuota(acc.totalBytes)}"
+            } else {
+                val unl = if (isFa) "نامحدود" else "Unlimited"
+                "${formatSmartQuota(acc.usedBytes)} / $unl"
+            }
+            val expSummary = when {
+                acc.expireUnix <= 0L -> if (acc.totalBytes > 0L) "\u200E${pct.toInt()}%\u200E" else (if (isFa) "نامحدود" else "Unlimited")
+                daysLeft <= 0 -> T("Expired")
+                else -> {
+                    val dPart = if (isFa) "$daysLeft روز" else "${daysLeft}d"
+                    val pPart = if (acc.totalBytes > 0L) " • \u200E${pct.toInt()}%\u200E" else ""
+                    dPart + pPart
+                }
+            }
+            val expFg = if (light && dotHex == "#2ACC8A") "#059669" else dotHex
+
+            val qLine = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(5f)
+                }
+            }
+            qLine.addView(makeLabel(qStr, 10.4f, txtSecondary, bold = true).apply {
                 typeface = android.graphics.Typeface.MONOSPACE
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
-                setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(7f)
-                }
-                setOnClickListener { copyHardwareDeviceCode() }
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            qLine.addView(makeLabel(expSummary, 9.5f, expFg, bold = true))
+            profCard.addView(qLine)
+
+            // Line 3: Sleek Rounded Quota Bar
+            val barFillRatio = if (acc.totalBytes > 0L) (pct / 100.0).toFloat().coerceIn(0.02f, 1f) else 0.18f
+            val barHex = when {
+                acc.totalBytes > 0L && pct >= 90.0 -> "#FF5C5C"
+                acc.totalBytes > 0L && pct >= 75.0 -> "#FF9E2C"
+                else -> "#4CD08A"
             }
-            qBox.addView(drawerCodeChip)
-            container.addView(qBox)
-        }
-
-        val scrollWrap = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            addView(container)
-        }
-
-        @Suppress("DEPRECATION")
-        val dlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setView(scrollWrap)
-            .setCancelable(true)
-            .create()
-
-        fun addMenuBtn(
-            title: String,
-            active: Boolean = false,
-            danger: Boolean = false,
-            emerald: Boolean = false,
-            action: () -> Unit
-        ) {
-            val btn = TextView(this).apply {
-                text = title
-                typeface = AppFonts.bold(this@MainActivity)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
-                background = when {
-                    active -> makeAccentGradient(12f)
-                    danger -> makeRoundedBox("#2A1018", "#EF4444", 12f)
-                    emerald -> makeRoundedBox(if (settings.isLightTheme) "#ECFDF5" else "#122624", "#34D399", 12f)
-                    else -> makeRoundedBox(bgInput, borderCol, 12f)
-                }
-                setTextColor(
-                    when {
-                        active -> Color.WHITE
-                        danger -> Color.parseColor("#FB7185")
-                        emerald -> Color.parseColor(if (settings.isLightTheme) "#059669" else "#6EE7B7")
-                        else -> Color.parseColor(txtPrimary)
-                    }
-                )
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            profCard.addView(VibeFarsiHorizontalBarView(this).apply {
+                configure(barFillRatio, 1f, barHex, false, light, isFa)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5.5f)).apply {
                     bottomMargin = dp(7f)
                 }
-                setOnClickListener {
-                    dlg.dismiss()
-                    action()
-                }
+            })
+
+            // Line 4: 1-Click Hardware Device Code Copy Pill
+            val codePill = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBox("#14818CF8", "#30818CF8", 8f)
+                setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+                setOnClickListener { copyHardwareDeviceCode() }
             }
-            container.addView(btn)
+            codePill.addView(makeLabel("🔑 ${BackendApi.hardwareDeviceCode}", 9.6f, if (light) "#4F46E5" else "#C4B5FD", bold = true).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            codePill.addView(makeLabel(if (isFa) "کپی" else "COPY", 8.6f, if (light) "#4338CA" else "#818CF8", bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(6f)
+                }
+            })
+            profCard.addView(codePill)
+
+            innerCol.addView(profCard)
+            cascadeViews.add(profCard)
         }
 
-        addMenuBtn(T("MenuHome"), active = (currentScreen == "Home")) { navigateToScreenAnimated("Home") }
-        addMenuBtn(T("MenuServers"), active = (currentScreen == "Servers")) { navigateToScreenAnimated("Servers") }
-        addMenuBtn(T("MenuAiRadar"), active = (currentScreen == "AiRadar")) {
+        // ROW 1: Categorized Borderless Modern Navigation List inside ScrollView
+        val navScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val navCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
+
+        fun makeSecHeader(title: String, topDp: Float = 2f): TextView {
+            return makeLabel(title, 9.3f, txtMuted, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(dp(6f), dp(topDp), dp(6f), dp(4f))
+                }
+            }
+        }
+
+        fun addNavRow(
+            iconKind: String,
+            orbBgHex: String,
+            orbBorderHex: String,
+            iconColorHex: String,
+            title: String,
+            active: Boolean = false,
+            badgeText: String? = null,
+            badgeBgHex: String = "#1C38BDF8",
+            badgeBorderHex: String = "#4038BDF8",
+            badgeFgHex: String = "#38BDF8",
+            onClick: () -> Unit
+        ) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = if (active) makeAccentGradient(12f) else makeRoundedBox("#00000000", "#00000000", 12f)
+                setPadding(dp(8f), dp(5.5f), dp(8f), dp(5.5f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(2.5f)
+                }
+                setOnClickListener {
+                    closeSideNavigationDrawer(animated = false)
+                    onClick()
+                }
+            }
+
+            if (active) {
+                row.addView(View(this).apply {
+                    background = makeRoundedBox("#FFFFFF", "#FFFFFF", 2f)
+                    layoutParams = LinearLayout.LayoutParams(dp(3.5f), dp(18f)).apply {
+                        marginEnd = dp(6f)
+                    }
+                })
+            }
+
+            val orb = FrameLayout(this).apply {
+                background = makeRoundedBox(
+                    if (active) "#2EFFFFFF" else orbBgHex,
+                    if (active) "#66FFFFFF" else orbBorderHex,
+                    9f
+                )
+                layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f)).apply {
+                    marginEnd = dp(9f)
+                }
+            }
+            orb.addView(DrawerVectorIconView(this, iconKind, if (active) "#FFFFFF" else iconColorHex).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(15f), dp(15f), Gravity.CENTER)
+            })
+            row.addView(orb)
+
+            row.addView(makeLabel(title, 11.8f, if (active) "#FFFFFF" else txtPrimary, bold = active).apply {
+                if (!active) typeface = AppFonts.regular(this@MainActivity)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+
+            if (!badgeText.isNullOrBlank()) {
+                row.addView(makeLabel(badgeText, 8.9f, badgeFgHex, bold = true).apply {
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    background = makeRoundedBox(badgeBgHex, badgeBorderHex, 6f)
+                    setPadding(dp(5.5f), dp(1.5f), dp(5.5f), dp(1.5f))
+                })
+            } else if (!active) {
+                row.addView(makeLabel(if (isFa) "‹" else "›", 13f, txtMuted, bold = true).apply {
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    alpha = 0.6f
+                    setPadding(dp(4f), 0, dp(2f), 0)
+                })
+            }
+
+            navCol.addView(row)
+            cascadeViews.add(row)
+        }
+
+        val sec1 = makeSecHeader(if (isFa) "ناوبری اصلی" else "MAIN NAVIGATION", topDp = 2f)
+        navCol.addView(sec1)
+        cascadeViews.add(sec1)
+
+        val isVpnLive = latestSnapshot.state == TunnelState.CONNECTED
+        addNavRow(
+            iconKind = "home",
+            orbBgHex = "#22818CF8",
+            orbBorderHex = "#48818CF8",
+            iconColorHex = "#818CF8",
+            title = if (isFa) "صفحه اصلی اتصال" else "Home Connection",
+            active = (currentScreen == "Home"),
+            badgeText = if (isVpnLive) (if (isFa) "● متصل" else "● LIVE") else null,
+            badgeBgHex = if (currentScreen == "Home") "#33000000" else "#202ACC8A",
+            badgeBorderHex = if (currentScreen == "Home") "#66FFFFFF" else "#482ACC8A",
+            badgeFgHex = if (currentScreen == "Home") "#6EE7B7" else (if (light) "#059669" else "#34D399")
+        ) { navigateToScreenAnimated("Home") }
+
+        addNavRow(
+            iconKind = "servers",
+            orbBgHex = "#2038BDF8",
+            orbBorderHex = "#4838BDF8",
+            iconColorHex = "#38BDF8",
+            title = cleanNavTitleText(T("MenuServers")),
+            active = (currentScreen == "Servers"),
+            badgeText = allProfiles.size.toString(),
+            badgeBgHex = "#1C38BDF8",
+            badgeBorderHex = "#4038BDF8",
+            badgeFgHex = if (currentScreen == "Servers") "#FFFFFF" else (if (light) "#0284C7" else "#7DD3FC")
+        ) { navigateToScreenAnimated("Servers") }
+
+        addNavRow(
+            iconKind = "ai",
+            orbBgHex = "#202ACC8A",
+            orbBorderHex = "#482ACC8A",
+            iconColorHex = "#10B981",
+            title = cleanNavTitleText(T("MenuAiRadar")),
+            active = (currentScreen == "AiRadar"),
+            badgeText = "AI",
+            badgeBgHex = "#1E2ACC8A",
+            badgeBorderHex = "#442ACC8A",
+            badgeFgHex = if (currentScreen == "AiRadar") "#FFFFFF" else (if (light) "#059669" else "#6EE7B7")
+        ) {
             val activeSrv = allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: selectedProfile ?: allProfiles.firstOrNull()
             openAiRadarForProfile(activeSrv, autoStart = false, returnScreen = "Home")
         }
-        addMenuBtn(T("MenuUsage"), active = (currentScreen == "Usage")) { navigateToScreenAnimated("Usage") }
-        if (vault.account?.isSubUser != true) {
-            addMenuBtn(T("MenuSubUsers"), active = (currentScreen == "SubUsers")) { navigateToScreenAnimated("SubUsers") }
-        }
-        addMenuBtn(T("MenuExtSubs"), active = (currentScreen == "Subs")) { navigateToScreenAnimated("Subs") }
-        addMenuBtn(T("MenuLogs"), active = (currentScreen == "Logs")) { navigateToScreenAnimated("Logs") }
-        addMenuBtn(T("MenuSpeed")) { showSpeedTestDialog() }
-        addMenuBtn(T("MenuSettings")) { showSettingsDialog() }
-        addMenuBtn(T("MenuTutorial")) { showTutorialStep(1) }
-        addMenuBtn(T("MenuCheckUpdate"), emerald = true) { manualCheckForUpdate() }
-        addMenuBtn(T("MenuLogout"), danger = true) { performLogout(notifyServerLogout = true) }
 
-        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dlg.show()
-        animateDialogCardEntrance(container)
+        addNavRow(
+            iconKind = "usage",
+            orbBgHex = "#22FFA640",
+            orbBorderHex = "#4DFFA640",
+            iconColorHex = "#F97316",
+            title = cleanNavTitleText(T("MenuUsage")),
+            active = (currentScreen == "Usage")
+        ) { navigateToScreenAnimated("Usage") }
+
+        if (vault.account?.isSubUser != true) {
+            val slotTxt = vault.account?.takeIf { it.maxSubUsers > 0 }?.let { "${it.activeSubUsersCount}/${it.maxSubUsers}" }
+                ?: cachedSubUsersOverview?.takeIf { it.maxSubUsers > 0 }?.let { "${it.activeSubUsersCount}/${it.maxSubUsers}" }
+                ?: "PRO"
+            addNavRow(
+                iconKind = "subusers",
+                orbBgHex = "#22C084FC",
+                orbBorderHex = "#4DC084FC",
+                iconColorHex = "#A855F7",
+                title = cleanNavTitleText(T("MenuSubUsers")),
+                active = (currentScreen == "SubUsers"),
+                badgeText = slotTxt,
+                badgeBgHex = "#20C084FC",
+                badgeBorderHex = "#48C084FC",
+                badgeFgHex = if (currentScreen == "SubUsers") "#FFFFFF" else (if (light) "#7E22CE" else "#E9D5FF")
+            ) { navigateToScreenAnimated("SubUsers") }
+        }
+
+        addNavRow(
+            iconKind = "extsubs",
+            orbBgHex = "#2060A5FA",
+            orbBorderHex = "#4860A5FA",
+            iconColorHex = "#3B82F6",
+            title = cleanNavTitleText(T("MenuExtSubs")),
+            active = (currentScreen == "Subs")
+        ) { navigateToScreenAnimated("Subs") }
+
+        // Divider + Section 2: Tools & System
+        navCol.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor(borderCol))
+            alpha = 0.65f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
+                setMargins(dp(6f), dp(5f), dp(6f), dp(5f))
+            }
+        })
+        val sec2 = makeSecHeader(if (isFa) "ابزارها و سامانه" else "TOOLS & SYSTEM", topDp = 0f)
+        navCol.addView(sec2)
+        cascadeViews.add(sec2)
+
+        addNavRow(
+            iconKind = "speed",
+            orbBgHex = "#2022D3EE",
+            orbBorderHex = "#4522D3EE",
+            iconColorHex = "#06B6D4",
+            title = cleanNavTitleText(T("MenuSpeed"))
+        ) { showSpeedTestDialog() }
+
+        addNavRow(
+            iconKind = "logs",
+            orbBgHex = "#2294A3B8",
+            orbBorderHex = "#4594A3B8",
+            iconColorHex = "#64748B",
+            title = cleanNavTitleText(T("MenuLogs")),
+            active = (currentScreen == "Logs")
+        ) { navigateToScreenAnimated("Logs") }
+
+        addNavRow(
+            iconKind = "settings",
+            orbBgHex = "#20A78BFA",
+            orbBorderHex = "#45A78BFA",
+            iconColorHex = "#8B5CF6",
+            title = cleanNavTitleText(T("MenuSettings"))
+        ) { showSettingsDialog() }
+
+        addNavRow(
+            iconKind = "tutorial",
+            orbBgHex = "#20FBBF24",
+            orbBorderHex = "#45FBBF24",
+            iconColorHex = "#F59E0B",
+            title = cleanNavTitleText(T("MenuTutorial"))
+        ) { showTutorialStep(1) }
+
+        navScroll.addView(navCol)
+        innerCol.addView(navScroll)
+
+        // ROW 2: Pinned Compact 2-Column Footer Dock (Update + Logout)
+        val footerWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        footerWrap.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor(borderCol))
+            alpha = 0.7f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
+                setMargins(dp(2f), dp(6f), dp(2f), dp(8f))
+            }
+        })
+        val footerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        footerRow.addView(
+            makeChip(
+                if (isFa) "↻ بررسی آپدیت" else "↻ Check Update",
+                if (light) "#1610B981" else "#142ACC8A",
+                if (light) "#34D399" else "#4834D399",
+                if (light) "#059669" else "#6EE7B7"
+            ).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setPadding(dp(8f), 0, dp(8f), 0)
+                layoutParams = LinearLayout.LayoutParams(0, dp(35f), 1.22f).apply {
+                    marginEnd = dp(7f)
+                }
+                setOnClickListener {
+                    closeSideNavigationDrawer(animated = true)
+                    manualCheckForUpdate()
+                }
+            }
+        )
+        footerRow.addView(
+            makeChip(
+                "⎋ ${cleanNavTitleText(T("MenuLogout"))}",
+                if (light) "#14F43F5E" else "#14FB7185",
+                if (light) "#FB7185" else "#48FB7185",
+                if (light) "#E11D48" else "#FB7185"
+            ).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setPadding(dp(8f), 0, dp(8f), 0)
+                layoutParams = LinearLayout.LayoutParams(0, dp(35f), 0.95f)
+                setOnClickListener {
+                    closeSideNavigationDrawer(animated = false)
+                    performLogout(notifyServerLogout = true)
+                }
+            }
+        )
+        footerWrap.addView(footerRow)
+        innerCol.addView(footerWrap)
+        cascadeViews.add(footerWrap)
+
+        drawerSheetCard.addView(innerCol)
+        return cascadeViews
+    }
+
+    private fun openSideNavigationDrawer() {
+        if (!::drawerOverlay.isInitialized) return
+        val cascadeTargets = populateSideDrawerContent()
+        isDrawerOpen = true
+
+        drawerOverlay.visibility = View.VISIBLE
+        drawerBackdropView.animate().cancel()
+        drawerSheetCard.animate().cancel()
+        mainContentStack.animate().cancel()
+
+        drawerBackdropView.alpha = 0f
+        drawerBackdropView.animate()
+            .alpha(1f)
+            .setDuration(215L)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .start()
+
+        mainContentStack.animate()
+            .scaleX(0.972f)
+            .scaleY(0.972f)
+            .setDuration(260L)
+            .setInterpolator(DecelerateInterpolator(1.6f))
+            .start()
+
+        drawerSheetCard.translationX = -dp(315f).toFloat()
+        drawerSheetCard.scaleX = 0.985f
+        drawerSheetCard.scaleY = 0.985f
+        drawerSheetCard.animate()
+            .translationX(0f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(285L)
+            .setInterpolator(OvershootInterpolator(0.55f))
+            .start()
+
+        val itemEase = DecelerateInterpolator(1.6f)
+        for ((idx, item) in cascadeTargets.withIndex()) {
+            item.animate().cancel()
+            item.alpha = 0f
+            item.translationX = -dp(16f).toFloat()
+            item.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setStartDelay(22L + idx * 16L)
+                .setDuration(205L)
+                .setInterpolator(itemEase)
+                .start()
+        }
+    }
+
+    private fun closeSideNavigationDrawer(animated: Boolean = true) {
+        if (!::drawerOverlay.isInitialized) return
+        isDrawerOpen = false
+        drawerBackdropView.animate().cancel()
+        drawerSheetCard.animate().cancel()
+        mainContentStack.animate().cancel()
+
+        if (!animated || drawerOverlay.visibility != View.VISIBLE) {
+            mainContentStack.scaleX = 1f
+            mainContentStack.scaleY = 1f
+            drawerBackdropView.alpha = 0f
+            drawerSheetCard.translationX = 0f
+            drawerSheetCard.scaleX = 1f
+            drawerSheetCard.scaleY = 1f
+            drawerOverlay.visibility = View.GONE
+            return
+        }
+
+        mainContentStack.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(195L)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .start()
+
+        drawerBackdropView.animate()
+            .alpha(0f)
+            .setDuration(180L)
+            .start()
+
+        drawerSheetCard.animate()
+            .translationX(-dp(310f).toFloat())
+            .scaleX(0.985f)
+            .scaleY(0.985f)
+            .setDuration(180L)
+            .setInterpolator(AccelerateInterpolator(1.3f))
+            .withEndAction {
+                if (!isDrawerOpen) {
+                    drawerOverlay.visibility = View.GONE
+                    drawerSheetCard.translationX = 0f
+                    drawerSheetCard.scaleX = 1f
+                    drawerSheetCard.scaleY = 1f
+                }
+            }
+            .start()
     }
 
     private var isCheckingUpdateManual = false

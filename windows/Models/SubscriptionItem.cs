@@ -124,13 +124,16 @@ public class SubscriptionItem : INotifyPropertyChanged
 
     public static string FormatBytes(long bytes)
     {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
         if (bytes < 1024) return $"{bytes} B";
         double kb = bytes / 1024.0;
-        if (kb < 1024) return $"{kb:F1} KB";
+        if (kb < 1024) return $"{kb.ToString("F1", inv)} KB";
         double mb = kb / 1024.0;
-        if (mb < 1024) return $"{mb:F1} MB";
+        if (mb < 1024) return $"{mb.ToString("F1", inv)} MB";
         double gb = mb / 1024.0;
-        return $"{gb:F2} GB";
+        if (gb < 1000) return $"{gb.ToString("F2", inv)} GB";
+        double tb = gb / 1024.0;
+        return $"{tb.ToString("F2", inv)} TB";
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

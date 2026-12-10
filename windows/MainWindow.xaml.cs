@@ -414,7 +414,21 @@ public partial class MainWindow : Window
         LiveSpeedGauge.IsLightMode = _settings.IsLightTheme;
         HeroSlideDisconnect.IsLightMode = _settings.IsLightTheme;
         MenuCheckUpdateBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#6EE7B7");
-        MenuCheckUpdateBtn.BorderBrush = BrushHex(_settings.IsLightTheme ? "#34D399" : "#4D34D399");
+        MenuCheckUpdateBtn.BorderBrush = BrushHex(_settings.IsLightTheme ? "#34D399" : "#4834D399");
+        MenuCheckUpdateBtn.Background = BrushHex(_settings.IsLightTheme ? "#1610B981" : "#142ACC8A");
+        MenuLogoutBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#E11D48" : "#FB7185");
+        MenuLogoutBtn.BorderBrush = BrushHex(_settings.IsLightTheme ? "#FB7185" : "#48FB7185");
+        MenuLogoutBtn.Background = BrushHex(_settings.IsLightTheme ? "#14F43F5E" : "#14FB7185");
+        if (DrawerDeviceCodeText != null)
+            DrawerDeviceCodeText.Foreground = BrushHex(_settings.IsLightTheme ? "#4F46E5" : "#C4B5FD");
+        if (DrawerCopyHintText != null)
+            DrawerCopyHintText.Foreground = BrushHex(_settings.IsLightTheme ? "#4338CA" : "#818CF8");
+        if (DrawerServersCountText != null)
+            DrawerServersCountText.Foreground = BrushHex(_settings.IsLightTheme ? "#0284C7" : "#7DD3FC");
+        if (DrawerAiPillText != null)
+            DrawerAiPillText.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#6EE7B7");
+        if (DrawerSubUsersSlotText != null)
+            DrawerSubUsersSlotText.Foreground = BrushHex(_settings.IsLightTheme ? "#7E22CE" : "#E9D5FF");
         AiRadarToolbarBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#34D399");
         foreach (var aiCard in _aiMatrixCards)
             aiCard.SetLanguageAndTheme(_settings.Language, _settings.IsLightTheme);
@@ -459,24 +473,36 @@ public partial class MainWindow : Window
         UpdateAllSubsBtn.Content = T("UpdateExtSubs");
         AddExtSubBtn.Content = T("AddExtSub");
 
-        HamburgerDrawerCard.HorizontalAlignment = isFa
-            ? System.Windows.HorizontalAlignment.Right
-            : System.Windows.HorizontalAlignment.Left;
-        MenuHeaderSubtitle.Text = $"{T("MenuTitle")} • v{AppSettings.CurrentVersionName} ({AppSettings.CurrentVersionCode})";
-        MenuHomeBtn.Content = isFa ? "🏠 صفحه اصلی اتصال" : "🏠 Home Connection";
-        MenuServersBtn.Content = T("MenuServers");
-        MenuAiRadarBtn.Content = T("MenuAiRadar");
-        MenuUsageAnalyticsBtn.Content = T("MenuUsageAnalytics");
-        MenuExtSubsBtn.Content = T("MenuExtSubs");
+        DrawerContentFlowGrid.FlowDirection = isFa
+            ? System.Windows.FlowDirection.RightToLeft
+            : System.Windows.FlowDirection.LeftToRight;
+        string chev = isFa ? "‹" : "›";
+        MenuUsageChev.Text = chev;
+        MenuExtSubsChev.Text = chev;
+        MenuSpeedChev.Text = chev;
+        MenuLogsChev.Text = chev;
+        MenuSettingsChev.Text = chev;
+        MenuTutorialChev.Text = chev;
+        DrawerSecNavText.Text = isFa ? "ناوبری اصلی" : "MAIN NAVIGATION";
+        DrawerSecToolsText.Text = isFa ? "ابزارها و سامانه" : "TOOLS & SYSTEM";
+        DrawerCopyHintText.Text = isFa ? "کپی" : "COPY";
+
+        MenuHeaderSubtitle.Text = $"{T("MenuTitle")} • \u200Ev{AppSettings.CurrentVersionName} ({AppSettings.CurrentVersionCode})\u200E";
+        MenuHomeLbl.Text = isFa ? "صفحه اصلی اتصال" : "Home Connection";
+        MenuServersLbl.Text = CleanNavTitle(T("MenuServers"));
+        MenuAiLbl.Text = CleanNavTitle(T("MenuAiRadar"));
+        MenuUsageLbl.Text = CleanNavTitle(T("MenuUsageAnalytics"));
+        MenuExtSubsLbl.Text = CleanNavTitle(T("MenuExtSubs"));
         ApplyUsageAnalyticsLocalization();
         ApplySubUsersLocalization();
-        MenuSubUsersBtn.Content = T("MenuSubUsers");
-        MenuLogsBtn.Content = T("MenuLogs");
-        MenuSpeedTestBtn.Content = T("MenuSpeedTest");
-        MenuSettingsBtn.Content = T("MenuSettings");
-        MenuTutorialBtn.Content = T("MenuTutorial");
-        MenuCheckUpdateBtn.Content = T("MenuCheckUpdate");
-        MenuLogoutBtn.Content = T("MenuLogout");
+        MenuSubUsersLbl.Text = CleanNavTitle(T("MenuSubUsers"));
+        MenuLogsLbl.Text = CleanNavTitle(T("MenuLogs"));
+        MenuSpeedTestLbl.Text = CleanNavTitle(T("MenuSpeedTest"));
+        MenuSettingsLbl.Text = CleanNavTitle(T("MenuSettings"));
+        MenuTutorialLbl.Text = CleanNavTitle(T("MenuTutorial"));
+        MenuCheckUpdateLbl.Text = isFa ? "بررسی آپدیت" : "Check Update";
+        MenuLogoutLbl.Text = CleanNavTitle(T("MenuLogout"));
+        RefreshDrawerDynamicTelemetry();
 
         AiRadarTitleText.Text = T("AiRadarTitle");
         AiPickServerChipText.Text = T("AiPickServer");
@@ -1115,21 +1141,43 @@ public partial class MainWindow : Window
         if (acc == null)
         {
             AccountUserText.Text = "—";
-            AccountQuotaText.Text = "0.00 GB / ∞";
+            DrawerAccountUserText.Text = "—";
+            AccountQuotaText.Text = "0 MB / ∞";
             HomeAccountQuotaText.Text = "0.00 GB / ∞";
             HomeAccountPctText.Text = "";
             AccountExpiryBadge.Text = isFa ? "نامحدود" : "Unlimited";
+            DrawerExpiryMiniText.Text = isFa ? "نامحدود" : "Unlimited";
             AccountQuotaBar.Value = 0;
             HomeAccountQuotaBar.Value = 0;
+            RefreshDrawerDynamicTelemetry();
             return;
         }
 
-        AccountUserText.Text = string.IsNullOrWhiteSpace(acc.AppUsername) ? acc.PgUsername : acc.AppUsername;
+        string uName = string.IsNullOrWhiteSpace(acc.AppUsername) ? acc.PgUsername : acc.AppUsername;
+        AccountUserText.Text = uName;
+        DrawerAccountUserText.Text = uName;
 
+        if (acc.IsSubUser)
+        {
+            DrawerRoleBadgeText.Text = isFa ? "👤 زیرمجموعه" : "👤 Sub-User";
+            DrawerRoleBadgeText.Foreground = BrushHex(_settings.IsLightTheme ? "#0369A1" : "#7DD3FC");
+            DrawerRoleBadgeBorder.Background = BrushHex("#1E38BDF8");
+            DrawerRoleBadgeBorder.BorderBrush = BrushHex("#4838BDF8");
+        }
+        else
+        {
+            DrawerRoleBadgeText.Text = isFa ? "👑 ادمین لینک" : "👑 Link Owner";
+            DrawerRoleBadgeText.Foreground = BrushHex(_settings.IsLightTheme ? "#7E22CE" : "#D8B4FE");
+            DrawerRoleBadgeBorder.Background = BrushHex("#1FA855F7");
+            DrawerRoleBadgeBorder.BorderBrush = BrushHex("#4DA855F7");
+        }
+
+        double pctDisplay = 0;
         if (acc.TotalBytes > 0)
         {
             string qStr = $"{SubscriptionItem.FormatBytes(acc.UsedBytes)} / {SubscriptionItem.FormatBytes(acc.TotalBytes)}";
             double pct = Math.Clamp((double)acc.UsedBytes / acc.TotalBytes * 100.0, 0, 100);
+            pctDisplay = pct;
             AccountQuotaText.Text = qStr;
             HomeAccountQuotaText.Text = qStr;
             HomeAccountPctText.Text = $"{(int)Math.Round(pct)}%";
@@ -1164,16 +1212,24 @@ public partial class MainWindow : Window
                 AccountExpiryPill.Background = BrushHex("#24FF5C5C");
                 AccountExpiryPill.BorderBrush = BrushHex("#66FF5C5C");
                 HomeAccDot.Fill = BrushHex("#FF5C5C");
+                DrawerAccStatusDot.Fill = BrushHex("#FF5C5C");
+                DrawerExpiryMiniText.Text = T("Expired");
+                DrawerExpiryMiniText.Foreground = BrushHex("#FF5C5C");
             }
             else
             {
                 int days = (int)Math.Ceiling(diff.TotalDays);
                 AccountExpiryBadge.Text = isFa ? $"{days} روز باقی‌مانده" : $"{days} days left";
                 bool low = days <= 5;
-                AccountExpiryBadge.Foreground = BrushHex(low ? "#FF9E2C" : "#4CD08A");
+                var statusHex = low ? "#FF9E2C" : "#4CD08A";
+                AccountExpiryBadge.Foreground = BrushHex(statusHex);
                 AccountExpiryPill.Background = BrushHex(low ? "#24FF9E2C" : "#1E4CD08A");
                 AccountExpiryPill.BorderBrush = BrushHex(low ? "#66FF9E2C" : "#554CD08A");
-                HomeAccDot.Fill = BrushHex(low ? "#FF9E2C" : "#4CD08A");
+                HomeAccDot.Fill = BrushHex(statusHex);
+                DrawerAccStatusDot.Fill = BrushHex(statusHex);
+                string pctSuffix = acc.TotalBytes > 0 ? $" • \u200E{(int)Math.Round(pctDisplay)}%\u200E" : "";
+                DrawerExpiryMiniText.Text = (isFa ? $"{days} روز" : $"{days}d") + pctSuffix;
+                DrawerExpiryMiniText.Foreground = BrushHex(_settings.IsLightTheme && !low ? "#059669" : statusHex);
             }
         }
         else
@@ -1183,7 +1239,13 @@ public partial class MainWindow : Window
             AccountExpiryPill.Background = BrushHex("#1E4CD08A");
             AccountExpiryPill.BorderBrush = BrushHex("#554CD08A");
             HomeAccDot.Fill = BrushHex("#4CD08A");
+            DrawerAccStatusDot.Fill = BrushHex("#4CD08A");
+            string pctSuffix = acc.TotalBytes > 0 ? $"{(int)Math.Round(pctDisplay)}%" : T("QuotaUnlimited");
+            DrawerExpiryMiniText.Text = pctSuffix;
+            DrawerExpiryMiniText.Foreground = BrushHex("#4CD08A");
         }
+
+        RefreshDrawerDynamicTelemetry();
     }
 
     #endregion
@@ -3185,25 +3247,82 @@ public partial class MainWindow : Window
         _ => HomeViewGrid
     };
 
+    private static string CleanNavTitle(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string s = raw.Trim();
+        int sp = s.IndexOf(' ');
+        if (sp > 0 && sp <= 3 && !char.IsLetterOrDigit(s[0]))
+            return s[(sp + 1)..].Trim();
+        return s;
+    }
+
+    private void RefreshDrawerDynamicTelemetry()
+    {
+        if (DrawerServersCountText != null)
+            DrawerServersCountText.Text = _allProfiles.Count.ToString();
+
+        if (DrawerHomeLiveBadge != null && DrawerHomeLiveText != null)
+        {
+            if (_isConnected)
+            {
+                DrawerHomeLiveBadge.Visibility = Visibility.Visible;
+                DrawerHomeLiveText.Text = _settings.Language == "fa" ? "● متصل" : "● LIVE";
+            }
+            else
+            {
+                DrawerHomeLiveBadge.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        if (DrawerSubUsersSlotText != null)
+        {
+            var acc = _vault.Account;
+            if (acc is { MaxSubUsers: > 0 })
+                DrawerSubUsersSlotText.Text = $"{acc.ActiveSubUsersCount}/{acc.MaxSubUsers}";
+            else if (_cachedSubUsersOverview is { MaxSubUsers: > 0 } dto)
+                DrawerSubUsersSlotText.Text = $"{dto.ActiveSubUsersCount}/{dto.MaxSubUsers}";
+            else
+                DrawerSubUsersSlotText.Text = "PRO";
+        }
+    }
+
     private void UpdateTabButtonsStyle(string tab)
     {
         _activeTabName = tab;
         var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
-        void SetBtn(Button b, bool active)
+        var primaryText = (SolidColorBrush)FindResource("ThemeTextPrimary");
+
+        TabFavBtn.Background = _favoritesOnlyTab ? accentGrad : (SolidColorBrush)FindResource("ThemeBgCardElevated");
+        TabFavBtn.Foreground = _favoritesOnlyTab ? Brushes.White : primaryText;
+        TabFavBtn.BorderBrush = _favoritesOnlyTab ? BrushHex("#818CF8") : (SolidColorBrush)FindResource("ThemeBorder");
+
+        void SetNavRow(Button b, Border activeBar, TextBlock lbl, bool active)
         {
-            b.Background = active ? accentGrad : (SolidColorBrush)FindResource("ThemeBgCardElevated");
-            b.Foreground = active ? Brushes.White : (SolidColorBrush)FindResource("ThemeTextPrimary");
-            b.BorderBrush = active ? BrushHex("#818CF8") : (SolidColorBrush)FindResource("ThemeBorder");
+            b.Tag = active ? "Active" : null;
+            activeBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            lbl.FontWeight = active ? FontWeights.ExtraBold : FontWeights.SemiBold;
+            if (active)
+            {
+                b.Background = accentGrad;
+                b.Foreground = Brushes.White;
+                b.BorderBrush = BrushHex("#88818CF8");
+            }
+            else
+            {
+                b.ClearValue(BackgroundProperty);
+                b.ClearValue(BorderBrushProperty);
+                b.Foreground = primaryText;
+            }
         }
 
-        SetBtn(TabFavBtn, _favoritesOnlyTab);
-        SetBtn(MenuHomeBtn, tab == "Home");
-        SetBtn(MenuServersBtn, tab is "All" or "Fav" or "Servers");
-        SetBtn(MenuAiRadarBtn, tab == "AiRadar");
-        SetBtn(MenuUsageAnalyticsBtn, tab == "Usage");
-        SetBtn(MenuSubUsersBtn, tab == "SubUsers");
-        SetBtn(MenuExtSubsBtn, tab == "Subs");
-        SetBtn(MenuLogsBtn, tab == "Logs");
+        SetNavRow(MenuHomeBtn, MenuHomeActiveBar, MenuHomeLbl, tab == "Home");
+        SetNavRow(MenuServersBtn, MenuServersActiveBar, MenuServersLbl, tab is "All" or "Fav" or "Servers");
+        SetNavRow(MenuAiRadarBtn, MenuAiActiveBar, MenuAiLbl, tab == "AiRadar");
+        SetNavRow(MenuUsageAnalyticsBtn, MenuUsageActiveBar, MenuUsageLbl, tab == "Usage");
+        SetNavRow(MenuSubUsersBtn, MenuSubUsersActiveBar, MenuSubUsersLbl, tab == "SubUsers");
+        SetNavRow(MenuExtSubsBtn, MenuExtSubsActiveBar, MenuExtSubsLbl, tab == "Subs");
+        SetNavRow(MenuLogsBtn, MenuLogsActiveBar, MenuLogsLbl, tab == "Logs");
     }
 
     private void HighlightActiveTab(string tab)
@@ -3924,52 +4043,149 @@ public partial class MainWindow : Window
     private void TabSubs_Click(object sender, RoutedEventArgs e) => NavigateToTabAnimated("Subs");
     private void TabLogs_Click(object sender, RoutedEventArgs e) => NavigateToTabAnimated("Logs");
 
-    // ==================== HAMBURGER MENU (☰) HANDLERS ====================
+    // ==================== HAMBURGER MENU (☰) KINETIC DRAWER HANDLERS ====================
+    private FrameworkElement[] GetDrawerCascadeTargets() => new FrameworkElement[]
+    {
+        DrawerProfileCard,
+        DrawerSecNavText,
+        MenuHomeBtn,
+        MenuServersBtn,
+        MenuAiRadarBtn,
+        MenuUsageAnalyticsBtn,
+        MenuSubUsersBtn,
+        MenuExtSubsBtn,
+        DrawerSecToolsText,
+        MenuSpeedTestBtn,
+        MenuLogsBtn,
+        MenuSettingsBtn,
+        MenuTutorialBtn,
+        DrawerFooterDock
+    };
+
+    private void ResetDrawerCascadeElements()
+    {
+        foreach (var el in GetDrawerCascadeTargets())
+        {
+            if (el == null) continue;
+            el.BeginAnimation(OpacityProperty, null);
+            el.Opacity = 1.0;
+            if (el.RenderTransform is TranslateTransform tt)
+            {
+                tt.BeginAnimation(TranslateTransform.XProperty, null);
+                tt.X = 0.0;
+            }
+        }
+    }
+
     private void OpenHamburgerMenu_Click(object sender, RoutedEventArgs e)
     {
+        RefreshDrawerDynamicTelemetry();
         UpdateTabButtonsStyle(_activeTabName);
+
         if (_suppressAnimations)
         {
             HamburgerMenuOverlay.BeginAnimation(OpacityProperty, null);
             HamburgerMenuOverlay.Opacity = 1.0;
             ResetStageElement(HamburgerDrawerCard);
+            ResetDrawerCascadeElements();
             HamburgerMenuOverlay.Visibility = Visibility.Visible;
             return;
         }
 
+        // 1) Fade in backdrop scrim
         HamburgerMenuOverlay.BeginAnimation(OpacityProperty, null);
         HamburgerMenuOverlay.Opacity = 0.0;
         HamburgerMenuOverlay.Visibility = Visibility.Visible;
-        HamburgerMenuOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)));
+        var scrimEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+        HamburgerMenuOverlay.BeginAnimation(
+            OpacityProperty,
+            new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(215)) { EasingFunction = scrimEase });
 
+        // 2) Subtle depth push-back on underlying active page
+        var bgPanel = GetPanelForTab(_activeTabName);
+        var (bgSc, _) = EnsureStageTransform(bgPanel);
+        bgSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.974, TimeSpan.FromMilliseconds(260)) { EasingFunction = scrimEase });
+        bgSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.974, TimeSpan.FromMilliseconds(260)) { EasingFunction = scrimEase });
+
+        // 3) Damped spring slide-in of drawer dock from left edge (-305 -> 0)
         var (sc, tr) = EnsureStageTransform(HamburgerDrawerCard);
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(56.0, 0.0, TimeSpan.FromMilliseconds(235)) { EasingFunction = ease });
-        sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.97, 1.0, TimeSpan.FromMilliseconds(235)) { EasingFunction = ease });
-        sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.97, 1.0, TimeSpan.FromMilliseconds(235)) { EasingFunction = ease });
+        var springEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.12 };
+        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-305.0, 0.0, TimeSpan.FromMilliseconds(285)) { EasingFunction = springEase });
+        sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.985, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = scrimEase });
+        sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.985, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = scrimEase });
+
+        // 4) Staggered dealt cascade entrance of profile card, nav rows & footer dock
+        int visibleIdx = 0;
+        foreach (var el in GetDrawerCascadeTargets())
+        {
+            if (el == null || el.Visibility != Visibility.Visible) continue;
+            el.BeginAnimation(OpacityProperty, null);
+            el.Opacity = 0.0;
+            if (el.RenderTransform is not TranslateTransform itemTt || itemTt.IsFrozen)
+            {
+                itemTt = new TranslateTransform();
+                el.RenderTransform = itemTt;
+            }
+            itemTt.BeginAnimation(TranslateTransform.XProperty, null);
+            itemTt.X = -16.0;
+
+            var delay = TimeSpan.FromMilliseconds(24 + visibleIdx * 16);
+            var dur = TimeSpan.FromMilliseconds(205);
+            el.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, dur)
+            {
+                BeginTime = delay,
+                EasingFunction = scrimEase
+            });
+            itemTt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-16.0, 0.0, dur)
+            {
+                BeginTime = delay,
+                EasingFunction = scrimEase
+            });
+            visibleIdx++;
+        }
+    }
+
+    private void DismissHamburgerDrawerImmediate()
+    {
+        ResetStageElement(GetPanelForTab(_activeTabName));
+        HamburgerMenuOverlay.BeginAnimation(OpacityProperty, null);
+        HamburgerMenuOverlay.Opacity = 1.0;
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        ResetStageElement(HamburgerDrawerCard);
+        ResetDrawerCascadeElements();
     }
 
     private void CloseHamburgerDrawerAnimated()
     {
         if (_suppressAnimations || HamburgerMenuOverlay.Visibility != Visibility.Visible)
         {
-            HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+            DismissHamburgerDrawerImmediate();
             return;
         }
 
-        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
-        var (sc, tr) = EnsureStageTransform(HamburgerDrawerCard);
-        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0.0, 46.0, TimeSpan.FromMilliseconds(155)) { EasingFunction = ease });
-        sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.975, TimeSpan.FromMilliseconds(155)) { EasingFunction = ease });
-        sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.975, TimeSpan.FromMilliseconds(155)) { EasingFunction = ease });
+        var outEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var inEase = new CubicEase { EasingMode = EasingMode.EaseIn };
 
-        var fade = new DoubleAnimation(HamburgerMenuOverlay.Opacity, 0.0, TimeSpan.FromMilliseconds(155));
+        // Restore underlying page scale smoothly
+        var bgPanel = GetPanelForTab(_activeTabName);
+        var (bgSc, _) = EnsureStageTransform(bgPanel);
+        bgSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(bgSc.ScaleX, 1.0, TimeSpan.FromMilliseconds(190)) { EasingFunction = outEase });
+        bgSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(bgSc.ScaleY, 1.0, TimeSpan.FromMilliseconds(190)) { EasingFunction = outEase });
+
+        // Glide drawer back off-screen to the left (0 -> -295)
+        var (sc, tr) = EnsureStageTransform(HamburgerDrawerCard);
+        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0.0, -295.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = inEase });
+        sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.985, TimeSpan.FromMilliseconds(180)) { EasingFunction = inEase });
+        sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.985, TimeSpan.FromMilliseconds(180)) { EasingFunction = inEase });
+
+        var fade = new DoubleAnimation(HamburgerMenuOverlay.Opacity, 0.0, TimeSpan.FromMilliseconds(180));
         fade.Completed += (_, _) =>
         {
             HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
             HamburgerMenuOverlay.BeginAnimation(OpacityProperty, null);
             HamburgerMenuOverlay.Opacity = 1.0;
             ResetStageElement(HamburgerDrawerCard);
+            ResetDrawerCascadeElements();
         };
         HamburgerMenuOverlay.BeginAnimation(OpacityProperty, fade);
     }
@@ -3985,29 +4201,25 @@ public partial class MainWindow : Window
 
     private void MenuHome_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         NavigateToTabAnimated("Home");
     }
 
     private void MenuServers_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         NavigateToTabAnimated("Servers");
     }
 
     private void MenuAiRadar_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         OpenAiRadarForProfile(_connectedProfile ?? _selectedProfile ?? _allProfiles.FirstOrDefault(), autoStart: false, returnTab: "Home");
     }
 
     private void MenuUsageAnalytics_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         RefreshUsageAnalyticsUi();
         NavigateToTabAnimated("Usage");
     }
@@ -4015,43 +4227,37 @@ public partial class MainWindow : Window
     private void MenuSubUsers_Click(object sender, RoutedEventArgs e)
     {
         if (_vault.Account is { IsSubUser: true }) return;
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         NavigateToTabAnimated("SubUsers");
     }
 
     private void MenuExtSubs_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         NavigateToTabAnimated("Subs");
     }
 
     private void MenuLogs_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         NavigateToTabAnimated("Logs");
     }
 
     private void MenuSpeedTest_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         OpenSpeedTestModal_Click(sender, e);
     }
 
     private void MenuSettings_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         OpenSettings_Click(sender, e);
     }
 
     private void MenuTutorial_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         ShowTutorialStep(1);
     }
 
@@ -4063,8 +4269,7 @@ public partial class MainWindow : Window
 
     private async void MenuLogout_Click(object sender, RoutedEventArgs e)
     {
-        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
-        ResetStageElement(HamburgerDrawerCard);
+        DismissHamburgerDrawerImmediate();
         await PerformLogoutAsync();
     }
 
@@ -5065,6 +5270,34 @@ public partial class MainWindow : Window
             UpdateLayout();
             PositionTutorialSpotlight();
         }
+        else if (viewMode.StartsWith("drawer", StringComparison.OrdinalIgnoreCase))
+        {
+            if (viewMode.Contains("light", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.IsLightTheme = true;
+                ApplyThemePalette();
+            }
+            if (viewMode.Contains("en", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.Language = "en";
+                ApplyLocalization();
+            }
+            _vault.Account = new AccountQuotaInfo
+            {
+                AppUsername = "mowjiii",
+                PgUsername = "18911",
+                UsedBytes = 11863L * 1073741824L,
+                TotalBytes = 14990L * 1073741824L,
+                ExpireUnix = DateTimeOffset.Now.AddDays(311).ToUnixTimeSeconds(),
+                IsSubUser = false,
+                CanManageSubUsers = true,
+                MaxSubUsers = 3,
+                ActiveSubUsersCount = 2
+            };
+            UpdateAccountQuotaUi();
+            HighlightActiveTab("Home");
+            OpenHamburgerMenu_Click(this, new RoutedEventArgs());
+        }
     }
 
     internal void ForceCleanDisposeForTest()
@@ -5840,7 +6073,7 @@ public partial class MainWindow : Window
         if (LoginDeviceCodeText != null)
             LoginDeviceCodeText.Text = $"🔑 {prefix} {AppSettings.HardwareDeviceCode}";
         if (DrawerDeviceCodeText != null)
-            DrawerDeviceCodeText.Text = $"🔑 {AppSettings.HardwareDeviceCode} • v{AppSettings.CurrentVersionName}";
+            DrawerDeviceCodeText.Text = $"🔑 {AppSettings.HardwareDeviceCode}";
     }
 
     private void CopyHardwareDeviceCode_Click(object sender, MouseButtonEventArgs e)

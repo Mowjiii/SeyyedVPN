@@ -3771,199 +3771,530 @@
                     </Grid>
 
                     <!-- ===================================================================== -->
-                    <!-- SLIDE-OVER NAVIGATION DRAWER (Account Details + All Pages)            -->
+                    <!-- SLIDE-OVER KINETIC NAVIGATION DRAWER (Modern Glass Dock + Cascade UI) -->
                     <!-- ===================================================================== -->
                     <Grid x:Name="HamburgerMenuOverlay"
+                          FlowDirection="LeftToRight"
                           Background="{DynamicResource ThemeOverlayBg}"
                           MouseLeftButtonDown="HamburgerBackdrop_MouseLeftButtonDown"
                           Visibility="Collapsed">
                         <Border x:Name="HamburgerDrawerCard"
-                                Width="278"
-                                HorizontalAlignment="Right"
-                                Margin="14"
+                                Width="296"
+                                HorizontalAlignment="Left"
+                                Margin="10"
                                 CornerRadius="22"
                                 Background="{DynamicResource ThemeBgCard}"
-                                BorderBrush="#7C5CFC"
-                                BorderThickness="1.3"
-                                Padding="16">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <StackPanel>
-                                <Grid Margin="0,0,0,11">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Ellipse Width="38" Height="38" FlowDirection="LeftToRight" Stroke="#818CF8" StrokeThickness="1.3" Margin="0,0,10,0">
-                                            <Ellipse.Fill>
-                                                <ImageBrush ImageSource="pack://application:,,,/Assets/logo_192.png" Stretch="UniformToFill"/>
-                                            </Ellipse.Fill>
-                                        </Ellipse>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight">
-                                                <TextBlock Text="SEYYED" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13.5" FontWeight="ExtraBold"/>
-                                                <TextBlock Text="VPN" Foreground="#818CF8" FontSize="13.5" FontWeight="ExtraBold"/>
-                                            </StackPanel>
-                                            <TextBlock x:Name="MenuHeaderSubtitle" Text="منوی برنامه" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.5"/>
-                                        </StackPanel>
-                                    </StackPanel>
-                                    <Button Content="✕" Style="{StaticResource IconChromeBtn}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="CloseHamburgerMenu_Click"/>
-                                </Grid>
+                                BorderBrush="#4D818CF8"
+                                BorderThickness="1.2">
+                            <Border.Effect>
+                                <DropShadowEffect Color="#000000" BlurRadius="34" ShadowDepth="8" Opacity="0.68"/>
+                            </Border.Effect>
 
-                                <!-- Account Quota Summary Card inside Drawer -->
-                                <Border Background="{DynamicResource ThemeBgInput}"
-                                        BorderBrush="{DynamicResource ThemeBorder}"
-                                        BorderThickness="1"
-                                        CornerRadius="14"
-                                        Padding="11,9"
-                                        Margin="0,0,0,12">
-                                    <StackPanel>
-                                        <Grid Margin="0,0,0,5">
-                                            <TextBlock x:Name="AccountQuotaText"
-                                                       Text="0 GB / ∞"
-                                                       FlowDirection="LeftToRight"
-                                                       HorizontalAlignment="Left"
-                                                       Foreground="{DynamicResource ThemeTextSecondary}"
-                                                       FontFamily="Consolas"
-                                                       FontSize="11"/>
-                                            <Button Content="↻ Sync"
-                                                    FlowDirection="LeftToRight"
-                                                    Style="{StaticResource IconChromeBtn}"
-                                                    Foreground="#A78BFA"
-                                                    FontSize="10.5"
-                                                    Height="22"
-                                                    HorizontalAlignment="Right"
-                                                    Click="SyncAccount_Click"/>
-                                        </Grid>
-                                        <ProgressBar x:Name="AccountQuotaBar"
-                                                     Minimum="0" Maximum="100" Value="20"
-                                                     Height="4.5"
-                                                     Background="#22FFFFFF"
-                                                     Foreground="#7C5CFC"
-                                                     BorderThickness="0"/>
-                                        <Border Background="#16818CF8"
-                                                BorderBrush="#33818CF8"
-                                                BorderThickness="1"
-                                                CornerRadius="8"
-                                                Padding="8,3.5"
-                                                Margin="0,7,0,0"
-                                                Cursor="Hand"
-                                                ToolTip="کپی کد اختصاصی این دستگاه"
-                                                MouseLeftButtonUp="CopyHardwareDeviceCode_Click">
-                                            <TextBlock x:Name="DrawerDeviceCodeText"
-                                                       Text="🔑 SVPN-WIN-0000000000"
-                                                       FlowDirection="LeftToRight"
-                                                       HorizontalAlignment="Center"
-                                                       Foreground="#C4B5FD"
-                                                       FontFamily="Consolas"
-                                                       FontSize="10.2"
-                                                       FontWeight="Bold"/>
-                                        </Border>
-                                    </StackPanel>
+                            <Grid>
+                                <!-- Top Ambient Aurora Wash -->
+                                <Border CornerRadius="21,21,0,0"
+                                        Height="125"
+                                        VerticalAlignment="Top"
+                                        IsHitTestVisible="False">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0.85,1">
+                                            <GradientStop Color="#2B6D4AFF" Offset="0"/>
+                                            <GradientStop Color="#1438BDF8" Offset="0.52"/>
+                                            <GradientStop Color="#00000000" Offset="1"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
                                 </Border>
 
-                                <Button x:Name="MenuHomeBtn"
-                                        Content="🏠 صفحه اصلی اتصال"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        Padding="12,9"
-                                        Margin="0,0,0,6"
-                                        Click="MenuHome_Click"/>
+                                <Grid x:Name="DrawerContentFlowGrid"
+                                      FlowDirection="RightToLeft"
+                                      Margin="13,12,13,11">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
 
-                                <Button x:Name="MenuServersBtn"
-                                        Content="🌐 لیست سرورها"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        Padding="12,9"
-                                        Margin="0,0,0,6"
-                                        Click="MenuServers_Click"/>
+                                    <!-- ROW 0: Brand Header + Rich Account Identity Card -->
+                                    <StackPanel Grid.Row="0">
+                                        <Grid Margin="2,0,2,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
 
-                                <Button x:Name="MenuAiRadarBtn"
-                                        Content="✨ سیستم پایش هوش مصنوعی"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        BorderBrush="#5510A37F"
-                                        Padding="12,9"
-                                        Margin="0,0,0,6"
-                                        Click="MenuAiRadar_Click"/>
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border Width="36" Height="36"
+                                                        CornerRadius="11"
+                                                        Background="#226D4AFF"
+                                                        BorderBrush="#66818CF8"
+                                                        BorderThickness="1.2"
+                                                        Padding="2"
+                                                        Margin="0,0,9,0">
+                                                    <Ellipse FlowDirection="LeftToRight">
+                                                        <Ellipse.Fill>
+                                                            <ImageBrush ImageSource="pack://application:,,,/Assets/logo_192.png" Stretch="UniformToFill"/>
+                                                        </Ellipse.Fill>
+                                                    </Ellipse>
+                                                </Border>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Left">
+                                                        <TextBlock Text="SEYYED" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13.8" FontWeight="ExtraBold"/>
+                                                        <TextBlock Text="VPN" Foreground="#818CF8" FontSize="13.8" FontWeight="ExtraBold"/>
+                                                    </StackPanel>
+                                                    <TextBlock x:Name="MenuHeaderSubtitle"
+                                                               Text="منوی برنامه • v3.5.2"
+                                                               Foreground="{DynamicResource ThemeTextMuted}"
+                                                               FontSize="9.6"
+                                                               FontWeight="SemiBold"/>
+                                                </StackPanel>
+                                            </StackPanel>
 
-                                <Button x:Name="MenuUsageAnalyticsBtn"
-                                        Content="📊 آمار و نمودار مصرف"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        BorderBrush="#66FFA640"
-                                        Padding="12,9"
-                                        Margin="0,0,0,6"
-                                        Click="MenuUsageAnalytics_Click"/>
+                                            <Button Grid.Column="1"
+                                                    Width="30" Height="30"
+                                                    Padding="0"
+                                                    Style="{StaticResource FlatActionButton}"
+                                                    Background="{DynamicResource ThemeBgInput}"
+                                                    BorderBrush="{DynamicResource ThemeBorder}"
+                                                    VerticalAlignment="Center"
+                                                    Click="CloseHamburgerMenu_Click">
+                                                <Path Data="M 1,1 L 9,9 M 9,1 L 1,9"
+                                                      Stroke="{DynamicResource ThemeTextSecondary}"
+                                                      StrokeThickness="1.7"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round"
+                                                      Width="10" Height="10"
+                                                      Stretch="Fill"/>
+                                            </Button>
+                                        </Grid>
 
-                                <Button x:Name="MenuSubUsersBtn"
-                                        Content="👥 مدیریت کاربران زیرمجموعه"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        BorderBrush="#66A855F7"
-                                        Padding="12,9"
-                                        Margin="0,0,0,6"
-                                        Click="MenuSubUsers_Click"/>
+                                        <!-- Rich Account Identity & Smart Quota Card -->
+                                        <Border x:Name="DrawerProfileCard"
+                                                Background="{DynamicResource ThemeBgInput}"
+                                                BorderBrush="#3D818CF8"
+                                                BorderThickness="1"
+                                                CornerRadius="15"
+                                                Padding="11,9"
+                                                Margin="0,0,0,8">
+                                            <StackPanel>
+                                                <!-- Identity + Role Pill + Sync -->
+                                                <Grid Margin="0,0,0,6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
 
-                                <Button x:Name="MenuExtSubsBtn"
-                                        Content="📡 ساب دیگران"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        Padding="12,9"
-                                        Margin="0,0,0,6"
-                                        Click="MenuExtSubs_Click"/>
+                                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Ellipse x:Name="DrawerAccStatusDot"
+                                                                 Width="7.5" Height="7.5"
+                                                                 Fill="#2ACC8A"
+                                                                 VerticalAlignment="Center"
+                                                                 Margin="0,0,6,0"/>
+                                                        <TextBlock x:Name="DrawerAccountUserText"
+                                                                   Text="user"
+                                                                   FlowDirection="LeftToRight"
+                                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                                   FontSize="12.2"
+                                                                   FontWeight="ExtraBold"
+                                                                   VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   MaxWidth="115"/>
+                                                    </StackPanel>
 
-                                <Button x:Name="MenuLogsBtn"
-                                        Content="📜 وضعیت و گزارش اتصال"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        Padding="12,9"
-                                        Margin="0,0,0,6"
-                                        Click="MenuLogs_Click"/>
+                                                    <Border x:Name="DrawerRoleBadgeBorder"
+                                                            Grid.Column="1"
+                                                            CornerRadius="6"
+                                                            Background="#1FA855F7"
+                                                            BorderBrush="#4DA855F7"
+                                                            BorderThickness="1"
+                                                            Padding="6,1.5"
+                                                            Margin="5,0,5,0"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock x:Name="DrawerRoleBadgeText"
+                                                                   Text="👑 ادمین لینک"
+                                                                   Foreground="#D8B4FE"
+                                                                   FontSize="9.1"
+                                                                   FontWeight="Bold"/>
+                                                    </Border>
 
-                                <Button x:Name="MenuSpeedTestBtn"
-                                        Content="🚀 تست سرعت دانلود و آپلود"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        BorderBrush="#557C5CFC"
-                                        Padding="12,9"
-                                        Margin="0,0,0,6"
-                                        Click="MenuSpeedTest_Click"/>
+                                                    <Button x:Name="DrawerSyncBtn"
+                                                            Grid.Column="2"
+                                                            Content="↻"
+                                                            Style="{StaticResource FlatActionButton}"
+                                                            Background="#18818CF8"
+                                                            BorderBrush="#3D818CF8"
+                                                            Foreground="#A78BFA"
+                                                            Width="24" Height="22"
+                                                            Padding="0"
+                                                            FontSize="11.5"
+                                                            ToolTip="همگام‌سازی اشتراک"
+                                                            Click="SyncAccount_Click"/>
+                                                </Grid>
 
-                                <Border Height="1" Background="{DynamicResource ThemeBorder}" Margin="0,4,0,8"/>
+                                                <!-- Smart Scaled Quota + Remaining Days -->
+                                                <Grid Margin="0,0,0,5">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="AccountQuotaText"
+                                                               Grid.Column="0"
+                                                               Text="0 MB / ∞"
+                                                               FlowDirection="LeftToRight"
+                                                               HorizontalAlignment="Left"
+                                                               Foreground="{DynamicResource ThemeTextSecondary}"
+                                                               FontFamily="Consolas"
+                                                               FontSize="10.5"
+                                                               FontWeight="Bold"
+                                                               VerticalAlignment="Center"/>
+                                                    <TextBlock x:Name="DrawerExpiryMiniText"
+                                                               Grid.Column="1"
+                                                               Text="فعال"
+                                                               Foreground="#34D399"
+                                                               FontSize="9.5"
+                                                               FontWeight="Bold"
+                                                               VerticalAlignment="Center"/>
+                                                </Grid>
 
-                                <Button x:Name="MenuSettingsBtn"
-                                        Content="⚙ تنظیمات پیشرفته"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        Padding="12,9"
-                                        Margin="0,0,0,6"
-                                        Click="MenuSettings_Click"/>
+                                                <!-- Sleek Rounded Quota Bar -->
+                                                <Border CornerRadius="2.5"
+                                                        Height="5"
+                                                        Background="#1EFFFFFF"
+                                                        ClipToBounds="True">
+                                                    <ProgressBar x:Name="AccountQuotaBar"
+                                                                 Minimum="0" Maximum="100" Value="20"
+                                                                 Height="5"
+                                                                 Background="Transparent"
+                                                                 Foreground="#7C5CFC"
+                                                                 BorderThickness="0"/>
+                                                </Border>
 
-                                <Button x:Name="MenuTutorialBtn"
-                                        Content="📖 راهنمای برنامه"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        Padding="12,8.5"
-                                        Margin="0,0,0,6"
-                                        Click="MenuTutorial_Click"/>
+                                                <!-- 1-Click Hardware Device Code Copy Pill -->
+                                                <Border Background="#14818CF8"
+                                                        BorderBrush="#30818CF8"
+                                                        BorderThickness="1"
+                                                        CornerRadius="8"
+                                                        Padding="8,3.5"
+                                                        Margin="0,7,0,0"
+                                                        Cursor="Hand"
+                                                        ToolTip="کلیک برای کپی کد اختصاصی دستگاه"
+                                                        MouseLeftButtonUp="CopyHardwareDeviceCode_Click">
+                                                    <Grid FlowDirection="LeftToRight">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock x:Name="DrawerDeviceCodeText"
+                                                                   Grid.Column="0"
+                                                                   Text="🔑 SVPN-WIN-0000000000"
+                                                                   Foreground="#C4B5FD"
+                                                                   FontFamily="Consolas"
+                                                                   FontSize="9.7"
+                                                                   FontWeight="Bold"
+                                                                   VerticalAlignment="Center"
+                                                                   TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock x:Name="DrawerCopyHintText"
+                                                                   Grid.Column="1"
+                                                                   Text="COPY"
+                                                                   Foreground="#818CF8"
+                                                                   FontFamily="Consolas"
+                                                                   FontSize="8.6"
+                                                                   FontWeight="ExtraBold"
+                                                                   VerticalAlignment="Center"
+                                                                   Margin="6,0,0,0"/>
+                                                    </Grid>
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
 
-                                <Button x:Name="MenuCheckUpdateBtn"
-                                        Content="🔄 بررسی آپدیت برنامه"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        BorderBrush="#4D34D399"
-                                        Foreground="#6EE7B7"
-                                        Padding="12,8.5"
-                                        Margin="0,0,0,9"
-                                        Click="MenuCheckUpdate_Click"/>
+                                    <!-- ROW 1: Categorized Borderless Modern Navigation List -->
+                                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                        <StackPanel Margin="0,0,2,0">
+                                            <!-- Section 1: Main Navigation -->
+                                            <TextBlock x:Name="DrawerSecNavText"
+                                                       Text="ناوبری اصلی"
+                                                       Foreground="{DynamicResource ThemeTextMuted}"
+                                                       FontSize="9.3"
+                                                       FontWeight="ExtraBold"
+                                                       Margin="6,2,6,4"/>
 
-                                <Button x:Name="MenuLogoutBtn"
-                                        Content="⎋ خروج از حساب"
-                                        Style="{StaticResource FlatActionButton}"
-                                        HorizontalContentAlignment="Left"
-                                        BorderBrush="#EF4444"
-                                        Foreground="#FB7185"
-                                        Padding="12,8.5"
-                                        Click="MenuLogout_Click"/>
-                            </StackPanel>
-                            </ScrollViewer>
+                                            <!-- 1. Home Connection -->
+                                            <Button x:Name="MenuHomeBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuHome_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="MenuHomeActiveBar" Grid.Column="0" Width="3.5" Height="18" CornerRadius="2" Background="#FFFFFF" Margin="0,0,6,0" Visibility="Collapsed"/>
+                                                    <Border Grid.Column="1" Width="30" Height="30" CornerRadius="9" Background="#22818CF8" BorderBrush="#48818CF8" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 12,2 L 4,6 L 4,12 C 4,17.2 7.4,21.9 12,23 C 16.6,21.9 20,17.2 20,12 L 20,6 Z M 13,7 L 9,13 L 12,13 L 11,18 L 15,12 L 12,12 Z"
+                                                              Fill="#A5B4FC" Width="14.5" Height="14.5" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuHomeLbl" Grid.Column="2" Text="صفحه اصلی اتصال" FontSize="11.8" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <Border x:Name="DrawerHomeLiveBadge" Grid.Column="3" CornerRadius="6" Background="#33000000" BorderBrush="#66FFFFFF" BorderThickness="1" Padding="6,1.5" VerticalAlignment="Center" Visibility="Collapsed">
+                                                        <TextBlock x:Name="DrawerHomeLiveText" Text="● متصل" Foreground="#6EE7B7" FontSize="8.9" FontWeight="ExtraBold"/>
+                                                    </Border>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 2. Server Locations -->
+                                            <Button x:Name="MenuServersBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuServers_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="MenuServersActiveBar" Grid.Column="0" Width="3.5" Height="18" CornerRadius="2" Background="#FFFFFF" Margin="0,0,6,0" Visibility="Collapsed"/>
+                                                    <Border Grid.Column="1" Width="30" Height="30" CornerRadius="9" Background="#2038BDF8" BorderBrush="#4838BDF8" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Grid Width="14.5" Height="14.5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <Ellipse Stroke="#38BDF8" StrokeThickness="1.5"/>
+                                                            <Ellipse Width="7.5" Stroke="#38BDF8" StrokeThickness="1.2"/>
+                                                            <Border Height="1.3" Background="#38BDF8" VerticalAlignment="Center"/>
+                                                        </Grid>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuServersLbl" Grid.Column="2" Text="لیست کشورها و سرورها" FontSize="11.8" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <Border Grid.Column="3" CornerRadius="6" Background="#1C38BDF8" BorderBrush="#4038BDF8" BorderThickness="1" Padding="5.5,1" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="DrawerServersCountText" Text="0" FlowDirection="LeftToRight" Foreground="#38BDF8" FontFamily="Consolas" FontSize="9.5" FontWeight="ExtraBold"/>
+                                                    </Border>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 3. AI Compatibility Radar -->
+                                            <Button x:Name="MenuAiRadarBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuAiRadar_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="MenuAiActiveBar" Grid.Column="0" Width="3.5" Height="18" CornerRadius="2" Background="#FFFFFF" Margin="0,0,6,0" Visibility="Collapsed"/>
+                                                    <Border Grid.Column="1" Width="30" Height="30" CornerRadius="9" Background="#202ACC8A" BorderBrush="#482ACC8A" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 12,1 L 14.8,9.2 L 23,12 L 14.8,14.8 L 12,23 L 9.2,14.8 L 1,12 L 9.2,9.2 Z"
+                                                              Fill="#10B981" Width="14" Height="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuAiLbl" Grid.Column="2" Text="سیستم پایش هوش مصنوعی" FontSize="11.8" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <Border Grid.Column="3" CornerRadius="6" Background="#1E2ACC8A" BorderBrush="#442ACC8A" BorderThickness="1" Padding="5.5,1" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="DrawerAiPillText" Text="AI" FlowDirection="LeftToRight" Foreground="#10B981" FontFamily="Consolas" FontSize="8.8" FontWeight="ExtraBold"/>
+                                                    </Border>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 4. Usage Analytics & VibeFarsi Charts (Crisp Vector Bars - Zero Broken Emoji Box!) -->
+                                            <Button x:Name="MenuUsageAnalyticsBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuUsageAnalytics_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="MenuUsageActiveBar" Grid.Column="0" Width="3.5" Height="18" CornerRadius="2" Background="#FFFFFF" Margin="0,0,6,0" Visibility="Collapsed"/>
+                                                    <Border Grid.Column="1" Width="30" Height="30" CornerRadius="9" Background="#22FFA640" BorderBrush="#4DFFA640" BorderThickness="1" Margin="0,0,9,0">
+                                                        <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <Border Width="3" Height="7" CornerRadius="1.2" Background="#FB923C" VerticalAlignment="Bottom" Margin="0,0,2,0"/>
+                                                            <Border Width="3" Height="13" CornerRadius="1.2" Background="#F97316" VerticalAlignment="Bottom" Margin="0,0,2,0"/>
+                                                            <Border Width="3" Height="10" CornerRadius="1.2" Background="#EA580C" VerticalAlignment="Bottom"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuUsageLbl" Grid.Column="2" Text="آمار و نمودار مصرف" FontSize="11.8" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="MenuUsageChev" Grid.Column="3" Text="‹" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Opacity="0.6" Margin="4,0,2,0"/>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 5. Sub-Users & Quota Pool Studio (Owner-Only Role-Gated!) -->
+                                            <Button x:Name="MenuSubUsersBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuSubUsers_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="MenuSubUsersActiveBar" Grid.Column="0" Width="3.5" Height="18" CornerRadius="2" Background="#FFFFFF" Margin="0,0,6,0" Visibility="Collapsed"/>
+                                                    <Border Grid.Column="1" Width="30" Height="30" CornerRadius="9" Background="#22C084FC" BorderBrush="#4DC084FC" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 9,4 A 3.2,3.2 0 1 1 8.99,4 Z M 3,17 C 3,13.8 5.7,12 9,12 C 12.3,12 15,13.8 15,17 Z M 16.5,5.2 A 2.5,2.5 0 1 1 16.49,5.2 Z M 15.8,12.3 C 18.2,12.7 20,14.2 20,17 L 16.5,17"
+                                                              Fill="#A855F7" Width="15" Height="13.5" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuSubUsersLbl" Grid.Column="2" Text="مدیریت کاربران زیرمجموعه" FontSize="11.8" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <Border x:Name="DrawerSubUsersPill" Grid.Column="3" CornerRadius="6" Background="#20C084FC" BorderBrush="#48C084FC" BorderThickness="1" Padding="5.5,1" VerticalAlignment="Center">
+                                                        <TextBlock x:Name="DrawerSubUsersSlotText" Text="PRO" FlowDirection="LeftToRight" Foreground="#A855F7" FontFamily="Consolas" FontSize="8.9" FontWeight="ExtraBold"/>
+                                                    </Border>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 6. External Subscriptions -->
+                                            <Button x:Name="MenuExtSubsBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuExtSubs_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="MenuExtSubsActiveBar" Grid.Column="0" Width="3.5" Height="18" CornerRadius="2" Background="#FFFFFF" Margin="0,0,6,0" Visibility="Collapsed"/>
+                                                    <Border Grid.Column="1" Width="30" Height="30" CornerRadius="9" Background="#2060A5FA" BorderBrush="#4860A5FA" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 4,18 A 2,2 0 1 1 3.99,18 Z M 3,11 A 9,9 0 0 1 12,20 M 3,5 A 15,15 0 0 1 18,20"
+                                                              Stroke="#3B82F6" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="13.5" Height="13.5" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuExtSubsLbl" Grid.Column="2" Text="ساب دیگران" FontSize="11.8" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="MenuExtSubsChev" Grid.Column="3" Text="‹" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Opacity="0.6" Margin="4,0,2,0"/>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- Divider + Section 2: Tools & System -->
+                                            <Border Height="1" Background="{DynamicResource ThemeBorder}" Opacity="0.65" Margin="6,4,6,5"/>
+                                            <TextBlock x:Name="DrawerSecToolsText"
+                                                       Text="ابزارها و سامانه"
+                                                       Foreground="{DynamicResource ThemeTextMuted}"
+                                                       FontSize="9.3"
+                                                       FontWeight="ExtraBold"
+                                                       Margin="6,0,6,3"/>
+
+                                            <!-- 7. Speed Test Studio -->
+                                            <Button x:Name="MenuSpeedTestBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuSpeedTest_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" Width="30" Height="30" CornerRadius="9" Background="#2022D3EE" BorderBrush="#4522D3EE" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 3,16 A 9,9 0 1 1 21,16 M 12,15 L 16.8,8.5 M 12,14 A 1.6,1.6 0 1 1 11.99,14 Z"
+                                                              Stroke="#06B6D4" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="14.5" Height="12.5" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuSpeedTestLbl" Grid.Column="1" Text="سرعت‌سنج دانلود و آپلود" FontSize="11.6" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="MenuSpeedChev" Grid.Column="2" Text="‹" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Opacity="0.6" Margin="4,0,2,0"/>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 8. Diagnostics & Connection Logs -->
+                                            <Button x:Name="MenuLogsBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuLogs_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="MenuLogsActiveBar" Grid.Column="0" Width="3.5" Height="18" CornerRadius="2" Background="#FFFFFF" Margin="0,0,6,0" Visibility="Collapsed"/>
+                                                    <Border Grid.Column="1" Width="30" Height="30" CornerRadius="9" Background="#2294A3B8" BorderBrush="#4594A3B8" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 2,12 L 6.5,12 L 9.2,5 L 13.5,19 L 16.5,12 L 22,12"
+                                                              Stroke="#64748B" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="14.5" Height="13" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuLogsLbl" Grid.Column="2" Text="وضعیت و گزارش اتصال" FontSize="11.6" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="MenuLogsChev" Grid.Column="3" Text="‹" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Opacity="0.6" Margin="4,0,2,0"/>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 9. Advanced Settings -->
+                                            <Button x:Name="MenuSettingsBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuSettings_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" Width="30" Height="30" CornerRadius="9" Background="#20A78BFA" BorderBrush="#45A78BFA" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 3,6 L 21,6 M 3,12 L 21,12 M 3,18 L 21,18 M 8,4 L 8,8 M 16,10 L 16,14 M 10,16 L 10,20"
+                                                              Stroke="#8B5CF6" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="14" Height="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuSettingsLbl" Grid.Column="1" Text="تنظیمات پیشرفته" FontSize="11.6" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="MenuSettingsChev" Grid.Column="2" Text="‹" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Opacity="0.6" Margin="4,0,2,0"/>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 10. Interactive Spotlight Guide -->
+                                            <Button x:Name="MenuTutorialBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuTutorial_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" Width="30" Height="30" CornerRadius="9" Background="#20FBBF24" BorderBrush="#45FBBF24" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 3,5 C 6,4 9.5,4.5 12,6.5 C 14.5,4.5 18,4 21,5 L 21,18.5 C 18,17.5 14.5,18 12,20 C 9.5,18 6,17.5 3,18.5 Z M 12,6.5 L 12,20"
+                                                              Stroke="#F59E0B" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Width="14.5" Height="13.5" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuTutorialLbl" Grid.Column="1" Text="راهنمای برنامه" FontSize="11.6" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock x:Name="MenuTutorialChev" Grid.Column="2" Text="‹" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Opacity="0.6" Margin="4,0,2,0"/>
+                                                </Grid>
+                                            </Button>
+                                        </StackPanel>
+                                    </ScrollViewer>
+
+                                    <!-- ROW 2: Pinned Compact 2-Column Footer Dock (Update + Logout) -->
+                                    <StackPanel x:Name="DrawerFooterDock" Grid.Row="2">
+                                        <Border Height="1" Background="{DynamicResource ThemeBorder}" Opacity="0.7" Margin="2,6,2,8"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="1.22*"/>
+                                                <ColumnDefinition Width="7"/>
+                                                <ColumnDefinition Width="0.95*"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <Button x:Name="MenuCheckUpdateBtn"
+                                                    Grid.Column="0"
+                                                    Style="{StaticResource FlatActionButton}"
+                                                    Background="#142ACC8A"
+                                                    BorderBrush="#4834D399"
+                                                    Foreground="#6EE7B7"
+                                                    Height="35"
+                                                    Padding="8,0"
+                                                    FontSize="10.6"
+                                                    FontWeight="Bold"
+                                                    Click="MenuCheckUpdate_Click">
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <TextBlock Text="↻" FontSize="12.5" FontWeight="ExtraBold" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                                    <TextBlock x:Name="MenuCheckUpdateLbl" Text="بررسی آپدیت" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button x:Name="MenuLogoutBtn"
+                                                    Grid.Column="2"
+                                                    Style="{StaticResource FlatActionButton}"
+                                                    Background="#14FB7185"
+                                                    BorderBrush="#48FB7185"
+                                                    Foreground="#FB7185"
+                                                    Height="35"
+                                                    Padding="8,0"
+                                                    FontSize="10.6"
+                                                    FontWeight="Bold"
+                                                    Click="MenuLogout_Click">
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <TextBlock Text="⎋" FontSize="11.5" FontWeight="ExtraBold" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                                    <TextBlock x:Name="MenuLogoutLbl" Text="خروج از حساب" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </StackPanel>
+                                </Grid>
+                            </Grid>
                         </Border>
                     </Grid>
 

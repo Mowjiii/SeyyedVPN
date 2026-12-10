@@ -48,24 +48,138 @@
 
         <!-- Slim Accent ScrollBar -->
         <Style TargetType="{x:Type ScrollBar}">
-            <Setter Property="Width" Value="5"/>
+            <Setter Property="Width" Value="4"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type ScrollBar}">
-                        <Grid Background="Transparent" Width="5">
+                        <Grid Background="Transparent" Width="4">
                             <Track x:Name="PART_Track" IsDirectionReversed="true">
                                 <Track.Thumb>
                                     <Thumb>
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="{x:Type Thumb}">
-                                                <Border Background="#556D4AFF" CornerRadius="2.5" Margin="1,0"/>
+                                                <Border Background="#556D4AFF" CornerRadius="2" Margin="0.5,0"/>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>
                                 </Track.Thumb>
                             </Track>
                         </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Modern Glass-Dark ToolTip (Eliminates Classic White Windows Tooltip Boxes!) -->
+        <Style TargetType="{x:Type ToolTip}">
+            <Setter Property="FontFamily" Value="{StaticResource VazirFont}"/>
+            <Setter Property="Background" Value="{DynamicResource ThemeBgCardElevated}"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
+            <Setter Property="BorderBrush" Value="#55818CF8"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontSize" Value="10.8"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="HasDropShadow" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToolTip}">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="9"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Modern Borderless Kinetic Side-Drawer Navigation Row Button -->
+        <Style x:Key="DrawerNavRowButton" TargetType="Button">
+            <Setter Property="FontFamily" Value="{StaticResource VazirFont}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="Margin" Value="0,0,0,2"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="RowBd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="12"
+                                Padding="{TemplateBinding Padding}"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform x:Name="RowScale" ScaleX="1" ScaleY="1"/>
+                                    <TranslateTransform x:Name="RowSlide" X="0" Y="0"/>
+                                </TransformGroup>
+                            </Border.RenderTransform>
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="RowSlide"
+                                                             Storyboard.TargetProperty="X"
+                                                             To="-3.5"
+                                                             Duration="0:0:0.15"/>
+                                            <DoubleAnimation Storyboard.TargetName="RowScale"
+                                                             Storyboard.TargetProperty="ScaleX"
+                                                             To="1.012"
+                                                             Duration="0:0:0.15"/>
+                                            <DoubleAnimation Storyboard.TargetName="RowScale"
+                                                             Storyboard.TargetProperty="ScaleY"
+                                                             To="1.012"
+                                                             Duration="0:0:0.15"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="RowSlide"
+                                                             Storyboard.TargetProperty="X"
+                                                             To="0"
+                                                             Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="RowScale"
+                                                             Storyboard.TargetProperty="ScaleX"
+                                                             To="1"
+                                                             Duration="0:0:0.16"/>
+                                            <DoubleAnimation Storyboard.TargetName="RowScale"
+                                                             Storyboard.TargetProperty="ScaleY"
+                                                             To="1"
+                                                             Duration="0:0:0.16"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                                <Setter TargetName="RowBd" Property="Background" Value="{DynamicResource ThemeBgRowHover}"/>
+                                <Setter TargetName="RowBd" Property="BorderBrush" Value="#38818CF8"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True"/>
+                                    <Condition Property="Tag" Value="Active"/>
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="RowBd" Property="Background" Value="{StaticResource BrandAccentGradient}"/>
+                                <Setter TargetName="RowBd" Property="BorderBrush" Value="#AAFFFFFF"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="RowBd" Property="Opacity" Value="0.86"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
