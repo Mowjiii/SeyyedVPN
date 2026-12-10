@@ -1867,17 +1867,21 @@
                             <Button x:Name="BackFromLanShareBtn" Width="36" Height="36" Style="{StaticResource FlatActionButton}" Padding="0" HorizontalAlignment="Left" Click="BackFromLanShare_Click">
                                 <TextBlock Text="←" FontSize="15" FontWeight="Bold"/>
                             </Button>
-                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="44,0,44,0"
+                                        FlowDirection="{Binding FlowDirection, ElementName=LanSharePanel}">
                                 <TextBlock x:Name="LanSharePageTitleText"
                                            Text="اشتراک‌گذاری کنسول و شبکه"
                                            Foreground="{DynamicResource ThemeTextPrimary}"
-                                           FontSize="14.5"
+                                           FontSize="14.2"
                                            FontWeight="ExtraBold"
+                                           TextAlignment="Center"
                                            HorizontalAlignment="Center"/>
                                 <TextBlock x:Name="LanSharePageSubText"
-                                           Text="اتصال PS5، Xbox، آیفون و تلویزیون هوشمند از طریق وای‌فای"
+                                           Text="اتصال مستقیم PS5، Xbox، آیفون و تلویزیون روی وای‌فای"
                                            Foreground="{DynamicResource ThemeTextMuted}"
-                                           FontSize="10.0"
+                                           FontSize="9.8"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap"
                                            HorizontalAlignment="Center"
                                            Margin="0,1,0,0"/>
                             </StackPanel>
@@ -1903,13 +1907,12 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="LanShareMasterTitle"
-                                                               Text="📡 اشتراک‌گذاری VPN در شبکه وای‌فای / هات‌اسپات"
-                                                               Foreground="{DynamicResource ThemeTextPrimary}"
-                                                               FontSize="12.2"
-                                                               FontWeight="ExtraBold"/>
-                                                </StackPanel>
+                                                <TextBlock x:Name="LanShareMasterTitle"
+                                                           Text="📡 اشتراک‌گذاری VPN در وای‌فای و هات‌اسپات"
+                                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                                           FontSize="11.8"
+                                                           FontWeight="ExtraBold"
+                                                           TextWrapping="Wrap"/>
                                                 <TextBlock x:Name="LanShareMasterDesc"
                                                            Text="باز کردن پورت پراکسی سیستم روی شبکه محلی برای کنسول و گوشی"
                                                            Foreground="{DynamicResource ThemeTextMuted}"
@@ -1990,15 +1993,15 @@
 
                                             <!-- Crisp Native QR Code Box -->
                                             <Border Grid.Column="0"
-                                                    Width="128"
-                                                    Height="128"
+                                                    Width="116"
+                                                    Height="116"
                                                     CornerRadius="14"
                                                     Background="#FFFFFF"
                                                     BorderBrush="#44818CF8"
                                                     BorderThickness="1.5"
-                                                    Padding="6"
+                                                    Padding="5"
                                                     VerticalAlignment="Center"
-                                                    Margin="0,0,12,0">
+                                                    Margin="0,0,11,0">
                                                 <Image x:Name="LanShareQrImage"
                                                        Stretch="Uniform"
                                                        RenderOptions.BitmapScalingMode="NearestNeighbor"/>
@@ -2010,7 +2013,7 @@
                                                         BorderBrush="{DynamicResource ThemeBorder}"
                                                         BorderThickness="1"
                                                         CornerRadius="10"
-                                                        Padding="10,6"
+                                                        Padding="9,6"
                                                         Margin="0,0,0,6">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
@@ -2019,10 +2022,11 @@
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock x:Name="LanShareIpLabel"
                                                                    Grid.Column="0"
-                                                                   Text="آی‌پی شبکه (IP):"
+                                                                   Text="آی‌پی شبکه:"
                                                                    Foreground="{DynamicResource ThemeTextMuted}"
-                                                                   FontSize="9.8"
+                                                                   FontSize="9.6"
                                                                    FontWeight="Bold"
+                                                                   Margin="0,0,6,0"
                                                                    VerticalAlignment="Center"/>
                                                         <TextBlock x:Name="LanShareIpValueText"
                                                                    Grid.Column="1"
@@ -2031,7 +2035,7 @@
                                                                    HorizontalAlignment="Right"
                                                                    Foreground="#38BDF8"
                                                                    FontFamily="Consolas"
-                                                                   FontSize="12.5"
+                                                                   FontSize="11.6"
                                                                    FontWeight="ExtraBold"
                                                                    VerticalAlignment="Center"/>
                                                     </Grid>
@@ -2041,7 +2045,7 @@
                                                         BorderBrush="{DynamicResource ThemeBorder}"
                                                         BorderThickness="1"
                                                         CornerRadius="10"
-                                                        Padding="10,6"
+                                                        Padding="9,6"
                                                         Margin="0,0,0,8">
                                                     <Grid>
                                                         <Grid.ColumnDefinitions>
@@ -2050,10 +2054,11 @@
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock x:Name="LanSharePortLabel"
                                                                    Grid.Column="0"
-                                                                   Text="پورت HTTP / SOCKS5:"
+                                                                   Text="پورت پراکسی:"
                                                                    Foreground="{DynamicResource ThemeTextMuted}"
-                                                                   FontSize="9.8"
+                                                                   FontSize="9.6"
                                                                    FontWeight="Bold"
+                                                                   Margin="0,0,6,0"
                                                                    VerticalAlignment="Center"/>
                                                         <TextBlock x:Name="LanSharePortValueText"
                                                                    Grid.Column="1"
@@ -2062,7 +2067,7 @@
                                                                    HorizontalAlignment="Right"
                                                                    Foreground="#34D399"
                                                                    FontFamily="Consolas"
-                                                                   FontSize="12.5"
+                                                                   FontSize="11.8"
                                                                    FontWeight="ExtraBold"
                                                                    VerticalAlignment="Center"/>
                                                     </Grid>

@@ -3542,7 +3542,8 @@ public partial class MainWindow : Window
         "SubUsers" => 4,
         "Subs" => 5,
         "TunApps" => 6,
-        "Logs" => 7,
+        "LanShare" => 7,
+        "Logs" => 8,
         _ => 0
     };
 
@@ -3554,6 +3555,7 @@ public partial class MainWindow : Window
         "SubUsers" => SubUsersPanel,
         "Subs" => SubscriptionsPanel,
         "TunApps" => TunAppsPanel,
+        "LanShare" => LanSharePanel,
         "Logs" => LogsPanel,
         _ => HomeViewGrid
     };
@@ -3740,7 +3742,7 @@ public partial class MainWindow : Window
 
         UpdateTabButtonsStyle(targetTab);
 
-        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubUsersPanel, SubscriptionsPanel, TunAppsPanel, LogsPanel })
+        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubUsersPanel, SubscriptionsPanel, TunAppsPanel, LanSharePanel, LogsPanel })
         {
             if (!ReferenceEquals(p, outPanel) && !ReferenceEquals(p, inPanel))
             {
@@ -3772,6 +3774,10 @@ public partial class MainWindow : Window
         else if (nextGroup == "TunApps")
         {
             _ = RefreshTunAppsSnapshotAsync(fullRebuild: true);
+        }
+        else if (nextGroup == "LanShare")
+        {
+            RefreshLanShareUi();
         }
         else if (nextGroup == "Logs")
         {
@@ -3805,8 +3811,11 @@ public partial class MainWindow : Window
         inSlide.Completed += (_, _) =>
         {
             if (gen != _pageAnimGen) return;
-            outPanel.Visibility = Visibility.Collapsed;
-            ResetStageElement(outPanel);
+            if (!ReferenceEquals(outPanel, inPanel))
+            {
+                outPanel.Visibility = Visibility.Collapsed;
+                ResetStageElement(outPanel);
+            }
             ResetStageElement(inPanel);
             if (nextGroup == "Home")
                 StartDockIdleFloatAnimation();
@@ -3920,7 +3929,11 @@ public partial class MainWindow : Window
         int gen = ++_pageAnimGen;
         UpdateTabButtonsStyle(_favoritesOnlyTab ? "Fav" : "Servers");
         AiRadarPanel.Visibility = Visibility.Collapsed;
+        UsageAnalyticsPanel.Visibility = Visibility.Collapsed;
+        SubUsersPanel.Visibility = Visibility.Collapsed;
         SubscriptionsPanel.Visibility = Visibility.Collapsed;
+        TunAppsPanel.Visibility = Visibility.Collapsed;
+        LanSharePanel.Visibility = Visibility.Collapsed;
         LogsPanel.Visibility = Visibility.Collapsed;
         UpdateConnectedServerCardUi();
         RefreshServerList();
@@ -5634,6 +5647,45 @@ public partial class MainWindow : Window
             UpdateAccountQuotaUi();
             HighlightActiveTab("Home");
             OpenHamburgerMenu_Click(this, new RoutedEventArgs());
+        }
+        else if (viewMode.StartsWith("lanshare", StringComparison.OrdinalIgnoreCase))
+        {
+            if (viewMode.Contains("light", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.IsLightTheme = true;
+                ApplyThemePalette();
+            }
+            _settings.LanShareEnabled = true;
+            HighlightActiveTab("Home");
+            _suppressAnimations = false;
+            NavigateToTabAnimated("LanShare");
+            LanSharePanel.BeginAnimation(OpacityProperty, null);
+            LanSharePanel.Opacity = 1.0;
+            ResetStageElement(LanSharePanel);
+            HomeViewGrid.Visibility = Visibility.Collapsed;
+            UpdateLayout();
+        }
+    }
+
+    internal bool VerifyLanShareNavigation(out string detail)
+    {
+        bool prevSuppress = _suppressAnimations;
+        try
+        {
+            HighlightActiveTab("Home");
+            _suppressAnimations = false;
+            NavigateToTabAnimated("LanShare");
+            UpdateLayout();
+            bool panelMapped = ReferenceEquals(GetPanelForTab("LanShare"), LanSharePanel);
+            bool panelVisible = LanSharePanel.Visibility == Visibility.Visible;
+            bool qrReady = LanShareQrImage.Source != null;
+            bool guideReady = !string.IsNullOrWhiteSpace(LanShareGuideStepsText.Text);
+            detail = $"LAN Share Animated Navigation VERIFIED: mapped={panelMapped}, visible={panelVisible}, qr={qrReady}, guide={guideReady}";
+            return panelMapped && panelVisible && qrReady && guideReady;
+        }
+        finally
+        {
+            _suppressAnimations = prevSuppress;
         }
     }
 
@@ -8481,8 +8533,8 @@ public partial class MainWindow : Window
         LanSharePageTitleText.Text = T("LanShareTitle");
         LanSharePageSubText.Text = T("LanShareSub");
         LanShareMasterTitle.Text = fa
-            ? "📡 اشتراک‌گذاری VPN در شبکه وای‌فای / هات‌اسپات"
-            : "📡 Share Unfiltered VPN over Wi-Fi / Hotspot";
+            ? "📡 اشتراک‌گذاری VPN در وای‌فای و هات‌اسپات"
+            : "📡 Share Unfiltered VPN on Wi-Fi & Hotspot";
         LanShareMasterDesc.Text = fa
             ? "امکان اتصال مستقیم PS5، Xbox، آیفون و تلویزیون هوشمند به اینترنت بدون فیلتر این سیستم"
             : "Allow PS5, Xbox, iPhone & Smart TV on the same Wi-Fi/Hotspot to route through SeyyedVPN";
@@ -8490,8 +8542,8 @@ public partial class MainWindow : Window
             ? "برای اتصال دستگاه‌های دیگر روی شبکه وای‌فای، مجوز پورت فایروال ویندوز را یک‌بار تایید کنید."
             : "Allow local Wi-Fi devices through Windows Firewall once if they cannot connect.";
         LanShareGrantFwBtn.Content = fa ? "🔓 مجوز فایروال" : "🔓 Allow Firewall";
-        LanShareIpLabel.Text = fa ? "آی‌پی شبکه (Server IP):" : "Server IP Address:";
-        LanSharePortLabel.Text = fa ? "پورت HTTP / SOCKS5:" : "HTTP / SOCKS5 Port:";
+        LanShareIpLabel.Text = fa ? "آی‌پی شبکه:" : "Server IP:";
+        LanSharePortLabel.Text = fa ? "پورت پراکسی:" : "Proxy Port:";
         LanShareCopyBtn.Content = fa ? "📋 کپی آی‌پی و پورت" : "📋 Copy IP & Port";
         LanShareQrCaptionText.Text = fa
             ? "📱 بارکد بالا آدرس پراکسی شبکه را برای اسکن سریع با دوربین گوشی نمایش می‌دهد"

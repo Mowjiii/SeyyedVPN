@@ -7827,6 +7827,8 @@ class MainActivity : Activity() {
         usageAnalyticsContainer.visibility = View.GONE
         subUsersContainer.visibility = View.GONE
         subsContainer.visibility = View.GONE
+        tunAppsContainer.visibility = View.GONE
+        lanShareContainer.visibility = View.GONE
         logsContainer.visibility = View.GONE
         updateFavFilterButtonUi()
         updateConnectedHeroCard()
@@ -11322,8 +11324,8 @@ class MainActivity : Activity() {
         val qrBox = FrameLayout(this).apply {
             background = makeRoundedBox("#FFFFFF", "#44818CF8", 14f)
             setPadding(dp(5f), dp(5f), dp(5f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(dp(122f), dp(122f)).apply {
-                marginEnd = dp(11f)
+            layoutParams = LinearLayout.LayoutParams(dp(112f), dp(112f)).apply {
+                marginEnd = dp(10f)
             }
         }
         lanShareQrView = com.seyyedvpn.client.ui.LanShareQrView(this).apply {
@@ -11342,17 +11344,18 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = makeRoundedBox(bgInput, borderCol, 9f)
-                setPadding(dp(9f), dp(5.5f), dp(9f), dp(5.5f))
+                setPadding(dp(8f), dp(5.5f), dp(8f), dp(5.5f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(5f)
                 }
             }
-            tile.addView(makeLabel(title, 9.4f, txtMuted, bold = true).apply {
+            tile.addView(makeLabel(title, 9.2f, txtMuted, bold = true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            val vTxt = makeLabel("", 11.4f, valColor, bold = true).apply {
+            val vTxt = makeLabel("", 10.8f, valColor, bold = true).apply {
                 typeface = android.graphics.Typeface.MONOSPACE
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
+                maxLines = 1
             }
             tile.addView(vTxt)
             return tile to vTxt

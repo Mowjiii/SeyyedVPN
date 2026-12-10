@@ -274,12 +274,14 @@ public static class SelfTestRunner
                              uiWin.AiRecommendationCard.Visibility == System.Windows.Visibility.Collapsed &&
                              uiWin.AiHeaderScoreText.Text == "AI RADAR";
             bool subRoleOk = uiWin.VerifySubUserRoleGatingAndAnalytics(out string subRoleDetail);
+            bool lanNavOk = uiWin.VerifyLanShareNavigation(out string lanNavDetail);
             uiWin.ForceCleanDisposeForTest();
             sb.AppendLine(swipeDetail);
             sb.AppendLine(subRoleDetail);
-            if (!swipeOk || !aiClearOk || !subRoleOk)
+            sb.AppendLine(lanNavDetail);
+            if (!swipeOk || !aiClearOk || !subRoleOk || !lanNavOk)
             {
-                sb.AppendLine($"aiClearOk={aiClearOk}, subRoleOk={subRoleOk}");
+                sb.AppendLine($"aiClearOk={aiClearOk}, subRoleOk={subRoleOk}, lanNavOk={lanNavOk}");
                 File.WriteAllText(logPath, sb.ToString());
                 return 6;
             }
