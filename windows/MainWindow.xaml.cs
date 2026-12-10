@@ -224,6 +224,7 @@ public partial class MainWindow : Window
         ApplyThemePalette();
         ApplyLocalization();
         SetLoginTabUi("signin");
+        UpdateHardwareDeviceCodeUi();
 
         // Check if already logged in inside encrypted vault
         if (!string.IsNullOrWhiteSpace(_vault.SessionToken))
@@ -490,6 +491,7 @@ public partial class MainWindow : Window
             aiCard.SetLanguageAndTheme(_settings.Language, _settings.IsLightTheme);
         UpdateAiWarpModeToggleUi();
         RefreshAiTargetServerHeaderUi();
+        UpdateHardwareDeviceCodeUi();
 
         SpeedModalTitleText.Text = T("SpeedModalTitle");
         SpeedJitterLabelText.Text = $"〰 {T("JitterLabel")}";
@@ -5582,6 +5584,7 @@ public partial class MainWindow : Window
 
         UpdateAiWarpModeToggleUi();
         RefreshAiTargetServerHeaderUi();
+        UpdateHardwareDeviceCodeUi();
 
         if (_aiTargetProfile != null && !_isAiScanning)
         {
@@ -5716,6 +5719,27 @@ public partial class MainWindow : Window
 
         if (notifyToast)
             ShowToast(T("AiClearedToast"));
+    }
+
+    private void UpdateHardwareDeviceCodeUi()
+    {
+        string prefix = _settings.Language == "fa" ? "کد دستگاه:" : "Device Code:";
+        if (LoginDeviceCodeText != null)
+            LoginDeviceCodeText.Text = $"🔑 {prefix} {AppSettings.HardwareDeviceCode}";
+        if (DrawerDeviceCodeText != null)
+            DrawerDeviceCodeText.Text = $"🔑 {AppSettings.HardwareDeviceCode} • v{AppSettings.CurrentVersionName}";
+    }
+
+    private void CopyHardwareDeviceCode_Click(object sender, MouseButtonEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(AppSettings.HardwareDeviceCode);
+            ShowToast(_settings.Language == "fa"
+                ? $"✓ کد اختصاصی دستگاه کپی شد: {AppSettings.HardwareDeviceCode}"
+                : $"✓ Device code copied: {AppSettings.HardwareDeviceCode}");
+        }
+        catch { }
     }
 
     private void ClearAiRadarHistory_Click(object sender, RoutedEventArgs e)
@@ -6063,6 +6087,7 @@ public partial class MainWindow : Window
         _aiTestWithWarp = summary.UsedWarp;
         UpdateAiWarpModeToggleUi();
         RefreshAiTargetServerHeaderUi();
+        UpdateHardwareDeviceCodeUi();
         LoadSummaryIntoAiMatrix(summary);
     }
 

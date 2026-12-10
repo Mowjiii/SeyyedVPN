@@ -830,13 +830,124 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 342
-    const val CURRENT_VERSION_NAME = "3.4.2"
+    const val CURRENT_VERSION_CODE = 343
+    const val CURRENT_VERSION_NAME = "3.4.3"
+    private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
 
+    @Volatile
+    private var cachedDeviceCode: String = ""
+    @Volatile
+    private var cachedDeviceModel: String = ""
+    @Volatile
+    private var cachedOsVersion: String = ""
+    @Volatile
+    private var cachedAppVerName: String = CURRENT_VERSION_NAME
+    @Volatile
+    private var cachedAppVerCode: Int = CURRENT_VERSION_CODE
+
+    val hardwareDeviceCode: String
+        get() {
+            if (cachedDeviceCode.isNotBlank()) return cachedDeviceCode
+            return computeDeviceCodeFromSeed("com.seyyedvpn.client:fallback:${Build.BOARD}:${Build.BRAND}:${Build.DEVICE}:${Build.MODEL}")
+        }
+
+    val hardwareDeviceModel: String
+        get() = cachedDeviceModel.ifBlank { formatCleanBrandModel(Build.MANUFACTURER, Build.MODEL, "") }
+
+    val hardwareOsSummary: String
+        get() = cachedOsVersion.ifBlank {
+            val abi = Build.SUPPORTED_ABIS?.firstOrNull() ?: "arm64-v8a"
+            "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) • $abi"
+        }
+
     private val deviceName: String
-        get() = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        get() = hardwareDeviceModel
+
+    fun initDeviceContext(context: Context) {
+        try {
+            val appCtx = context.applicationContext ?: context
+            val androidId = try {
+                Settings.Secure.getString(appCtx.contentResolver, Settings.Secure.ANDROID_ID) ?: "seyyed_dev"
+            } catch (_: Exception) {
+                "seyyed_dev"
+            }
+            cachedDeviceCode = computeDeviceCodeFromSeed(
+                "${appCtx.packageName}:$androidId:${Build.BOARD}:${Build.BRAND}:${Build.DEVICE}:${Build.HARDWARE}"
+            )
+            val mktName = try {
+                Settings.Global.getString(appCtx.contentResolver, "device_name")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: Settings.Secure.getString(appCtx.contentResolver, "bluetooth_name")?.trim().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            cachedDeviceModel = formatCleanBrandModel(Build.MANUFACTURER, Build.MODEL, mktName)
+            val abi = Build.SUPPORTED_ABIS?.firstOrNull() ?: "arm64-v8a"
+            cachedOsVersion = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) • $abi"
+            cachedAppVerName = getInstalledVersionName(appCtx)
+            cachedAppVerCode = getInstalledVersionCode(appCtx)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun computeDeviceCodeFromSeed(seed: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest("SeyyedVPN_HwCode_v1:android:$seed".toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(19)
+        sb.append("SVPN-AND-")
+        for (i in 0 until 10) {
+            sb.append(CODE_ALPHABET[(digest[i].toInt() and 0xFF) % 32])
+        }
+        return sb.toString()
+    }
+
+    private fun formatCleanBrandModel(rawMfr: String?, rawModel: String?, marketingName: String?): String {
+        val mfr = (rawMfr ?: "").trim().replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        val mdl = (rawModel ?: "").trim()
+        val mkt = (marketingName ?: "").replace(Regex("[\\r\\n\\t]+"), " ").trim()
+
+        val base = when {
+            mfr.isBlank() -> mdl
+            mdl.startsWith(mfr, ignoreCase = true) -> mdl
+            else -> "$mfr $mdl"
+        }.trim()
+
+        if (mkt.isNotBlank() && !mkt.equals(mdl, ignoreCase = true) && !mkt.equals(base, ignoreCase = true)) {
+            val cleanMkt = if (mfr.isNotBlank() && !mkt.startsWith(mfr, ignoreCase = true) &&
+                (mkt.startsWith("Galaxy", true) || mkt.startsWith("Redmi", true) || mkt.startsWith("POCO", true) || mkt.startsWith("Pixel", true))
+            ) {
+                "$mfr $mkt"
+            } else {
+                mkt
+            }
+            return if (mdl.isNotBlank() && !cleanMkt.contains(mdl, ignoreCase = true)) {
+                "$cleanMkt ($mdl)"
+            } else {
+                cleanMkt
+            }
+        }
+        return base.ifBlank { "Android Phone" }
+    }
+
+    private fun urlEncodeHeader(s: String): String {
+        return try {
+            java.net.URLEncoder.encode(s, "UTF-8")
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun attachTelemetryHeaders(conn: HttpURLConnection, deviceId: String) {
+        conn.setRequestProperty("X-Device-Id", deviceId)
+        conn.setRequestProperty("X-Device-Code", hardwareDeviceCode)
+        conn.setRequestProperty("X-Device-Model", urlEncodeHeader(hardwareDeviceModel))
+        conn.setRequestProperty("X-Os-Version", urlEncodeHeader(hardwareOsSummary))
+        conn.setRequestProperty("X-App-Version", cachedAppVerName.ifBlank { CURRENT_VERSION_NAME })
+        conn.setRequestProperty("X-App-Build", (if (cachedAppVerCode > 0) cachedAppVerCode else CURRENT_VERSION_CODE).toString())
+    }
 
     fun parseExplicitServerKickJson(body: String): Triple<Boolean, String, String> {
         if (body.isBlank()) return Triple(false, "", "")
@@ -865,7 +976,7 @@ object BackendApi {
             val conn = ResilientDnsHttps.openConnection("$BASE_URL/api/v1/client/heartbeat", 5000, 5000).apply {
                 requestMethod = "GET"
                 setRequestProperty("Authorization", "Bearer $sessionToken")
-                setRequestProperty("X-Device-Id", deviceId)
+                attachTelemetryHeaders(this, deviceId)
             }
             try {
                 val code = conn.responseCode
@@ -892,13 +1003,25 @@ object BackendApi {
         }
     }
 
-    suspend fun login(username: String, password: String, deviceId: String): SyncPayloadResult = withContext(Dispatchers.IO) {
-        val req = JSONObject()
-            .put("username", username)
-            .put("password", password)
+    private fun putDeviceTelemetryFields(req: JSONObject, deviceId: String): JSONObject {
+        return req
             .put("device_id", deviceId)
+            .put("device_code", hardwareDeviceCode)
             .put("device_name", deviceName)
+            .put("device_model", hardwareDeviceModel)
+            .put("os_version", hardwareOsSummary)
+            .put("app_version", cachedAppVerName.ifBlank { CURRENT_VERSION_NAME })
+            .put("app_version_code", if (cachedAppVerCode > 0) cachedAppVerCode else CURRENT_VERSION_CODE)
             .put("platform", "android")
+    }
+
+    suspend fun login(username: String, password: String, deviceId: String): SyncPayloadResult = withContext(Dispatchers.IO) {
+        val req = putDeviceTelemetryFields(
+            JSONObject()
+                .put("username", username)
+                .put("password", password),
+            deviceId
+        )
         val obj = postJson("/api/v1/auth/login", req)
         parseSyncObject(obj, deviceId)
     }
@@ -913,25 +1036,24 @@ object BackendApi {
 
     suspend fun completeSub(subUrl: String, mode: String, username: String, password: String, deviceId: String): SyncPayloadResult =
         withContext(Dispatchers.IO) {
-            val req = JSONObject()
-                .put("sub_url", subUrl)
-                .put("mode", mode)
-                .put("username", username)
-                .put("password", password)
-                .put("device_id", deviceId)
-                .put("device_name", deviceName)
-                .put("platform", "android")
+            val req = putDeviceTelemetryFields(
+                JSONObject()
+                    .put("sub_url", subUrl)
+                    .put("mode", mode)
+                    .put("username", username)
+                    .put("password", password),
+                deviceId
+            )
             val obj = postJson("/api/v1/auth/sub/complete", req)
             parseSyncObject(obj, deviceId)
         }
 
     suspend fun authCodeRaw(codeOrLink: String, username: String?, password: String?, deviceId: String): JSONObject =
         withContext(Dispatchers.IO) {
-            val req = JSONObject()
-                .put("code_or_link", codeOrLink)
-                .put("device_id", deviceId)
-                .put("device_name", deviceName)
-                .put("platform", "android")
+            val req = putDeviceTelemetryFields(
+                JSONObject().put("code_or_link", codeOrLink),
+                deviceId
+            )
             if (!username.isNullOrBlank()) req.put("username", username)
             if (!password.isNullOrBlank()) req.put("password", password)
             postJson("/api/v1/auth/code", req)
@@ -941,7 +1063,7 @@ object BackendApi {
         val conn = ResilientDnsHttps.openConnection("$BASE_URL/api/v1/client/sync", 15000, 25000).apply {
             requestMethod = "POST"
             setRequestProperty("Authorization", "Bearer $sessionToken")
-            setRequestProperty("X-Device-Id", deviceId)
+            attachTelemetryHeaders(this, deviceId)
             setRequestProperty("X-Force-Refresh", if (forceFresh) "1" else "0")
         }
         try {

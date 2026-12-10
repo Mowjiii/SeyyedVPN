@@ -106,6 +106,7 @@ class SeyyedVpnService : VpnService() {
         }
 
         fun ensureCoreInitialized(context: Context) {
+            BackendApi.initDeviceContext(context)
             ensureIranGeoAssetsExtracted(context)
             if (coreEnvInitialized.compareAndSet(false, true)) {
                 try {

@@ -135,6 +135,37 @@ def init_db():
             if col_def[0] not in existing_cols:
                 db.execute(f"ALTER TABLE accounts ADD COLUMN {col_def[0]} {col_def[1]}")
 
+        # Non-destructive column migrations for hardware device_code & full device/app telemetry
+        dev_cols = {r["name"] for r in db.execute("PRAGMA table_info(devices)").fetchall()}
+        for col_def in [
+            ("device_code", "TEXT NOT NULL DEFAULT ''"),
+            ("device_model", "TEXT NOT NULL DEFAULT ''"),
+            ("os_version", "TEXT NOT NULL DEFAULT ''"),
+            ("app_version", "TEXT NOT NULL DEFAULT ''"),
+            ("app_version_code", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_ip", "TEXT NOT NULL DEFAULT ''"),
+            ("created_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("is_whitelisted", "INTEGER NOT NULL DEFAULT 0"),
+        ]:
+            if col_def[0] not in dev_cols:
+                db.execute(f"ALTER TABLE devices ADD COLUMN {col_def[0]} {col_def[1]}")
+
+        # Backfill deterministic legacy device codes & timestamps for any pre-v3.4.3 active sessions
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        for drow in db.execute("SELECT id, device_id, device_name, platform, device_code, device_model, created_at, last_seen_at FROM devices").fetchall():
+            upd_code = (drow["device_code"] or "").strip()
+            if not upd_code:
+                plat_p = "AND" if (drow["platform"] or "").lower().startswith("and") else "WIN"
+                dig = hashlib.sha256(f"SeyyedVPN_LegacySlot:{drow['platform']}:{drow['device_id']}".encode("utf-8")).digest()
+                upd_code = f"SVPN-{plat_p}-" + "".join(alphabet[b % 32] for b in dig[:10])
+            upd_model = (drow["device_model"] or "").strip() or (drow["device_name"] or "").strip()
+            upd_created = int(drow["created_at"] or 0) or int(drow["last_seen_at"] or int(time.time()))
+            if upd_code != drow["device_code"] or upd_model != drow["device_model"] or upd_created != drow["created_at"]:
+                db.execute(
+                    "UPDATE devices SET device_code = ?, device_model = ?, created_at = ? WHERE id = ?",
+                    (upd_code, upd_model, upd_created, drow["id"])
+                )
+
         # Auto-repair any cp1252-double-encoded Persian strings saved in SQLite tables
         def _repair_str(val: str) -> str:
             if not val or not any(ch in val for ch in ("Ø", "Ù", "Ú", "Û")):
@@ -393,54 +424,149 @@ pg = PasarGuardClient()
 
 # ==================== SESSION & DEVICE HELPER ====================
 
-def issue_device_session(db: sqlite3.Connection, account: sqlite3.Row, device_id: str, device_name: str, platform: str) -> str:
+def synthesize_device_code(platform: str, seed_str: str) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    plat_tag = "AND" if (platform or "").lower().startswith("and") else "WIN"
+    dig = hashlib.sha256(f"SeyyedVPN_FallbackDevCode:{platform}:{seed_str}".encode("utf-8")).digest()
+    return f"SVPN-{plat_tag}-" + "".join(alphabet[b % 32] for b in dig[:10])
+
+def normalize_device_code(raw_code: Optional[str], platform: str = "windows", fallback_seed: str = "") -> str:
+    s = (raw_code or "").strip().upper()
+    s = re.sub(r"[^A-Z0-9\-]", "", s)[:40]
+    if len(s) >= 8:
+        return s
+    if fallback_seed:
+        return synthesize_device_code(platform, fallback_seed)
+    return ""
+
+def decode_header_str(val: Optional[str], max_len: int = 120) -> str:
+    if not val:
+        return ""
+    try:
+        return urllib.parse.unquote(val.strip())[:max_len].strip()
+    except Exception:
+        return val.strip()[:max_len]
+
+def extract_client_ip(request: Optional[Request]) -> str:
+    if request is None:
+        return ""
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        return xff.split(",")[0].strip()[:64]
+    xri = (request.headers.get("x-real-ip") or "").strip()
+    if xri:
+        return xri[:64]
+    if request.client and request.client.host:
+        return str(request.client.host)[:64]
+    return ""
+
+def issue_device_session(
+    db: sqlite3.Connection,
+    account: sqlite3.Row,
+    device_id: str,
+    device_name: str,
+    platform: str,
+    device_code: str = "",
+    device_model: str = "",
+    os_version: str = "",
+    app_version: str = "",
+    app_version_code: int = 0,
+    client_ip: str = "",
+) -> str:
     if account["is_blocked"]:
         raise HTTPException(status_code=403, detail="این حساب توسط پشتیبانی مسدود شده است / Account is suspended")
 
-    dev_id = (device_id or "").strip() or secrets.token_hex(8)
-    dev_name = (device_name or "").strip()[:80]
-    plat = (platform or "windows").lower().strip()
+    dev_id = (device_id or "").strip()[:80] or secrets.token_hex(8)
+    dev_name = (device_name or "").strip()[:100]
+    plat = (platform or "windows").lower().strip()[:24]
+    if plat not in ("windows", "android"):
+        plat = "android" if "and" in plat else "windows"
+    dev_code = normalize_device_code(device_code, plat, dev_id or dev_name)
+    dev_model = (device_model or "").strip()[:120] or dev_name
+    os_ver = (os_version or "").strip()[:100]
+    app_ver = (app_version or "").strip()[:32]
+    app_code = max(0, safe_int(app_version_code))
+    ip_str = (client_ip or "").strip()[:64]
     now = int(time.time())
     max_dev = max(1, safe_int(account["max_devices"]) or 3)
 
-    existing = db.execute(
-        "SELECT id FROM devices WHERE account_id = ? AND device_id = ?",
-        (account["id"], dev_id)
-    ).fetchone()
+    # 1) Match by unique hardware device_code FIRST: if this device code is already registered on the server
+    #    (either from an earlier login or manually added/whitelisted by admin), ALWAYS let it log in even if max_devices is full!
+    existing = None
+    if dev_code:
+        existing = db.execute(
+            "SELECT * FROM devices WHERE account_id = ? AND UPPER(device_code) = ? LIMIT 1",
+            (account["id"], dev_code)
+        ).fetchone()
 
-    # If the user reinstalled the app on the exact same physical device (same platform + device_name), reuse that slot
+    # 2) Match by exact device_id
+    if not existing:
+        existing = db.execute(
+            "SELECT * FROM devices WHERE account_id = ? AND device_id = ? LIMIT 1",
+            (account["id"], dev_id)
+        ).fetchone()
+
+    # 3) Seamless upgrade of a pre-v3.4.3 slot on the exact same physical device (same platform + device_name with old/unknown version)
     if not existing and dev_name:
         existing = db.execute(
-            "SELECT id FROM devices WHERE account_id = ? AND platform = ? AND LOWER(device_name) = LOWER(?) ORDER BY last_seen_at DESC LIMIT 1",
+            """SELECT * FROM devices
+               WHERE account_id = ? AND platform = ? AND LOWER(device_name) = LOWER(?) AND app_version_code < 343
+               ORDER BY last_seen_at DESC LIMIT 1""",
             (account["id"], plat, dev_name)
         ).fetchone()
 
+    # Only enforce max_devices quota if this device_code is NOT registered on the server yet!
     if not existing:
         rows = db.execute(
             "SELECT id, last_seen_at FROM devices WHERE account_id = ? ORDER BY last_seen_at ASC",
             (account["id"],)
         ).fetchall()
         if len(rows) >= max_dev:
-            # Automatically evict offline/stale sessions inactive for > 10 minutes ONLY when device slots are full
-            oldest = rows[0]
-            if now - int(oldest["last_seen_at"] or 0) > 600:
-                db.execute("DELETE FROM devices WHERE id = ?", (oldest["id"],))
-            else:
-                raise HTTPException(
-                    status_code=403,
-                    detail=f"سقف مجاز دستگاه‌های هم‌زمان آنلاین ({max_dev} دستگاه) پر شده است. ابتدا از یکی از دستگاه‌ها خارج شوید یا با پشتیبانی تماس بگیرید. / Active device limit ({max_dev}) reached."
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"سقف مجاز دستگاه‌های این اشتراک ({max_dev} دستگاه) تکمیل شده است. "
+                    f"کد اختصاصی این دستگاه: {dev_code} — در صورت تعویض گوشی/سیستم این کد را برای پشتیبانی ارسال کنید. "
+                    f"/ Device limit ({max_dev}) reached. Device Code: {dev_code}"
                 )
+            )
 
     token = secrets.token_urlsafe(36)
     if existing:
+        # Remove any stale duplicate device_id row so UNIQUE(account_id, device_id) never conflicts
         db.execute(
-            "UPDATE devices SET device_id = ?, session_token = ?, device_name = ?, platform = ?, last_seen_at = ? WHERE id = ?",
-            (dev_id, token, dev_name, plat, now, existing["id"])
+            "DELETE FROM devices WHERE account_id = ? AND device_id = ? AND id != ?",
+            (account["id"], dev_id, existing["id"])
+        )
+        final_name = dev_name or existing["device_name"] or dev_model
+        final_model = dev_model or existing["device_model"] or final_name
+        final_os = os_ver or existing["os_version"]
+        final_ver = app_ver or existing["app_version"]
+        final_code = app_code if app_code > 0 else int(existing["app_version_code"] or 0)
+        final_ip = ip_str or existing["last_ip"]
+        final_created = int(existing["created_at"] or 0) or now
+        db.execute(
+            """UPDATE devices
+               SET device_id = ?, device_code = ?, session_token = ?, device_name = ?, device_model = ?,
+                   platform = ?, os_version = ?, app_version = ?, app_version_code = ?, last_ip = ?,
+                   created_at = ?, last_seen_at = ?
+               WHERE id = ?""",
+            (
+                dev_id, dev_code, token, final_name, final_model,
+                plat, final_os, final_ver, final_code, final_ip,
+                final_created, now, existing["id"]
+            )
         )
     else:
         db.execute(
-            "INSERT INTO devices (account_id, device_id, device_name, platform, session_token, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (account["id"], dev_id, dev_name, plat, token, now)
+            """INSERT INTO devices
+               (account_id, device_id, device_code, device_name, device_model, platform,
+                os_version, app_version, app_version_code, last_ip, session_token, created_at, last_seen_at, is_whitelisted)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
+            (
+                account["id"], dev_id, dev_code, dev_name or dev_model, dev_model, plat,
+                os_ver, app_ver, app_code, ip_str, token, now, now
+            )
         )
 
     db.execute("UPDATE accounts SET last_login_at = ? WHERE id = ?", (now, account["id"]))
@@ -1017,17 +1143,28 @@ class LoginRequest(BaseModel):
     username: str
     password: str
     device_id: str
+    device_code: str = ""
     device_name: str = ""
+    device_model: str = ""
+    os_version: str = ""
+    app_version: str = ""
+    app_version_code: int = 0
     platform: str = "windows"
 
 @app.post("/api/v1/auth/login")
-async def auth_login(req: LoginRequest):
+async def auth_login(req: LoginRequest, request: Request):
     uname = req.username.strip().lower()
+    cip = extract_client_ip(request)
     with get_db() as db:
         acc = db.execute("SELECT * FROM accounts WHERE LOWER(app_username) = ?", (uname,)).fetchone()
         if not acc or not verify_password(req.password, acc["password_hash"]):
             raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است / Invalid username or password")
-        token = issue_device_session(db, acc, req.device_id, req.device_name, req.platform)
+        token = issue_device_session(
+            db, acc, req.device_id, req.device_name, req.platform,
+            device_code=req.device_code, device_model=req.device_model,
+            os_version=req.os_version, app_version=req.app_version,
+            app_version_code=req.app_version_code, client_ip=cip
+        )
     return await build_sync_response(acc, token, req.device_id)
 
 class CheckUsernameRequest(BaseModel):
@@ -1073,11 +1210,16 @@ class SubCompleteRequest(BaseModel):
     username: str
     password: str
     device_id: str
+    device_code: str = ""
     device_name: str = ""
+    device_model: str = ""
+    os_version: str = ""
+    app_version: str = ""
+    app_version_code: int = 0
     platform: str = "windows"
 
 @app.post("/api/v1/auth/sub/complete")
-async def auth_sub_complete(req: SubCompleteRequest):
+async def auth_sub_complete(req: SubCompleteRequest, request: Request):
     uname = req.username.strip().lower()
     if len(uname) < 3 or len(req.password) < 4:
         raise HTTPException(status_code=400, detail="نام کاربری حداقل ۳ کاراکتر و رمز حداقل ۴ کاراکتر باشد / Username >= 3 & Password >= 4 chars")
@@ -1090,12 +1232,18 @@ async def auth_sub_complete(req: SubCompleteRequest):
             username=req.username,
             password=req.password,
             device_id=req.device_id,
+            device_code=req.device_code,
             device_name=req.device_name,
+            device_model=req.device_model,
+            os_version=req.os_version,
+            app_version=req.app_version,
+            app_version_code=req.app_version_code,
             platform=req.platform,
-        ))
+        ), request)
 
     pg_username, canonical_url, _ = await pg.resolve_sub_url(raw_link)
     now = int(time.time())
+    cip = extract_client_ip(request)
 
     with get_db() as db:
         acc = db.execute("SELECT * FROM accounts WHERE pg_username = ?", (pg_username,)).fetchone()
@@ -1105,7 +1253,12 @@ async def auth_sub_complete(req: SubCompleteRequest):
                 if acc["app_username"].lower() == uname and verify_password(req.password, acc["password_hash"]):
                     db.execute("UPDATE accounts SET sub_url = ? WHERE id = ?", (canonical_url, acc["id"]))
                     db.commit()
-                    token = issue_device_session(db, acc, req.device_id, req.device_name, req.platform)
+                    token = issue_device_session(
+                        db, acc, req.device_id, req.device_name, req.platform,
+                        device_code=req.device_code, device_model=req.device_model,
+                        os_version=req.os_version, app_version=req.app_version,
+                        app_version_code=req.app_version_code, client_ip=cip
+                    )
                     return await build_sync_response(acc, token, req.device_id)
                 raise HTTPException(status_code=409, detail="این لینک اشتراک قبلاً ثبت شده است؛ لطفاً از بخش «ورود» وارد شوید / Subscription already registered; please Sign In")
             dup = db.execute("SELECT id FROM accounts WHERE LOWER(app_username) = ? AND pg_username != ?", (uname, pg_username)).fetchone()
@@ -1131,7 +1284,12 @@ async def auth_sub_complete(req: SubCompleteRequest):
             db.execute("UPDATE accounts SET sub_url = ? WHERE id = ?", (canonical_url, acc["id"]))
             db.commit()
 
-        token = issue_device_session(db, acc, req.device_id, req.device_name, req.platform)
+        token = issue_device_session(
+            db, acc, req.device_id, req.device_name, req.platform,
+            device_code=req.device_code, device_model=req.device_model,
+            os_version=req.os_version, app_version=req.app_version,
+            app_version_code=req.app_version_code, client_ip=cip
+        )
 
     return await build_sync_response(acc, token, req.device_id)
 
@@ -1140,7 +1298,12 @@ class CodeAuthRequest(BaseModel):
     username: Optional[str] = None
     password: Optional[str] = None
     device_id: str
+    device_code: str = ""
     device_name: str = ""
+    device_model: str = ""
+    os_version: str = ""
+    app_version: str = ""
+    app_version_code: int = 0
     platform: str = "windows"
 
 def extract_svpn_code(raw: str) -> str:
@@ -1153,8 +1316,9 @@ def extract_svpn_code(raw: str) -> str:
     return s.upper()
 
 @app.post("/api/v1/auth/code")
-async def auth_code(req: CodeAuthRequest):
+async def auth_code(req: CodeAuthRequest, request: Request):
     code = extract_svpn_code(req.code_or_link)
+    cip = extract_client_ip(request)
     with get_db() as db:
         acc = db.execute("SELECT * FROM accounts WHERE access_code = ?", (code,)).fetchone()
         if not acc:
@@ -1185,15 +1349,77 @@ async def auth_code(req: CodeAuthRequest):
             db.commit()
             acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["id"],)).fetchone()
 
-        token = issue_device_session(db, acc, req.device_id, req.device_name, req.platform)
+        token = issue_device_session(
+            db, acc, req.device_id, req.device_name, req.platform,
+            device_code=req.device_code, device_model=req.device_model,
+            os_version=req.os_version, app_version=req.app_version,
+            app_version_code=req.app_version_code, client_ip=cip
+        )
 
     return await build_sync_response(acc, token, req.device_id)
 
+def _refresh_device_telemetry_row(
+    db: sqlite3.Connection,
+    dev: sqlite3.Row,
+    dev_id: str,
+    x_device_code: Optional[str],
+    x_device_model: Optional[str],
+    x_os_version: Optional[str],
+    x_app_version: Optional[str],
+    x_app_build: Optional[str],
+    client_ip: str,
+) -> str:
+    now_ts = int(time.time())
+    effective_dev_id = dev["device_id"]
+    if dev_id and dev["device_id"] != dev_id:
+        db.execute(
+            "DELETE FROM devices WHERE account_id = ? AND device_id = ? AND id != ?",
+            (dev["account_id"], dev_id, dev["id"])
+        )
+        effective_dev_id = dev_id
+
+    h_code = normalize_device_code(x_device_code, dev["platform"], "")
+    if h_code:
+        # Remove any pending whitelist placeholder for this exact code on the same account
+        db.execute(
+            "DELETE FROM devices WHERE account_id = ? AND UPPER(device_code) = ? AND id != ? AND session_token LIKE 'WL_PENDING_%'",
+            (dev["account_id"], h_code, dev["id"])
+        )
+    final_code = h_code or dev["device_code"] or synthesize_device_code(dev["platform"], effective_dev_id)
+    h_model = decode_header_str(x_device_model, 120)
+    final_model = h_model or dev["device_model"] or dev["device_name"]
+    h_os = decode_header_str(x_os_version, 100)
+    final_os = h_os or dev["os_version"]
+    h_ver = decode_header_str(x_app_version, 32)
+    final_ver = h_ver or dev["app_version"]
+    h_build = max(0, safe_int(x_app_build))
+    final_build = h_build if h_build > 0 else int(dev["app_version_code"] or 0)
+    final_ip = (client_ip or "").strip()[:64] or dev["last_ip"]
+    final_created = int(dev["created_at"] or 0) or now_ts
+
+    db.execute(
+        """UPDATE devices
+           SET device_id = ?, device_code = ?, device_model = ?, os_version = ?,
+               app_version = ?, app_version_code = ?, last_ip = ?, created_at = ?, last_seen_at = ?
+           WHERE id = ?""",
+        (
+            effective_dev_id, final_code, final_model, final_os,
+            final_ver, final_build, final_ip, final_created, now_ts, dev["id"]
+        )
+    )
+    return effective_dev_id
+
 @app.post("/api/v1/client/sync")
 async def client_sync(
+    request: Request,
     fresh: int = 0,
     authorization: Optional[str] = Header(default=None),
     x_device_id: Optional[str] = Header(default=None),
+    x_device_code: Optional[str] = Header(default=None),
+    x_device_model: Optional[str] = Header(default=None),
+    x_os_version: Optional[str] = Header(default=None),
+    x_app_version: Optional[str] = Header(default=None),
+    x_app_build: Optional[str] = Header(default=None),
     x_force_refresh: Optional[str] = Header(default=None),
 ):
     if not authorization or not authorization.startswith("Bearer "):
@@ -1205,6 +1431,7 @@ async def client_sync(
     tok = authorization[7:].strip()
     dev_id = (x_device_id or "").strip()
     force_fresh = (fresh == 1) or ((x_force_refresh or "").strip().lower() in ("1", "true", "yes"))
+    cip = extract_client_ip(request)
 
     with get_db() as db:
         dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
@@ -1221,14 +1448,9 @@ async def client_sync(
                 "kick": True,
                 "svpn_kick": True
             })
-        now_ts = int(time.time())
-        effective_dev_id = dev["device_id"]
-        if dev_id and dev["device_id"] != dev_id:
-            # Self-heal device_id if the same valid 288-bit bearer session_token survived an app update or folder move
-            db.execute("UPDATE devices SET device_id = ?, last_seen_at = ? WHERE id = ?", (dev_id, now_ts, dev["id"]))
-            effective_dev_id = dev_id
-        else:
-            db.execute("UPDATE devices SET last_seen_at = ? WHERE id = ?", (now_ts, dev["id"]))
+        effective_dev_id = _refresh_device_telemetry_row(
+            db, dev, dev_id, x_device_code, x_device_model, x_os_version, x_app_version, x_app_build, cip
+        )
         db.commit()
 
     return await build_sync_response(acc, tok, effective_dev_id, force_fresh=force_fresh)
@@ -1238,8 +1460,14 @@ _pg_status_cache: dict[str, tuple[float, str]] = {}
 
 @app.get("/api/v1/client/heartbeat")
 async def client_heartbeat(
+    request: Request,
     authorization: Optional[str] = Header(default=None),
-    x_device_id: Optional[str] = Header(default=None)
+    x_device_id: Optional[str] = Header(default=None),
+    x_device_code: Optional[str] = Header(default=None),
+    x_device_model: Optional[str] = Header(default=None),
+    x_os_version: Optional[str] = Header(default=None),
+    x_app_version: Optional[str] = Header(default=None),
+    x_app_build: Optional[str] = Header(default=None),
 ):
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(status_code=401, content={
@@ -1249,6 +1477,7 @@ async def client_heartbeat(
         })
     tok = authorization[7:].strip()
     dev_id = (x_device_id or "").strip()
+    cip = extract_client_ip(request)
 
     with get_db() as db:
         dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
@@ -1265,11 +1494,9 @@ async def client_heartbeat(
                 "reason_fa": "حساب کاربری شما توسط مدیریت مسدود شد و اتصال قطع گردید.",
                 "reason_en": "Your account was blocked by administrator."
             })
-        now_ts = int(time.time())
-        if dev_id and dev["device_id"] != dev_id:
-            db.execute("UPDATE devices SET device_id = ?, last_seen_at = ? WHERE id = ?", (dev_id, now_ts, dev["id"]))
-        else:
-            db.execute("UPDATE devices SET last_seen_at = ? WHERE id = ?", (now_ts, dev["id"]))
+        _refresh_device_telemetry_row(
+            db, dev, dev_id, x_device_code, x_device_model, x_os_version, x_app_version, x_app_build, cip
+        )
         db.commit()
 
     # Check PasarGuard status every 35s
@@ -1492,6 +1719,7 @@ async def admin_overview(authorization: Optional[str] = Header(default=None)):
     except Exception as e:
         pg_stats = {"error": str(e)}
 
+    now = int(time.time())
     with get_db() as db:
         acc_count = db.execute("SELECT COUNT(*) AS c FROM accounts").fetchone()["c"]
         dev_count = db.execute("SELECT COUNT(*) AS c FROM devices").fetchone()["c"]
@@ -1499,17 +1727,61 @@ async def admin_overview(authorization: Optional[str] = Header(default=None)):
         and_count = db.execute("SELECT COUNT(*) AS c FROM devices WHERE platform = 'android'").fetchone()["c"]
         accounts = db.execute("""
             SELECT a.*, (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id) AS active_devices
-            FROM accounts a ORDER BY a.id DESC LIMIT 200
+            FROM accounts a ORDER BY a.id DESC LIMIT 300
         """).fetchall()
         releases = db.execute("SELECT * FROM app_releases ORDER BY id DESC").fetchall()
         anns = db.execute("SELECT * FROM announcements ORDER BY id DESC").fetchall()
         srv_count = db.execute("SELECT COUNT(*) AS c FROM server_catalog").fetchone()["c"]
+        dev_rows = db.execute("""
+            SELECT d.id, d.account_id, d.device_id, d.device_code, d.device_name, d.device_model,
+                   d.platform, d.os_version, d.app_version, d.app_version_code, d.last_ip,
+                   d.created_at, d.last_seen_at, d.is_whitelisted,
+                   (CASE WHEN d.session_token LIKE 'WL_PENDING_%' THEN 1 ELSE 0 END) AS is_pending_login,
+                   a.app_username, a.pg_username, a.max_devices, a.is_blocked
+            FROM devices d
+            JOIN accounts a ON a.id = d.account_id
+            ORDER BY d.last_seen_at DESC, d.id DESC
+        """).fetchall()
+
+    latest_by_plat: dict[str, dict] = {}
+    for r in releases:
+        p = (r["platform"] or "").lower()
+        if r["is_active"] and (p not in latest_by_plat or int(r["version_code"]) > latest_by_plat[p]["version_code"]):
+            latest_by_plat[p] = {"version_name": r["version_name"], "version_code": int(r["version_code"])}
+
+    all_devices = []
+    devs_by_acc: dict[int, list[dict]] = {}
+    online_devs = 0
+    outdated_devs = 0
+    for dr in dev_rows:
+        d_obj = dict(dr)
+        plat = (d_obj.get("platform") or "windows").lower()
+        latest_meta = latest_by_plat.get(plat) or {"version_name": "", "version_code": 0}
+        v_code = int(d_obj.get("app_version_code") or 0)
+        is_online = (not d_obj["is_pending_login"]) and ((now - int(d_obj.get("last_seen_at") or 0)) <= 45)
+        is_latest = (v_code > 0 and latest_meta["version_code"] > 0 and v_code >= latest_meta["version_code"])
+        is_outdated = (not d_obj["is_pending_login"]) and (latest_meta["version_code"] > 0) and (v_code < latest_meta["version_code"])
+        if is_online:
+            online_devs += 1
+        if is_outdated:
+            outdated_devs += 1
+        d_obj["is_online_now"] = is_online
+        d_obj["is_latest_version"] = is_latest
+        d_obj["is_outdated_version"] = is_outdated
+        d_obj["latest_version_name"] = latest_meta["version_name"]
+        d_obj["latest_version_code"] = latest_meta["version_code"]
+        d_obj["seconds_ago"] = max(0, now - int(d_obj.get("last_seen_at") or now))
+        all_devices.append(d_obj)
+        devs_by_acc.setdefault(int(d_obj["account_id"]), []).append(d_obj)
 
     return {
         "pasarguard": pg_stats,
+        "latest_releases": latest_by_plat,
         "stats": {
             "accounts": acc_count,
             "devices": dev_count,
+            "online_devices": online_devs,
+            "outdated_devices": outdated_devs,
             "windows_devices": win_count,
             "android_devices": and_count,
             "servers": srv_count
@@ -1518,10 +1790,12 @@ async def admin_overview(authorization: Optional[str] = Header(default=None)):
             {
                 **{k: v for k, v in dict(a).items() if k != "password_hash"},
                 "has_password": bool(a["password_hash"]),
-                "dedicated_link": f"{PUBLIC_BASE_URL}/l/{a['access_code']}"
+                "dedicated_link": f"{PUBLIC_BASE_URL}/l/{a['access_code']}",
+                "devices": devs_by_acc.get(int(a["id"]), [])
             }
             for a in accounts
         ],
+        "devices": all_devices,
         "releases": [dict(r) for r in releases],
         "announcements": [dict(an) for an in anns]
     }
@@ -1681,6 +1955,69 @@ async def admin_create_account(req: AdminCreateAccountReq, authorization: Option
         "access_code": code,
         "dedicated_link": f"{PUBLIC_BASE_URL}/l/{code}"
     }
+
+class AdminRegisterDeviceCodeReq(BaseModel):
+    device_code: str
+    device_label: str = ""
+    platform: str = "android"
+
+@app.post("/api/admin/accounts/{acc_id}/register-device-code")
+async def admin_register_device_code(
+    acc_id: int,
+    req: AdminRegisterDeviceCodeReq,
+    authorization: Optional[str] = Header(default=None),
+):
+    verify_admin_header(authorization)
+    plat = (req.platform or "android").lower().strip()
+    if plat not in ("windows", "android"):
+        plat = "windows" if "win" in (req.device_code or "").lower() else "android"
+    code = normalize_device_code(req.device_code, plat, "")
+    if len(code) < 8:
+        raise HTTPException(status_code=400, detail="کد دیوایس معتبر نیست (مثلاً SVPN-AND-XXXXXXXXXX)")
+    label = (req.device_label or "").strip()[:100] or "ثبت‌شده توسط مدیریت"
+    now = int(time.time())
+
+    with get_db() as db:
+        acc = db.execute("SELECT id FROM accounts WHERE id = ?", (acc_id,)).fetchone()
+        if not acc:
+            raise HTTPException(status_code=404, detail="حساب کاربری یافت نشد")
+        existing = db.execute(
+            "SELECT id FROM devices WHERE account_id = ? AND UPPER(device_code) = ?",
+            (acc_id, code)
+        ).fetchone()
+        if existing:
+            db.execute(
+                "UPDATE devices SET is_whitelisted = 1, device_model = CASE WHEN device_model = '' THEN ? ELSE device_model END WHERE id = ?",
+                (label, existing["id"])
+            )
+        else:
+            db.execute(
+                """INSERT INTO devices
+                   (account_id, device_id, device_code, device_name, device_model, platform,
+                    os_version, app_version, app_version_code, last_ip, session_token, created_at, last_seen_at, is_whitelisted)
+                   VALUES (?, ?, ?, ?, ?, ?, '', '', 0, '', ?, ?, ?, 1)""",
+                (
+                    acc_id,
+                    f"WL-{code}-{secrets.token_hex(3)}",
+                    code,
+                    label,
+                    label,
+                    plat,
+                    f"WL_PENDING_{secrets.token_urlsafe(24)}",
+                    now,
+                    now,
+                )
+            )
+        db.commit()
+    return {"ok": True, "device_code": code}
+
+@app.delete("/api/admin/devices/{dev_id}")
+async def admin_delete_single_device(dev_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("DELETE FROM devices WHERE id = ?", (dev_id,))
+        db.commit()
+    return {"ok": True}
 
 @app.post("/api/admin/accounts/{acc_id}/reset-devices")
 async def admin_reset_devices(acc_id: int, authorization: Optional[str] = Header(default=None)):

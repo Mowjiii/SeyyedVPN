@@ -107,6 +107,34 @@
       background: rgba(16,185,129,0.16); border: 1px solid #10b981; color: #34d399;
       padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 700; margin-bottom: 14px;
     }
+    .dev-mini-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+    .dev-mini-chip {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
+      padding: 5px 8px; font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .dot-online {
+      width: 8px; height: 8px; border-radius: 50%; background: #10b981;
+      box-shadow: 0 0 8px #10b981; display: inline-block; flex-shrink: 0;
+    }
+    .dot-offline {
+      width: 8px; height: 8px; border-radius: 50%; background: #64748b;
+      display: inline-block; flex-shrink: 0;
+    }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.74); backdrop-filter: blur(5px);
+      display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px;
+    }
+    .modal-card {
+      background: var(--surface); border: 1.5px solid var(--gold); border-radius: 18px;
+      max-width: 780px; width: 100%; max-height: 88vh; overflow-y: auto; padding: 22px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.65);
+    }
+    .filter-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+    .flt-chip {
+      background: var(--surface-2); color: var(--platinum); border: 1px solid var(--border);
+      border-radius: 9px; padding: 7px 13px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .flt-chip.active { background: var(--gold); color: #000; border-color: var(--gold); }
   </style>
 </head>
 <body>
@@ -136,13 +164,14 @@
   <div id="mainApp" class="container hidden">
     <div class="stats-grid">
       <div class="stat-box"><div class="stat-label">کاربران متصل به اپ</div><div id="stAccounts" class="stat-val">0</div></div>
-      <div class="stat-box"><div class="stat-label">دستگاه‌های فعال (ویندوز / اندروید)</div><div id="stDevices" class="stat-val">0</div></div>
-      <div class="stat-box"><div class="stat-label">کل کاربران PasarGuard</div><div id="stPgTotal" class="stat-val">—</div></div>
-      <div class="stat-box"><div class="stat-label">آنلاین لحظه‌ای PasarGuard</div><div id="stPgOnline" class="stat-val">—</div></div>
+      <div class="stat-box"><div class="stat-label">دستگاه‌های ثبت‌شده (ویندوز / اندروید)</div><div id="stDevices" class="stat-val">0</div></div>
+      <div class="stat-box"><div class="stat-label">آنلاین لحظه‌ای اپ / نسخه قدیمی</div><div id="stAppLiveVer" class="stat-val">0 / 0</div></div>
+      <div class="stat-box"><div class="stat-label">کل کاربران / آنلاین PasarGuard</div><div id="stPgTotal" class="stat-val">—</div></div>
     </div>
 
     <div class="tabs">
       <button class="tab-btn active" onclick="showTab('usersTab', this)">👥 کاربران و لینک‌های اختصاصی</button>
+      <button class="tab-btn" onclick="showTab('devicesTab', this)">📱 مانیتورینگ دستگاه‌ها و نسخه اپ</button>
       <button class="tab-btn" onclick="showTab('serversTab', this); loadServersCatalog();">🌍 مدیریت نام و پرچم سرورها</button>
       <button class="tab-btn" onclick="showTab('pgTab', this)">🔍 جستجوی PasarGuard و ساخت اکانت</button>
       <button class="tab-btn" onclick="showTab('updatesTab', this)">🚀 آپدیت درون‌برنامه‌ای (اجباری/اختیاری)</button>
@@ -152,7 +181,7 @@
     <!-- TAB 1: REGISTERED USERS -->
     <div id="usersTab" class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h3 style="margin:0;color:var(--gold)">لیست حساب‌های اپلیکیشن و لینک‌های اختصاصی</h3>
+        <h3 style="margin:0;color:var(--gold)">لیست حساب‌های اپلیکیشن، دستگاه‌ها و لینک‌های اختصاصی</h3>
         <button class="btn btn-sm btn-outline" onclick="loadOverview()">↻ بروزرسانی</button>
       </div>
       <div style="overflow-x:auto;">
@@ -162,12 +191,50 @@
               <th>یوزر PasarGuard</th>
               <th>یوزرنیم اپلیکیشن</th>
               <th>کد / لینک اختصاصی ورود</th>
-              <th>دستگاه‌های متصل</th>
+              <th style="min-width:270px;">دستگاه‌های ثبت‌شده و نسخه اپ</th>
               <th>وضعیت</th>
               <th>عملیات</th>
             </tr>
           </thead>
           <tbody id="accountsTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- TAB 1.5: FULL DEVICE TELEMETRY & APP VERSION EXPLORER -->
+    <div id="devicesTab" class="card hidden">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+        <div>
+          <h3 style="margin:0;color:var(--gold)">📱 مانیتورینگ کامل دستگاه‌ها، مدل گوشی/سیستم، کد دیوایس و نسخه اپلیکیشن</h3>
+          <p style="margin:6px 0 0;font-size:12.5px;color:var(--platinum);opacity:.85;">
+            هر دستگاه یک <b>کد اختصاصی سخت‌افزاری</b> دارد؛ اگر کد دیوایس کاربری در این لیست باشد، حتی در صورت پر بودن سقف دستگاه‌ها بدون خطای محدودیت وارد می‌شود.
+          </p>
+        </div>
+        <button class="btn btn-sm btn-outline" onclick="loadOverview()">↻ بروزرسانی زنده</button>
+      </div>
+
+      <div class="filter-row">
+        <input id="devSearchInput" style="max-width:320px;margin-top:0;" placeholder="جستجوی نام کاربر، مدل گوشی، نسخه یا کد SVPN..." oninput="renderAllDevicesTable()">
+        <button type="button" class="flt-chip active" onclick="setDevFilter('all', this)">همه دستگاه‌ها</button>
+        <button type="button" class="flt-chip" onclick="setDevFilter('online', this)">🟢 آنلاین الان</button>
+        <button type="button" class="flt-chip" onclick="setDevFilter('outdated', this)">⚠ نسخه قدیمی اپ</button>
+        <button type="button" class="flt-chip" onclick="setDevFilter('android', this)">📱 اندروید</button>
+        <button type="button" class="flt-chip" onclick="setDevFilter('windows', this)">💻 ویندوز</button>
+      </div>
+
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>کاربر اپ / PasarGuard</th>
+              <th>پلتفرم و مدل دقیق گوشی / سیستم</th>
+              <th>کد اختصاصی دیوایس</th>
+              <th>نسخه اپلیکیشن</th>
+              <th>وضعیت و آخرین اتصال</th>
+              <th>عملیات</th>
+            </tr>
+          </thead>
+          <tbody id="allDevicesTbody"></tbody>
         </table>
       </div>
     </div>
@@ -340,6 +407,43 @@
     </div>
   </div>
 
+  <!-- ACCOUNT DEVICES MANAGEMENT & MANUAL CODE WHITELIST MODAL -->
+  <div id="accDevicesModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeAccDevicesModal()">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <h3 id="modalAccTitle" style="margin:0;color:var(--gold)">📱 مدیریت دستگاه‌های کاربر</h3>
+        <button class="btn btn-sm btn-danger" onclick="closeAccDevicesModal()">✕ بستن</button>
+      </div>
+
+      <div id="modalDevicesList" style="margin-bottom:18px;"></div>
+
+      <div class="card" style="background:var(--surface-2);margin-bottom:0;">
+        <h4 style="margin:0 0 8px;color:var(--gold)">➕ ثبت دستی کد اختصاصی دیوایس (عبور از سقف محدودیت برای این دیوایس)</h4>
+        <p style="margin:0 0 10px;font-size:12px;color:var(--platinum);opacity:.85;">
+          اگر سقف دستگاه‌های کاربر پر است، کد اختصاصی نمایش‌داده‌شده در صفحه ورود برنامه کاربر (مثلاً <code>SVPN-AND-...</code> یا <code>SVPN-WIN-...</code>) را اینجا ثبت کنید تا بدون محدودیت وارد شود.
+        </p>
+        <div style="display:grid;grid-template-columns:1.3fr 1fr auto auto;gap:8px;align-items:end;">
+          <div>
+            <label style="margin-top:0;">کد اختصاصی دیوایس *</label>
+            <input id="wlDevCode" style="direction:ltr;text-align:left;font-family:monospace;" placeholder="SVPN-AND-XXXXXXXXXX">
+          </div>
+          <div>
+            <label style="margin-top:0;">توضیح / نام گوشی (اختیاری)</label>
+            <input id="wlDevLabel" placeholder="مثلاً گوشی دوم کاربر">
+          </div>
+          <div>
+            <label style="margin-top:0;">پلتفرم</label>
+            <select id="wlDevPlat">
+              <option value="android">اندروید</option>
+              <option value="windows">ویندوز</option>
+            </select>
+          </div>
+          <button class="btn" style="height:40px;white-space:nowrap;" onclick="submitManualDeviceCode()">➕ ثبت کد</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
 <script>
   let token = localStorage.getItem('svpn_adm_tok') || '';
   if (token) initDashboard();
@@ -384,8 +488,13 @@
     loadOverview();
   }
 
+  let allAccountsCache = [];
+  let allDevicesCache = [];
+  let currentDevFilter = 'all';
+  let activeModalAccId = 0;
+
   function showTab(id, btn) {
-    ['usersTab','serversTab','pgTab','updatesTab','annTab'].forEach(t => document.getElementById(t).classList.add('hidden'));
+    ['usersTab','devicesTab','serversTab','pgTab','updatesTab','annTab'].forEach(t => document.getElementById(t).classList.add('hidden'));
     document.getElementById(id).classList.remove('hidden');
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
@@ -396,51 +505,248 @@
     return (b / (1024**3)).toFixed(2) + ' GB';
   }
 
+  function fmtAgo(sec, isPending) {
+    if (isPending) return 'منتظر اولین ورود با این کد';
+    if (sec <= 45) return '🟢 آنلاین همین الان';
+    if (sec < 3600) return `${Math.max(1, Math.floor(sec / 60))} دقیقه پیش`;
+    if (sec < 86400) return `${Math.floor(sec / 3600)} ساعت پیش`;
+    return `${Math.floor(sec / 86400)} روز پیش`;
+  }
+
+  function renderVersionBadge(d) {
+    if (d.is_pending_login) {
+      return '<span class="badge bg-warn">کد مجاز (منتظر ورود)</span>';
+    }
+    if (!d.app_version && !d.app_version_code) {
+      return '<span class="badge bg-warn" title="کاربر هنوز به نسخه ۳.۴.۳ بروزرسانی نکرده است">نسخه قدیمی (&lt; 3.4.3)</span>';
+    }
+    const verTxt = `v${escHtml(d.app_version || '?')} (${d.app_version_code || 0})`;
+    if (d.is_latest_version) {
+      return `<span class="badge bg-ok" style="direction:ltr;">✓ ${verTxt}</span>`;
+    }
+    return `<span class="badge bg-warn" style="direction:ltr;" title="آخرین نسخه: v${escHtml(d.latest_version_name)}">⚠ ${verTxt}</span>`;
+  }
+
+  function platIcon(p) {
+    return String(p || '').toLowerCase() === 'android' ? '📱' : '💻';
+  }
+
+  function copyText(txt, msg) {
+    navigator.clipboard.writeText(txt);
+    if (msg) alert(msg);
+  }
+
   async function loadOverview() {
     try {
       const d = await api('/api/admin/overview');
+      allAccountsCache = d.accounts || [];
+      allDevicesCache = d.devices || [];
+
       document.getElementById('stAccounts').textContent = d.stats.accounts;
       document.getElementById('stDevices').textContent = `${d.stats.devices} (${d.stats.windows_devices}W / ${d.stats.android_devices}A)`;
-      document.getElementById('stPgTotal').textContent = d.pasarguard.total_user ?? '—';
-      document.getElementById('stPgOnline').textContent = d.pasarguard.online_users ?? '—';
+      document.getElementById('stAppLiveVer').textContent = `${d.stats.online_devices ?? 0} سبز / ${d.stats.outdated_devices ?? 0} قدیمی`;
+      document.getElementById('stPgTotal').textContent = `${d.pasarguard.total_user ?? '—'} / ${d.pasarguard.online_users ?? '—'}`;
 
       const tb = document.getElementById('accountsTbody');
-      tb.innerHTML = d.accounts.map(a => `
+      tb.innerHTML = allAccountsCache.map(a => {
+        const devs = a.devices || [];
+        const devHtml = devs.length
+          ? `<div class="dev-mini-list">` + devs.map(dv => `
+              <div class="dev-mini-chip">
+                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                  <span class="${dv.is_online_now ? 'dot-online' : 'dot-offline'}"></span>
+                  <span>${platIcon(dv.platform)}</span>
+                  <b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:155px;" title="${escHtml(dv.device_model || dv.device_name)} (${escHtml(dv.os_version)})">${escHtml(dv.device_model || dv.device_name || dv.platform)}</b>
+                </div>
+                <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                  ${renderVersionBadge(dv)}
+                </div>
+              </div>
+            `).join('') + `</div>`
+          : `<div style="font-size:11.5px;opacity:.65;margin-top:3px;">بدون دستگاه فعال</div>`;
+
+        return `
         <tr>
-          <td><b>${a.pg_username}</b></td>
-          <td>${a.app_username ? `<b>${a.app_username}</b>` : '<span class="badge bg-warn">ثبت‌نشده</span>'}</td>
+          <td><b>${escHtml(a.pg_username)}</b></td>
+          <td>${a.app_username ? `<b>${escHtml(a.app_username)}</b>` : '<span class="badge bg-warn">ثبت‌نشده</span>'}</td>
           <td>
-            <span class="code-pill">${a.access_code}</span>
-            <button class="btn btn-sm btn-outline" onclick="navigator.clipboard.writeText('${a.dedicated_link}');alert('لینک اختصاصی کپی شد!')">کپی لینک</button>
+            <span class="code-pill">${escHtml(a.access_code)}</span>
+            <button class="btn btn-sm btn-outline" onclick="copyText('${escHtml(a.dedicated_link)}','لینک اختصاصی کپی شد!')">کپی لینک</button>
           </td>
-          <td>${a.active_devices} / ${a.max_devices}</td>
+          <td>
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <span class="badge ${a.active_devices >= a.max_devices ? 'bg-warn' : 'bg-ok'}">${a.active_devices} / ${a.max_devices} دستگاه</span>
+              <button class="btn btn-sm btn-outline" style="padding:3px 9px;font-size:11.5px;" onclick="openAccDevicesModal(${a.id})">📱 جزئیات و کدها</button>
+            </div>
+            ${devHtml}
+          </td>
           <td>${a.is_blocked ? '<span class="badge bg-err">مسدود</span>' : '<span class="badge bg-ok">فعال</span>'}</td>
-          <td style="display:flex;gap:5px;">
-            <button class="btn btn-sm btn-outline" onclick="resetDevs(${a.id})">ریست دستگاه</button>
+          <td style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn btn-sm btn-outline" onclick="openAccDevicesModal(${a.id})">📱 دستگاه‌ها</button>
+            <button class="btn btn-sm btn-outline" onclick="resetDevs(${a.id})">ریست همه</button>
             <button class="btn btn-sm btn-outline" onclick="toggleBlk(${a.id})">${a.is_blocked ? 'رفع مسدودی' : 'مسدود'}</button>
             <button class="btn btn-sm btn-danger" onclick="delAcc(${a.id})">✕</button>
           </td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
+
+      renderAllDevicesTable();
+      if (activeModalAccId > 0 && !document.getElementById('accDevicesModal').classList.contains('hidden')) {
+        renderAccDevicesModalContent(activeModalAccId);
+      }
 
       document.getElementById('releasesTbody').innerHTML = d.releases.map(r => `
         <tr>
-          <td><b>${r.platform.toUpperCase()}</b></td>
-          <td>${r.version_name} (${r.version_code})</td>
+          <td><b>${escHtml(r.platform.toUpperCase())}</b></td>
+          <td>${escHtml(r.version_name)} (${r.version_code})</td>
           <td>${r.is_force ? '<span class="badge bg-err">اجباری</span>' : '<span class="badge bg-ok">اختیاری</span>'}</td>
-          <td><a href="${r.download_url}" target="_blank" style="color:var(--gold)">دانلود فایل</a></td>
+          <td><a href="${escHtml(r.download_url)}" target="_blank" style="color:var(--gold)">دانلود فایل</a></td>
           <td><button class="btn btn-sm btn-danger" onclick="delRel(${r.id})">حذف</button></td>
         </tr>
       `).join('');
 
       document.getElementById('annTbody').innerHTML = d.announcements.map(an => `
         <tr>
-          <td><b>${an.title_fa}</b></td>
-          <td>${an.body_fa}</td>
+          <td><b>${escHtml(an.title_fa)}</b></td>
+          <td>${escHtml(an.body_fa)}</td>
           <td><button class="btn btn-sm btn-danger" onclick="delAnn(${an.id})">حذف</button></td>
         </tr>
       `).join('');
     } catch (e) { console.error(e); }
+  }
+
+  function setDevFilter(flt, btn) {
+    currentDevFilter = flt;
+    document.querySelectorAll('.flt-chip').forEach(c => c.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    renderAllDevicesTable();
+  }
+
+  function renderAllDevicesTable() {
+    const tb = document.getElementById('allDevicesTbody');
+    if (!tb) return;
+    const q = (document.getElementById('devSearchInput')?.value || '').trim().toLowerCase();
+    const filtered = allDevicesCache.filter(dv => {
+      if (currentDevFilter === 'online' && !dv.is_online_now) return false;
+      if (currentDevFilter === 'outdated' && !dv.is_outdated_version) return false;
+      if (currentDevFilter === 'android' && String(dv.platform).toLowerCase() !== 'android') return false;
+      if (currentDevFilter === 'windows' && String(dv.platform).toLowerCase() !== 'windows') return false;
+      if (!q) return true;
+      const hay = `${dv.app_username||''} ${dv.pg_username||''} ${dv.device_model||''} ${dv.device_name||''} ${dv.device_code||''} ${dv.os_version||''} ${dv.app_version||''} ${dv.last_ip||''}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (!filtered.length) {
+      tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:22px;opacity:.75;">دستگاهی مطابق فیلتر انتخابی یافت نشد.</td></tr>';
+      return;
+    }
+
+    tb.innerHTML = filtered.map(dv => `
+      <tr>
+        <td>
+          <b>${escHtml(dv.app_username || dv.pg_username)}</b>
+          <div style="font-size:11.5px;opacity:.75;">PG: ${escHtml(dv.pg_username)}</div>
+        </td>
+        <td>
+          <div><b>${platIcon(dv.platform)} ${escHtml(dv.device_model || dv.device_name || dv.platform)}</b></div>
+          <div style="font-size:11.5px;opacity:.78;direction:ltr;text-align:right;">${escHtml(dv.os_version || (dv.platform === 'android' ? 'Android' : 'Windows'))}</div>
+        </td>
+        <td>
+          <span class="code-pill" style="cursor:pointer;" title="کلیک برای کپی کد دیوایس" onclick="copyText('${escHtml(dv.device_code)}','کد اختصاصی دیوایس کپی شد!')">${escHtml(dv.device_code || '—')}</span>
+        </td>
+        <td>${renderVersionBadge(dv)}</td>
+        <td>
+          <div style="font-size:12px;font-weight:700;">${fmtAgo(dv.seconds_ago, dv.is_pending_login)}</div>
+          ${dv.last_ip ? `<div style="font-size:11px;opacity:.75;font-family:monospace;direction:ltr;text-align:right;">IP: ${escHtml(dv.last_ip)}</div>` : ''}
+        </td>
+        <td>
+          <button class="btn btn-sm btn-danger" onclick="removeSingleDevice(${dv.id})">🗑 حذف دیوایس</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  function openAccDevicesModal(accId) {
+    activeModalAccId = accId;
+    renderAccDevicesModalContent(accId);
+    document.getElementById('accDevicesModal').classList.remove('hidden');
+  }
+
+  function closeAccDevicesModal() {
+    activeModalAccId = 0;
+    document.getElementById('accDevicesModal').classList.add('hidden');
+  }
+
+  function renderAccDevicesModalContent(accId) {
+    const acc = allAccountsCache.find(x => x.id === accId);
+    if (!acc) return;
+    document.getElementById('modalAccTitle').textContent = `📱 دستگاه‌های کاربر: ${acc.app_username || acc.pg_username} (${acc.active_devices} / ${acc.max_devices})`;
+    const devs = acc.devices || [];
+    const box = document.getElementById('modalDevicesList');
+    if (!devs.length) {
+      box.innerHTML = '<div style="padding:16px;text-align:center;opacity:.75;border:1px dashed var(--border);border-radius:12px;">هیچ دستگاهی برای این کاربر ثبت نشده است.</div>';
+      return;
+    }
+    box.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>مدل گوشی / سیستم</th>
+            <th>کد اختصاصی دیوایس</th>
+            <th>نسخه اپ</th>
+            <th>وضعیت / IP</th>
+            <th>حذف تکی</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${devs.map(dv => `
+            <tr>
+              <td>
+                <b>${platIcon(dv.platform)} ${escHtml(dv.device_model || dv.device_name || dv.platform)}</b>
+                <div style="font-size:11.5px;opacity:.78;direction:ltr;text-align:right;">${escHtml(dv.os_version || '')}</div>
+              </td>
+              <td>
+                <span class="code-pill" style="cursor:pointer;" onclick="copyText('${escHtml(dv.device_code)}','کد دیوایس کپی شد!')">${escHtml(dv.device_code)}</span>
+              </td>
+              <td>${renderVersionBadge(dv)}</td>
+              <td>
+                <div style="font-size:12px;">${fmtAgo(dv.seconds_ago, dv.is_pending_login)}</div>
+                ${dv.last_ip ? `<div style="font-size:11px;opacity:.75;font-family:monospace;">${escHtml(dv.last_ip)}</div>` : ''}
+              </td>
+              <td><button class="btn btn-sm btn-danger" onclick="removeSingleDevice(${dv.id})">🗑 حذف</button></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+
+  async function removeSingleDevice(devId) {
+    if (!confirm('این دستگاه از حساب کاربر حذف و دسترسی آن قطع شود؟')) return;
+    await api(`/api/admin/devices/${devId}`, { method: 'DELETE' });
+    await loadOverview();
+  }
+
+  async function submitManualDeviceCode() {
+    if (!activeModalAccId) return;
+    const code = document.getElementById('wlDevCode').value.trim();
+    const label = document.getElementById('wlDevLabel').value.trim();
+    const plat = document.getElementById('wlDevPlat').value;
+    if (!code) { alert('لطفاً کد اختصاصی دیوایس را وارد کنید'); return; }
+    try {
+      await api(`/api/admin/accounts/${activeModalAccId}/register-device-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_code: code, device_label: label, platform: plat })
+      });
+      document.getElementById('wlDevCode').value = '';
+      document.getElementById('wlDevLabel').value = '';
+      await loadOverview();
+      alert('✅ کد دیوایس ثبت شد! اکنون این دستگاه حتی در صورت پر بودن سقف دستگاه‌ها بدون خطا وارد می‌شود.');
+    } catch (e) {
+      alert(e.message);
+    }
   }
 
   async function searchPg() {

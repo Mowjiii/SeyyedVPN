@@ -277,6 +277,16 @@ public class BackendApiClient
         return offset;
     }
 
+    private static void AttachTelemetryHeaders(HttpRequestMessage req, string deviceId)
+    {
+        req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
+        req.Headers.TryAddWithoutValidation("X-Device-Code", AppSettings.HardwareDeviceCode);
+        req.Headers.TryAddWithoutValidation("X-Device-Model", Uri.EscapeDataString(AppSettings.HardwareDeviceModel));
+        req.Headers.TryAddWithoutValidation("X-Os-Version", Uri.EscapeDataString(AppSettings.HardwareOsSummary));
+        req.Headers.TryAddWithoutValidation("X-App-Version", AppSettings.CurrentVersionName);
+        req.Headers.TryAddWithoutValidation("X-App-Build", AppSettings.CurrentVersionCode.ToString());
+    }
+
     public async Task<SyncResultDto> LoginAsync(string username, string password, string deviceId)
     {
         var payload = new
@@ -284,7 +294,12 @@ public class BackendApiClient
             username,
             password,
             device_id = deviceId,
+            device_code = AppSettings.HardwareDeviceCode,
             device_name = Environment.MachineName,
+            device_model = AppSettings.HardwareDeviceModel,
+            os_version = AppSettings.HardwareOsSummary,
+            app_version = AppSettings.CurrentVersionName,
+            app_version_code = AppSettings.CurrentVersionCode,
             platform = "windows"
         };
         return await PostJsonAsync<SyncResultDto>("/api/v1/auth/login", payload);
@@ -310,7 +325,12 @@ public class BackendApiClient
             username,
             password,
             device_id = deviceId,
+            device_code = AppSettings.HardwareDeviceCode,
             device_name = Environment.MachineName,
+            device_model = AppSettings.HardwareDeviceModel,
+            os_version = AppSettings.HardwareOsSummary,
+            app_version = AppSettings.CurrentVersionName,
+            app_version_code = AppSettings.CurrentVersionCode,
             platform = "windows"
         };
         return await PostJsonAsync<SyncResultDto>("/api/v1/auth/sub/complete", payload);
@@ -324,7 +344,12 @@ public class BackendApiClient
             username,
             password,
             device_id = deviceId,
+            device_code = AppSettings.HardwareDeviceCode,
             device_name = Environment.MachineName,
+            device_model = AppSettings.HardwareDeviceModel,
+            os_version = AppSettings.HardwareOsSummary,
+            app_version = AppSettings.CurrentVersionName,
+            app_version_code = AppSettings.CurrentVersionCode,
             platform = "windows"
         };
         string raw = await PostRawAsync("/api/v1/auth/code", payload);
@@ -337,7 +362,7 @@ public class BackendApiClient
         {
             var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sync");
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
-            req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
+            AttachTelemetryHeaders(req, deviceId);
             req.Headers.TryAddWithoutValidation("X-Force-Refresh", forceFresh ? "1" : "0");
             return req;
         });
@@ -408,7 +433,7 @@ public class BackendApiClient
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, $"{ApiBaseUrl}/api/v1/client/heartbeat");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
-                req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
+                AttachTelemetryHeaders(req, deviceId);
 
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4.5));
                 using var resp = await client.SendAsync(req, cts.Token);

@@ -1,5 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32;
+using WindRay.Services;
 
 namespace WindRay.Models;
 
@@ -18,13 +21,101 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 342;
-    public const string CurrentVersionName = "3.4.2";
+    public const int CurrentVersionCode = 343;
+    public const string CurrentVersionName = "3.4.3";
+
+    private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static readonly Lazy<string> CachedMachineGuid = new(ReadWindowsMachineGuid);
+    private static readonly Lazy<string> CachedDeviceCode = new(ComputeHardwareDeviceCodeInternal);
+    private static readonly Lazy<string> CachedDeviceModel = new(ResolveWindowsHardwareModelInternal);
+
+    public static string HardwareDeviceCode => CachedDeviceCode.Value;
+    public static string HardwareDeviceModel => CachedDeviceModel.Value;
+    public static string HardwareOsSummary => ResolveWindowsOsSummaryInternal();
+
+    private static string ReadWindowsMachineGuid()
+    {
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        {
+            try
+            {
+                using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
+                using var crypto = hklm.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography");
+                string? guid = crypto?.GetValue("MachineGuid")?.ToString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(guid))
+                    return guid.ToLowerInvariant();
+            }
+            catch { }
+        }
+        return $"{Environment.MachineName}:{Environment.UserName}".ToLowerInvariant();
+    }
+
+    private static string ComputeHardwareDeviceCodeInternal()
+    {
+        string raw = $"SeyyedVPN_HwCode_v1:windows:{CachedMachineGuid.Value}:{Environment.MachineName}:{Environment.UserName}";
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(raw));
+        Span<char> chars = stackalloc char[10];
+        for (int i = 0; i < 10; i++)
+            chars[i] = CodeAlphabet[hash[i] % 32];
+        return $"SVPN-WIN-{new string(chars)}";
+    }
 
     public static string ComputeDefaultHardwareDeviceId()
     {
-        string raw = $"SeyyedVPN_WinDeviceId_v1:{Environment.MachineName}:{Environment.UserName}";
+        string raw = $"SeyyedVPN_WinDeviceId_v1:{CachedMachineGuid.Value}:{Environment.MachineName}:{Environment.UserName}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant()[..32];
+    }
+
+    private static bool IsGenericOemPlaceholder(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return true;
+        string v = s.Trim();
+        return v.Contains("System Product Name", StringComparison.OrdinalIgnoreCase) ||
+               v.Contains("System Manufacturer", StringComparison.OrdinalIgnoreCase) ||
+               v.Contains("To Be Filled", StringComparison.OrdinalIgnoreCase) ||
+               v.Equals("Default string", StringComparison.OrdinalIgnoreCase) ||
+               v.Equals("None", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ResolveWindowsHardwareModelInternal()
+    {
+        string host = Environment.MachineName;
+        try
+        {
+            using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var bios = hklm.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+            string? mfr = bios?.GetValue("SystemManufacturer")?.ToString()?.Trim();
+            string? prod = bios?.GetValue("SystemProductName")?.ToString()?.Trim();
+
+            var parts = new List<string>();
+            if (!IsGenericOemPlaceholder(mfr)) parts.Add(mfr!);
+            if (!IsGenericOemPlaceholder(prod) &&
+                (parts.Count == 0 || !prod!.StartsWith(parts[0], StringComparison.OrdinalIgnoreCase)))
+            {
+                parts.Add(prod!);
+            }
+            if (parts.Count > 0)
+                return $"{string.Join(" ", parts)} ({host})";
+
+            using var cpuKey = hklm.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
+            string? cpu = cpuKey?.GetValue("ProcessorNameString")?.ToString()?.Trim();
+            if (!string.IsNullOrWhiteSpace(cpu))
+            {
+                cpu = System.Text.RegularExpressions.Regex.Replace(cpu, @"\s+", " ");
+                cpu = cpu.Replace("(R)", "").Replace("(TM)", "").Trim();
+                return $"{host} • {cpu}";
+            }
+        }
+        catch { }
+        return host;
+    }
+
+    private static string ResolveWindowsOsSummaryInternal()
+    {
+        var v = Environment.OSVersion.Version;
+        string winName = v.Build >= 22000 ? "Windows 11" : "Windows 10";
+        string edition = StorageService.IsInstalledEdition ? "Setup" : "Portable";
+        return $"{winName} (Build {v.Build}) • {RuntimeInformation.OSArchitecture} • {edition}";
     }
 
     public string Language { get; set; } = "fa"; // "fa" or "en"

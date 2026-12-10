@@ -2863,6 +2863,27 @@
                                             Margin="0,10,0,0"
                                             Padding="10,5"
                                             Click="LoginSwitchModeHint_Click"/>
+
+                                    <!-- Unique Hardware Device Code Badge (Tap to Copy) -->
+                                    <Border x:Name="LoginDeviceCodePill"
+                                            HorizontalAlignment="Center"
+                                            CornerRadius="10"
+                                            Background="#18818CF8"
+                                            BorderBrush="#3D818CF8"
+                                            BorderThickness="1"
+                                            Padding="11,5"
+                                            Margin="0,8,0,0"
+                                            Cursor="Hand"
+                                            ToolTip="کد اختصاصی این دستگاه (کلیک برای کپی)"
+                                            MouseLeftButtonUp="CopyHardwareDeviceCode_Click">
+                                        <TextBlock x:Name="LoginDeviceCodeText"
+                                                   Text="🔑 SVPN-WIN-0000000000"
+                                                   FlowDirection="LeftToRight"
+                                                   Foreground="#C4B5FD"
+                                                   FontFamily="Consolas"
+                                                   FontSize="10.6"
+                                                   FontWeight="Bold"/>
+                                    </Border>
                                 </StackPanel>
                             </ScrollViewer>
                         </Grid>
@@ -2935,6 +2956,24 @@
                                                      Background="#22FFFFFF"
                                                      Foreground="#7C5CFC"
                                                      BorderThickness="0"/>
+                                        <Border Background="#16818CF8"
+                                                BorderBrush="#33818CF8"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="8,3.5"
+                                                Margin="0,7,0,0"
+                                                Cursor="Hand"
+                                                ToolTip="کپی کد اختصاصی این دستگاه"
+                                                MouseLeftButtonUp="CopyHardwareDeviceCode_Click">
+                                            <TextBlock x:Name="DrawerDeviceCodeText"
+                                                       Text="🔑 SVPN-WIN-0000000000"
+                                                       FlowDirection="LeftToRight"
+                                                       HorizontalAlignment="Center"
+                                                       Foreground="#C4B5FD"
+                                                       FontFamily="Consolas"
+                                                       FontSize="10.2"
+                                                       FontWeight="Bold"/>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
 

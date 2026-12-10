@@ -382,6 +382,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        BackendApi.initDeviceContext(this)
         storage = StorageManager(this)
         settings = storage.loadSettings()
         vault = storage.loadVault()
@@ -2670,6 +2671,20 @@ class MainActivity : Activity() {
         }
         box.addView(loginSwitchModeBtn)
 
+        val devCodePrefix = if (settings.language == "fa") "کد دستگاه:" else "Device Code:"
+        val loginDevCodeChip = makeChip("🔑 $devCodePrefix ${BackendApi.hardwareDeviceCode}", "#18818CF8", "#3D818CF8", "#C4B5FD").apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setPadding(dp(11f), dp(5.5f), dp(11f), dp(5.5f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(6f)
+            }
+            setOnClickListener { copyHardwareDeviceCode() }
+        }
+        box.addView(loginDevCodeChip)
+
         sv.addView(box)
         frame.addView(sv)
         setLoginModeUi(loginMode, signUpStep)
@@ -4883,6 +4898,18 @@ class MainActivity : Activity() {
                 max = 100; progress = pct
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5f)).apply { topMargin = dp(6f) }
             })
+            val drawerCodeChip = makeChip("🔑 ${BackendApi.hardwareDeviceCode}", "#16818CF8", "#33818CF8", "#C4B5FD").apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+                setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(7f)
+                }
+                setOnClickListener { copyHardwareDeviceCode() }
+            }
+            qBox.addView(drawerCodeChip)
             container.addView(qBox)
         }
 
@@ -5569,6 +5596,18 @@ class MainActivity : Activity() {
                     detailEn = "Ready to audit IP"
                 )
             )
+        }
+    }
+
+    private fun copyHardwareDeviceCode() {
+        try {
+            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cb.setPrimaryClip(android.content.ClipData.newPlainText("SeyyedVPN Device Code", BackendApi.hardwareDeviceCode))
+            toast(
+                if (settings.language == "fa") "✓ کد اختصاصی دستگاه کپی شد: ${BackendApi.hardwareDeviceCode}"
+                else "✓ Device code copied: ${BackendApi.hardwareDeviceCode}"
+            )
+        } catch (_: Exception) {
         }
     }
 

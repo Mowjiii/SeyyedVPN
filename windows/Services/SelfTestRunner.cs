@@ -245,6 +245,18 @@ public static class SelfTestRunner
                     return 9;
                 }
                 sb.AppendLine("Vault BoundDeviceId persistence & strict kick classifier VERIFIED!");
+
+                string hwCode = AppSettings.HardwareDeviceCode;
+                string hwModel = AppSettings.HardwareDeviceModel;
+                string hwOs = AppSettings.HardwareOsSummary;
+                if (!hwCode.StartsWith("SVPN-WIN-", StringComparison.Ordinal) || hwCode.Length != 19 ||
+                    string.IsNullOrWhiteSpace(hwModel) || string.IsNullOrWhiteSpace(hwOs))
+                {
+                    sb.AppendLine($"FAILED HardwareDeviceCode/Telemetry check: code={hwCode}, model={hwModel}, os={hwOs}");
+                    File.WriteAllText(logPath, sb.ToString());
+                    return 10;
+                }
+                sb.AppendLine($"Hardware Device Telemetry VERIFIED: code={hwCode}, model={hwModel}, os={hwOs}");
             }
 
             File.WriteAllText(logPath, sb.ToString());
