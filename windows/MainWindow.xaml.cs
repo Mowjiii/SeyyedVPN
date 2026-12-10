@@ -84,6 +84,14 @@ public partial class MainWindow : Window
     private string _aiReturnTab = "Home";
     private bool _suppressAiPickerEvent;
     private CancellationTokenSource? _aiScanCts;
+    private CancellationTokenSource? _smartAutoCts;
+    private bool _userManuallyDisconnected;
+    private bool _isSmartFailoverBusy;
+    private bool _hasConnectionError;
+    private string _connectionErrorText = "";
+    private DateTime _lastSmartSwitchUtc = DateTime.MinValue;
+    private DateTime _lastInboundTrafficUtc = DateTime.MinValue;
+    private long _lastLiveBps;
     private CancellationTokenSource? _toastCts;
     private CancellationTokenSource? _connectCts;
     private readonly System.Threading.SemaphoreSlim _connectGate = new(1, 1);
@@ -107,6 +115,7 @@ public partial class MainWindow : Window
     private System.Drawing.Icon? _iconDisconnected;
     private System.Drawing.Icon? _iconConnecting;
     private System.Drawing.Icon? _iconConnected;
+    private System.Drawing.Icon? _iconError;
     private System.Windows.Forms.ToolStripMenuItem? _trayConnectItem;
     private bool _isExplicitExit;
     private bool _handingOffToAdmin;
@@ -205,6 +214,7 @@ public partial class MainWindow : Window
         UpdateModePillsUi();
         UpdateFirewallUi();
         UpdateWarpPillsUi();
+        UpdateSmartAutoBestUi();
         UpdateActiveServerHeroUi();
         HighlightActiveTab("Home");
 
@@ -279,7 +289,9 @@ public partial class MainWindow : Window
         if (shouldAutoConnect)
         {
             await RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
-            if (_selectedProfile != null)
+            if (_settings.SmartAutoBestEnabled)
+                await ConnectSmartAutoBestAsync();
+            else if (_selectedProfile != null)
                 await ConnectAsync(_selectedProfile);
         }
         else
@@ -375,6 +387,7 @@ public partial class MainWindow : Window
         foreach (var aiCard in _aiMatrixCards)
             aiCard.SetLanguageAndTheme(_settings.Language, _settings.IsLightTheme);
         UpdateAiWarpModeToggleUi();
+        UpdateSmartAutoBestUi();
         SetLoginTabUi(_loginMode, _signUpStep);
     }
 
@@ -404,6 +417,7 @@ public partial class MainWindow : Window
         HeroSlideDisconnect.LabelText = T("DisconnectBtn");
         BestPingBtn.Content = T("BestPingConnectBtn");
         BestSpeedBtn.Content = T("BestSpeedConnectBtn");
+        UpdateSmartAutoBestUi();
         PingAllBtn.Content = T("PingAllShort");
         SpeedTestBtn.Content = T("SpeedStudioShort");
         AiRadarToolbarBtn.Content = T("AiRadarShort");
@@ -1852,14 +1866,19 @@ public partial class MainWindow : Window
             System.Drawing.Color.FromArgb(0, 0, 0));
 
         _iconConnecting = TrayIconHelper.CreateStatusIcon(
-            System.Drawing.Color.FromArgb(252, 163, 17),
-            System.Drawing.Color.FromArgb(28, 45, 82),
+            System.Drawing.Color.FromArgb(251, 191, 36),
+            System.Drawing.Color.FromArgb(48, 35, 14),
             System.Drawing.Color.FromArgb(0, 0, 0));
 
         _iconConnected = TrayIconHelper.CreateStatusIcon(
-            System.Drawing.Color.FromArgb(252, 163, 17),
-            System.Drawing.Color.FromArgb(20, 33, 61),
+            System.Drawing.Color.FromArgb(34, 197, 94),
+            System.Drawing.Color.FromArgb(16, 42, 29),
             System.Drawing.Color.FromArgb(10, 18, 34));
+
+        _iconError = TrayIconHelper.CreateStatusIcon(
+            System.Drawing.Color.FromArgb(239, 68, 68),
+            System.Drawing.Color.FromArgb(56, 16, 22),
+            System.Drawing.Color.FromArgb(0, 0, 0));
 
         var menu = new System.Windows.Forms.ContextMenuStrip();
         _trayConnectItem = new System.Windows.Forms.ToolStripMenuItem("Connect / Disconnect", null, (_, _) =>
@@ -1905,14 +1924,20 @@ public partial class MainWindow : Window
     private void UpdateTrayStatus()
     {
         if (_trayIcon == null) return;
-        _trayIcon.Icon = _isConnecting ? _iconConnecting : (_isConnected ? _iconConnected : _iconDisconnected);
-        _trayIcon.Text = _isConnected ? "SeyyedVPN - Connected" : "SeyyedVPN - Disconnected";
+        _trayIcon.Icon = _isConnecting
+            ? _iconConnecting
+            : (_isConnected ? _iconConnected : (_hasConnectionError ? _iconError : _iconDisconnected));
+        _trayIcon.Text = _isConnecting
+            ? "SeyyedVPN - Connecting..."
+            : (_isConnected ? "SeyyedVPN - Connected" : (_hasConnectionError ? "SeyyedVPN - Connection Dropped / Error" : "SeyyedVPN - Disconnected"));
     }
 
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
     {
         if (_isConnecting)
         {
+            _userManuallyDisconnected = true;
+            StopSmartAutoWatchdog();
             _connectCts?.Cancel();
             await DisconnectAsync(userInitiated: true);
             return;
@@ -1928,10 +1953,25 @@ public partial class MainWindow : Window
                 await ConnectAsync(nextTarget);
                 return;
             }
+            _userManuallyDisconnected = true;
+            StopSmartAutoWatchdog();
             await DisconnectAsync(userInitiated: true);
         }
         else
         {
+            _userManuallyDisconnected = false;
+            if (_allProfiles.Count == 0)
+            {
+                ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
+                return;
+            }
+
+            if (_settings.SmartAutoBestEnabled)
+            {
+                await ConnectSmartAutoBestAsync();
+                return;
+            }
+
             _selectedProfile ??= _visibleProfiles.FirstOrDefault() ?? _allProfiles.FirstOrDefault();
             if (_selectedProfile == null)
             {
@@ -1982,8 +2022,11 @@ public partial class MainWindow : Window
             foreach (var p in _allProfiles)
                 p.IsActive = (p.Id == profile.Id);
 
+            _hasConnectionError = false;
+            _connectionErrorText = "";
             _isConnecting = true;
             _isConnected = false;
+            TimerText.Text = "00:00:00";
             UpdateHeroConnectionStateUi();
             UpdateActiveServerHeroUi();
             UpdateTrayStatus();
@@ -2082,13 +2125,17 @@ public partial class MainWindow : Window
                 _isConnected = false;
                 _connectedProfile = null;
                 foreach (var p in _allProfiles) p.IsActive = false;
-                UpdateHeroConnectionStateUi();
-                UpdateTrayStatus();
                 if (!ct.IsCancellationRequested)
                 {
-                    ShowToast(_settings.Language == "fa" ? "اتصال برقرار نشد" : "Connection failed");
+                    _hasConnectionError = true;
+                    _connectionErrorText = _settings.Language == "fa"
+                        ? $"✕ خطا در اتصال به «{profile.Name}»"
+                        : $"✕ Failed to connect to '{profile.Name}'";
+                    ShowToast(_connectionErrorText);
                     AppendLog($"[ERROR] {err}");
                 }
+                UpdateHeroConnectionStateUi();
+                UpdateTrayStatus();
                 return;
             }
 
@@ -2116,15 +2163,24 @@ public partial class MainWindow : Window
 
             _isConnecting = false;
             _isConnected = true;
+            _hasConnectionError = false;
+            _connectionErrorText = "";
+            _userManuallyDisconnected = false;
+            _lastSmartSwitchUtc = DateTime.UtcNow;
+            _lastInboundTrafficUtc = DateTime.UtcNow;
             _connectedSince = DateTime.Now;
             _sessionTotalBytes = 0;
             _uiClockTimer.Start();
 
             UpdateHeroConnectionStateUi();
             UpdateActiveServerHeroUi();
+            UpdateSmartAutoBestUi();
             UpdateTrayStatus();
             if (!_coreService.LastStartFellBackFromWarp)
                 ShowToast($"{T("Connected")}: {profile.Name}");
+
+            // Always run live tunnel health monitor while connected (detects mid-session drops for Red alert AND Smart Auto-Best!)
+            StartSmartAutoWatchdog();
 
             _ = VerifyActiveTunnelBackgroundAsync(profile);
         }
@@ -2156,6 +2212,13 @@ public partial class MainWindow : Window
 
     private async Task DisconnectAsync(bool userInitiated)
     {
+        if (userInitiated)
+        {
+            _userManuallyDisconnected = true;
+            _hasConnectionError = false;
+            _connectionErrorText = "";
+            StopSmartAutoWatchdog();
+        }
         _uiClockTimer.Stop();
         _isConnecting = false;
         _isConnected = false;
@@ -2190,6 +2253,7 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(async () =>
         {
             if (_isConnecting || _coreService.IsRunning) return;
+            var failedProfile = _connectedProfile;
             _uiClockTimer.Stop();
             _isConnected = false;
             _isConnecting = false;
@@ -2198,9 +2262,24 @@ public partial class MainWindow : Window
             foreach (var p in _allProfiles) p.IsActive = false;
 
             AppendLog($"[ERROR] Core process exited unexpectedly (code {exitCode}).");
-            ShowToast(_settings.Language == "fa"
-                ? $"هسته اتصال متوقف شد (کد {exitCode})"
-                : $"Core exited unexpectedly (code {exitCode})");
+
+            _hasConnectionError = true;
+            _connectionErrorText = _settings.Language == "fa"
+                ? $"✕ ارتباط سرور قطع شد (کد {exitCode})"
+                : $"✕ Connection dropped (code {exitCode})";
+            DownSpeedText.Text = "0.0 KB/s";
+            UpSpeedText.Text = "0.0 KB/s";
+            UpdateHeroConnectionStateUi();
+            UpdateTrayStatus();
+
+            if (_settings.SmartAutoBestEnabled && !_userManuallyDisconnected)
+            {
+                await Task.Delay(950);
+                await TriggerSmartFailoverAsync(failedProfile);
+                return;
+            }
+
+            ShowToast(_connectionErrorText);
 
             if (_settings.KillSwitchEnabled && AdminHelper.IsAdministrator())
             {
@@ -2209,8 +2288,6 @@ public partial class MainWindow : Window
                 KillSwitchLockBanner.Visibility = Visibility.Visible;
             }
             _storage.SaveSettings(_settings);
-            UpdateHeroConnectionStateUi();
-            UpdateTrayStatus();
         });
     }
 
@@ -2378,50 +2455,87 @@ public partial class MainWindow : Window
 
     #region Visual State, Traffic Sparkline, Search & Preferences
 
+    private static RadialGradientBrush MakePowerCircleGradient(string topHex, string bottomHex)
+    {
+        var g = new RadialGradientBrush
+        {
+            GradientOrigin = new Point(0.35, 0.30)
+        };
+        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(topHex), 0.0));
+        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(bottomHex), 1.0));
+        g.Freeze();
+        return g;
+    }
+
     private void UpdateHeroConnectionStateUi()
     {
+        bool isFa = _settings.Language == "fa";
         GlobeBackdrop.IsConnected = _isConnected;
 
         if (_isConnecting)
         {
-            StatusDot.Fill = BrushHex("#A78BFA");
-            TimerHudPill.BorderBrush = BrushHex("#66818CF8");
-            SecuritySubText.Text = T("Connecting");
-            SecuritySubText.Foreground = BrushHex("#A78BFA");
+            // YELLOW / AMBER STATE: Connecting / Switching / Optimizing
+            GlobeBackdrop.TunnelMood = "connecting";
+            StatusDot.Fill = BrushHex("#FBBF24");
+            TimerHudPill.BorderBrush = BrushHex("#88F59E0B");
+            SecuritySubText.Text = isFa ? "⏳ در حال برقراری اتصال ایمن..." : "⏳ Establishing encrypted tunnel...";
+            SecuritySubText.Foreground = BrushHex("#FBBF24");
             StatusText.Text = T("Connecting");
-            StatusText.Foreground = BrushHex("#A78BFA");
-            PowerOuterRing.Stroke = BrushHex("#4F46E5");
-            PulseRing1.Stroke = BrushHex("#8B5CF6");
+            StatusText.Foreground = BrushHex("#FBBF24");
+            PowerOuterRing.Stroke = BrushHex("#D97706");
+            PulseRing1.Stroke = BrushHex("#F59E0B");
+            SpinnerArcPath.Stroke = BrushHex("#FBBF24");
+            PowerButton.BorderBrush = BrushHex("#F59E0B");
+            PowerButton.Foreground = BrushHex("#FDE68A");
+            PowerButton.Background = MakePowerCircleGradient("#3D2B10", "#171108");
             ConnectingSpinner.Visibility = Visibility.Visible;
             _spinnerStoryboard?.Begin();
             _pulseStoryboard?.Begin();
         }
         else if (_isConnected)
         {
-            StatusDot.Fill = BrushHex("#4CD08A");
-            TimerHudPill.BorderBrush = BrushHex("#664CD08A");
+            // GREEN STATE: Verified Connected & Healthy
+            GlobeBackdrop.TunnelMood = "connected";
+            StatusDot.Fill = BrushHex("#22C55E");
+            TimerHudPill.BorderBrush = BrushHex("#7722C55E");
             SecuritySubText.Text = $"🛡 {T("BrandSub")}";
             SecuritySubText.Foreground = BrushHex("#4CD08A");
-            if (_connectedProfile != null && _selectedProfile != null && _selectedProfile.Id != _connectedProfile.Id)
-            {
-                StatusText.Text = _settings.Language == "fa"
-                    ? $"تغییر اتصال به {_selectedProfile.Name}"
-                    : $"Tap to switch to {_selectedProfile.Name}";
-                StatusText.Foreground = BrushHex("#818CF8");
-            }
-            else
-            {
-                StatusText.Text = T("Connected");
-                StatusText.Foreground = BrushHex("#4CD08A");
-            }
-            PowerOuterRing.Stroke = BrushHex("#4CD08A");
-            PulseRing1.Stroke = BrushHex("#4CD08A");
+            StatusText.Text = T("Connected");
+            StatusText.Foreground = BrushHex("#4CD08A");
+            PowerOuterRing.Stroke = BrushHex("#22C55E");
+            PulseRing1.Stroke = BrushHex("#22C55E");
+            PowerButton.BorderBrush = BrushHex("#4CD08A");
+            PowerButton.Foreground = BrushHex("#86EFAC");
+            PowerButton.Background = MakePowerCircleGradient("#153829", "#0B1B14");
+            ConnectingSpinner.Visibility = Visibility.Collapsed;
+            _spinnerStoryboard?.Stop();
+            _pulseStoryboard?.Begin();
+        }
+        else if (_hasConnectionError)
+        {
+            // RED STATE: Connection Failed or Dropped Mid-Session!
+            GlobeBackdrop.TunnelMood = "error";
+            StatusDot.Fill = BrushHex("#EF4444");
+            TimerHudPill.BorderBrush = BrushHex("#88EF4444");
+            SecuritySubText.Text = isFa ? "⚠ ارتباط قطع شد یا سرور پاسخ نداد" : "⚠ Connection dropped or server unreachable";
+            SecuritySubText.Foreground = BrushHex("#FB7185");
+            StatusText.Text = string.IsNullOrWhiteSpace(_connectionErrorText)
+                ? (isFa ? "✕ ارتباط سرور قطع شد!" : "✕ Connection Dropped!")
+                : _connectionErrorText;
+            StatusText.Foreground = BrushHex("#EF4444");
+            PowerOuterRing.Stroke = BrushHex("#EF4444");
+            PulseRing1.Stroke = BrushHex("#EF4444");
+            PowerButton.BorderBrush = BrushHex("#F87171");
+            PowerButton.Foreground = BrushHex("#FCA5A5");
+            PowerButton.Background = MakePowerCircleGradient("#3F141D", "#19090D");
             ConnectingSpinner.Visibility = Visibility.Collapsed;
             _spinnerStoryboard?.Stop();
             _pulseStoryboard?.Begin();
         }
         else
         {
+            // IDLE STATE: Cleanly Disconnected
+            GlobeBackdrop.TunnelMood = "idle";
             StatusDot.Fill = BrushHex("#64748B");
             TimerHudPill.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
             SecuritySubText.Text = T("ReadySub");
@@ -2429,6 +2543,9 @@ public partial class MainWindow : Window
             StatusText.Text = T("Disconnected");
             StatusText.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
             PowerOuterRing.Stroke = BrushHex("#283B5E");
+            PowerButton.BorderBrush = BrushHex("#44818CF8");
+            PowerButton.Foreground = Brushes.White;
+            PowerButton.Background = MakePowerCircleGradient("#263859", "#111A2E");
             ConnectingSpinner.Visibility = Visibility.Collapsed;
             PulseRing1.Opacity = 0;
             if (string.IsNullOrWhiteSpace(TimerText.Text))
@@ -2459,7 +2576,8 @@ public partial class MainWindow : Window
             WarpRoutingMode.Full => " • WARP Full",
             _ => ""
         };
-        ConnHeroIpText.Text = $"🌐 {shownIp}{warpTag}";
+        string autoTag = _settings.SmartAutoBestEnabled ? " • ⚡ AUTO" : "";
+        ConnHeroIpText.Text = $"🌐 {shownIp}{warpTag}{autoTag}";
         ApplyLivePingCapsuleStyle(ConnHeroPingBtn, ConnHeroPingText, ConnHeroSignal, activeConn.LatencyMs);
         ConnHeroDownText.Text = DownSpeedText.Text;
         ConnHeroUpText.Text = UpSpeedText.Text;
@@ -2690,8 +2808,10 @@ public partial class MainWindow : Window
         if (_selectedProfile == null)
         {
             ActiveFlagBadge.CountryCode = "GL";
-            ActiveServerNameText.Text = T("NoLocation");
-            ActiveServerMetaText.Text = "---";
+            ActiveServerNameText.Text = _settings.SmartAutoBestEnabled ? T("SmartAutoTitle") : T("NoLocation");
+            ActiveServerMetaText.Text = _settings.SmartAutoBestEnabled
+                ? (_settings.Language == "fa" ? "⚡ انتخاب خودکار پینگ و سرعت" : "⚡ Auto Ping + Speed")
+                : "---";
             ApplyLivePingCapsuleStyle(HomeLivePingPill, HomeLivePingText, ActiveSignalBars, -1);
             UpdateConnectedServerCardUi();
             return;
@@ -2700,7 +2820,9 @@ public partial class MainWindow : Window
         var displayProfile = _isConnected && _connectedProfile != null ? _connectedProfile : _selectedProfile;
         ActiveFlagBadge.CountryCode = _selectedProfile.CountryCode;
         ActiveServerNameText.Text = _selectedProfile.Name;
-        ActiveServerMetaText.Text = $"🔒 {_selectedProfile.ProtocolBadge}";
+        ActiveServerMetaText.Text = _settings.SmartAutoBestEnabled
+            ? $"⚡ AUTO • {_selectedProfile.ProtocolBadge}"
+            : $"🔒 {_selectedProfile.ProtocolBadge}";
         ApplyLivePingCapsuleStyle(HomeLivePingPill, HomeLivePingText, ActiveSignalBars, displayProfile.LatencyMs);
         UpdateConnectedServerCardUi();
     }
@@ -2714,6 +2836,9 @@ public partial class MainWindow : Window
 
     private void OnCoreTrafficUpdated(long upBps, long downBps)
     {
+        _lastLiveBps = upBps + downBps;
+        if (downBps > 2048)
+            _lastInboundTrafficUtc = DateTime.UtcNow;
         _sessionTotalBytes += (upBps + downBps);
         Dispatcher.BeginInvoke(() =>
         {
@@ -3219,7 +3344,7 @@ public partial class MainWindow : Window
 
         if (HasBlockingOverlayVisible()) return;
         var src = e.OriginalSource as DependencyObject;
-        if (IsDescendantOf(src, HomeLivePingPill)) return;
+        if (IsDescendantOf(src, HomeLivePingPill) || IsDescendantOf(src, HomeAutoBestBadge)) return;
 
         Point pt = e.GetPosition(HomeViewGrid);
         bool onDock = IsDescendantOf(src, HomeServerSelectorCard);
@@ -3586,9 +3711,9 @@ public partial class MainWindow : Window
     }
 
     // ==================== SERVER LIST ACTIONS: SELECT & RETURN, BEST PING, BEST SPEED, SPEEDOMETER LAB ====================
-    private void ServerItemCard_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private async void ServerItemCard_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        // Ignore clicks on embedded action buttons (Favorite ★ or Speedometer ⏱)
+        // Ignore clicks on embedded action buttons (Favorite ★, Speedometer ⏱, or AI Radar ✦)
         var dep = e.OriginalSource as DependencyObject;
         while (dep != null && !ReferenceEquals(dep, sender))
         {
@@ -3598,6 +3723,16 @@ public partial class MainWindow : Window
 
         if ((sender as FrameworkElement)?.DataContext is not ServerProfile p) return;
 
+        if (_settings.SmartAutoBestEnabled)
+        {
+            _settings.SmartAutoBestEnabled = false;
+            UpdateSmartAutoBestUi();
+        }
+
+        bool shouldInstantSwitch = (_isConnected && _connectedProfile?.Id != p.Id) ||
+                                   _isConnecting ||
+                                   _hasConnectionError;
+
         _selectedProfile = p;
         _settings.SelectedServerId = p.Id;
         _storage.SaveSettings(_settings);
@@ -3605,8 +3740,13 @@ public partial class MainWindow : Window
         UpdateActiveServerHeroUi();
         UpdateHeroConnectionStateUi();
 
-        // Navigate back to Home Screen with smooth sheet slide-down so user connects via main Power Button!
         CloseServerListAnimated();
+
+        // If user is already connected/connecting (or recovering from a drop), hot-switch IMMEDIATELY!
+        if (shouldInstantSwitch)
+        {
+            await ConnectAsync(p, allowInterruptConnecting: true);
+        }
     }
 
     private async void RowSpeedTest_Click(object sender, RoutedEventArgs e)
@@ -4301,6 +4441,7 @@ public partial class MainWindow : Window
         UpdateModePillsUi();
         UpdateFirewallUi();
         UpdateWarpPillsUi();
+        UpdateSmartAutoBestUi();
         UpdateActiveServerHeroUi();
         UpdateIpDisplay();
         RefreshServerList();
@@ -4417,6 +4558,52 @@ public partial class MainWindow : Window
             AiConnectRecommendedBtn.Content = T("AiBtnConnectWarp");
             AiRecommendationCard.Visibility = Visibility.Visible;
         }
+        else if (viewMode.Equals("smartauto", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.SmartAutoBestEnabled = true;
+            UpdateSmartAutoBestUi();
+            UpdateActiveServerHeroUi();
+            HighlightActiveTab("Servers");
+        }
+        else if (viewMode.Equals("state_yellow", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.SmartAutoBestEnabled = true;
+            _isConnecting = true;
+            _isConnected = false;
+            _hasConnectionError = false;
+            UpdateSmartAutoBestUi();
+            UpdateHeroConnectionStateUi();
+            UpdateActiveServerHeroUi();
+            StatusText.Text = "⚡ یافتن بهترین لینک (پینگ + سرعت)...";
+            HighlightActiveTab("Home");
+        }
+        else if (viewMode.Equals("state_green", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.SmartAutoBestEnabled = true;
+            _isConnecting = false;
+            _isConnected = true;
+            _hasConnectionError = false;
+            _connectedProfile = _selectedProfile ?? _allProfiles.FirstOrDefault();
+            _currentPublicIp = "143.246.136.125";
+            TimerText.Text = "00:12:48";
+            UpdateIpDisplay();
+            UpdateSmartAutoBestUi();
+            UpdateHeroConnectionStateUi();
+            UpdateActiveServerHeroUi();
+            HighlightActiveTab("Home");
+        }
+        else if (viewMode.Equals("state_red", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.SmartAutoBestEnabled = false;
+            _isConnecting = false;
+            _isConnected = false;
+            _hasConnectionError = true;
+            _connectionErrorText = "✕ ارتباط سرور قطع شد!";
+            UpdateSmartAutoBestUi();
+            UpdateHeroConnectionStateUi();
+            UpdateActiveServerHeroUi();
+            HighlightActiveTab("Home");
+        }
         else if (viewMode.StartsWith("tour", StringComparison.OrdinalIgnoreCase))
         {
             string digits = new string(viewMode.Where(char.IsDigit).ToArray());
@@ -4442,6 +4629,7 @@ public partial class MainWindow : Window
     {
         _isExplicitExit = true;
         _aiScanCts?.Cancel();
+        StopSmartAutoWatchdog();
         if (_trayIcon != null)
         {
             _trayIcon.Visible = false;
@@ -4449,6 +4637,440 @@ public partial class MainWindow : Window
             _trayIcon = null;
         }
         Close();
+    }
+
+    // ==================== SMART AUTO-BEST (PING + SPEED + AUTO-FAILOVER & OPTIMIZER) ====================
+
+    private void UpdateSmartAutoBestUi()
+    {
+        if (SmartAutoBestCard == null || HomeAutoBestBadge == null) return;
+        bool on = _settings.SmartAutoBestEnabled;
+        bool isLight = _settings.IsLightTheme;
+
+        HomeAutoBestBadge.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        HomeAutoBestBadgeText.Text = T("SmartAutoBadge");
+
+        SmartAutoTitleText.Text = T("SmartAutoTitle");
+        SmartAutoSubText.Text = T("SmartAutoSub");
+        SmartAutoToggleText.Text = on ? T("SmartAutoActivePill") : T("SmartAutoOffPill");
+
+        if (on)
+        {
+            SmartAutoBestCard.BorderBrush = BrushHex("#4CD08A");
+            SmartAutoBestCard.Background = BrushHex(isLight ? "#ECFDF5" : "#1610B981");
+            SmartAutoIconOrb.Background = BrushHex("#2810B981");
+            SmartAutoIconOrb.BorderBrush = BrushHex("#8810B981");
+            SmartAutoTogglePill.Background = BrushHex("#2210B981");
+            SmartAutoTogglePill.BorderBrush = BrushHex("#6610B981");
+            SmartAutoToggleText.Foreground = BrushHex(isLight ? "#059669" : "#4CD08A");
+            SmartAutoSwitchTrack.Background = BrushHex("#22C55E");
+            SmartAutoSwitchKnob.Fill = Brushes.White;
+            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+        }
+        else
+        {
+            SmartAutoBestCard.BorderBrush = BrushHex("#55818CF8");
+            SmartAutoBestCard.Background = (SolidColorBrush)FindResource("ThemeBgCardElevated");
+            SmartAutoIconOrb.Background = BrushHex("#1F818CF8");
+            SmartAutoIconOrb.BorderBrush = BrushHex("#55818CF8");
+            SmartAutoTogglePill.Background = (SolidColorBrush)FindResource("ThemeBgInput");
+            SmartAutoTogglePill.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
+            SmartAutoToggleText.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
+            SmartAutoSwitchTrack.Background = BrushHex("#223354");
+            SmartAutoSwitchKnob.Fill = BrushHex("#CBD5E1");
+            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+        }
+    }
+
+    private void HomeAutoBestBadge_Click(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        _settings.SmartAutoBestEnabled = false;
+        _storage.SaveSettings(_settings);
+        if (!_isConnected)
+            StopSmartAutoWatchdog();
+        UpdateSmartAutoBestUi();
+        UpdateActiveServerHeroUi();
+        ShowToast(_settings.Language == "fa"
+            ? "اتصال هوشمند خودکار غیرفعال شد"
+            : "Smart Auto-Best disabled");
+    }
+
+    private void SmartAutoToggleSwitch_Click(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        bool next = !_settings.SmartAutoBestEnabled;
+        _settings.SmartAutoBestEnabled = next;
+        _storage.SaveSettings(_settings);
+        UpdateSmartAutoBestUi();
+        UpdateActiveServerHeroUi();
+
+        bool isFa = _settings.Language == "fa";
+        if (next)
+        {
+            ShowToast(isFa
+                ? "⚡ اتصال هوشمند فعال شد (پایش خودکار قطعی و بهترین سرعت)"
+                : "⚡ Smart Auto-Best enabled (Auto-failover & speed optimizer)");
+            if (_isConnected)
+            {
+                StartSmartAutoWatchdog();
+                _ = CheckAndUpgradeBetterLinkOnceAsync();
+            }
+        }
+        else
+        {
+            if (!_isConnected)
+                StopSmartAutoWatchdog();
+            ShowToast(isFa ? "اتصال هوشمند خودکار غیرفعال شد" : "Smart Auto-Best disabled");
+        }
+    }
+
+    private async void SmartAutoBestCard_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (IsDescendantOf(e.OriginalSource as DependencyObject, SmartAutoTogglePill))
+            return;
+
+        _settings.SmartAutoBestEnabled = true;
+        _userManuallyDisconnected = false;
+        _storage.SaveSettings(_settings);
+        UpdateSmartAutoBestUi();
+        UpdateActiveServerHeroUi();
+
+        CloseServerListAnimated();
+
+        if (_isConnected)
+        {
+            StartSmartAutoWatchdog();
+            ShowToast(_settings.Language == "fa"
+                ? "⚡ پایش هوشمند فعال شد؛ در حال بررسی وجود لینک سریع‌تر..."
+                : "⚡ Smart Auto-Best active; checking for faster link...");
+            await CheckAndUpgradeBetterLinkOnceAsync();
+        }
+        else if (!_isConnecting)
+        {
+            await ConnectSmartAutoBestAsync();
+        }
+    }
+
+    private async Task ConnectSmartAutoBestAsync(string? excludeServerId = null)
+    {
+        if (_allProfiles.Count == 0)
+        {
+            ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
+            return;
+        }
+
+        if (_settings.Mode == ConnectionMode.Tun && !AdminHelper.IsAdministrator())
+        {
+            PromptElevationForFeature(ConnectionMode.Tun, _settings.KillSwitchEnabled, reconnectAfter: true);
+            return;
+        }
+
+        bool isFa = _settings.Language == "fa";
+        _userManuallyDisconnected = false;
+        _isConnecting = true;
+        UpdateHeroConnectionStateUi();
+        StatusText.Text = T("SmartAutoScanning");
+
+        ServerProfile? best = null;
+        try
+        {
+            using var scanCts = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+            best = await PingService.FindBestSmartServerAsync(
+                _allProfiles.ToList(),
+                excludeServerId,
+                silentBackground: false,
+                msg => Dispatcher.BeginInvoke(() =>
+                {
+                    if (_isConnecting) StatusText.Text = msg;
+                }),
+                isFa,
+                scanCts.Token);
+        }
+        catch { }
+
+        if (_userManuallyDisconnected)
+        {
+            _isConnecting = false;
+            UpdateHeroConnectionStateUi();
+            return;
+        }
+
+        if (best == null)
+        {
+            _isConnecting = false;
+            _hasConnectionError = true;
+            _connectionErrorText = isFa ? "✕ عدم پاسخ سرورها — تلاش مجدد هوشمند..." : "✕ No reachable server — retrying...";
+            UpdateHeroConnectionStateUi();
+            UpdateTrayStatus();
+            ShowToast(isFa
+                ? "هیچ لینکی پاسخ نداد؛ به محض برقراری اینترنت، اتصال هوشمند تلاش می‌کند"
+                : "No reachable link found; Smart Auto-Best will retry automatically");
+            StartSmartAutoWatchdog();
+            return;
+        }
+
+        AppendLog($"[AUTO-BEST] Selected optimal link '{best.Name}' ({best.LatencyMs}ms • ↓{best.DownMBps:F1} MB/s)");
+        await ConnectAsync(best, allowInterruptConnecting: true);
+    }
+
+    private void StartSmartAutoWatchdog()
+    {
+        StopSmartAutoWatchdog();
+        if (!_isConnected && !_settings.SmartAutoBestEnabled) return;
+
+        _smartAutoCts = new CancellationTokenSource();
+        var ct = _smartAutoCts.Token;
+        _ = Task.Run(() => RunSmartAutoWatchdogLoopAsync(ct), ct);
+    }
+
+    private void StopSmartAutoWatchdog()
+    {
+        try { _smartAutoCts?.Cancel(); } catch { }
+        _smartAutoCts = null;
+    }
+
+    private async Task RunSmartAutoWatchdogLoopAsync(CancellationToken ct)
+    {
+        int healthChecks = 0;
+
+        while (!ct.IsCancellationRequested && !_userManuallyDisconnected && (_isConnected || _settings.SmartAutoBestEnabled))
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(8), ct);
+                if (ct.IsCancellationRequested || _userManuallyDisconnected)
+                    break;
+
+                if (_isConnecting || _isSmartFailoverBusy || _isSpeedTesting || _isAiScanning)
+                    continue;
+
+                // Case A: Disconnected unintentionally while Smart Auto-Best is ON -> Auto-recover!
+                if (!_isConnected || !_coreService.IsRunning)
+                {
+                    if (_settings.SmartAutoBestEnabled)
+                    {
+                        await Dispatcher.InvokeAsync(async () =>
+                        {
+                            if (!_isConnected && !_isConnecting && _settings.SmartAutoBestEnabled && !_userManuallyDisconnected)
+                                await TriggerSmartFailoverAsync(null);
+                        });
+                        continue;
+                    }
+                    break;
+                }
+
+                // Case B: Connected -> Live Tunnel Drop Detection (Works in BOTH Manual Mode AND Smart Auto-Best Mode!)
+                bool hadRecentInbound = (DateTime.UtcNow - _lastInboundTrafficUtc).TotalSeconds <= 4.0;
+                int activeDelay = hadRecentInbound
+                    ? Math.Max(1, _connectedProfile?.LatencyMs ?? 120)
+                    : await PingService.MeasureTunnelDelayViaProxyAsync(_settings.MixedPort, ct);
+
+                if (activeDelay > 0 && _coreService.IsRunning)
+                {
+                    if (!hadRecentInbound)
+                    {
+                        var cur = _connectedProfile;
+                        if (cur != null)
+                        {
+                            _ = Dispatcher.BeginInvoke(() =>
+                            {
+                                cur.LatencyMs = activeDelay;
+                                UpdateActiveServerHeroUi();
+                            });
+                        }
+                    }
+                }
+                else
+                {
+                    // Confirm once after 1.8s to avoid false positives on a single transient packet drop
+                    await Task.Delay(1800, ct);
+                    bool inboundArrived = (DateTime.UtcNow - _lastInboundTrafficUtc).TotalSeconds <= 2.0;
+                    int retryDelay = inboundArrived ? 100 : await PingService.MeasureTunnelDelayViaProxyAsync(_settings.MixedPort, ct);
+                    if (retryDelay <= 0 || !_coreService.IsRunning)
+                    {
+                        var failed = _connectedProfile;
+                        await Dispatcher.InvokeAsync(async () =>
+                        {
+                            if (!_isConnected || _isConnecting || _userManuallyDisconnected)
+                                return;
+
+                            bool isFa = _settings.Language == "fa";
+                            string fName = failed?.Name ?? "";
+
+                            // Always tear down dead tunnel & turn UI VIVID RED immediately so user sees it dropped!
+                            await DisconnectAsync(userInitiated: false);
+                            _hasConnectionError = true;
+                            _connectionErrorText = _settings.SmartAutoBestEnabled
+                                ? (isFa ? $"✕ قطعی لینک «{fName}» — سوییچ خودکار..." : $"✕ '{fName}' dropped — auto-switching...")
+                                : (isFa ? $"✕ ارتباط با «{fName}» قطع شد!" : $"✕ Connection to '{fName}' dropped!");
+                            UpdateHeroConnectionStateUi();
+                            UpdateTrayStatus();
+                            AppendLog($"[HEALTH] Active tunnel '{fName}' stopped passing traffic.");
+
+                            if (_settings.SmartAutoBestEnabled)
+                            {
+                                await Task.Delay(950);
+                                await TriggerSmartFailoverAsync(failed);
+                            }
+                            else
+                            {
+                                ShowToast(_connectionErrorText);
+                            }
+                        });
+                        if (!_settings.SmartAutoBestEnabled)
+                            break;
+                        continue;
+                    }
+                }
+
+                // Case C: Periodic Background "Better Speed / Better Ping" Optimization (~every 80s when Smart Auto-Best is ON)
+                healthChecks++;
+                if (_settings.SmartAutoBestEnabled &&
+                    healthChecks % 10 == 0 &&
+                    _isConnected &&
+                    !_isConnecting &&
+                    _lastLiveBps < 1_200_000 &&
+                    (DateTime.UtcNow - _lastSmartSwitchUtc).TotalSeconds >= 48)
+                {
+                    await CheckAndUpgradeBetterLinkOnceAsync(ct);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch { }
+        }
+    }
+
+    private async Task TriggerSmartFailoverAsync(ServerProfile? failedProfile)
+    {
+        if (_isSmartFailoverBusy || !_settings.SmartAutoBestEnabled || _userManuallyDisconnected)
+            return;
+        if (_allProfiles.Count == 0) return;
+
+        _isSmartFailoverBusy = true;
+        try
+        {
+            bool isFa = _settings.Language == "fa";
+            string failedName = failedProfile?.Name ?? "";
+            AppendLog($"[AUTO-BEST] Link '{failedName}' dropped/unresponsive; auto-switching to best working link...");
+            ShowToast(isFa
+                ? "⚡ لینک فعلی قطع شد؛ در حال اتصال خودکار به بهترین لینک جایگزین..."
+                : "⚡ Link dropped; auto-switching to best available link...");
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+            var replacement = await PingService.FindBestSmartServerAsync(
+                _allProfiles.ToList(),
+                failedProfile?.Id,
+                silentBackground: true,
+                null,
+                isFa,
+                cts.Token);
+
+            if (_userManuallyDisconnected || !_settings.SmartAutoBestEnabled)
+                return;
+
+            if (replacement != null)
+            {
+                AppendLog($"[AUTO-BEST] Auto-failover -> '{replacement.Name}' ({replacement.LatencyMs}ms • ↓{replacement.DownMBps:F1} MB/s)");
+                await ConnectAsync(replacement, allowInterruptConnecting: true);
+                ShowToast(isFa
+                    ? $"✓ اتصال خودکار جایگزین برقرار شد: {replacement.Name}"
+                    : $"✓ Auto-switched to {replacement.Name}");
+            }
+            else
+            {
+                AppendLog("[AUTO-BEST] All candidates unreachable right now; watchdog will keep retrying...");
+            }
+        }
+        finally
+        {
+            _isSmartFailoverBusy = false;
+        }
+    }
+
+    private async Task CheckAndUpgradeBetterLinkOnceAsync(CancellationToken ct = default)
+    {
+        if (_isSmartFailoverBusy || !_isConnected || _isConnecting || _isSpeedTesting || _isAiScanning)
+            return;
+        var current = _connectedProfile;
+        if (current == null || _allProfiles.Count <= 1)
+            return;
+
+        _isSmartFailoverBusy = true;
+        try
+        {
+            var snapshotList = _allProfiles.ToList();
+            var pingMap = await PingService.ProbeBatchPingSilentAsync(snapshotList, ct);
+
+            var topChallenger = snapshotList
+                .Where(p => p.Id != current.Id && pingMap.TryGetValue(p.Id, out int ms) && ms > 0)
+                .OrderBy(p => pingMap[p.Id])
+                .FirstOrDefault();
+
+            if (topChallenger == null || !_isConnected || _connectedProfile?.Id != current.Id)
+                return;
+
+            // Measure active tunnel's real current speed + ping vs top challenger's speed + ping (low-quota 512 KB micro-burst!)
+            var (curRtt, curDl) = await PingService.ProbeQuickBurstSpeedAndPingAsync(
+                current,
+                reusableActiveProxyPort: _settings.MixedPort,
+                maxBurstMs: 1050,
+                maxBytes: 524288,
+                ct: ct);
+
+            var (chalRtt, chalDl) = await PingService.ProbeQuickBurstSpeedAndPingAsync(
+                topChallenger,
+                reusableActiveProxyPort: 0,
+                maxBurstMs: 1050,
+                maxBytes: 524288,
+                ct: ct);
+
+            if (chalRtt <= 0 || chalDl <= 0.01)
+                return;
+
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                foreach (var p in snapshotList)
+                {
+                    if (pingMap.TryGetValue(p.Id, out int ms) && ms > 0)
+                        p.LatencyMs = ms;
+                }
+                if (curRtt > 0) current.LatencyMs = curRtt;
+                if (curDl > 0.01) current.DownMBps = curDl;
+                topChallenger.LatencyMs = chalRtt;
+                topChallenger.DownMBps = chalDl;
+            });
+
+            double curScore = PingService.CalculateSmartScore(curRtt, current.JitterMs, curDl, current.UpMBps);
+            double chalScore = PingService.CalculateSmartScore(chalRtt, topChallenger.JitterMs, chalDl, topChallenger.UpMBps);
+
+            bool currentDegraded = curRtt <= 0 || curRtt > 950 || curDl < 0.16;
+            bool meaningfullyBetter = (currentDegraded && chalScore > curScore + 16.0) ||
+                                      (chalScore >= curScore * 1.28 + 14.0);
+
+            if (meaningfullyBetter && _isConnected && !_userManuallyDisconnected && _settings.SmartAutoBestEnabled)
+            {
+                bool isFa = _settings.Language == "fa";
+                AppendLog($"[AUTO-BEST] Upgrading from '{current.Name}' (score {curScore:F0}, ↓{curDl:F1} MB/s, {curRtt}ms) -> '{topChallenger.Name}' (score {chalScore:F0}, ↓{chalDl:F1} MB/s, {chalRtt}ms)");
+                await Dispatcher.InvokeAsync(async () =>
+                {
+                    if (!_isConnected || !_settings.SmartAutoBestEnabled || _userManuallyDisconnected)
+                        return;
+                    await ConnectAsync(topChallenger, allowInterruptConnecting: true);
+                    ShowToast(isFa
+                        ? $"🚀 سوییچ هوشمند به لینک سریع‌تر: {topChallenger.Name} (↓{chalDl:F1} MB/s • {chalRtt}ms)"
+                        : $"🚀 Auto-switched to faster link: {topChallenger.Name} (↓{chalDl:F1} MB/s • {chalRtt}ms)");
+                });
+            }
+        }
+        catch { }
+        finally
+        {
+            _isSmartFailoverBusy = false;
+        }
     }
 
     #endregion

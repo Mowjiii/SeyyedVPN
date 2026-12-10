@@ -389,7 +389,7 @@ object XrayConfigBuilder {
                 .put("tag", "dns-internal")
                 .put(
                     "servers",
-                    JSONArray().put("8.8.8.8").put("1.1.1.1").put("85.208.254.239").put("178.22.122.100")
+                    JSONArray().put("tcp://8.8.8.8").put("tcp://1.1.1.1")
                 )
         )
 
@@ -472,7 +472,7 @@ object XrayConfigBuilder {
                     .put("tag", "dns-internal")
                     .put(
                         "servers",
-                        JSONArray().put("8.8.8.8").put("1.1.1.1").put("85.208.254.239").put("178.22.122.100")
+                        JSONArray().put("tcp://8.8.8.8").put("tcp://1.1.1.1")
                     )
             )
             .put("inbounds", inbounds)

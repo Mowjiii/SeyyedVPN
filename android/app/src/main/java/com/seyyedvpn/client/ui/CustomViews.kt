@@ -76,6 +76,12 @@ object I18n {
         "AllTitle2" to ("کشورها" to "Locations"),
         "BestPingBtn" to ("⚡ اتصال بهترین پینگ" to "⚡ Connect Best Ping"),
         "BestSpeedBtn" to ("🚀 اتصال بهترین سرعت" to "🚀 Connect Best Speed"),
+        "SmartAutoTitle" to ("اتصال هوشمند بهترین لینک (پینگ + سرعت)" to "Smart Auto-Best (Ping + Speed)"),
+        "SmartAutoSub" to ("سوییچ خودکار هنگام قطعی لینک یا بهتر شدن سرعت لینک دیگر" to "Auto-failover on drop & auto-switch when a faster link is found"),
+        "SmartAutoBadge" to ("⚡ هوشمند" to "⚡ AUTO"),
+        "SmartAutoActivePill" to ("فعال ✓" to "ACTIVE ✓"),
+        "SmartAutoOffPill" to ("انتخاب" to "SELECT"),
+        "SmartAutoScanning" to ("⚡ یافتن بهترین لینک (پینگ + سرعت)..." to "⚡ Finding best link (Ping + Speed)..."),
         "TapTestPing" to ("تست پینگ" to "Test Ping"),
         "WarpTitle" to ("🌐 وارپ" to "🌐 WARP"),
         "WarpOff" to ("خاموش" to "Off"),
@@ -839,10 +845,21 @@ class SignalBarsView(context: Context) : View(context) {
  * Procedural Cyber Network Globe + Diagonal Meteor Speed Streaks Backdrop.
  */
 class CyberGlobeView(context: Context) : View(context) {
+    var tunnelState: TunnelState = TunnelState.DISCONNECTED
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     var isConnected: Boolean = false
         set(value) {
             if (field != value) {
                 field = value
+                if (value && tunnelState == TunnelState.DISCONNECTED) {
+                    tunnelState = TunnelState.CONNECTED
+                }
                 invalidate()
             }
         }
@@ -897,10 +914,11 @@ class CyberGlobeView(context: Context) : View(context) {
 
         val gx = w * 0.5f
         val gy = h * 0.88f
-        val coreCol = if (isConnected) {
-            Color.argb(if (isLightMode) 32 else 68, 76, 208, 138)
-        } else {
-            Color.argb(if (isLightMode) 36 else 78, 99, 102, 241)
+        val coreCol = when (tunnelState) {
+            TunnelState.CONNECTED -> Color.argb(if (isLightMode) 40 else 76, 34, 197, 94)
+            TunnelState.CONNECTING -> Color.argb(if (isLightMode) 42 else 80, 245, 158, 11)
+            TunnelState.ERROR -> Color.argb(if (isLightMode) 46 else 86, 239, 68, 68)
+            TunnelState.DISCONNECTED -> Color.argb(if (isLightMode) 36 else 78, 99, 102, 241)
         }
         glowPaint.shader = RadialGradient(gx, gy, w * 0.75f, coreCol, Color.TRANSPARENT, Shader.TileMode.CLAMP)
         canvas.drawRect(0f, h * 0.36f, w, h, glowPaint)
@@ -909,12 +927,11 @@ class CyberGlobeView(context: Context) : View(context) {
         val cx = w * 0.5f
         val cy = h * 1.03f
         val gr = w * 0.74f
-        val baseWire = if (isLightMode) {
-            Color.argb(42, 79, 70, 229)
-        } else if (isConnected) {
-            Color.argb(54, 56, 189, 248)
-        } else {
-            Color.argb(50, 129, 140, 248)
+        val baseWire = when (tunnelState) {
+            TunnelState.CONNECTED -> Color.argb(if (isLightMode) 48 else 60, 34, 197, 94)
+            TunnelState.CONNECTING -> Color.argb(if (isLightMode) 48 else 60, 245, 158, 11)
+            TunnelState.ERROR -> Color.argb(if (isLightMode) 52 else 66, 239, 68, 68)
+            TunnelState.DISCONNECTED -> if (isLightMode) Color.argb(42, 79, 70, 229) else Color.argb(50, 129, 140, 248)
         }
 
         wirePaint.strokeWidth = context.dpF(1.3f)
@@ -947,21 +964,28 @@ class CyberGlobeView(context: Context) : View(context) {
             canvas.drawCircle(px, py, context.dpF(1.9f), nodePaint)
         }
 
-        if (isConnected) {
+        if (tunnelState != TunnelState.DISCONNECTED) {
+            val bCol = when (tunnelState) {
+                TunnelState.CONNECTED -> Color.parseColor("#22C55E")
+                TunnelState.CONNECTING -> Color.parseColor("#FBBF24")
+                TunnelState.ERROR -> Color.parseColor("#EF4444")
+                TunnelState.DISCONNECTED -> Color.parseColor("#6366F1")
+            }
             val bx = w * 0.37f
             val by = h * 0.73f
-            nodePaint.color = Color.argb(55, 76, 208, 138)
-            canvas.drawCircle(bx, by, context.dpF(11f), nodePaint)
-            nodePaint.color = Color.argb(120, 76, 208, 138)
-            canvas.drawCircle(bx, by, context.dpF(6f), nodePaint)
-            nodePaint.color = Color.parseColor("#4CD08A")
-            canvas.drawCircle(bx, by, context.dpF(3.2f), nodePaint)
+            nodePaint.color = Color.argb(58, Color.red(bCol), Color.green(bCol), Color.blue(bCol))
+            canvas.drawCircle(bx, by, context.dpF(11.5f), nodePaint)
+            nodePaint.color = Color.argb(128, Color.red(bCol), Color.green(bCol), Color.blue(bCol))
+            canvas.drawCircle(bx, by, context.dpF(6.2f), nodePaint)
+            nodePaint.color = bCol
+            canvas.drawCircle(bx, by, context.dpF(3.3f), nodePaint)
         }
     }
 }
 
 /**
  * Giant Tactile Cyber Power Button with Concentric Radar Guide Rings & Glowing Pulse.
+ * Green = Connected, Yellow = Connecting, Red = Error/Dropped, Slate = Idle.
  */
 class PowerRingButtonView(context: Context) : View(context) {
 
@@ -988,20 +1012,20 @@ class PowerRingButtonView(context: Context) : View(context) {
     }
     private val ringTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = context.dpF(3.2f)
+        strokeWidth = context.dpF(3.3f)
     }
     private val spinArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = context.dpF(4f)
+        strokeWidth = context.dpF(4.2f)
         strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#8B5CF6")
+        color = Color.parseColor("#FBBF24")
     }
     private val innerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
     private val innerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = context.dpF(2f)
+        strokeWidth = context.dpF(2.2f)
     }
     private val iconArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -1056,25 +1080,33 @@ class PowerRingButtonView(context: Context) : View(context) {
         val outerR = maxR * 0.72f
         val innerR = outerR - context.dpF(8f)
 
-        guideRingPaint.color = Color.argb(34, 129, 140, 248)
+        val guideRgb = when (tunnelState) {
+            TunnelState.CONNECTED -> Triple(34, 197, 94)
+            TunnelState.CONNECTING -> Triple(245, 158, 11)
+            TunnelState.ERROR -> Triple(239, 68, 68)
+            TunnelState.DISCONNECTED -> Triple(129, 140, 248)
+        }
+        guideRingPaint.color = Color.argb(34, guideRgb.first, guideRgb.second, guideRgb.third)
         canvas.drawCircle(cx, cy, maxR, guideRingPaint)
-        guideRingPaint.color = Color.argb(50, 129, 140, 248)
+        guideRingPaint.color = Color.argb(52, guideRgb.first, guideRgb.second, guideRgb.third)
         canvas.drawCircle(cx, cy, maxR * 0.86f, guideRingPaint)
 
         if (tunnelState != TunnelState.DISCONNECTED) {
             val pulseR = outerR + (maxR - outerR) * phase
-            val alpha = ((1f - phase) * 175f).toInt().coerceIn(0, 175)
-            pulsePaint.color = if (tunnelState == TunnelState.CONNECTED) {
-                Color.argb(alpha, 76, 208, 138)
-            } else {
-                Color.argb(alpha, 139, 92, 246)
+            val alpha = ((1f - phase) * 185f).toInt().coerceIn(0, 185)
+            pulsePaint.color = when (tunnelState) {
+                TunnelState.CONNECTED -> Color.argb(alpha, 34, 197, 94)
+                TunnelState.CONNECTING -> Color.argb(alpha, 251, 191, 36)
+                TunnelState.ERROR -> Color.argb(alpha, 239, 68, 68)
+                TunnelState.DISCONNECTED -> Color.TRANSPARENT
             }
             canvas.drawCircle(cx, cy, pulseR, pulsePaint)
         }
 
         ringTrackPaint.color = when (tunnelState) {
-            TunnelState.CONNECTED -> Color.parseColor("#4CD08A")
-            TunnelState.CONNECTING -> Color.parseColor("#4F46E5")
+            TunnelState.CONNECTED -> Color.parseColor("#22C55E")
+            TunnelState.CONNECTING -> Color.parseColor("#D97706")
+            TunnelState.ERROR -> Color.parseColor("#EF4444")
             TunnelState.DISCONNECTED -> Color.parseColor("#283048")
         }
         canvas.drawCircle(cx, cy, outerR, ringTrackPaint)
@@ -1086,22 +1118,32 @@ class PowerRingButtonView(context: Context) : View(context) {
 
         val scale = if (isTouchDown) 0.96f else 1.0f
         val rScaled = innerR * scale
-        val cTop = if (isTouchDown) Color.parseColor("#18213A") else Color.parseColor("#242D4C")
-        val cBot = Color.parseColor("#0F1426")
+        val (cTop, cBot) = when (tunnelState) {
+            TunnelState.CONNECTED -> Color.parseColor(if (isTouchDown) "#102C20" else "#153829") to Color.parseColor("#0B1B14")
+            TunnelState.CONNECTING -> Color.parseColor(if (isTouchDown) "#2F210C" else "#3D2B10") to Color.parseColor("#171108")
+            TunnelState.ERROR -> Color.parseColor(if (isTouchDown) "#311017" else "#3F141D") to Color.parseColor("#19090D")
+            TunnelState.DISCONNECTED -> Color.parseColor(if (isTouchDown) "#18213A" else "#242D4C") to Color.parseColor("#0F1426")
+        }
         innerFillPaint.shader = RadialGradient(cx - rScaled * 0.28f, cy - rScaled * 0.28f, rScaled * 1.35f, cTop, cBot, Shader.TileMode.CLAMP)
         canvas.drawCircle(cx, cy, rScaled, innerFillPaint)
         innerFillPaint.shader = null
 
         innerStrokePaint.color = when (tunnelState) {
             TunnelState.CONNECTED -> Color.parseColor("#4CD08A")
-            TunnelState.CONNECTING -> Color.parseColor("#8B5CF6")
+            TunnelState.CONNECTING -> Color.parseColor("#F59E0B")
+            TunnelState.ERROR -> Color.parseColor("#F87171")
             TunnelState.DISCONNECTED -> Color.argb(120, 129, 140, 248)
         }
         canvas.drawCircle(cx, cy, rScaled, innerStrokePaint)
 
         val glyphR = rScaled * 0.30f
         iconRect.set(cx - glyphR, cy - glyphR + context.dpF(1.5f), cx + glyphR, cy + glyphR + context.dpF(1.5f))
-        iconArcPaint.color = if (tunnelState == TunnelState.CONNECTED) Color.parseColor("#4CD08A") else Color.WHITE
+        iconArcPaint.color = when (tunnelState) {
+            TunnelState.CONNECTED -> Color.parseColor("#86EFAC")
+            TunnelState.CONNECTING -> Color.parseColor("#FDE68A")
+            TunnelState.ERROR -> Color.parseColor("#FCA5A5")
+            TunnelState.DISCONNECTED -> Color.WHITE
+        }
         canvas.drawArc(iconRect, -55f, 290f, false, iconArcPaint)
         canvas.drawLine(cx, cy - glyphR - context.dpF(3.5f), cx, cy + context.dpF(1.5f), iconArcPaint)
     }

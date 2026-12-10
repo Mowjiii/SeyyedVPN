@@ -209,6 +209,7 @@ class MainActivity : Activity() {
     private lateinit var warpFullBtn: TextView
     private lateinit var activeFlagView: CountryFlagView
     private lateinit var activeNameText: TextView
+    private lateinit var homeAutoBestBadge: TextView
     private lateinit var homeWarpBadge: TextView
     private lateinit var activeSignalView: SignalBarsView
     private lateinit var activeMetaText: TextView
@@ -241,7 +242,14 @@ class MainActivity : Activity() {
     private lateinit var connHeroUp: TextView
     private lateinit var slideDisconnectView: SlideToDisconnectView
     private var isManualPingBusy = false
+    private var pendingSmartAutoLaunch = false
 
+    private lateinit var smartAutoBestCard: LinearLayout
+    private lateinit var smartAutoIconOrb: FrameLayout
+    private lateinit var smartAutoTogglePill: LinearLayout
+    private lateinit var smartAutoToggleText: TextView
+    private lateinit var smartAutoSwitchTrack: FrameLayout
+    private lateinit var smartAutoSwitchKnob: View
     private lateinit var bestPingBtn: TextView
     private lateinit var bestSpeedBtn: TextView
     private lateinit var pingAllBtn: TextView
@@ -463,8 +471,9 @@ class MainActivity : Activity() {
                 gestureMode = 0
                 recycleGestureVelocity()
                 if (currentScreen == "Home") {
-                    val onPingPill = ::homeLivePingPill.isInitialized && isPointInsideView(ev.rawX, ev.rawY, homeLivePingPill)
-                    if (!onPingPill) {
+                    val onPingOrAutoPill = (::homeLivePingPill.isInitialized && isPointInsideView(ev.rawX, ev.rawY, homeLivePingPill)) ||
+                        (::homeAutoBestBadge.isInitialized && homeAutoBestBadge.visibility == View.VISIBLE && isPointInsideView(ev.rawX, ev.rawY, homeAutoBestBadge))
+                    if (!onPingOrAutoPill) {
                         gestureStartedOnDock = ::tourServerSelector.isInitialized && isPointInsideView(ev.rawX, ev.rawY, tourServerSelector)
                         if (gestureStartedOnDock || ev.rawY >= dpF(88f)) {
                             gestureMode = 1
@@ -693,7 +702,7 @@ class MainActivity : Activity() {
 
         globeView = CyberGlobeView(this).apply {
             isLightMode = settings.isLightTheme
-            isConnected = (latestSnapshot.state == TunnelState.CONNECTED)
+            tunnelState = latestSnapshot.state
         }
         rootStack.addView(globeView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
@@ -750,6 +759,7 @@ class MainActivity : Activity() {
         refreshVisibleServers()
         updateBypassSwitchUi()
         updateWarpModeUi()
+        updateSmartAutoBestUi()
         updateActiveHeroCard()
         updateAccountPillUi()
         switchScreen(currentScreen)
@@ -1197,6 +1207,20 @@ class MainActivity : Activity() {
             gravity = Gravity.START
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
+        homeAutoBestBadge = TextView(this).apply {
+            text = T("SmartAutoBadge")
+            typeface = AppFonts.bold(this@MainActivity)
+            includeFontPadding = false
+            setTextColor(Color.parseColor("#4CD08A"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.6f)
+            background = makeRoundedBox("#2210B981", "#8810B981", 7f)
+            setPadding(dp(5.5f), dp(2f), dp(5.5f), dp(2f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6f)
+            }
+            setOnClickListener { disableSmartAutoFromHomeBadge() }
+        }
         homeWarpBadge = TextView(this).apply {
             text = "☁ WARP"
             typeface = AppFonts.bold(this@MainActivity)
@@ -1208,10 +1232,11 @@ class MainActivity : Activity() {
             setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(7f)
+                marginStart = dp(6f)
             }
         }
         srvTitleRow.addView(activeNameText)
+        srvTitleRow.addView(homeAutoBestBadge)
         srvTitleRow.addView(homeWarpBadge)
 
         val srvSubRow = LinearLayout(this).apply {
@@ -1486,6 +1511,72 @@ class MainActivity : Activity() {
         }
         connectedHeroCard.addView(slideDisconnectView)
         root.addView(connectedHeroCard)
+
+        // Smart Auto-Best (Ping + Speed + Auto-Failover & Speed Upgrade) Selectable Option Card
+        smartAutoBestCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgCardElevated, "#55818CF8", 15f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16f), 0, dp(16f), dp(7f))
+            }
+            setOnClickListener { onSmartAutoBestCardClicked() }
+        }
+        smartAutoIconOrb = FrameLayout(this).apply {
+            background = makeRoundedBox("#1F818CF8", "#55818CF8", 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(10f) }
+        }
+        smartAutoIconOrb.addView(makeLabel("⚡", 16f, "#4CD08A", bold = true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        })
+        smartAutoBestCard.addView(smartAutoIconOrb)
+
+        val smartTextCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
+        }
+        smartTextCol.addView(makeLabel(T("SmartAutoTitle"), 11.0f, txtPrimary, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        smartTextCol.addView(makeLabel(T("SmartAutoSub"), 9.3f, txtMuted, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+            }
+        })
+        smartAutoBestCard.addView(smartTextCol)
+
+        smartAutoTogglePill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgInput, borderCol, 10f)
+            setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+            setOnClickListener { toggleSmartAutoSwitchOnly() }
+        }
+        smartAutoToggleText = makeLabel(T("SmartAutoOffPill"), 10.2f, txtSecondary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(6f)
+            }
+        }
+        smartAutoSwitchTrack = FrameLayout(this).apply {
+            background = makeRoundedBox("#223354", "#223354", 8f)
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
+            layoutParams = LinearLayout.LayoutParams(dp(30f), dp(16f))
+        }
+        smartAutoSwitchKnob = View(this).apply {
+            background = makeCircle("#CBD5E1")
+            layoutParams = FrameLayout.LayoutParams(dp(12f), dp(12f), Gravity.START or Gravity.CENTER_VERTICAL)
+        }
+        smartAutoSwitchTrack.addView(smartAutoSwitchKnob)
+        smartAutoTogglePill.addView(smartAutoToggleText)
+        smartAutoTogglePill.addView(smartAutoSwitchTrack)
+        smartAutoBestCard.addView(smartAutoTogglePill)
+        root.addView(smartAutoBestCard)
 
         // Smart Connect Bar: Best by Ping | Best by Speed
         val actionBar = LinearLayout(this).apply {
@@ -3837,8 +3928,24 @@ class MainActivity : Activity() {
         uiScope.launch {
             VpnStateBus.snapshot.collect { snap ->
                 val prev = latestSnapshot.state
+                val prevSrvId = latestSnapshot.activeServerId
                 latestSnapshot = snap
+
+                if (snap.activeServerId.isNotBlank() && snap.activeServerId != prevSrvId) {
+                    allProfiles.firstOrNull { it.id == snap.activeServerId }?.let { switched ->
+                        selectedProfile = switched
+                        settings.selectedServerId = switched.id
+                    }
+                    updateActiveHeroCard()
+                }
+
                 applySnapshotToHero(snap)
+
+                if (snap.smartSwitchNotice.isNotBlank()) {
+                    val notice = snap.smartSwitchNotice
+                    VpnStateBus.update { it.copy(smartSwitchNotice = "") }
+                    toast(notice)
+                }
                 if (snap.warpFallbackNotice.isNotBlank()) {
                     val notice = snap.warpFallbackNotice
                     VpnStateBus.update { it.copy(warpFallbackNotice = "") }
@@ -3854,7 +3961,7 @@ class MainActivity : Activity() {
                     handleServerKickOnUi(reason)
                     return@collect
                 }
-                if (snap.state == TunnelState.CONNECTED && prev != TunnelState.CONNECTED) {
+                if (snap.state == TunnelState.CONNECTED && (prev != TunnelState.CONNECTED || snap.activeServerId != prevSrvId)) {
                     verifyActiveTunnelBackground()
                 }
                 serverAdapter.notifyDataSetChanged()
@@ -3877,38 +3984,45 @@ class MainActivity : Activity() {
 
     private fun applySnapshotToHero(snap: VpnUiSnapshot) {
         if (!::powerButtonView.isInitialized) return
+        val isFa = settings.language == "fa"
         powerButtonView.tunnelState = snap.state
-        globeView.isConnected = (snap.state == TunnelState.CONNECTED)
+        globeView.tunnelState = snap.state
 
         when (snap.state) {
             TunnelState.CONNECTING -> {
-                statusDotView.background = makeCircle("#A78BFA")
-                timerHudPill.background = makeRoundedBox(bgCard, "#66818CF8", 16f)
-                securitySubTextView.text = T("Connecting")
-                securitySubTextView.setTextColor(Color.parseColor("#A78BFA"))
-                statusTextView.text = T("Connecting")
-                statusTextView.setTextColor(Color.parseColor("#A78BFA"))
+                // YELLOW / AMBER STATE: Connecting / Switching
+                statusDotView.background = makeCircle("#FBBF24")
+                timerHudPill.background = makeRoundedBox(bgCard, "#88F59E0B", 16f)
+                securitySubTextView.text = if (isFa) "⏳ در حال برقراری اتصال ایمن..." else "⏳ Establishing encrypted tunnel..."
+                securitySubTextView.setTextColor(Color.parseColor("#FBBF24"))
+                statusTextView.text = snap.connectingHint.ifBlank { T("Connecting") }
+                statusTextView.setTextColor(Color.parseColor("#FBBF24"))
+                timerTextView.text = "00:00:00"
             }
             TunnelState.CONNECTED -> {
-                statusDotView.background = makeCircle("#4CD08A")
-                timerHudPill.background = makeRoundedBox(bgCard, "#664CD08A", 16f)
+                // GREEN STATE: Verified Connected & Healthy
+                statusDotView.background = makeCircle("#22C55E")
+                timerHudPill.background = makeRoundedBox(bgCard, "#7722C55E", 16f)
                 securitySubTextView.text = T("SecuredConn")
                 securitySubTextView.setTextColor(Color.parseColor("#4CD08A"))
-                val sel = selectedProfile
-                if (sel != null && snap.activeServerId.isNotBlank() && sel.id != snap.activeServerId) {
-                    statusTextView.text = if (settings.language == "fa") {
-                        "تغییر اتصال به ${sel.name}"
-                    } else {
-                        "Tap to switch to ${sel.name}"
-                    }
-                    statusTextView.setTextColor(Color.parseColor("#818CF8"))
-                } else {
-                    statusTextView.text = T("Connected")
-                    statusTextView.setTextColor(Color.parseColor("#4CD08A"))
-                }
+                statusTextView.text = T("Connected")
+                statusTextView.setTextColor(Color.parseColor("#4CD08A"))
                 downSpeedText.text = "${SubscriptionItem.formatBytes(snap.downBps)}/s"
                 upSpeedText.text = "${SubscriptionItem.formatBytes(snap.upBps)}/s"
                 sessionTrafficText.text = "\u2066${SubscriptionItem.formatBytes(snap.sessionBytes)}\u2069"
+            }
+            TunnelState.ERROR -> {
+                // RED STATE: Connection Failed or Dropped Mid-Session!
+                statusDotView.background = makeCircle("#EF4444")
+                timerHudPill.background = makeRoundedBox(bgCard, "#88EF4444", 16f)
+                securitySubTextView.text = if (isFa) "⚠ ارتباط قطع شد یا سرور پاسخ نداد" else "⚠ Connection dropped or server unreachable"
+                securitySubTextView.setTextColor(Color.parseColor("#FB7185"))
+                statusTextView.text = snap.lastError.ifBlank {
+                    if (isFa) "✕ ارتباط سرور قطع شد!" else "✕ Connection Dropped!"
+                }
+                statusTextView.setTextColor(Color.parseColor("#EF4444"))
+                downSpeedText.text = "0.0 KB/s"
+                upSpeedText.text = "0.0 KB/s"
             }
             TunnelState.DISCONNECTED -> {
                 statusDotView.background = makeCircle("#64748B")
@@ -3940,7 +4054,8 @@ class MainActivity : Activity() {
             2 -> " • WARP Full"
             else -> ""
         }
-        connHeroIp.text = "\u2066🌐 ${if (ipMasked) "•••.•••.•••.•••" else publicIp}$warpTag\u2069"
+        val autoTag = if (settings.smartAutoBest) " • ⚡ AUTO" else ""
+        connHeroIp.text = "\u2066🌐 ${if (ipMasked) "•••.•••.•••.•••" else publicIp}$warpTag$autoTag\u2069"
         applyLivePingCapsuleStyle(connHeroPingBox, connHeroPing, connHeroSignal, activeSrv.latencyMs)
         connHeroDown.text = "${SubscriptionItem.formatBytes(latestSnapshot.downBps)}/s"
         connHeroUp.text = "${SubscriptionItem.formatBytes(latestSnapshot.upBps)}/s"
@@ -4181,6 +4296,17 @@ class MainActivity : Activity() {
             stopVpnService()
             return
         }
+        if (allProfiles.isEmpty()) {
+            toast(if (settings.language == "fa") "ابتدا اشتراک خود را همگام‌سازی کنید" else "Sync account first")
+            return
+        }
+        if (settings.smartAutoBest) {
+            uiScope.launch {
+                ensureFreshParsedProfiles()
+                requestAndStartSmartAutoVpn()
+            }
+            return
+        }
         if (selectedProfile == null) selectedProfile = visibleProfiles.firstOrNull() ?: allProfiles.firstOrNull()
         val p = selectedProfile ?: run { toast("Sync account first"); return }
         uiScope.launch {
@@ -4191,6 +4317,7 @@ class MainActivity : Activity() {
     }
 
     private fun requestAndStartVpn(profile: ServerProfile) {
+        pendingSmartAutoLaunch = false
         selectedProfile = profile
         settings.selectedServerId = profile.id
         storage.saveSettings(settings)
@@ -4205,12 +4332,127 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestAndStartSmartAutoVpn() {
+        pendingSmartAutoLaunch = true
+        val prepareIntent = VpnService.prepare(this)
+        if (prepareIntent != null) {
+            @Suppress("DEPRECATION")
+            startActivityForResult(prepareIntent, REQ_VPN_PERMISSION)
+        } else {
+            pendingSmartAutoLaunch = false
+            launchVpnService(SeyyedVpnService.SERVER_ID_SMART_AUTO)
+        }
+    }
+
+    private fun notifyServiceSmartAutoRefresh() {
+        if (latestSnapshot.state == TunnelState.DISCONNECTED) return
+        try {
+            startService(Intent(this, SeyyedVpnService::class.java).apply {
+                action = SeyyedVpnService.ACTION_SMART_REFRESH
+            })
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateSmartAutoBestUi() {
+        if (!::homeAutoBestBadge.isInitialized) return
+        val on = settings.smartAutoBest
+        val isLight = settings.isLightTheme
+
+        homeAutoBestBadge.text = T("SmartAutoBadge")
+        homeAutoBestBadge.visibility = if (on) View.VISIBLE else View.GONE
+
+        if (!::smartAutoBestCard.isInitialized) return
+        smartAutoToggleText.text = if (on) T("SmartAutoActivePill") else T("SmartAutoOffPill")
+
+        val lp = smartAutoSwitchKnob.layoutParams as FrameLayout.LayoutParams
+        if (on) {
+            smartAutoBestCard.background = makeRoundedBox(if (isLight) "#ECFDF5" else "#1610B981", "#4CD08A", 15f)
+            smartAutoIconOrb.background = makeRoundedBox("#2810B981", "#8810B981", 12f)
+            smartAutoTogglePill.background = makeRoundedBox("#2210B981", "#6610B981", 10f)
+            smartAutoToggleText.setTextColor(Color.parseColor(if (isLight) "#059669" else "#4CD08A"))
+            smartAutoSwitchTrack.background = makeRoundedBox("#22C55E", "#22C55E", 8f)
+            smartAutoSwitchKnob.background = makeCircle("#FFFFFF")
+            lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        } else {
+            smartAutoBestCard.background = makeRoundedBox(bgCardElevated, "#55818CF8", 15f)
+            smartAutoIconOrb.background = makeRoundedBox("#1F818CF8", "#55818CF8", 12f)
+            smartAutoTogglePill.background = makeRoundedBox(bgInput, borderCol, 10f)
+            smartAutoToggleText.setTextColor(Color.parseColor(txtSecondary))
+            smartAutoSwitchTrack.background = makeRoundedBox("#223354", "#223354", 8f)
+            smartAutoSwitchKnob.background = makeCircle("#CBD5E1")
+            lp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        }
+        smartAutoSwitchKnob.layoutParams = lp
+    }
+
+    private fun disableSmartAutoFromHomeBadge() {
+        settings.smartAutoBest = false
+        storage.saveSettings(settings)
+        updateSmartAutoBestUi()
+        updateActiveHeroCard()
+        notifyServiceSmartAutoRefresh()
+        toast(
+            if (settings.language == "fa") "اتصال هوشمند خودکار غیرفعال شد"
+            else "Smart Auto-Best disabled"
+        )
+    }
+
+    private fun toggleSmartAutoSwitchOnly() {
+        val next = !settings.smartAutoBest
+        settings.smartAutoBest = next
+        storage.saveSettings(settings)
+        updateSmartAutoBestUi()
+        updateActiveHeroCard()
+        notifyServiceSmartAutoRefresh()
+
+        val isFa = settings.language == "fa"
+        if (next) {
+            toast(
+                if (isFa) "⚡ اتصال هوشمند فعال شد (پایش خودکار قطعی و بهترین سرعت)"
+                else "⚡ Smart Auto-Best enabled (Auto-failover & speed optimizer)"
+            )
+        } else {
+            toast(if (isFa) "اتصال هوشمند خودکار غیرفعال شد" else "Smart Auto-Best disabled")
+        }
+    }
+
+    private fun onSmartAutoBestCardClicked() {
+        settings.smartAutoBest = true
+        storage.saveSettings(settings)
+        updateSmartAutoBestUi()
+        updateActiveHeroCard()
+        closeServersSheetAnimated()
+
+        if (latestSnapshot.state == TunnelState.CONNECTED) {
+            notifyServiceSmartAutoRefresh()
+            toast(
+                if (settings.language == "fa") "⚡ پایش هوشمند فعال شد؛ در حال بررسی وجود لینک سریع‌تر..."
+                else "⚡ Smart Auto-Best active; checking for faster link..."
+            )
+        } else if (latestSnapshot.state == TunnelState.DISCONNECTED || latestSnapshot.state == TunnelState.ERROR) {
+            if (allProfiles.isEmpty()) {
+                toast(if (settings.language == "fa") "ابتدا اشتراک خود را همگام‌سازی کنید" else "Sync account first")
+                return
+            }
+            uiScope.launch {
+                ensureFreshParsedProfiles()
+                requestAndStartSmartAutoVpn()
+            }
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_VPN_PERMISSION && resultCode == RESULT_OK) {
-            selectedProfile?.let { launchVpnService(it.id) }
+            if (pendingSmartAutoLaunch) {
+                pendingSmartAutoLaunch = false
+                launchVpnService(SeyyedVpnService.SERVER_ID_SMART_AUTO)
+            } else {
+                selectedProfile?.let { launchVpnService(it.id) }
+            }
         }
     }
 
@@ -5987,8 +6229,10 @@ class MainActivity : Activity() {
         val p = selectedProfile
         if (p == null) {
             activeFlagView.countryCode = "GL"
-            activeNameText.text = T("NoLocation")
-            activeMetaText.text = "---"
+            activeNameText.text = if (settings.smartAutoBest) T("SmartAutoTitle") else T("NoLocation")
+            activeMetaText.text = if (settings.smartAutoBest) {
+                if (settings.language == "fa") "⚡ انتخاب خودکار پینگ و سرعت" else "⚡ Auto Ping + Speed"
+            } else "---"
             applyLivePingCapsuleStyle(homeLivePingPill, homeLivePingText, activeSignalView, -1)
             updateConnectedHeroCard()
             return
@@ -5999,7 +6243,7 @@ class MainActivity : Activity() {
 
         activeFlagView.countryCode = p.countryCode
         activeNameText.text = p.name
-        activeMetaText.text = "🔒 ${p.protocolBadge}"
+        activeMetaText.text = if (settings.smartAutoBest) "⚡ AUTO • ${p.protocolBadge}" else "🔒 ${p.protocolBadge}"
         applyLivePingCapsuleStyle(homeLivePingPill, homeLivePingText, activeSignalView, displayProfile.latencyMs)
         updateConnectedHeroCard()
     }
@@ -6155,6 +6399,15 @@ class MainActivity : Activity() {
                 false
             }
             row.setOnClickListener {
+                if (settings.smartAutoBest) {
+                    settings.smartAutoBest = false
+                    updateSmartAutoBestUi()
+                    notifyServiceSmartAutoRefresh()
+                }
+                val shouldInstantSwitch = (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId != p.id) ||
+                    latestSnapshot.state == TunnelState.CONNECTING ||
+                    latestSnapshot.state == TunnelState.ERROR
+
                 selectedProfile = p
                 settings.selectedServerId = p.id
                 storage.saveSettings(settings)
@@ -6162,6 +6415,16 @@ class MainActivity : Activity() {
                 applySnapshotToHero(latestSnapshot)
                 notifyDataSetChanged()
                 closeServersSheetAnimated()
+
+                if (shouldInstantSwitch) {
+                    uiScope.launch {
+                        ensureFreshParsedProfiles()
+                        val refreshed = allProfiles.firstOrNull {
+                            it.address == p.address && it.port == p.port && it.protocol == p.protocol
+                        } ?: p
+                        requestAndStartVpn(refreshed)
+                    }
+                }
             }
 
             return row

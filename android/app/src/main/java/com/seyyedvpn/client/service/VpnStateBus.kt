@@ -10,7 +10,8 @@ import java.util.Locale
 enum class TunnelState {
     DISCONNECTED,
     CONNECTING,
-    CONNECTED
+    CONNECTED,
+    ERROR
 }
 
 data class VpnUiSnapshot(
@@ -24,7 +25,9 @@ data class VpnUiSnapshot(
     val sparkline: List<Long> = List(36) { 0L },
     val lastError: String = "",
     val kickedReason: String = "",
-    val warpFallbackNotice: String = ""
+    val warpFallbackNotice: String = "",
+    val smartSwitchNotice: String = "",
+    val connectingHint: String = ""
 )
 
 object VpnStateBus {

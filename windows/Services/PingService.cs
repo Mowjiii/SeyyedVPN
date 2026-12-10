@@ -565,6 +565,50 @@ public static class PingService
     }
 
     /// <summary>
+    /// Ultra-lightweight (<400 bytes) active tunnel HTTP 204 health & 1-RTT latency probe.
+    /// </summary>
+    public static async Task<int> MeasureTunnelDelayViaProxyAsync(int mixedPort, CancellationToken ct = default)
+    {
+        try
+        {
+            using var handler = new SocketsHttpHandler
+            {
+                Proxy = new WebProxy($"http://127.0.0.1:{mixedPort}"),
+                UseProxy = true,
+                PooledConnectionLifetime = TimeSpan.FromSeconds(20),
+                ConnectTimeout = TimeSpan.FromSeconds(4.2)
+            };
+            using var client = new HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromSeconds(4.8)
+            };
+
+            var sw = Stopwatch.StartNew();
+            using var warmResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            sw.Stop();
+            if ((int)warmResp.StatusCode is < 200 or >= 400)
+                return 0;
+
+            int delay = Math.Max(1, (int)sw.ElapsedMilliseconds);
+            try
+            {
+                sw.Restart();
+                using var rttResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+                sw.Stop();
+                if ((int)rttResp.StatusCode is >= 200 and < 400)
+                    delay = Math.Min(delay, Math.Max(1, (int)sw.ElapsedMilliseconds));
+            }
+            catch { }
+
+            return delay;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
     /// Verifies end-to-end tunnel latency via active local mixed proxy port and fetches the public exit IP.
     /// </summary>
     public static async Task<(bool Alive, int DelayMs, string PublicIp)> VerifyTunnelAndGetIpAsync(int mixedPort, CancellationToken ct = default)
@@ -1020,5 +1064,337 @@ public static class PingService
                 tempProc.Dispose();
             }
         }
+    }
+
+    // =========================================================================
+    // SMART AUTO-BEST (PING + SPEED) SCORING & NON-INTRUSIVE BACKGROUND PROBES
+    // =========================================================================
+
+    public static double CalculateSmartScore(int latencyMs, int jitterMs, double downMBps, double upMBps)
+    {
+        if (latencyMs <= 0) return 0.0;
+        double pingScore = 100.0 * (180.0 / (180.0 + latencyMs));
+        if (jitterMs > 0)
+            pingScore -= Math.Min(10.0, jitterMs * 0.08);
+        double effSpeed = Math.Max(0.0, downMBps) + 0.35 * Math.Max(0.0, upMBps);
+        double speedScore = Math.Min(160.0, effSpeed * 22.0);
+        return Math.Max(1.0, pingScore + speedScore);
+    }
+
+    public static async Task<Dictionary<string, int>> ProbeBatchPingSilentAsync(
+        IReadOnlyList<ServerProfile> profiles,
+        CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (profiles.Count == 0) return result;
+
+        var clones = profiles.Select(p => p.CloneForSilentProbe()).ToList();
+        await PingAllAsync(clones, 8, ct);
+        foreach (var c in clones)
+            result[c.Id] = c.LatencyMs;
+        return result;
+    }
+
+    public static async Task<(int LatencyMs, double DownMBps)> ProbeQuickBurstSpeedAndPingAsync(
+        ServerProfile profile,
+        int reusableActiveProxyPort = 0,
+        int maxBurstMs = 1450,
+        int maxBytes = 819200,
+        CancellationToken ct = default)
+    {
+        int proxyPort = reusableActiveProxyPort;
+        Process? tempProc = null;
+        string tmpCfg = "";
+
+        try
+        {
+            if (proxyPort <= 0)
+            {
+                proxyPort = AllocateFreeLoopbackPort();
+                tmpCfg = Path.Combine(Path.GetTempPath(), $"~svpn_qsp_{Guid.NewGuid():N}.json");
+
+                string? physNic = CoreProcessService.IsTunAdapterActive()
+                    ? CoreProcessService.DetectPhysicalNetworkContext().InterfaceName
+                    : null;
+
+                if (XrayWinConfigBuilder.IsXrayProtocol(profile))
+                {
+                    string? xrayExe = LocateXrayBinary();
+                    if (string.IsNullOrWhiteSpace(xrayExe) || !File.Exists(xrayExe))
+                        return (0, 0);
+
+                    string cfgJson = XrayWinConfigBuilder.BuildSingleBridgeConfig(
+                        profile,
+                        proxyPort,
+                        socksWithUdp: false,
+                        outboundInterfaceName: physNic);
+                    await File.WriteAllTextAsync(tmpCfg, cfgJson, Utf8NoBom, ct);
+
+                    tempProc = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = xrayExe,
+                        Arguments = $"run -c \"{tmpCfg}\"",
+                        WorkingDirectory = Path.GetDirectoryName(xrayExe) ?? "",
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    });
+                }
+                else
+                {
+                    string? sbExe = LocateSingBoxBinary();
+                    if (string.IsNullOrWhiteSpace(sbExe) || !File.Exists(sbExe))
+                        return (0, 0);
+
+                    var tempSettings = new AppSettings
+                    {
+                        Mode = ConnectionMode.SystemProxy,
+                        MixedPort = proxyPort,
+                        ClashApiPort = AllocateFreeLoopbackPort()
+                    };
+                    string cfgJson = SingBoxConfigBuilder.BuildConfigJson(profile, tempSettings);
+                    await File.WriteAllTextAsync(tmpCfg, cfgJson, Utf8NoBom, ct);
+
+                    tempProc = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = sbExe,
+                        Arguments = $"run -c \"{tmpCfg}\"",
+                        WorkingDirectory = Path.GetDirectoryName(sbExe) ?? "",
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    });
+                }
+
+                if (tempProc == null) return (0, 0);
+                await WaitPortReadyAsync(proxyPort, tempProc, ct);
+                SecureWipeTempFile(tmpCfg);
+                if (tempProc.HasExited) return (0, 0);
+            }
+
+            var handler = new SocketsHttpHandler
+            {
+                Proxy = new WebProxy($"http://127.0.0.1:{proxyPort}"),
+                UseProxy = true,
+                AutomaticDecompression = DecompressionMethods.None,
+                PooledConnectionLifetime = TimeSpan.FromSeconds(25),
+                ConnectTimeout = TimeSpan.FromSeconds(4.2)
+            };
+            using var client = new HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromSeconds(8)
+            };
+            client.DefaultRequestHeaders.AcceptEncoding.Add(new StringWithQualityHeaderValue("identity"));
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) SeyyedVPN/3.2");
+
+            // 1) Warm-up + 2 quick 1-RTT HTTP 204 latency samples
+            using (var warmCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                warmCts.CancelAfter(TimeSpan.FromSeconds(4.5));
+                using var warmResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, warmCts.Token);
+                if ((int)warmResp.StatusCode is < 200 or >= 400)
+                    return (0, 0);
+            }
+
+            int bestRtt = 0;
+            for (int i = 0; i < 2; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    using var rttCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    rttCts.CancelAfter(TimeSpan.FromMilliseconds(2400));
+                    var swRtt = Stopwatch.StartNew();
+                    using var rResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, rttCts.Token);
+                    swRtt.Stop();
+                    if ((int)rResp.StatusCode is >= 200 and < 400)
+                    {
+                        int ms = Math.Max(1, (int)swRtt.ElapsedMilliseconds);
+                        if (bestRtt == 0 || ms < bestRtt) bestRtt = ms;
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { }
+            }
+            if (bestRtt <= 0) return (0, 0);
+
+            // 2) Compact micro-burst download throughput check (low quota usage, ~1.2s max)
+            double downMBps = 0;
+            string[] burstUrls =
+            [
+                $"https://speed.cloudflare.com/__down?bytes={maxBytes}",
+                $"{BackendApiClient.ApiBaseUrl}/api/v1/speedtest/down?bytes_count={maxBytes}"
+            ];
+
+            foreach (string u in burstUrls)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    using var hdrCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    hdrCts.CancelAfter(TimeSpan.FromSeconds(3.5));
+                    var swTotal = Stopwatch.StartNew();
+                    using var resp = await client.GetAsync(u, HttpCompletionOption.ResponseHeadersRead, hdrCts.Token);
+                    if (!resp.IsSuccessStatusCode) continue;
+
+                    using var bodyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    bodyCts.CancelAfter(TimeSpan.FromMilliseconds(maxBurstMs + 350));
+                    await using var stream = await resp.Content.ReadAsStreamAsync(bodyCts.Token);
+
+                    byte[] buf = new byte[16384];
+                    const long warmDiscard = 32768; // 32 KB warm-up discard
+                    long totalRead = 0;
+                    long measured = 0;
+                    Stopwatch? swBurst = null;
+
+                    try
+                    {
+                        while (totalRead < maxBytes)
+                        {
+                            int r = await stream.ReadAsync(buf, bodyCts.Token);
+                            if (r <= 0) break;
+                            totalRead += r;
+
+                            if (totalRead > warmDiscard)
+                            {
+                                if (swBurst == null)
+                                {
+                                    measured = totalRead - warmDiscard;
+                                    swBurst = Stopwatch.StartNew();
+                                }
+                                else
+                                {
+                                    measured += r;
+                                    if (swBurst.ElapsedMilliseconds >= maxBurstMs)
+                                        break;
+                                }
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+
+                    if (swBurst != null && swBurst.ElapsedMilliseconds >= 80 && measured > 0)
+                        downMBps = (measured / (1024.0 * 1024.0)) / swBurst.Elapsed.TotalSeconds;
+                    else if (totalRead > 0 && swTotal.Elapsed.TotalSeconds > 0.08)
+                        downMBps = (totalRead / (1024.0 * 1024.0)) / swTotal.Elapsed.TotalSeconds;
+
+                    if (downMBps > 0.01)
+                        break;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { }
+            }
+
+            return (bestRtt, Math.Round(downMBps, 2));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return (0, 0);
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(tmpCfg)) SecureWipeTempFile(tmpCfg);
+            if (tempProc != null)
+            {
+                try { if (!tempProc.HasExited) tempProc.Kill(entireProcessTree: true); } catch { }
+                tempProc.Dispose();
+            }
+        }
+    }
+
+    public static async Task<ServerProfile?> FindBestSmartServerAsync(
+        IReadOnlyList<ServerProfile> allProfiles,
+        string? excludeServerId,
+        bool silentBackground,
+        Action<string>? onProgressText,
+        bool isFa,
+        CancellationToken ct = default)
+    {
+        if (allProfiles.Count == 0) return null;
+
+        var candidates = allProfiles
+            .Where(p => string.IsNullOrEmpty(excludeServerId) || p.Id != excludeServerId)
+            .ToList();
+        if (candidates.Count == 0)
+            candidates = allProfiles.ToList();
+
+        onProgressText?.Invoke(isFa ? "⚡ سنجش پینگ لینک‌ها..." : "⚡ Scanning link latencies...");
+
+        var pingMap = await ProbeBatchPingSilentAsync(candidates, ct);
+
+        // If excluding failed server left 0 reachable candidates, retry across all profiles
+        if (pingMap.Values.All(ms => ms <= 0) && !string.IsNullOrEmpty(excludeServerId) && allProfiles.Count > candidates.Count)
+        {
+            candidates = allProfiles.ToList();
+            pingMap = await ProbeBatchPingSilentAsync(candidates, ct);
+        }
+
+        if (!silentBackground)
+        {
+            System.Windows.Application.Current?.Dispatcher?.Invoke(() =>
+            {
+                foreach (var p in candidates)
+                {
+                    if (pingMap.TryGetValue(p.Id, out int ms))
+                        p.LatencyMs = ms;
+                }
+            });
+        }
+
+        var topLive = candidates
+            .Where(p => pingMap.TryGetValue(p.Id, out int ms) && ms > 0)
+            .OrderBy(p => pingMap[p.Id])
+            .Take(3)
+            .ToList();
+
+        if (topLive.Count == 0)
+            return null;
+
+        ServerProfile? bestServer = null;
+        double bestScore = -1.0;
+
+        for (int i = 0; i < topLive.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var srv = topLive[i];
+            onProgressText?.Invoke(isFa
+                ? $"🚀 تست سرعت سریع [{i + 1}/{topLive.Count}]: {srv.Name}..."
+                : $"🚀 Quick speed check [{i + 1}/{topLive.Count}]: {srv.Name}...");
+
+            var (rtt, dl) = await ProbeQuickBurstSpeedAndPingAsync(
+                srv,
+                reusableActiveProxyPort: 0,
+                maxBurstMs: silentBackground ? 1150 : 1400,
+                maxBytes: silentBackground ? 589824 : 851968,
+                ct: ct);
+
+            int effectiveMs = rtt > 0 ? rtt : pingMap[srv.Id];
+            if (effectiveMs <= 0) continue;
+
+            if (System.Windows.Application.Current?.Dispatcher is { } disp)
+            {
+                disp.Invoke(() =>
+                {
+                    srv.LatencyMs = effectiveMs;
+                    if (dl > 0.01) srv.DownMBps = dl;
+                });
+            }
+            else
+            {
+                srv.LatencyMs = effectiveMs;
+                if (dl > 0.01) srv.DownMBps = dl;
+            }
+
+            double score = CalculateSmartScore(effectiveMs, srv.JitterMs, dl, srv.UpMBps);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestServer = srv;
+            }
+        }
+
+        return bestServer ?? topLive.FirstOrDefault();
     }
 }

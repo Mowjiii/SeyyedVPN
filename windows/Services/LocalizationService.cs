@@ -145,7 +145,13 @@ public static class LocalizationService
         ["Tut3Title"] = ("۳. امنیت لینک‌ها و پشتیبانی از ساب دیگران", "3. Locked Configs & External Subscriptions"),
         ["Tut3Body"] = ("تمامی سرورهای اشتراک شما به صورت رمزنگاری‌شده و قفل‌شده بارگذاری می‌شوند. همچنین از تب «ساب دیگران» می‌توانید لینک سابسکریپشن‌های متفرقه را هم وارد کنید.", "Your account servers are encrypted in memory. You can also add third-party subscription links in the 'Ext Subs' tab."),
         ["Tut4Title"] = ("۴. فایروال ضد نشت (Kill Switch) و تغییر تم", "4. Kill Switch Firewall & Dual Theme"),
-        ["Tut4Body"] = ("با فعال کردن فایروال ضد نشت، در صورت قطع ناگهانی VPN هیچ ترافیکی با IP واقعی لو نمی‌رود. از نوار بالا نیز می‌توانید زبان (FA/EN) و تم (تیره/روشن) را تغییر دهید.", "Enable Kill Switch to block IP leaks if VPN drops. Use the top bar anytime to toggle Dark/Light theme and FA/EN language.")
+        ["Tut4Body"] = ("با فعال کردن فایروال ضد نشت، در صورت قطع ناگهانی VPN هیچ ترافیکی با IP واقعی لو نمی‌رود. از نوار بالا نیز می‌توانید زبان (FA/EN) و تم (تیره/روشن) را تغییر دهید.", "Enable Kill Switch to block IP leaks if VPN drops. Use the top bar anytime to toggle Dark/Light theme and FA/EN language."),
+        ["SmartAutoTitle"] = ("اتصال هوشمند بهترین لینک (پینگ + سرعت)", "Smart Auto-Best (Ping + Speed)"),
+        ["SmartAutoSub"] = ("سوییچ خودکار هنگام قطعی لینک یا بهتر شدن سرعت لینک دیگر", "Auto-failover on drop & auto-switch when a faster link is found"),
+        ["SmartAutoBadge"] = ("⚡ هوشمند", "⚡ AUTO"),
+        ["SmartAutoActivePill"] = ("فعال ✓", "ACTIVE ✓"),
+        ["SmartAutoOffPill"] = ("انتخاب", "SELECT"),
+        ["SmartAutoScanning"] = ("⚡ یافتن بهترین لینک (پینگ + سرعت)...", "⚡ Finding best link (Ping + Speed)...")
     };
 
     public static string Get(string key, string lang)

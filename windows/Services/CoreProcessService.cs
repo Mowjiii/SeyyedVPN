@@ -248,9 +248,23 @@ public partial class CoreProcessService : IDisposable
         bool enableWarp = settings.WarpMode != WarpRoutingMode.Off && warpAccount is { IsValid: true };
         if (!enableWarp || warpAccount == null)
         {
-            return await LaunchCoreOnceAsync(
+            var (launched, launchErr) = await LaunchCoreOnceAsync(
                 profile, settings, physNic, physDns, preResolvedIp, tunExcludeCidrs,
                 warpAccount: null, overrideWarpHost: null, overrideWarpPort: 0, ct);
+            if (!launched)
+                return (false, launchErr);
+
+            statusCallback?.Invoke(settings.Language == "fa" ? "بررسی ارتباط تونل..." : "VERIFYING TUNNEL...");
+            bool tunnelAlive = await WarpService.ProbeWarpTunnelAsync(settings.MixedPort, 3800, ct)
+                               || (await PingService.MeasureTunnelDelayViaProxyAsync(settings.MixedPort, ct)) > 0;
+            if (!tunnelAlive)
+            {
+                await StopAsync();
+                return (false, settings.Language == "fa"
+                    ? $"سرور «{profile.Name}» پاسخ نداد یا در دسترس نیست."
+                    : $"Server '{profile.Name}' did not respond or is unreachable.");
+            }
+            return (true, "");
         }
 
         var candidates = WarpService.BuildCandidateEndpoints(warpAccount, profile, preResolvedIp);

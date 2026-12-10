@@ -26,6 +26,13 @@ public class CyberGlobeBackdrop : FrameworkElement
             typeof(CyberGlobeBackdrop),
             new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty TunnelMoodProperty =
+        DependencyProperty.Register(
+            nameof(TunnelMood),
+            typeof(string),
+            typeof(CyberGlobeBackdrop),
+            new FrameworkPropertyMetadata("idle", FrameworkPropertyMetadataOptions.AffectsRender));
+
     public bool IsConnected
     {
         get => (bool)GetValue(IsConnectedProperty);
@@ -36,6 +43,12 @@ public class CyberGlobeBackdrop : FrameworkElement
     {
         get => (bool)GetValue(IsLightModeProperty);
         set => SetValue(IsLightModeProperty, value);
+    }
+
+    public string TunnelMood
+    {
+        get => (string)GetValue(TunnelMoodProperty);
+        set => SetValue(TunnelMoodProperty, value);
     }
 
     public CyberGlobeBackdrop()
@@ -77,9 +90,17 @@ public class CyberGlobeBackdrop : FrameworkElement
         var globeCenter = new Point(w * 0.5, h * 1.03);
         double globeR = w * 0.72;
 
-        Color glowCore = IsConnected
-            ? Color.FromArgb(IsLightMode ? (byte)32 : (byte)64, 34, 197, 94)
-            : Color.FromArgb(IsLightMode ? (byte)36 : (byte)76, 99, 102, 241);
+        string mood = (TunnelMood ?? "").ToLowerInvariant();
+        if (string.IsNullOrEmpty(mood))
+            mood = IsConnected ? "connected" : "idle";
+
+        Color glowCore = mood switch
+        {
+            "connected" => Color.FromArgb(IsLightMode ? (byte)40 : (byte)76, 34, 197, 94),
+            "connecting" => Color.FromArgb(IsLightMode ? (byte)42 : (byte)80, 245, 158, 11),
+            "error" => Color.FromArgb(IsLightMode ? (byte)46 : (byte)86, 239, 68, 68),
+            _ => Color.FromArgb(IsLightMode ? (byte)36 : (byte)76, 99, 102, 241)
+        };
         var horizonGlow = new RadialGradientBrush(glowCore, Colors.Transparent)
         {
             Center = new Point(0.5, 0.85),
@@ -90,9 +111,13 @@ public class CyberGlobeBackdrop : FrameworkElement
         dc.DrawRectangle(horizonGlow, null, new Rect(0, h * 0.38, w, h * 0.62));
 
         // 3. Curved Globe Rim + Latitude & Longitude Arcs
-        Color wireCol = IsLightMode
-            ? Color.FromArgb(42, 79, 70, 229)
-            : (IsConnected ? Color.FromArgb(52, 56, 189, 248) : Color.FromArgb(48, 129, 140, 248));
+        Color wireCol = mood switch
+        {
+            "connected" => Color.FromArgb(IsLightMode ? (byte)48 : (byte)60, 34, 197, 94),
+            "connecting" => Color.FromArgb(IsLightMode ? (byte)48 : (byte)60, 245, 158, 11),
+            "error" => Color.FromArgb(IsLightMode ? (byte)52 : (byte)66, 239, 68, 68),
+            _ => IsLightMode ? Color.FromArgb(42, 79, 70, 229) : Color.FromArgb(48, 129, 140, 248)
+        };
         var rimPen = new Pen(new SolidColorBrush(wireCol), 1.3);
         var thinPen = new Pen(new SolidColorBrush(Color.FromArgb((byte)(wireCol.A * 0.65), wireCol.R, wireCol.G, wireCol.B)), 0.9);
 
@@ -134,13 +159,19 @@ public class CyberGlobeBackdrop : FrameworkElement
             dc.DrawEllipse(dotBrush, null, pt, 1.9, 1.9);
         }
 
-        // Active Emerald Beacon Dot on Globe when Connected (matching Screenshot 4!)
-        if (IsConnected)
+        // Active State Beacon Dot on Globe (Green = Connected, Yellow = Connecting, Red = Error/Dropped)
+        if (mood is "connected" or "connecting" or "error")
         {
+            Color bCol = mood switch
+            {
+                "connected" => Color.FromRgb(34, 197, 94),
+                "connecting" => Color.FromRgb(251, 191, 36),
+                _ => Color.FromRgb(239, 68, 68)
+            };
             var beacon = new Point(w * 0.37, h * 0.73);
-            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(55, 34, 197, 94)), null, beacon, 11, 11);
-            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(120, 34, 197, 94)), null, beacon, 6, 6);
-            dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(34, 197, 94)), null, beacon, 3.2, 3.2);
+            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(58, bCol.R, bCol.G, bCol.B)), null, beacon, 11.5, 11.5);
+            dc.DrawEllipse(new SolidColorBrush(Color.FromArgb(128, bCol.R, bCol.G, bCol.B)), null, beacon, 6.2, 6.2);
+            dc.DrawEllipse(new SolidColorBrush(bCol), null, beacon, 3.3, 3.3);
         }
 
         dc.Pop();

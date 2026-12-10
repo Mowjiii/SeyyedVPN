@@ -214,6 +214,7 @@ data class AppSettings(
     var remoteDns: String = "8.8.8.8",
     var mtu: Int = 1400,
     var selectedServerId: String = "",
+    var smartAutoBest: Boolean = false,
     var warpMode: Int = 0, // 0 = Off, 1 = Smart WARP, 2 = Full WARP
     var customWarpDomains: String = ""
 )

@@ -8,6 +8,13 @@ public class ServerProfile : INotifyPropertyChanged
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
+    public ServerProfile CloneForSilentProbe()
+    {
+        var copy = (ServerProfile)MemberwiseClone();
+        copy.PropertyChanged = null;
+        return copy;
+    }
+
     private string _name = "Server";
     public string Name
     {

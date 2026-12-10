@@ -14,6 +14,8 @@ import android.util.Base64
 import com.seyyedvpn.client.MainActivity
 import com.seyyedvpn.client.R
 import com.seyyedvpn.client.core.BackendApi
+import com.seyyedvpn.client.core.CountryDetector
+import com.seyyedvpn.client.core.NetworkTester
 import com.seyyedvpn.client.core.ResilientDnsHttps
 import com.seyyedvpn.client.core.StorageManager
 import com.seyyedvpn.client.core.WarpManager
@@ -43,7 +45,9 @@ class SeyyedVpnService : VpnService() {
     companion object {
         const val ACTION_CONNECT = "com.seyyedvpn.client.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "com.seyyedvpn.client.ACTION_DISCONNECT"
+        const val ACTION_SMART_REFRESH = "com.seyyedvpn.client.ACTION_SMART_REFRESH"
         const val EXTRA_SERVER_ID = "server_id"
+        const val SERVER_ID_SMART_AUTO = "__SMART_AUTO_BEST__"
 
         private const val CHANNEL_ID = "windray_vpn_channel"
         private const val NOTIF_ID = 1001
@@ -95,10 +99,24 @@ class SeyyedVpnService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tunnelMutex = Mutex()
     private var tunnelLaunchJob: Job? = null
+    private var smartWatchdogJob: Job? = null
     private var vpnInterface: ParcelFileDescriptor? = null
     private var coreController: CoreController? = null
     private var statsJob: Job? = null
     private val heartbeatBusy = AtomicBoolean(false)
+    private val smartBusy = AtomicBoolean(false)
+
+    @Volatile
+    private var userDisconnectedExplicitly = false
+
+    @Volatile
+    private var lastSmartSwitchAtMs = 0L
+
+    @Volatile
+    private var lastTrafficActiveAtMs = 0L
+
+    @Volatile
+    private var lastLiveBps = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -109,6 +127,9 @@ class SeyyedVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_CONNECT
         if (action == ACTION_DISCONNECT) {
+            userDisconnectedExplicitly = true
+            smartWatchdogJob?.cancel()
+            smartWatchdogJob = null
             tunnelLaunchJob?.cancel()
             tunnelLaunchJob = null
             serviceScope.launch {
@@ -119,16 +140,115 @@ class SeyyedVpnService : VpnService() {
             return START_NOT_STICKY
         }
 
+        if (action == ACTION_SMART_REFRESH) {
+            val s = StorageManager(this).loadSettings()
+            val curState = VpnStateBus.snapshot.value.state
+            if (!userDisconnectedExplicitly && (curState == TunnelState.CONNECTED || s.smartAutoBest)) {
+                ensureSmartWatchdogRunning()
+                if (s.smartAutoBest && curState == TunnelState.CONNECTED) {
+                    serviceScope.launch {
+                        checkAndUpgradeBetterLinkInService()
+                    }
+                }
+            } else if (!s.smartAutoBest && curState != TunnelState.CONNECTED) {
+                smartWatchdogJob?.cancel()
+                smartWatchdogJob = null
+            }
+            return START_STICKY
+        }
+
+        userDisconnectedExplicitly = false
         val requestedId = intent?.getStringExtra(EXTRA_SERVER_ID).orEmpty()
         startForegroundCompat(buildNotification("SeyyedVPN • Connecting...", "Establishing encrypted tunnel"))
 
         tunnelLaunchJob?.cancel()
         tunnelLaunchJob = serviceScope.launch {
-            tunnelMutex.withLock {
-                startTunnelInternal(requestedId)
+            if (requestedId == SERVER_ID_SMART_AUTO) {
+                startSmartBestScanAndConnect()
+            } else {
+                tunnelMutex.withLock {
+                    startTunnelInternal(requestedId)
+                }
             }
         }
         return START_STICKY
+    }
+
+    private suspend fun startSmartBestScanAndConnect() {
+        val storage = StorageManager(this)
+        val settings = storage.loadSettings()
+        val vault = storage.loadVault()
+        val profiles = (vault.accountProfiles + vault.externalProfiles).toMutableList()
+        CountryDetector.applyCleanCountryNames(profiles, settings.language)
+
+        if (profiles.isEmpty()) {
+            VpnStateBus.update {
+                it.copy(state = TunnelState.DISCONNECTED, connectingHint = "", lastError = "No server profiles")
+            }
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
+
+        val isFa = settings.language == "fa"
+        val initHint = if (isFa) "⚡ یافتن بهترین لینک (پینگ + سرعت)..." else "⚡ Finding best link (Ping + Speed)..."
+        VpnStateBus.update {
+            it.copy(
+                state = TunnelState.CONNECTING,
+                connectingHint = initHint,
+                lastError = ""
+            )
+        }
+        updateNotification("SeyyedVPN • Smart Auto", initHint)
+
+        val best = try {
+            NetworkTester.findBestSmartServer(
+                allProfiles = profiles,
+                excludeServerId = null,
+                silentBackground = false,
+                onProgressText = { msg ->
+                    if (!userDisconnectedExplicitly) {
+                        VpnStateBus.update { it.copy(connectingHint = msg) }
+                    }
+                },
+                isFa = isFa
+            )
+        } catch (_: Exception) {
+            null
+        }
+
+        if (userDisconnectedExplicitly) return
+
+        if (best == null) {
+            VpnStateBus.appendLog("[AUTO-BEST] No reachable link right now; watchdog will retry automatically...")
+            val errTxt = if (isFa) "✕ عدم پاسخ سرورها — تلاش مجدد هوشمند..." else "✕ No reachable server — retrying..."
+            VpnStateBus.update {
+                it.copy(
+                    state = TunnelState.ERROR,
+                    connectingHint = "",
+                    lastError = errTxt,
+                    smartSwitchNotice = if (isFa) {
+                        "هیچ لینکی پاسخ نداد؛ اتصال هوشمند در پس‌زمینه تلاش می‌کند"
+                    } else {
+                        "No reachable link found; Smart Auto-Best will retry automatically"
+                    }
+                )
+            }
+            if (settings.smartAutoBest) {
+                ensureSmartWatchdogRunning()
+            } else {
+                stopForegroundCompat()
+                stopSelf()
+            }
+            return
+        }
+
+        settings.selectedServerId = best.id
+        storage.saveSettings(settings)
+        VpnStateBus.appendLog("[AUTO-BEST] Selected optimal link '${best.name}' (${best.latencyMs}ms • ↓${String.format(java.util.Locale.US, "%.1f", best.downMBps)} MB/s)")
+        tunnelMutex.withLock {
+            startTunnelInternal(best.id)
+        }
     }
 
     private suspend fun startTunnelInternal(requestedId: String) {
@@ -139,7 +259,8 @@ class SeyyedVpnService : VpnService() {
             val storage = StorageManager(this)
             val settings = storage.loadSettings()
             val vault = storage.loadVault()
-            val profiles = (vault.accountProfiles + vault.externalProfiles)
+            val profiles = (vault.accountProfiles + vault.externalProfiles).toMutableList()
+            CountryDetector.applyCleanCountryNames(profiles, settings.language)
             val targetId = requestedId.ifBlank { settings.selectedServerId }
             val profile = profiles.firstOrNull { it.id == targetId } ?: profiles.firstOrNull()
 
@@ -243,6 +364,16 @@ class SeyyedVpnService : VpnService() {
                 val pair = startCoreInstance(directCfg)
                 pfd = pair.first
                 controller = pair.second
+
+                val verifyHint = if (settings.language == "fa") "بررسی ارتباط تونل..." else "Verifying tunnel..."
+                VpnStateBus.update { it.copy(connectingHint = verifyHint) }
+                val alive = WarpManager.probeWarpTunnel(10809, 3800) || measureActiveDelayMs() > 0L
+                if (!alive) {
+                    throw IllegalStateException(
+                        if (settings.language == "fa") "✕ خطا در اتصال به «${profile.name}»"
+                        else "✕ Failed to connect to '${profile.name}'"
+                    )
+                }
             } else {
                 val hadCachedKey = (vault.warpAccount?.isValid == true)
                 var warpAcc: WarpAccount? = null
@@ -388,6 +519,8 @@ class SeyyedVpnService : VpnService() {
             }
 
             val now = System.currentTimeMillis()
+            lastSmartSwitchAtMs = now
+            lastTrafficActiveAtMs = now
             VpnStateBus.update {
                 it.copy(
                     state = TunnelState.CONNECTED,
@@ -398,33 +531,49 @@ class SeyyedVpnService : VpnService() {
                     upBps = 0L,
                     sessionBytes = 0L,
                     sparkline = List(36) { 0L },
+                    connectingHint = "",
                     lastError = ""
                 )
             }
             VpnStateBus.appendLog("[WINDRAY] Connected to '${profile.name}' (TUN fd=${pfd.fd})")
 
+            val notifTitle = if (settings.smartAutoBest) "Connected ⚡ AUTO • ${profile.name}" else "Connected • ${profile.name}"
             updateNotification(
-                "Connected • ${profile.name}",
+                notifTitle,
                 "↓ 0.0 KB/s   ↑ 0.0 KB/s"
             )
 
             startTrafficStatsLoop(profile.name, controller)
+            // Always run live tunnel health monitor while connected (for Red drop detection in Manual mode + Smart Auto-Best!)
+            if (!userDisconnectedExplicitly) {
+                ensureSmartWatchdogRunning()
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            val msg = e.message ?: e.javaClass.simpleName
-            VpnStateBus.appendLog("[ERROR] Tunnel start failed: $msg")
+            val s = StorageManager(this).loadSettings()
+            val rawMsg = e.message ?: e.javaClass.simpleName
+            val uiErr = if (rawMsg.startsWith("✕")) rawMsg else {
+                if (s.language == "fa") "✕ خطا در اتصال سرور" else "✕ Server Connection Failed"
+            }
+            VpnStateBus.appendLog("[ERROR] Tunnel start failed: $rawMsg")
             stopCoreAndInterfaceOnly()
             VpnStateBus.update {
                 it.copy(
-                    state = TunnelState.DISCONNECTED,
+                    state = TunnelState.ERROR,
                     downBps = 0L,
                     upBps = 0L,
-                    lastError = msg
+                    connectingHint = "",
+                    lastError = uiErr,
+                    smartSwitchNotice = uiErr
                 )
             }
-            stopForegroundCompat()
-            stopSelf()
+            if (s.smartAutoBest && !userDisconnectedExplicitly) {
+                ensureSmartWatchdogRunning()
+            } else {
+                stopForegroundCompat()
+                stopSelf()
+            }
         }
     }
 
@@ -454,6 +603,11 @@ class SeyyedVpnService : VpnService() {
                 } catch (_: Exception) {
                 }
 
+                lastLiveBps = downDelta + upDelta
+                if (downDelta > 2048L) {
+                    lastTrafficActiveAtMs = System.currentTimeMillis()
+                }
+
                 VpnStateBus.update { cur ->
                     val nextHistory = (cur.sparkline.drop(1) + downDelta)
                     cur.copy(
@@ -467,8 +621,10 @@ class SeyyedVpnService : VpnService() {
                 notifTick++
                 if (notifTick % 2 == 0) {
                     val snap = VpnStateBus.snapshot.value
+                    val autoFlag = StorageManager(this@SeyyedVpnService).loadSettings().smartAutoBest
+                    val hdr = if (autoFlag) "Connected ⚡ AUTO • $serverName" else "Connected • $serverName"
                     updateNotification(
-                        "Connected • $serverName",
+                        hdr,
                         "↓ ${SubscriptionItem.formatBytes(downDelta)}/s   ↑ ${SubscriptionItem.formatBytes(upDelta)}/s   •   ${SubscriptionItem.formatBytes(snap.sessionBytes)}"
                     )
                 }
@@ -507,12 +663,245 @@ class SeyyedVpnService : VpnService() {
         }
     }
 
+    private fun ensureSmartWatchdogRunning() {
+        if (smartWatchdogJob?.isActive == true) return
+        smartWatchdogJob = serviceScope.launch {
+            var healthTicks = 0
+            while (isActive && !userDisconnectedExplicitly) {
+                delay(8_000L)
+                if (!isActive || userDisconnectedExplicitly) break
+
+                val storage = StorageManager(this@SeyyedVpnService)
+                val s = storage.loadSettings()
+                val snap = VpnStateBus.snapshot.value
+
+                if (snap.state == TunnelState.CONNECTING || smartBusy.get()) continue
+
+                val ctrl = coreController
+                // Case A: Not connected right now -> if Smart Auto-Best is ON, auto-recover; otherwise exit monitor
+                if (snap.state != TunnelState.CONNECTED || ctrl == null || !ctrl.isRunning) {
+                    if (s.smartAutoBest) {
+                        performSmartFailoverInService(snap.activeServerId)
+                        continue
+                    } else if (snap.state == TunnelState.CONNECTED) {
+                        // Core crashed mid-session in manual mode -> Turn VIVID RED immediately!
+                        val dropMsg = if (s.language == "fa") "✕ ارتباط با «${snap.activeServerName}» قطع شد!" else "✕ Connection dropped!"
+                        stopCoreAndInterfaceOnly()
+                        VpnStateBus.update {
+                            it.copy(
+                                state = TunnelState.ERROR,
+                                downBps = 0L,
+                                upBps = 0L,
+                                lastError = dropMsg,
+                                smartSwitchNotice = dropMsg
+                            )
+                        }
+                        stopForegroundCompat()
+                        stopSelf()
+                    }
+                    break
+                }
+
+                // Case B: Connected -> Live Tunnel Drop Detection (Works in BOTH Manual Mode AND Smart Auto-Best Mode!)
+                val hadRecentInbound = (System.currentTimeMillis() - lastTrafficActiveAtMs) <= 4000L
+                val delay1 = if (hadRecentInbound) 100L else measureActiveDelayMs()
+                if (delay1 <= 0L) {
+                    delay(1800L)
+                    val inboundArrived = (System.currentTimeMillis() - lastTrafficActiveAtMs) <= 2000L
+                    val delay2 = if (inboundArrived) 100L else measureActiveDelayMs()
+                    if (delay2 <= 0L && !userDisconnectedExplicitly) {
+                        val isFa = s.language == "fa"
+                        val fName = snap.activeServerName
+                        VpnStateBus.appendLog("[HEALTH] Active tunnel '$fName' stopped passing traffic.")
+
+                        if (s.smartAutoBest) {
+                            val flashMsg = if (isFa) "✕ قطعی لینک «$fName» — سوییچ خودکار..." else "✕ '$fName' dropped — auto-switching..."
+                            stopCoreAndInterfaceOnly()
+                            VpnStateBus.update {
+                                it.copy(
+                                    state = TunnelState.ERROR,
+                                    downBps = 0L,
+                                    upBps = 0L,
+                                    lastError = flashMsg,
+                                    smartSwitchNotice = flashMsg
+                                )
+                            }
+                            delay(950L)
+                            performSmartFailoverInService(snap.activeServerId)
+                            continue
+                        } else {
+                            val dropMsg = if (isFa) "✕ ارتباط با «$fName» قطع شد!" else "✕ Connection to '$fName' dropped!"
+                            stopCoreAndInterfaceOnly()
+                            VpnStateBus.update {
+                                it.copy(
+                                    state = TunnelState.ERROR,
+                                    downBps = 0L,
+                                    upBps = 0L,
+                                    lastError = dropMsg,
+                                    smartSwitchNotice = dropMsg
+                                )
+                            }
+                            stopForegroundCompat()
+                            stopSelf()
+                            break
+                        }
+                    }
+                }
+
+                // Case C: Periodic Background "Better Speed / Better Ping" Optimizer (~every 80s when Smart Auto-Best is ON)
+                healthTicks++
+                if (s.smartAutoBest &&
+                    healthTicks % 10 == 0 &&
+                    lastLiveBps < 1_200_000L &&
+                    (System.currentTimeMillis() - lastSmartSwitchAtMs) >= 48_000L
+                ) {
+                    checkAndUpgradeBetterLinkInService()
+                }
+            }
+        }
+    }
+
+    private suspend fun performSmartFailoverInService(failedServerId: String?) {
+        if (!smartBusy.compareAndSet(false, true)) return
+        try {
+            val storage = StorageManager(this)
+            val s = storage.loadSettings()
+            if (!s.smartAutoBest || userDisconnectedExplicitly) return
+
+            val v = storage.loadVault()
+            val profiles = (v.accountProfiles + v.externalProfiles).toMutableList()
+            if (profiles.isEmpty()) return
+            CountryDetector.applyCleanCountryNames(profiles, s.language)
+
+            val isFa = s.language == "fa"
+            val failedName = profiles.firstOrNull { it.id == failedServerId }?.name.orEmpty()
+            VpnStateBus.appendLog("[AUTO-BEST] Link '$failedName' dropped; auto-switching to best working link...")
+            VpnStateBus.update {
+                it.copy(
+                    smartSwitchNotice = if (isFa) {
+                        "⚡ لینک فعلی قطع شد؛ در حال اتصال خودکار به بهترین لینک جایگزین..."
+                    } else {
+                        "⚡ Link dropped; auto-switching to best available link..."
+                    }
+                )
+            }
+
+            val replacement = NetworkTester.findBestSmartServer(
+                allProfiles = profiles,
+                excludeServerId = failedServerId,
+                silentBackground = true,
+                onProgressText = null,
+                isFa = isFa
+            )
+
+            if (userDisconnectedExplicitly || !StorageManager(this).loadSettings().smartAutoBest) return
+
+            if (replacement != null) {
+                s.selectedServerId = replacement.id
+                storage.saveSettings(s)
+                VpnStateBus.appendLog("[AUTO-BEST] Auto-failover -> '${replacement.name}' (${replacement.latencyMs}ms • ↓${String.format(java.util.Locale.US, "%.1f", replacement.downMBps)} MB/s)")
+                tunnelMutex.withLock {
+                    startTunnelInternal(replacement.id)
+                }
+                VpnStateBus.update {
+                    it.copy(
+                        smartSwitchNotice = if (isFa) {
+                            "✓ اتصال خودکار جایگزین برقرار شد: ${replacement.name}"
+                        } else {
+                            "✓ Auto-switched to ${replacement.name}"
+                        }
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            smartBusy.set(false)
+        }
+    }
+
+    private suspend fun checkAndUpgradeBetterLinkInService() {
+        if (!smartBusy.compareAndSet(false, true)) return
+        try {
+            val storage = StorageManager(this)
+            val s = storage.loadSettings()
+            if (!s.smartAutoBest || userDisconnectedExplicitly) return
+
+            val snap = VpnStateBus.snapshot.value
+            if (snap.state != TunnelState.CONNECTED || snap.activeServerId.isBlank()) return
+
+            val v = storage.loadVault()
+            val profiles = (v.accountProfiles + v.externalProfiles).toMutableList()
+            if (profiles.size <= 1) return
+            CountryDetector.applyCleanCountryNames(profiles, s.language)
+
+            val current = profiles.firstOrNull { it.id == snap.activeServerId } ?: return
+            val pingMap = NetworkTester.probeBatchPingSilent(profiles)
+
+            val challenger = profiles
+                .filter { it.id != current.id && (pingMap[it.id] ?: 0) > 0 }
+                .minByOrNull { pingMap[it.id] ?: Int.MAX_VALUE }
+                ?: return
+
+            if (VpnStateBus.snapshot.value.state != TunnelState.CONNECTED || userDisconnectedExplicitly) return
+
+            val (curRtt, curDl) = NetworkTester.probeQuickBurstSpeedAndPing(
+                profile = current,
+                useActiveHttpProxy = true,
+                maxBurstMs = 1050L,
+                maxBytes = 524288
+            )
+            val (chalRtt, chalDl) = NetworkTester.probeQuickBurstSpeedAndPing(
+                profile = challenger,
+                useActiveHttpProxy = false,
+                maxBurstMs = 1050L,
+                maxBytes = 524288
+            )
+
+            if (chalRtt <= 0 || chalDl <= 0.01) return
+
+            val curScore = NetworkTester.calculateSmartScore(curRtt, current.jitterMs, curDl, current.upMBps)
+            val chalScore = NetworkTester.calculateSmartScore(chalRtt, challenger.jitterMs, chalDl, challenger.upMBps)
+
+            val currentDegraded = curRtt <= 0 || curRtt > 950 || curDl < 0.16
+            val meaningfullyBetter = (currentDegraded && chalScore > curScore + 16.0) ||
+                (chalScore >= curScore * 1.28 + 14.0)
+
+            if (meaningfullyBetter && !userDisconnectedExplicitly && StorageManager(this).loadSettings().smartAutoBest) {
+                val isFa = s.language == "fa"
+                val dlFmt = String.format(java.util.Locale.US, "%.1f", chalDl)
+                s.selectedServerId = challenger.id
+                storage.saveSettings(s)
+                VpnStateBus.appendLog("[AUTO-BEST] Upgrading from '${current.name}' (score ${curScore.toInt()}, ↓${String.format(java.util.Locale.US, "%.1f", curDl)} MB/s, ${curRtt}ms) -> '${challenger.name}' (score ${chalScore.toInt()}, ↓$dlFmt MB/s, ${chalRtt}ms)")
+                tunnelMutex.withLock {
+                    startTunnelInternal(challenger.id)
+                }
+                VpnStateBus.update {
+                    it.copy(
+                        smartSwitchNotice = if (isFa) {
+                            "🚀 سوییچ هوشمند به لینک سریع‌تر: ${challenger.name} (↓$dlFmt MB/s • ${chalRtt}ms)"
+                        } else {
+                            "🚀 Auto-switched to faster link: ${challenger.name} (↓$dlFmt MB/s • ${chalRtt}ms)"
+                        }
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            smartBusy.set(false)
+        }
+    }
+
     private fun disconnectTunnel() {
+        userDisconnectedExplicitly = true
+        smartWatchdogJob?.cancel()
+        smartWatchdogJob = null
         VpnStateBus.appendLog("[WINDRAY] Disconnecting...")
         stopCoreAndInterfaceOnly()
         VpnStateBus.update {
             it.copy(
                 state = TunnelState.DISCONNECTED,
+                connectingHint = "",
+                lastError = "",
                 downBps = 0L,
                 upBps = 0L
             )

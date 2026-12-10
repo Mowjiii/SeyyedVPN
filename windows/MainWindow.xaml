@@ -332,8 +332,9 @@
                                         <Canvas.RenderTransform>
                                             <RotateTransform x:Name="SpinnerRotate" Angle="0"/>
                                         </Canvas.RenderTransform>
-                                        <Path Data="M 64,2 A 62,62 0 0 1 126,64"
-                                              Stroke="#8B5CF6"
+                                        <Path x:Name="SpinnerArcPath"
+                                              Data="M 64,2 A 62,62 0 0 1 126,64"
+                                              Stroke="#FBBF24"
                                               StrokeThickness="4"
                                               StrokeStartLineCap="Round"
                                               StrokeEndLineCap="Round"/>
@@ -342,31 +343,34 @@
                                     <!-- Tactile Glowing Inner Power Circle -->
                                     <Button x:Name="PowerButton"
                                             Width="112" Height="112"
+                                            BorderBrush="#44818CF8"
+                                            Foreground="#FFFFFF"
                                             Cursor="Hand"
                                             Click="PowerButton_Click">
+                                        <Button.Background>
+                                            <RadialGradientBrush GradientOrigin="0.35,0.3">
+                                                <GradientStop Color="#263859" Offset="0"/>
+                                                <GradientStop Color="#111A2E" Offset="1"/>
+                                            </RadialGradientBrush>
+                                        </Button.Background>
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
                                                 <Border x:Name="PwrBd"
                                                         CornerRadius="56"
-                                                        BorderBrush="#44818CF8"
-                                                        BorderThickness="2">
-                                                    <Border.Background>
-                                                        <RadialGradientBrush GradientOrigin="0.35,0.3">
-                                                            <GradientStop x:Name="PwrGrad1" Color="#263859" Offset="0"/>
-                                                            <GradientStop x:Name="PwrGrad2" Color="#111A2E" Offset="1"/>
-                                                        </RadialGradientBrush>
-                                                    </Border.Background>
+                                                        Background="{TemplateBinding Background}"
+                                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                                        BorderThickness="2.2">
                                                     <Border.Effect>
                                                         <DropShadowEffect Color="#4F46E5" BlurRadius="24" ShadowDepth="0" Opacity="0.38"/>
                                                     </Border.Effect>
                                                     <Grid Width="38" Height="38">
                                                         <Path Data="M 10,9 A 14,14 0 1 0 28,9"
-                                                              Stroke="#FFFFFF"
+                                                              Stroke="{TemplateBinding Foreground}"
                                                               StrokeThickness="3.2"
                                                               StrokeStartLineCap="Round"
                                                               StrokeEndLineCap="Round"/>
                                                         <Path Data="M 19,4 L 19,18"
-                                                              Stroke="#FFFFFF"
+                                                              Stroke="{TemplateBinding Foreground}"
                                                               StrokeThickness="3.3"
                                                               StrokeStartLineCap="Round"
                                                               StrokeEndLineCap="Round"/>
@@ -374,10 +378,10 @@
                                                 </Border>
                                                 <ControlTemplate.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="PwrBd" Property="BorderBrush" Value="#8B5CF6"/>
+                                                        <Setter TargetName="PwrBd" Property="Opacity" Value="0.93"/>
                                                     </Trigger>
                                                     <Trigger Property="IsPressed" Value="True">
-                                                        <Setter TargetName="PwrBd" Property="Opacity" Value="0.86"/>
+                                                        <Setter TargetName="PwrBd" Property="Opacity" Value="0.84"/>
                                                     </Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
@@ -674,6 +678,24 @@
                                                    FontWeight="ExtraBold"
                                                    VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis"/>
+                                        <Border x:Name="HomeAutoBestBadge"
+                                                CornerRadius="7"
+                                                Background="#2210B981"
+                                                BorderBrush="#8810B981"
+                                                BorderThickness="1"
+                                                Padding="5.5,1.5"
+                                                Margin="6,0,0,0"
+                                                VerticalAlignment="Center"
+                                                Cursor="Hand"
+                                                ToolTip="اتصال هوشمند خودکار فعال است (کلیک برای خاموش کردن)"
+                                                Visibility="Collapsed"
+                                                MouseLeftButtonUp="HomeAutoBestBadge_Click">
+                                            <TextBlock x:Name="HomeAutoBestBadgeText"
+                                                       Text="⚡ هوشمند"
+                                                       Foreground="#4CD08A"
+                                                       FontSize="8.6"
+                                                       FontWeight="ExtraBold"/>
+                                        </Border>
                                         <Border x:Name="HomeWarpBadge"
                                                 CornerRadius="7"
                                                 Background="#24F59E0B"
@@ -927,32 +949,116 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Smart Connect Bar: Best by Ping | Best by Speed -->
-                        <Grid x:Name="ServersBestConnectRow" Grid.Row="2" Margin="16,0,16,7">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="8"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
+                        <!-- Smart Auto-Best (Ping + Speed + Auto-Failover & Speed Upgrade) Option + One-Shot Best Connect Bar -->
+                        <StackPanel Grid.Row="2">
+                            <Border x:Name="SmartAutoBestCard"
+                                    Margin="16,0,16,7"
+                                    CornerRadius="15"
+                                    Background="{DynamicResource ThemeBgCardElevated}"
+                                    BorderBrush="#55818CF8"
+                                    BorderThickness="1.3"
+                                    Padding="11,9"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="SmartAutoBestCard_Click">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
 
-                            <Button x:Name="BestPingBtn"
-                                    Grid.Column="0"
-                                    Content="⚡ اتصال بهترین پینگ"
-                                    Style="{StaticResource GoldPrimaryButton}"
-                                    Background="{StaticResource EmeraldAccentGradient}"
-                                    Padding="8,8"
-                                    FontSize="11.4"
-                                    Click="ConnectBestPing_Click"/>
+                                    <Border x:Name="SmartAutoIconOrb"
+                                            Grid.Column="0"
+                                            Width="36" Height="36"
+                                            CornerRadius="12"
+                                            Background="#2210B981"
+                                            BorderBrush="#6610B981"
+                                            BorderThickness="1"
+                                            VerticalAlignment="Center"
+                                            Margin="0,0,10,0">
+                                        <TextBlock Text="⚡"
+                                                   FontSize="16"
+                                                   Foreground="#4CD08A"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"/>
+                                    </Border>
 
-                            <Button x:Name="BestSpeedBtn"
-                                    Grid.Column="2"
-                                    Content="🚀 اتصال بهترین سرعت"
-                                    Style="{StaticResource GoldPrimaryButton}"
-                                    Background="{StaticResource BrandAccentGradient}"
-                                    Padding="8,8"
-                                    FontSize="11.4"
-                                    Click="ConnectBestSpeed_Click"/>
-                        </Grid>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,7,0">
+                                        <TextBlock x:Name="SmartAutoTitleText"
+                                                   Text="اتصال هوشمند بهترین لینک (پینگ + سرعت)"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                   FontSize="11.1"
+                                                   FontWeight="ExtraBold"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="SmartAutoSubText"
+                                                   Text="سوییچ خودکار هنگام قطعی لینک یا بهتر شدن سرعت لینک دیگر"
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontSize="9.4"
+                                                   FontWeight="SemiBold"
+                                                   Margin="0,2,0,0"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+
+                                    <Border x:Name="SmartAutoTogglePill"
+                                            Grid.Column="2"
+                                            CornerRadius="10"
+                                            Background="{DynamicResource ThemeBgInput}"
+                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                            BorderThickness="1"
+                                            Padding="9,5"
+                                            VerticalAlignment="Center"
+                                            Cursor="Hand"
+                                            MouseLeftButtonUp="SmartAutoToggleSwitch_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock x:Name="SmartAutoToggleText"
+                                                       Text="انتخاب"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}"
+                                                       FontSize="10.2"
+                                                       FontWeight="ExtraBold"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,6,0"/>
+                                            <Border x:Name="SmartAutoSwitchTrack"
+                                                    Width="30" Height="16"
+                                                    CornerRadius="8"
+                                                    Background="#223354"
+                                                    FlowDirection="LeftToRight"
+                                                    Padding="2">
+                                                <Ellipse x:Name="SmartAutoSwitchKnob"
+                                                         Width="12" Height="12"
+                                                         Fill="#CBD5E1"
+                                                         HorizontalAlignment="Left"/>
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </Border>
+
+                            <Grid x:Name="ServersBestConnectRow" Margin="16,0,16,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <Button x:Name="BestPingBtn"
+                                        Grid.Column="0"
+                                        Content="⚡ اتصال بهترین پینگ"
+                                        Style="{StaticResource GoldPrimaryButton}"
+                                        Background="{StaticResource EmeraldAccentGradient}"
+                                        Padding="8,8"
+                                        FontSize="11.4"
+                                        Click="ConnectBestPing_Click"/>
+
+                                <Button x:Name="BestSpeedBtn"
+                                        Grid.Column="2"
+                                        Content="🚀 اتصال بهترین سرعت"
+                                        Style="{StaticResource GoldPrimaryButton}"
+                                        Background="{StaticResource BrandAccentGradient}"
+                                        Padding="8,8"
+                                        FontSize="11.4"
+                                        Click="ConnectBestSpeed_Click"/>
+                            </Grid>
+                        </StackPanel>
 
                         <!-- Search Box + Ping All + Speedometer Studio Trigger -->
                         <StackPanel x:Name="ServersSearchToolbar" Grid.Row="3" Margin="16,0,16,6">

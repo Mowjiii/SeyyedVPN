@@ -99,7 +99,7 @@ public static class XrayWinConfigBuilder
         var dnsObj = new JsonObject
         {
             ["tag"] = "dns-internal",
-            ["servers"] = new JsonArray("8.8.8.8", "1.1.1.1")
+            ["servers"] = new JsonArray("tcp://8.8.8.8", "tcp://1.1.1.1")
         };
         if (!string.IsNullOrWhiteSpace(preResolvedServerIp) && isDomainAddr)
         {
@@ -189,7 +189,7 @@ public static class XrayWinConfigBuilder
             ["dns"] = new JsonObject
             {
                 ["tag"] = "dns-internal",
-                ["servers"] = new JsonArray("8.8.8.8", "1.1.1.1", "85.208.254.239", "178.22.122.100")
+                ["servers"] = new JsonArray("tcp://8.8.8.8", "tcp://1.1.1.1")
             },
             ["inbounds"] = inbounds,
             ["outbounds"] = outbounds,

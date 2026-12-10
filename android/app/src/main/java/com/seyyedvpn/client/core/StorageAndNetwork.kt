@@ -93,6 +93,7 @@ class StorageManager(private val context: Context) {
                 remoteDns = o.optString("remoteDns", "8.8.8.8"),
                 mtu = o.optInt("mtu", 1400),
                 selectedServerId = o.optString("selectedServerId", ""),
+                smartAutoBest = o.optBoolean("smartAutoBest", false),
                 warpMode = o.optInt("warpMode", 0).coerceIn(0, 2),
                 customWarpDomains = o.optString("customWarpDomains", "")
             )
@@ -115,6 +116,7 @@ class StorageManager(private val context: Context) {
                 .put("remoteDns", s.remoteDns)
                 .put("mtu", s.mtu)
                 .put("selectedServerId", s.selectedServerId)
+                .put("smartAutoBest", s.smartAutoBest)
                 .put("warpMode", s.warpMode)
                 .put("customWarpDomains", s.customWarpDomains)
             settingsFile.writeText(o.toString())
@@ -786,8 +788,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 310
-    const val CURRENT_VERSION_NAME = "3.1.0"
+    const val CURRENT_VERSION_CODE = 320
+    const val CURRENT_VERSION_NAME = "3.2.0"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
 
@@ -1765,6 +1767,201 @@ object NetworkTester {
         } catch (_: Exception) {
         }
         "---.---.---.---"
+    }
+
+    // =========================================================================
+    // SMART AUTO-BEST (PING + SPEED) SCORING & NON-INTRUSIVE BACKGROUND PROBES
+    // =========================================================================
+
+    fun calculateSmartScore(latencyMs: Int, jitterMs: Int, downMBps: Double, upMBps: Double): Double {
+        if (latencyMs <= 0) return 0.0
+        var pingScore = 100.0 * (180.0 / (180.0 + latencyMs))
+        if (jitterMs > 0) {
+            pingScore -= minOf(10.0, jitterMs * 0.08)
+        }
+        val effSpeed = downMBps.coerceAtLeast(0.0) + 0.35 * upMBps.coerceAtLeast(0.0)
+        val speedScore = minOf(160.0, effSpeed * 22.0)
+        return (pingScore + speedScore).coerceAtLeast(1.0)
+    }
+
+    suspend fun probeBatchPingSilent(profiles: List<ServerProfile>): Map<String, Int> {
+        if (profiles.isEmpty()) return emptyMap()
+        val clones = profiles.map { it.copy() }
+        pingAll(clones) {}
+        return clones.associate { it.id to it.latencyMs }
+    }
+
+    suspend fun probeQuickBurstSpeedAndPing(
+        profile: ServerProfile,
+        useActiveHttpProxy: Boolean,
+        maxBurstMs: Long = 1400L,
+        maxBytes: Int = 819200
+    ): Pair<Int, Double> = speedTestMutex.withLock {
+        withContext(Dispatchers.IO) {
+            var ctrl: CoreController? = null
+            var proxyPort = 10809
+
+            try {
+                if (!useActiveHttpProxy) {
+                    val tempHttp = allocateFreePort()
+                    proxyPort = tempHttp
+                    val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(profile = profile, httpPort = tempHttp)
+                    ctrl = getOrCreateSpeedController()
+                    try {
+                        if (ctrl.isRunning) ctrl.stopLoop()
+                    } catch (_: Exception) {}
+                    ctrl.startLoop(cfgJson, 0)
+                    if (!ctrl.isRunning || !waitForLocalPort(tempHttp, 1100L)) {
+                        return@withContext (0 to 0.0)
+                    }
+                }
+
+                val rttSamples = sampleWarmHttp204ViaLocalProxy(proxyPort, sampleCount = 2, timeoutMs = 4600)
+                val bestRtt = rttSamples.minOrNull() ?: 0
+                if (bestRtt <= 0) {
+                    return@withContext (0 to 0.0)
+                }
+
+                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort))
+                val burstUrls = listOf(
+                    "https://speed.cloudflare.com/__down?bytes=$maxBytes",
+                    "${BackendApi.BASE_URL}/api/v1/speedtest/down?bytes_count=$maxBytes"
+                )
+                var downMBps = 0.0
+
+                for (dlUrl in burstUrls) {
+                    coroutineContext.ensureActive()
+                    val dlConn = (URL(dlUrl).openConnection(proxy) as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 3600
+                        readTimeout = 3600
+                        useCaches = false
+                        setRequestProperty("Accept-Encoding", "identity")
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) SeyyedVPN/3.2")
+                    }
+                    try {
+                        val tTotalStart = System.currentTimeMillis()
+                        if (dlConn.responseCode in 200..299) {
+                            val buf = ByteArray(16384)
+                            val warmDiscard = 32768L
+                            var totalRead = 0L
+                            var measured = 0L
+                            var tBurstStart = 0L
+
+                            dlConn.inputStream.use { input ->
+                                while (totalRead < maxBytes) {
+                                    coroutineContext.ensureActive()
+                                    if (System.currentTimeMillis() - tTotalStart >= maxBurstMs + 450L) break
+                                    val r = input.read(buf)
+                                    if (r <= 0) break
+                                    totalRead += r
+
+                                    if (totalRead > warmDiscard) {
+                                        if (tBurstStart == 0L) {
+                                            measured = totalRead - warmDiscard
+                                            tBurstStart = System.currentTimeMillis()
+                                        } else {
+                                            measured += r
+                                            if (System.currentTimeMillis() - tBurstStart >= maxBurstMs) break
+                                        }
+                                    }
+                                }
+                            }
+
+                            val nowEnd = System.currentTimeMillis()
+                            if (tBurstStart > 0L && (nowEnd - tBurstStart) >= 80L && measured > 0L) {
+                                downMBps = (measured / (1024.0 * 1024.0)) / ((nowEnd - tBurstStart) / 1000.0)
+                            } else if (totalRead > 0L && (nowEnd - tTotalStart) >= 80L) {
+                                downMBps = (totalRead / (1024.0 * 1024.0)) / ((nowEnd - tTotalStart) / 1000.0)
+                            }
+
+                            if (downMBps > 0.01) break
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    } finally {
+                        dlConn.disconnect()
+                    }
+                }
+
+                bestRtt to (round(downMBps * 100.0) / 100.0)
+            } finally {
+                if (!useActiveHttpProxy && ctrl != null) {
+                    try {
+                        if (ctrl.isRunning) ctrl.stopLoop()
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    suspend fun findBestSmartServer(
+        allProfiles: List<ServerProfile>,
+        excludeServerId: String? = null,
+        silentBackground: Boolean = false,
+        onProgressText: ((String) -> Unit)? = null,
+        isFa: Boolean = true
+    ): ServerProfile? {
+        if (allProfiles.isEmpty()) return null
+
+        var candidates = allProfiles.filter { excludeServerId.isNullOrBlank() || it.id != excludeServerId }
+        if (candidates.isEmpty()) candidates = allProfiles
+
+        onProgressText?.invoke(if (isFa) "⚡ سنجش پینگ لینک‌ها..." else "⚡ Scanning link latencies...")
+        var pingMap = probeBatchPingSilent(candidates)
+
+        if (pingMap.values.all { it <= 0 } && !excludeServerId.isNullOrBlank() && allProfiles.size > candidates.size) {
+            candidates = allProfiles
+            pingMap = probeBatchPingSilent(candidates)
+        }
+
+        if (!silentBackground) {
+            withContext(Dispatchers.Main) {
+                for (p in candidates) {
+                    pingMap[p.id]?.let { p.latencyMs = it }
+                }
+            }
+        }
+
+        val topLive = candidates
+            .filter { (pingMap[it.id] ?: 0) > 0 }
+            .sortedBy { pingMap[it.id] ?: Int.MAX_VALUE }
+            .take(3)
+
+        if (topLive.isEmpty()) return null
+
+        var bestServer: ServerProfile? = null
+        var bestScore = -1.0
+
+        for ((idx, srv) in topLive.withIndex()) {
+            coroutineContext.ensureActive()
+            onProgressText?.invoke(
+                if (isFa) "🚀 تست سرعت سریع [${idx + 1}/${topLive.size}]: ${srv.name}..."
+                else "🚀 Quick speed check [${idx + 1}/${topLive.size}]: ${srv.name}..."
+            )
+            val (rtt, dl) = probeQuickBurstSpeedAndPing(
+                profile = srv,
+                useActiveHttpProxy = false,
+                maxBurstMs = if (silentBackground) 1150L else 1400L,
+                maxBytes = if (silentBackground) 589824 else 851968
+            )
+            val effectiveMs = if (rtt > 0) rtt else (pingMap[srv.id] ?: 0)
+            if (effectiveMs <= 0) continue
+
+            withContext(Dispatchers.Main) {
+                srv.latencyMs = effectiveMs
+                if (dl > 0.01) srv.downMBps = dl
+            }
+
+            val score = calculateSmartScore(effectiveMs, srv.jitterMs, dl, srv.upMBps)
+            if (score > bestScore) {
+                bestScore = score
+                bestServer = srv
+            }
+        }
+
+        return bestServer ?: topLive.firstOrNull()
     }
 }
 
