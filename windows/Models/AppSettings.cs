@@ -21,8 +21,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 352;
-    public const string CurrentVersionName = "3.5.2";
+    public const int CurrentVersionCode = 353;
+    public const string CurrentVersionName = "3.5.3";
 
     private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static readonly Lazy<string> CachedMachineGuid = new(ReadWindowsMachineGuid);
@@ -145,6 +145,77 @@ public class AppSettings
 
     public bool SystemProxyWasDirty { get; set; } = false;
     public bool KillSwitchWasArmed { get; set; } = false;
+}
+
+public static class UiDigitLocalizer
+{
+    public static volatile bool IsPersianUi = true;
+
+    public static string Digits(string? input)
+    {
+        if (string.IsNullOrEmpty(input) || !IsPersianUi) return input ?? "";
+        var chars = input.ToCharArray();
+        for (int i = 0; i < chars.Length; i++)
+        {
+            char c = chars[i];
+            if (c is >= '0' and <= '9')
+                chars[i] = (char)('۰' + (c - '0'));
+            else if (c == '%')
+                chars[i] = '٪';
+        }
+        return new string(chars);
+    }
+
+    public static string SmartTitleDigits(string? input)
+    {
+        if (string.IsNullOrEmpty(input) || !IsPersianUi) return input ?? "";
+        var sb = new StringBuilder(input.Length);
+        int i = 0;
+        while (i < input.Length)
+        {
+            if (input[i] is >= '0' and <= '9')
+            {
+                bool attachedStart = i > 0 && IsAsciiLetter(input[i - 1]);
+                int j = i;
+                while (j < input.Length && (input[j] is >= '0' and <= '9' or '.'))
+                    j++;
+                bool attachedEnd = j < input.Length && IsAsciiLetter(input[j]);
+                for (int k = i; k < j; k++)
+                {
+                    char c = input[k];
+                    sb.Append(!attachedStart && !attachedEnd && c is >= '0' and <= '9'
+                        ? (char)('۰' + (c - '0'))
+                        : c);
+                }
+                i = j;
+            }
+            else
+            {
+                sb.Append(input[i]);
+                i++;
+            }
+        }
+        return sb.ToString();
+    }
+
+    public static string ToAsciiDigits(string? input)
+    {
+        if (string.IsNullOrEmpty(input)) return "";
+        var chars = input.ToCharArray();
+        for (int i = 0; i < chars.Length; i++)
+        {
+            char c = chars[i];
+            if (c is >= '۰' and <= '۹')
+                chars[i] = (char)('0' + (c - '۰'));
+            else if (c is >= '٠' and <= '٩')
+                chars[i] = (char)('0' + (c - '٠'));
+            else if (c is '٫' or '،')
+                chars[i] = '.';
+        }
+        return new string(chars);
+    }
+
+    private static bool IsAsciiLetter(char c) => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z');
 }
 
 

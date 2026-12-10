@@ -441,11 +441,14 @@ public partial class MainWindow : Window
     private void ApplyLocalization()
     {
         bool isFa = _settings.Language == "fa";
+        UiDigitLocalizer.IsPersianUi = isFa;
         MainFlowGrid.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
         AllLocTitleStack.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
         LangToggleBtn.Content = isFa ? "EN" : "FA";
 
         CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
+        foreach (var p in _allProfiles)
+            p.RefreshLocalizedBindings();
 
         ConnectingTimeCaption.Text = T("ConnectingTimeLabel");
         BypassIranHomeLabelText.Text = T("BypassIranHome");
@@ -487,7 +490,10 @@ public partial class MainWindow : Window
         DrawerSecToolsText.Text = isFa ? "ابزارها و سامانه" : "TOOLS & SYSTEM";
         DrawerCopyHintText.Text = isFa ? "کپی" : "COPY";
 
-        MenuHeaderSubtitle.Text = $"{T("MenuTitle")} • \u200Ev{AppSettings.CurrentVersionName} ({AppSettings.CurrentVersionCode})\u200E";
+        string verDisp = isFa
+            ? $"نسخه {UiDigitLocalizer.Digits(AppSettings.CurrentVersionName)} ({UiDigitLocalizer.Digits(AppSettings.CurrentVersionCode.ToString())})"
+            : $"\u200Ev{AppSettings.CurrentVersionName} ({AppSettings.CurrentVersionCode})\u200E";
+        MenuHeaderSubtitle.Text = $"{T("MenuTitle")} • {verDisp}";
         MenuHomeLbl.Text = isFa ? "صفحه اصلی اتصال" : "Home Connection";
         MenuServersLbl.Text = CleanNavTitle(T("MenuServers"));
         MenuAiLbl.Text = CleanNavTitle(T("MenuAiRadar"));
@@ -502,6 +508,23 @@ public partial class MainWindow : Window
         MenuTutorialLbl.Text = CleanNavTitle(T("MenuTutorial"));
         MenuCheckUpdateLbl.Text = isFa ? "بررسی آپدیت" : "Check Update";
         MenuLogoutLbl.Text = CleanNavTitle(T("MenuLogout"));
+        if (!_isConnected)
+        {
+            DownSpeedText.Text = UiDigitLocalizer.Digits("0.0 KB/s");
+            UpSpeedText.Text = UiDigitLocalizer.Digits("0.0 KB/s");
+            TotalTrafficText.Text = SubscriptionItem.FormatBytes(_sessionTotalBytes);
+            TimerText.Text = UiDigitLocalizer.Digits("00:00:00");
+        }
+        else
+        {
+            var el = DateTime.Now - _connectedSince;
+            TimerText.Text = UiDigitLocalizer.Digits($"{(int)el.TotalHours:D2}:{el.Minutes:D2}:{el.Seconds:D2}");
+            TotalTrafficText.Text = SubscriptionItem.FormatBytes(_sessionTotalBytes);
+        }
+        UpdateAccountQuotaUi();
+        UpdateActiveServerHeroUi();
+        UpdateConnectedServerCardUi();
+        RefreshServerList();
         RefreshDrawerDynamicTelemetry();
 
         AiRadarTitleText.Text = T("AiRadarTitle");
@@ -1142,11 +1165,13 @@ public partial class MainWindow : Window
         {
             AccountUserText.Text = "—";
             DrawerAccountUserText.Text = "—";
-            AccountQuotaText.Text = "0 MB / ∞";
-            HomeAccountQuotaText.Text = "0.00 GB / ∞";
+            AccountQuotaText.Text = UiDigitLocalizer.Digits("0 MB / ∞");
+            HomeAccountQuotaText.Text = UiDigitLocalizer.Digits("0.00 GB / ∞");
             HomeAccountPctText.Text = "";
             AccountExpiryBadge.Text = isFa ? "نامحدود" : "Unlimited";
             DrawerExpiryMiniText.Text = isFa ? "نامحدود" : "Unlimited";
+            DrawerExpiryMiniPill.Background = BrushHex("#182ACC8A");
+            DrawerExpiryMiniPill.BorderBrush = BrushHex("#3D2ACC8A");
             AccountQuotaBar.Value = 0;
             HomeAccountQuotaBar.Value = 0;
             RefreshDrawerDynamicTelemetry();
@@ -1175,12 +1200,12 @@ public partial class MainWindow : Window
         double pctDisplay = 0;
         if (acc.TotalBytes > 0)
         {
-            string qStr = $"{SubscriptionItem.FormatBytes(acc.UsedBytes)} / {SubscriptionItem.FormatBytes(acc.TotalBytes)}";
+            string qStr = $"\u200E{SubscriptionItem.FormatBytes(acc.UsedBytes)} / {SubscriptionItem.FormatBytes(acc.TotalBytes)}\u200E";
             double pct = Math.Clamp((double)acc.UsedBytes / acc.TotalBytes * 100.0, 0, 100);
             pctDisplay = pct;
             AccountQuotaText.Text = qStr;
             HomeAccountQuotaText.Text = qStr;
-            HomeAccountPctText.Text = $"{(int)Math.Round(pct)}%";
+            HomeAccountPctText.Text = UiDigitLocalizer.Digits($"{(int)Math.Round(pct)}%");
             AccountQuotaBar.Value = pct;
             HomeAccountQuotaBar.Value = pct;
 
@@ -1191,7 +1216,7 @@ public partial class MainWindow : Window
         else
         {
             string qStr = isFa
-                ? $"{SubscriptionItem.FormatBytes(acc.UsedBytes)} / نامحدود"
+                ? $"\u200E{SubscriptionItem.FormatBytes(acc.UsedBytes)}\u200E / نامحدود"
                 : $"{SubscriptionItem.FormatBytes(acc.UsedBytes)} / Unlimited";
             AccountQuotaText.Text = qStr;
             HomeAccountQuotaText.Text = qStr;
@@ -1215,11 +1240,14 @@ public partial class MainWindow : Window
                 DrawerAccStatusDot.Fill = BrushHex("#FF5C5C");
                 DrawerExpiryMiniText.Text = T("Expired");
                 DrawerExpiryMiniText.Foreground = BrushHex("#FF5C5C");
+                DrawerExpiryMiniPill.Background = BrushHex("#22FF5C5C");
+                DrawerExpiryMiniPill.BorderBrush = BrushHex("#55FF5C5C");
             }
             else
             {
                 int days = (int)Math.Ceiling(diff.TotalDays);
-                AccountExpiryBadge.Text = isFa ? $"{days} روز باقی‌مانده" : $"{days} days left";
+                string daysStr = UiDigitLocalizer.Digits(days.ToString());
+                AccountExpiryBadge.Text = isFa ? $"{daysStr} روز باقی‌مانده" : $"{days} days left";
                 bool low = days <= 5;
                 var statusHex = low ? "#FF9E2C" : "#4CD08A";
                 AccountExpiryBadge.Foreground = BrushHex(statusHex);
@@ -1227,9 +1255,12 @@ public partial class MainWindow : Window
                 AccountExpiryPill.BorderBrush = BrushHex(low ? "#66FF9E2C" : "#554CD08A");
                 HomeAccDot.Fill = BrushHex(statusHex);
                 DrawerAccStatusDot.Fill = BrushHex(statusHex);
-                string pctSuffix = acc.TotalBytes > 0 ? $" • \u200E{(int)Math.Round(pctDisplay)}%\u200E" : "";
-                DrawerExpiryMiniText.Text = (isFa ? $"{days} روز" : $"{days}d") + pctSuffix;
+                string pctToken = UiDigitLocalizer.Digits($"{(int)Math.Round(pctDisplay)}%");
+                string pctSuffix = acc.TotalBytes > 0 ? $" • \u200E{pctToken}\u200E" : "";
+                DrawerExpiryMiniText.Text = (isFa ? $"{daysStr} روز" : $"{days}d") + pctSuffix;
                 DrawerExpiryMiniText.Foreground = BrushHex(_settings.IsLightTheme && !low ? "#059669" : statusHex);
+                DrawerExpiryMiniPill.Background = BrushHex(low ? "#22FF9E2C" : "#182ACC8A");
+                DrawerExpiryMiniPill.BorderBrush = BrushHex(low ? "#55FF9E2C" : "#3D2ACC8A");
             }
         }
         else
@@ -1240,9 +1271,11 @@ public partial class MainWindow : Window
             AccountExpiryPill.BorderBrush = BrushHex("#554CD08A");
             HomeAccDot.Fill = BrushHex("#4CD08A");
             DrawerAccStatusDot.Fill = BrushHex("#4CD08A");
-            string pctSuffix = acc.TotalBytes > 0 ? $"{(int)Math.Round(pctDisplay)}%" : T("QuotaUnlimited");
+            string pctSuffix = acc.TotalBytes > 0 ? UiDigitLocalizer.Digits($"{(int)Math.Round(pctDisplay)}%") : T("QuotaUnlimited");
             DrawerExpiryMiniText.Text = pctSuffix;
-            DrawerExpiryMiniText.Foreground = BrushHex("#4CD08A");
+            DrawerExpiryMiniText.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#4CD08A");
+            DrawerExpiryMiniPill.Background = BrushHex("#182ACC8A");
+            DrawerExpiryMiniPill.BorderBrush = BrushHex("#3D2ACC8A");
         }
 
         RefreshDrawerDynamicTelemetry();
@@ -2838,21 +2871,21 @@ public partial class MainWindow : Window
         }
         else if (latencyMs < 180)
         {
-            label.Text = $"{latencyMs} ms";
+            label.Text = UiDigitLocalizer.Digits($"{latencyMs} ms");
             label.Foreground = BrushHex("#4CD08A");
             pill.Background = BrushHex("#1A4CD08A");
             pill.BorderBrush = BrushHex("#554CD08A");
         }
         else if (latencyMs < 350)
         {
-            label.Text = $"{latencyMs} ms";
+            label.Text = UiDigitLocalizer.Digits($"{latencyMs} ms");
             label.Foreground = BrushHex("#FBBF24");
             pill.Background = BrushHex("#1AFBBF24");
             pill.BorderBrush = BrushHex("#55FBBF24");
         }
         else
         {
-            label.Text = $"{latencyMs} ms";
+            label.Text = UiDigitLocalizer.Digits($"{latencyMs} ms");
             label.Foreground = BrushHex("#FB7185");
             pill.Background = BrushHex("#1AFB7185");
             pill.BorderBrush = BrushHex("#55FB7185");
@@ -3145,7 +3178,7 @@ public partial class MainWindow : Window
     {
         if (!_isConnected) return;
         var el = DateTime.Now - _connectedSince;
-        TimerText.Text = $"{(int)el.TotalHours:D2}:{el.Minutes:D2}:{el.Seconds:D2}";
+        TimerText.Text = UiDigitLocalizer.Digits($"{(int)el.TotalHours:D2}:{el.Minutes:D2}:{el.Seconds:D2}");
     }
 
     private void OnCoreLogReceived(string line) => Dispatcher.BeginInvoke(() => AppendLog(line));
@@ -3260,7 +3293,7 @@ public partial class MainWindow : Window
     private void RefreshDrawerDynamicTelemetry()
     {
         if (DrawerServersCountText != null)
-            DrawerServersCountText.Text = _allProfiles.Count.ToString();
+            DrawerServersCountText.Text = UiDigitLocalizer.Digits(_allProfiles.Count.ToString());
 
         if (DrawerHomeLiveBadge != null && DrawerHomeLiveText != null)
         {
@@ -3279,9 +3312,9 @@ public partial class MainWindow : Window
         {
             var acc = _vault.Account;
             if (acc is { MaxSubUsers: > 0 })
-                DrawerSubUsersSlotText.Text = $"{acc.ActiveSubUsersCount}/{acc.MaxSubUsers}";
+                DrawerSubUsersSlotText.Text = UiDigitLocalizer.Digits($"{acc.ActiveSubUsersCount}/{acc.MaxSubUsers}");
             else if (_cachedSubUsersOverview is { MaxSubUsers: > 0 } dto)
-                DrawerSubUsersSlotText.Text = $"{dto.ActiveSubUsersCount}/{dto.MaxSubUsers}";
+                DrawerSubUsersSlotText.Text = UiDigitLocalizer.Digits($"{dto.ActiveSubUsersCount}/{dto.MaxSubUsers}");
             else
                 DrawerSubUsersSlotText.Text = "PRO";
         }
@@ -4540,10 +4573,11 @@ public partial class MainWindow : Window
 
     private void UpdateSpeedGaugeNumbers(double downMBps, double upMBps)
     {
-        SpeedDownValueText.Text = $"{downMBps:F1} MB/s";
-        SpeedDownSubText.Text = $"{downMBps * 8.0:F1} Mbps";
-        SpeedUpValueText.Text = $"{upMBps:F1} MB/s";
-        SpeedUpSubText.Text = $"{upMBps * 8.0:F1} Mbps";
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        SpeedDownValueText.Text = UiDigitLocalizer.Digits(string.Create(inv, $"{downMBps:F1} MB/s"));
+        SpeedDownSubText.Text = UiDigitLocalizer.Digits(string.Create(inv, $"{downMBps * 8.0:F1} Mbps"));
+        SpeedUpValueText.Text = UiDigitLocalizer.Digits(string.Create(inv, $"{upMBps:F1} MB/s"));
+        SpeedUpSubText.Text = UiDigitLocalizer.Digits(string.Create(inv, $"{upMBps * 8.0:F1} Mbps"));
     }
 
     private void CloseSpeedTestModal_Click(object sender, RoutedEventArgs e)
@@ -5016,10 +5050,10 @@ public partial class MainWindow : Window
         _settings.Mode = ConnectionMode.Tun;
         _settings.WarpMode = WarpRoutingMode.Smart;
         _currentPublicIp = "185.220.101.48";
-        TimerText.Text = "00:24:15";
-        DownSpeedText.Text = "19.4 MB/s";
-        UpSpeedText.Text = "3.2 MB/s";
-        TotalTrafficText.Text = "612.8 MB";
+        TimerText.Text = UiDigitLocalizer.Digits("00:24:15");
+        DownSpeedText.Text = UiDigitLocalizer.Digits("19.4 MB/s");
+        UpSpeedText.Text = UiDigitLocalizer.Digits("3.2 MB/s");
+        TotalTrafficText.Text = UiDigitLocalizer.Digits("612.8 MB");
 
         _speedHistory.Clear();
         double[] wave = [3, 5, 4, 9, 13, 10, 16, 20, 17, 25, 22, 28, 31, 24, 19, 27, 35, 32, 39, 34, 29, 33, 42, 46, 40, 44, 49, 43, 48, 52, 47, 55, 51, 58, 54, 62, 59, 64];
@@ -6343,7 +6377,7 @@ public partial class MainWindow : Window
         string wPart = summary.UsedWarp ? " • ☁ WARP" : "";
         AiDetectedExitIpText.Text = $"🌐 {summary.ExitIp}{ccPart}{wPart}";
 
-        AiHeaderScoreText.Text = $"{summary.OpenCount} / 6 {(isFa ? "آزاد" : "OPEN")}";
+        AiHeaderScoreText.Text = UiDigitLocalizer.Digits($"{summary.OpenCount} / 6 {(isFa ? "آزاد" : "OPEN")}");
         if (summary.OpenCount == 6)
         {
             AiHeaderScorePill.Background = BrushHex("#1F10B981");
@@ -7089,12 +7123,14 @@ public partial class MainWindow : Window
         if (SubPreset5Btn == null || SubUserQuotaGbBox == null || SubLiveQuotaPreviewText == null)
             return;
 
-        string curText = SubUserQuotaGbBox.Text.Trim().Replace(',', '.');
+        string curText = UiDigitLocalizer.ToAsciiDigits(SubUserQuotaGbBox.Text).Trim().Replace(',', '.');
         double.TryParse(curText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double gbVal);
 
         bool light = _settings.IsLightTheme;
         foreach (var btn in new[] { SubPreset5Btn, SubPreset10Btn, SubPreset20Btn, SubPreset50Btn, SubPreset100Btn })
         {
+            if (btn.Tag is string tgNum)
+                btn.Content = UiDigitLocalizer.Digits($"{tgNum} GB");
             bool active = btn.Tag is string tg && double.TryParse(tg, out double pVal) && Math.Abs(gbVal - pVal) < 0.01;
             if (active)
             {
@@ -7188,7 +7224,7 @@ public partial class MainWindow : Window
 
     private static string FormatSmartQuota(long bytes)
     {
-        if (bytes <= 0) return "\u200E0 MB\u200E";
+        if (bytes <= 0) return $"\u200E{UiDigitLocalizer.Digits("0 MB")}\u200E";
         const double KB = 1024.0;
         const double MB = 1048576.0;
         const double GB = 1073741824.0;
@@ -7206,7 +7242,7 @@ public partial class MainWindow : Window
         else
             raw = $"{Math.Max(1.0, bytes / KB).ToString("0", System.Globalization.CultureInfo.InvariantCulture)} KB";
 
-        return $"\u200E{raw}\u200E";
+        return $"\u200E{UiDigitLocalizer.Digits(raw)}\u200E";
     }
 
     private void ApplySubUsersOverviewToUi(SubUsersOverviewDto dto)
@@ -7215,7 +7251,7 @@ public partial class MainWindow : Window
         bool light = _settings.IsLightTheme;
 
         SubUsersSlotsBadgeText.Text = fa
-            ? $"ظرفیت: {dto.ActiveSubUsersCount} از {dto.MaxSubUsers}"
+            ? UiDigitLocalizer.Digits($"ظرفیت: {dto.ActiveSubUsersCount} از {dto.MaxSubUsers}")
             : $"Slots: {dto.ActiveSubUsersCount} / {dto.MaxSubUsers}";
 
         if (dto.IsUnlimitedPlan)
@@ -7253,18 +7289,18 @@ public partial class MainWindow : Window
         SubAllocatedVal.Text = FormatSmartQuota(dto.AllocatedToSubsBytes);
         SubAllocatedSub.Text = dto.DeletedSubsUsedBytes > 0
             ? (fa ? $"+ {FormatSmartQuota(dto.DeletedSubsUsedBytes)} حذف‌شده" : $"+ {FormatSmartQuota(dto.DeletedSubsUsedBytes)} burned")
-            : (fa ? $"{dto.ActiveSubUsersCount} کاربر فعال" : $"{dto.ActiveSubUsersCount} active users");
+            : (fa ? UiDigitLocalizer.Digits($"{dto.ActiveSubUsersCount} کاربر فعال") : $"{dto.ActiveSubUsersCount} active users");
 
         int remSlots = Math.Max(0, dto.MaxSubUsers - dto.ActiveSubUsersCount);
         SubFreePoolVal.Text = dto.IsUnlimitedPlan ? "∞" : FormatSmartQuota(dto.MaxAllocatableNewBytes);
         SubAllocatableHintText.Text = fa
-            ? $"{remSlots} ظرفیت خالی"
+            ? UiDigitLocalizer.Digits($"{remSlots} ظرفیت خالی")
             : $"{remSlots} slots free";
 
         bool slotsFull = dto.ActiveSubUsersCount >= dto.MaxSubUsers;
         OpenCreateSubUserModalBtn.Opacity = slotsFull ? 0.65 : 1.0;
         OpenCreateSubUserModalBtn.Content = slotsFull
-            ? (fa ? $"ظرفیت ساخت زیرمجموعه تکمیل است ({dto.ActiveSubUsersCount}/{dto.MaxSubUsers})" : $"Sub-User Slots Full ({dto.ActiveSubUsersCount}/{dto.MaxSubUsers})")
+            ? (fa ? UiDigitLocalizer.Digits($"ظرفیت ساخت زیرمجموعه تکمیل است ({dto.ActiveSubUsersCount}/{dto.MaxSubUsers})") : $"Sub-User Slots Full ({dto.ActiveSubUsersCount}/{dto.MaxSubUsers})")
             : (fa ? "＋ ساخت کاربر زیرمجموعه جدید" : "＋ Create New Sub-User");
 
         // Sync top Home AccountQuotaInfo immediately
@@ -7376,7 +7412,7 @@ public partial class MainWindow : Window
                 CardBorderHex = cardBorder,
                 QuotaCaption = fa ? "مصرف حجم اختصاصی" : "Allocated Quota Usage",
                 QuotaLine = $"{FormatSmartQuota(su.UsedBytes)} / {FormatSmartQuota(su.QuotaBytes)}",
-                PercentBadge = $"{pct:0.#}%",
+                PercentBadge = UiDigitLocalizer.Digits(pct.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "%"),
                 BarColorHex = barColor,
                 FillRatio = su.UsedBytes > 0 ? ratio : 0.015,
                 IsLightMode = light,
@@ -7420,7 +7456,7 @@ public partial class MainWindow : Window
         string uname = SubUserNameBox.Text.Trim().ToLowerInvariant();
         string pwd = SubUserPassBox.Text.Trim();
         string note = SubUserNoteBox.Text.Trim();
-        if (!double.TryParse(SubUserQuotaGbBox.Text.Trim().Replace(',', '.'),
+        if (!double.TryParse(UiDigitLocalizer.ToAsciiDigits(SubUserQuotaGbBox.Text).Trim().Replace(',', '.'),
                 System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture,
                 out double quotaGb) || quotaGb < 0.1)

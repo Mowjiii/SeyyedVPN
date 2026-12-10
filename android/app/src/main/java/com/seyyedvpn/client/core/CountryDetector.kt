@@ -260,7 +260,7 @@ object CountryDetector {
         for (p in profiles) {
             val custom = getAdminName(p)
             if (custom.isNotBlank()) {
-                p.name = custom
+                p.name = if (isFa) com.seyyedvpn.client.model.UiDigitLocalizer.smartTitleDigits(custom) else custom
                 continue
             }
             val c = p.countryCode.ifBlank { "GL" }.uppercase()

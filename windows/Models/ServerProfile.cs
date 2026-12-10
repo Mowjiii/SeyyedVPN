@@ -105,7 +105,7 @@ public class ServerProfile : INotifyPropertyChanged
     }
 
     [JsonIgnore]
-    public string JitterText => JitterMs >= 0 ? $"{JitterMs} ms" : "—";
+    public string JitterText => JitterMs >= 0 ? UiDigitLocalizer.Digits($"{JitterMs} ms") : "—";
 
     private bool _isActive;
     [JsonIgnore]
@@ -168,7 +168,9 @@ public class ServerProfile : INotifyPropertyChanged
     public bool HasSpeedBadge => DownMBps > 0 || UpMBps > 0;
 
     [JsonIgnore]
-    public string SpeedBadgeText => HasSpeedBadge ? $"↓{DownMBps:F1} ↑{UpMBps:F1} MB/s" : "";
+    public string SpeedBadgeText => HasSpeedBadge
+        ? UiDigitLocalizer.Digits(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"↓{DownMBps:F1} ↑{UpMBps:F1} MB/s"))
+        : "";
 
     [JsonIgnore]
     public string SpeedBtnText => IsSpeedTesting ? "⏳" : "⏱";
@@ -181,20 +183,23 @@ public class ServerProfile : INotifyPropertyChanged
     {
         get
         {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
             if (IsSpeedTesting)
-                return $"Testing... ↓{DownMBps:F1} ↑{UpMBps:F1}";
+                return UiDigitLocalizer.Digits(string.Create(inv, $"Testing... ↓{DownMBps:F1} ↑{UpMBps:F1}"));
 
             if (HasSpeedBadge && LatencyMs > 0)
-                return $"{LatencyMs} ms • ↓{DownMBps:F1} ↑{UpMBps:F1} MB/s";
+                return UiDigitLocalizer.Digits(string.Create(inv, $"{LatencyMs} ms • ↓{DownMBps:F1} ↑{UpMBps:F1} MB/s"));
 
             string pingPart = LatencyMs switch
             {
                 -2 => "Ping: ...",
-                -1 => $"{ProtocolBadge} • Ready",
+                -1 => $"{ProtocolBadge} • {(UiDigitLocalizer.IsPersianUi ? "آماده" : "Ready")}",
                 0 => "Ping: Timeout",
-                _ => $"Ping: {LatencyMs} ms"
+                _ => UiDigitLocalizer.Digits($"Ping: {LatencyMs} ms")
             };
-            return HasSpeedBadge ? $"↓{DownMBps:F1} ↑{UpMBps:F1} MB/s" : pingPart;
+            return HasSpeedBadge
+                ? UiDigitLocalizer.Digits(string.Create(inv, $"↓{DownMBps:F1} ↑{UpMBps:F1} MB/s"))
+                : pingPart;
         }
     }
 
@@ -236,8 +241,17 @@ public class ServerProfile : INotifyPropertyChanged
         -2 => "...",
         -1 => "—",
         0 => "Timeout",
-        _ => $"{LatencyMs} ms"
+        _ => UiDigitLocalizer.Digits($"{LatencyMs} ms")
     };
+
+    public void RefreshLocalizedBindings()
+    {
+        OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(LatencyText));
+        OnPropertyChanged(nameof(JitterText));
+        OnPropertyChanged(nameof(SpeedBadgeText));
+        OnPropertyChanged(nameof(PingDisplayLine));
+    }
 
     [JsonIgnore]
     public string LatencyCategory => LatencyMs switch

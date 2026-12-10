@@ -431,6 +431,7 @@ class MainActivity : Activity() {
         BackendApi.initDeviceContext(this)
         storage = StorageManager(this)
         settings = storage.loadSettings()
+        com.seyyedvpn.client.model.UiDigitLocalizer.isPersianUi = (settings.language == "fa")
         vault = storage.loadVault()
 
         if (vault.sessionToken.isNotBlank()) {
@@ -781,6 +782,9 @@ class MainActivity : Activity() {
 
     private fun T(key: String) = I18n.t(key, settings.language)
 
+    private fun metricTypeface(): android.graphics.Typeface =
+        if (settings.language == "fa") AppFonts.bold(this) else android.graphics.Typeface.MONOSPACE
+
     private fun requestNotifPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= 33) {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -799,6 +803,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.parseColor(bgCanvas)
 
         val isFa = settings.language == "fa"
+        com.seyyedvpn.client.model.UiDigitLocalizer.isPersianUi = isFa
 
         rootStack = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor(bgCanvas))
@@ -949,6 +954,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
             setOnClickListener {
                 settings.language = if (settings.language == "fa") "en" else "fa"
+                com.seyyedvpn.client.model.UiDigitLocalizer.isPersianUi = (settings.language == "fa")
                 storage.saveSettings(settings)
                 CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
                 rebuildEntireScreen(animateCrossFade = true)
@@ -1022,11 +1028,15 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(4f))
         }
         homeQuotaText = makeLabel("0.00 GB / ∞", 11f, txtSecondary, bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            typeface = metricTypeface()
+            gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+            textAlignment = View.TEXT_ALIGNMENT_GRAVITY
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8f)
+            }
         }
         homeQuotaPctText = makeLabel("", 10.5f, txtMuted, bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
+            typeface = metricTypeface()
         }
         accQuotaRow.addView(homeQuotaText)
         accQuotaRow.addView(homeQuotaPctText)
@@ -1100,9 +1110,9 @@ class MainActivity : Activity() {
                 bottomMargin = dp(6f)
             }
         }
-        timerTextView = makeLabel("00:00:00", 36f, txtPrimary, bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
-            letterSpacing = 0.06f
+        timerTextView = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits("00:00:00"), 35f, txtPrimary, bold = true).apply {
+            typeface = metricTypeface()
+            letterSpacing = if (settings.language == "fa") 0.03f else 0.06f
             gravity = Gravity.CENTER
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
@@ -1403,8 +1413,8 @@ class MainActivity : Activity() {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
         val dotSep = makeLabel(" • ", 10.5f, txtMuted)
-        sessionTrafficText = makeLabel("0.0 MB", 10.5f, txtMuted, bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
+        sessionTrafficText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 MB"), 10.5f, txtMuted, bold = true).apply {
+            typeface = metricTypeface()
         }
         srvSubRow.addView(activeMetaText)
         srvSubRow.addView(dotSep)
@@ -1431,7 +1441,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(13f), dp(10f)).apply { marginEnd = dp(5f) }
         }
         homeLivePingText = makeLabel(T("TapTestPing"), 11f, "#A78BFA", bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
+            typeface = metricTypeface()
         }
         val pingRefreshGlyph = makeLabel(" ↻", 10.2f, txtMuted, bold = true)
         homeLivePingPill.addView(activeSignalView)
@@ -3117,7 +3127,7 @@ class MainActivity : Activity() {
         if (acc == null) {
             accountPillUserText.text = "—"
             accountPillExpText.text = T("UnlimitedLong")
-            homeQuotaText.text = "0.00 GB / ∞"
+            homeQuotaText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.00 GB / ∞")
             homeQuotaPctText.text = ""
             homeQuotaPctValue = 0
             return
@@ -3126,8 +3136,8 @@ class MainActivity : Activity() {
 
         if (acc.totalBytes > 0L) {
             val pct = ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100)
-            homeQuotaText.text = "${SubscriptionItem.formatBytes(acc.usedBytes)} / ${SubscriptionItem.formatBytes(acc.totalBytes)}"
-            homeQuotaPctText.text = "$pct%"
+            homeQuotaText.text = "\u200E${SubscriptionItem.formatBytes(acc.usedBytes)} / ${SubscriptionItem.formatBytes(acc.totalBytes)}\u200E"
+            homeQuotaPctText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$pct%")
             homeQuotaPctValue = pct
             homeQuotaColorHex = when {
                 pct >= 90 -> "#FF5C5C"
@@ -3136,7 +3146,7 @@ class MainActivity : Activity() {
             }
         } else {
             homeQuotaText.text = if (isFa) {
-                "${SubscriptionItem.formatBytes(acc.usedBytes)} / نامحدود"
+                "\u200E${SubscriptionItem.formatBytes(acc.usedBytes)}\u200E / نامحدود"
             } else {
                 "${SubscriptionItem.formatBytes(acc.usedBytes)} / Unlimited"
             }
@@ -3170,7 +3180,7 @@ class MainActivity : Activity() {
                 homeAccDot.background = makeCircle("#FF5C5C")
             } else {
                 val days = ((diff / (1000L * 3600L * 24L)) + 1L).toInt()
-                accountPillExpText.text = "$days ${T("DaysLeftLong")}"
+                accountPillExpText.text = "${com.seyyedvpn.client.model.UiDigitLocalizer.digits(days.toString())} ${T("DaysLeftLong")}"
                 val low = days <= 5
                 val fg = if (low) "#FF9E2C" else "#4CD08A"
                 accountPillExpText.setTextColor(Color.parseColor(fg))
@@ -4213,7 +4223,7 @@ class MainActivity : Activity() {
                 securitySubTextView.setTextColor(Color.parseColor("#FBBF24"))
                 statusTextView.text = snap.connectingHint.ifBlank { T("Connecting") }
                 statusTextView.setTextColor(Color.parseColor("#FBBF24"))
-                timerTextView.text = "00:00:00"
+                timerTextView.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("00:00:00")
             }
             TunnelState.CONNECTED -> {
                 // GREEN STATE: Verified Connected & Healthy
@@ -4223,9 +4233,9 @@ class MainActivity : Activity() {
                 securitySubTextView.setTextColor(Color.parseColor("#4CD08A"))
                 statusTextView.text = T("Connected")
                 statusTextView.setTextColor(Color.parseColor("#4CD08A"))
-                downSpeedText.text = "${SubscriptionItem.formatBytes(snap.downBps)}/s"
-                upSpeedText.text = "${SubscriptionItem.formatBytes(snap.upBps)}/s"
-                sessionTrafficText.text = "\u2066${SubscriptionItem.formatBytes(snap.sessionBytes)}\u2069"
+                downSpeedText.text = "\u200E${SubscriptionItem.formatBytes(snap.downBps)}/s\u200E"
+                upSpeedText.text = "\u200E${SubscriptionItem.formatBytes(snap.upBps)}/s\u200E"
+                sessionTrafficText.text = "\u200E${SubscriptionItem.formatBytes(snap.sessionBytes)}\u200E"
             }
             TunnelState.ERROR -> {
                 // RED STATE: Connection Failed or Dropped Mid-Session!
@@ -4237,8 +4247,8 @@ class MainActivity : Activity() {
                     if (isFa) "✕ ارتباط سرور قطع شد!" else "✕ Connection Dropped!"
                 }
                 statusTextView.setTextColor(Color.parseColor("#EF4444"))
-                downSpeedText.text = "0.0 KB/s"
-                upSpeedText.text = "0.0 KB/s"
+                downSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
+                upSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
             }
             TunnelState.DISCONNECTED -> {
                 statusDotView.background = makeCircle("#64748B")
@@ -4247,9 +4257,9 @@ class MainActivity : Activity() {
                 securitySubTextView.setTextColor(Color.parseColor(txtMuted))
                 statusTextView.text = T("Disconnected")
                 statusTextView.setTextColor(Color.parseColor(txtSecondary))
-                timerTextView.text = "00:00:00"
-                downSpeedText.text = "0.0 KB/s"
-                upSpeedText.text = "0.0 KB/s"
+                timerTextView.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("00:00:00")
+                downSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
+                upSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
             }
         }
         updateConnectedHeroCard()
@@ -4301,17 +4311,17 @@ class MainActivity : Activity() {
                 pill.background = makeRoundedBox("#1FFB7185", "#55FB7185", 12f)
             }
             latencyMs < 180 -> {
-                label.text = "$latencyMs ms"
+                label.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$latencyMs ms")
                 label.setTextColor(Color.parseColor("#4CD08A"))
                 pill.background = makeRoundedBox("#1A4CD08A", "#554CD08A", 12f)
             }
             latencyMs < 350 -> {
-                label.text = "$latencyMs ms"
+                label.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$latencyMs ms")
                 label.setTextColor(Color.parseColor("#FBBF24"))
                 pill.background = makeRoundedBox("#1AFBBF24", "#55FBBF24", 12f)
             }
             else -> {
-                label.text = "$latencyMs ms"
+                label.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$latencyMs ms")
                 label.setTextColor(Color.parseColor("#FB7185"))
                 pill.background = makeRoundedBox("#1AFB7185", "#55FB7185", 12f)
             }
@@ -4468,7 +4478,7 @@ class MainActivity : Activity() {
                 if (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.connectedSinceMs > 0L) {
                     val sec = ((System.currentTimeMillis() - latestSnapshot.connectedSinceMs) / 1000L).coerceAtLeast(0L)
                     val h = sec / 3600L; val m = (sec % 3600L) / 60L; val s = sec % 60L
-                    timerTextView.text = String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+                    timerTextView.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%02d:%02d:%02d", h, m, s))
                 }
                 if (vault.sessionToken.isNotBlank()) {
                     hbTick++
@@ -5229,7 +5239,13 @@ class MainActivity : Activity() {
         brandWordRow.addView(makeLabel("VPN", 13.8f, "#818CF8", bold = true))
         brandCol.addView(brandWordRow)
 
-        val verInfo = "\u200Ev${BackendApi.getInstalledVersionName(this)} (${BackendApi.getInstalledVersionCode(this)})\u200E"
+        val verNameStr = BackendApi.getInstalledVersionName(this)
+        val verCodeStr = BackendApi.getInstalledVersionCode(this).toString()
+        val verInfo = if (isFa) {
+            "نسخه ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(verNameStr)} (${com.seyyedvpn.client.model.UiDigitLocalizer.digits(verCodeStr)})"
+        } else {
+            "\u200Ev$verNameStr ($verCodeStr)\u200E"
+        }
         brandCol.addView(makeLabel("${T("MenuTitle")} • $verInfo", 9.6f, txtMuted, bold = true))
         hdrRow.addView(brandCol)
 
@@ -5315,38 +5331,58 @@ class MainActivity : Activity() {
             })
             profCard.addView(idRow)
 
-            // Line 2: Smart Quota + Expiry/Percent
+            // Line 2: Smart Quota + Separated Remaining Days Pill (Zero Collision in RTL & LTR!)
             val pct = if (acc.totalBytes > 0L) ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).coerceIn(0.0, 100.0) else 0.0
             val qStr = if (acc.totalBytes > 0L) {
-                "${formatSmartQuota(acc.usedBytes)} / ${formatSmartQuota(acc.totalBytes)}"
+                "\u200E${formatSmartQuota(acc.usedBytes)} / ${formatSmartQuota(acc.totalBytes)}\u200E"
             } else {
                 val unl = if (isFa) "نامحدود" else "Unlimited"
-                "${formatSmartQuota(acc.usedBytes)} / $unl"
+                "\u200E${formatSmartQuota(acc.usedBytes)}\u200E / $unl"
             }
+            val pctToken = com.seyyedvpn.client.model.UiDigitLocalizer.digits("${pct.toInt()}%")
+            val daysToken = com.seyyedvpn.client.model.UiDigitLocalizer.digits(daysLeft.toString())
             val expSummary = when {
-                acc.expireUnix <= 0L -> if (acc.totalBytes > 0L) "\u200E${pct.toInt()}%\u200E" else (if (isFa) "نامحدود" else "Unlimited")
+                acc.expireUnix <= 0L -> if (acc.totalBytes > 0L) "\u200E$pctToken\u200E" else (if (isFa) "نامحدود" else "Unlimited")
                 daysLeft <= 0 -> T("Expired")
                 else -> {
-                    val dPart = if (isFa) "$daysLeft روز" else "${daysLeft}d"
-                    val pPart = if (acc.totalBytes > 0L) " • \u200E${pct.toInt()}%\u200E" else ""
+                    val dPart = if (isFa) "$daysToken روز" else "${daysLeft}d"
+                    val pPart = if (acc.totalBytes > 0L) " • \u200E$pctToken\u200E" else ""
                     dPart + pPart
                 }
             }
             val expFg = if (light && dotHex == "#2ACC8A") "#059669" else dotHex
+            val expPillBg = when (dotHex) {
+                "#FF5C5C" -> "#22FF5C5C"
+                "#FF9E2C" -> "#22FF9E2C"
+                else -> "#182ACC8A"
+            }
+            val expPillBd = when (dotHex) {
+                "#FF5C5C" -> "#55FF5C5C"
+                "#FF9E2C" -> "#55FF9E2C"
+                else -> "#3D2ACC8A"
+            }
 
             val qLine = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(5f)
+                    bottomMargin = dp(6f)
                 }
             }
             qLine.addView(makeLabel(qStr, 10.4f, txtSecondary, bold = true).apply {
-                typeface = android.graphics.Typeface.MONOSPACE
-                layoutDirection = View.LAYOUT_DIRECTION_LTR
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                typeface = metricTypeface()
+                gravity = (if (isFa) Gravity.RIGHT else Gravity.LEFT) or Gravity.CENTER_VERTICAL
+                textAlignment = View.TEXT_ALIGNMENT_GRAVITY
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(10f)
+                }
             })
-            qLine.addView(makeLabel(expSummary, 9.5f, expFg, bold = true))
+            qLine.addView(makeLabel(expSummary, 9.2f, expFg, bold = true).apply {
+                background = makeRoundedBox(expPillBg, expPillBd, 6f)
+                setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
+            })
             profCard.addView(qLine)
 
             // Line 3: Sleek Rounded Quota Bar
@@ -5467,7 +5503,7 @@ class MainActivity : Activity() {
 
             if (!badgeText.isNullOrBlank()) {
                 row.addView(makeLabel(badgeText, 8.9f, badgeFgHex, bold = true).apply {
-                    typeface = android.graphics.Typeface.MONOSPACE
+                    typeface = metricTypeface()
                     layoutDirection = View.LAYOUT_DIRECTION_LTR
                     background = makeRoundedBox(badgeBgHex, badgeBorderHex, 6f)
                     setPadding(dp(5.5f), dp(1.5f), dp(5.5f), dp(1.5f))
@@ -5509,7 +5545,7 @@ class MainActivity : Activity() {
             iconColorHex = "#38BDF8",
             title = cleanNavTitleText(T("MenuServers")),
             active = (currentScreen == "Servers"),
-            badgeText = allProfiles.size.toString(),
+            badgeText = com.seyyedvpn.client.model.UiDigitLocalizer.digits(allProfiles.size.toString()),
             badgeBgHex = "#1C38BDF8",
             badgeBorderHex = "#4038BDF8",
             badgeFgHex = if (currentScreen == "Servers") "#FFFFFF" else (if (light) "#0284C7" else "#7DD3FC")
@@ -5541,9 +5577,10 @@ class MainActivity : Activity() {
         ) { navigateToScreenAnimated("Usage") }
 
         if (vault.account?.isSubUser != true) {
-            val slotTxt = vault.account?.takeIf { it.maxSubUsers > 0 }?.let { "${it.activeSubUsersCount}/${it.maxSubUsers}" }
+            val rawSlot = vault.account?.takeIf { it.maxSubUsers > 0 }?.let { "${it.activeSubUsersCount}/${it.maxSubUsers}" }
                 ?: cachedSubUsersOverview?.takeIf { it.maxSubUsers > 0 }?.let { "${it.activeSubUsersCount}/${it.maxSubUsers}" }
                 ?: "PRO"
+            val slotTxt = if (rawSlot == "PRO") rawSlot else com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawSlot)
             addNavRow(
                 iconKind = "subusers",
                 orbBgHex = "#22C084FC",
@@ -5906,7 +5943,7 @@ class MainActivity : Activity() {
         }
         pingBox.addView(makeLabel("⚡ PING", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
         val targetPingView = makeLabel(target0.latencyText, 12.8f, "#4CD08A", bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
+            typeface = metricTypeface()
             gravity = Gravity.CENTER
             setPadding(0, dp(3f), 0, dp(1f))
         }
@@ -5921,7 +5958,7 @@ class MainActivity : Activity() {
         }
         jitterBox.addView(makeLabel("〰 ${T("JitterLabel")}", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
         val targetJitterView = makeLabel(target0.jitterText, 12.8f, "#A78BFA", bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
+            typeface = metricTypeface()
             gravity = Gravity.CENTER
             setPadding(0, dp(3f), 0, dp(1f))
         }
@@ -5935,13 +5972,13 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5f) }
         }
         dlBox.addView(makeLabel("↓ ${T("DownLabel")}", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
-        val dlValText = makeLabel(String.format(Locale.US, "%.1f MB/s", target0.downMBps), 12.8f, "#38BDF8", bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
+        val dlValText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", target0.downMBps)), 12.8f, "#38BDF8", bold = true).apply {
+            typeface = metricTypeface()
             gravity = Gravity.CENTER
             setPadding(0, dp(3f), 0, dp(1f))
         }
-        val dlSubText = makeLabel(String.format(Locale.US, "%.1f Mbps", target0.downMBps * 8.0), 8.8f, txtMuted).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
+        val dlSubText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f Mbps", target0.downMBps * 8.0)), 8.8f, txtMuted).apply {
+            typeface = metricTypeface()
             gravity = Gravity.CENTER
         }
         dlBox.addView(dlValText); dlBox.addView(dlSubText)
@@ -5953,13 +5990,13 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         ulBox.addView(makeLabel("↑ ${T("UpLabel")}", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
-        val ulValText = makeLabel(String.format(Locale.US, "%.1f MB/s", target0.upMBps), 12.8f, "#FF9E2C", bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
+        val ulValText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", target0.upMBps)), 12.8f, "#FF9E2C", bold = true).apply {
+            typeface = metricTypeface()
             gravity = Gravity.CENTER
             setPadding(0, dp(3f), 0, dp(1f))
         }
-        val ulSubText = makeLabel(String.format(Locale.US, "%.1f Mbps", target0.upMBps * 8.0), 8.8f, txtMuted).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
+        val ulSubText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f Mbps", target0.upMBps * 8.0)), 8.8f, txtMuted).apply {
+            typeface = metricTypeface()
             gravity = Gravity.CENTER
         }
         ulBox.addView(ulValText); ulBox.addView(ulSubText)
@@ -6020,10 +6057,10 @@ class MainActivity : Activity() {
         var modalRunning = false
 
         fun updateGaugeUi(dl: Double, ul: Double) {
-            dlValText.text = String.format(Locale.US, "%.1f MB/s", dl)
-            dlSubText.text = String.format(Locale.US, "%.1f Mbps", dl * 8.0)
-            ulValText.text = String.format(Locale.US, "%.1f MB/s", ul)
-            ulSubText.text = String.format(Locale.US, "%.1f Mbps", ul * 8.0)
+            dlValText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", dl))
+            dlSubText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f Mbps", dl * 8.0))
+            ulValText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", ul))
+            ulSubText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f Mbps", ul * 8.0))
         }
 
         fun runModalQueue(queue: List<ServerProfile>) {
@@ -6795,8 +6832,8 @@ class MainActivity : Activity() {
                 item.openCount >= 4 -> Triple("#1FF59E0B", "#55F59E0B", "#FBBF24")
                 else -> Triple("#1FFB7185", "#55FB7185", "#FB7185")
             }
-            row.addView(makeChip("${item.openCount} / 6", scBg, scBd, scFg).apply {
-                typeface = android.graphics.Typeface.MONOSPACE
+            row.addView(makeChip(com.seyyedvpn.client.model.UiDigitLocalizer.digits("${item.openCount} / 6"), scBg, scBd, scFg).apply {
+                typeface = metricTypeface()
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
                 setPadding(dp(7f), dp(4f), dp(7f), dp(4f))
             })
@@ -6812,7 +6849,7 @@ class MainActivity : Activity() {
         val wPart = if (summary.usedWarp) " • ☁ WARP" else ""
         aiDetectedIpView.text = "🌐 ${summary.exitIp}$ccPart$wPart"
 
-        aiHeaderScorePill.text = "${summary.openCount} / 6 ${if (isFa) "آزاد" else "OPEN"}"
+        aiHeaderScorePill.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("${summary.openCount} / 6 ${if (isFa) "آزاد" else "OPEN"}")
         when {
             summary.openCount == 6 -> {
                 aiHeaderScorePill.background = makeRoundedBox("#1F10B981", "#5510B981", 11f)
@@ -7343,7 +7380,7 @@ class MainActivity : Activity() {
                 else -> txtMuted
             }
             col.addView(makeLabel("\u2066${p.pingDisplayLine}\u2069", 10.5f, pingCol, bold = true).apply {
-                typeface = android.graphics.Typeface.MONOSPACE
+                typeface = metricTypeface()
                 gravity = Gravity.START
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -8387,7 +8424,7 @@ class MainActivity : Activity() {
     }
 
     private fun formatSmartQuota(bytes: Long): String {
-        if (bytes <= 0L) return "\u200E0 MB\u200E"
+        if (bytes <= 0L) return "\u200E${com.seyyedvpn.client.model.UiDigitLocalizer.digits("0 MB")}\u200E"
         val kb = 1024.0
         val mb = 1048576.0
         val gb = 1073741824.0
@@ -8399,7 +8436,7 @@ class MainActivity : Activity() {
             bytes >= 1048576L -> "${trimQuotaNum(bytes / mb, 1)} MB"
             else -> "${trimQuotaNum((bytes / kb).coerceAtLeast(1.0), 0)} KB"
         }
-        return "\u200E$raw\u200E"
+        return "\u200E${com.seyyedvpn.client.model.UiDigitLocalizer.digits(raw)}\u200E"
     }
 
     private fun refreshCloudUsageOverviewAsync(showToast: Boolean = false) {
@@ -9045,7 +9082,7 @@ class MainActivity : Activity() {
         val light = settings.isLightTheme
 
         subSlotsPillView.text = if (isFa) {
-            "ظرفیت: ${dto.activeSubUsersCount} از ${dto.maxSubUsers}"
+            com.seyyedvpn.client.model.UiDigitLocalizer.digits("ظرفیت: ${dto.activeSubUsersCount} از ${dto.maxSubUsers}")
         } else {
             "Slots: ${dto.activeSubUsersCount} / ${dto.maxSubUsers}"
         }
@@ -9103,18 +9140,18 @@ class MainActivity : Activity() {
             if (isFa) "+ ${formatSmartQuota(dto.deletedSubsUsedBytes)} حذف‌شده"
             else "+ ${formatSmartQuota(dto.deletedSubsUsedBytes)} burned"
         } else {
-            if (isFa) "${dto.activeSubUsersCount} کاربر فعال"
+            if (isFa) com.seyyedvpn.client.model.UiDigitLocalizer.digits("${dto.activeSubUsersCount} کاربر فعال")
             else "${dto.activeSubUsersCount} active users"
         }
 
         val remSlots = (dto.maxSubUsers - dto.activeSubUsersCount).coerceAtLeast(0)
         subFreePoolValView.text = if (dto.isUnlimitedPlan) "∞" else formatSmartQuota(dto.maxAllocatableNewBytes)
-        subAllocatableHintView.text = if (isFa) "$remSlots ظرفیت خالی" else "$remSlots slots free"
+        subAllocatableHintView.text = if (isFa) com.seyyedvpn.client.model.UiDigitLocalizer.digits("$remSlots ظرفیت خالی") else "$remSlots slots free"
 
         val slotsFull = dto.activeSubUsersCount >= dto.maxSubUsers
         subOpenCreateModalBtn.alpha = if (slotsFull) 0.65f else 1.0f
         subOpenCreateModalBtn.text = if (slotsFull) {
-            if (isFa) "ظرفیت ساخت زیرمجموعه تکمیل است (${dto.activeSubUsersCount}/${dto.maxSubUsers})"
+            if (isFa) com.seyyedvpn.client.model.UiDigitLocalizer.digits("ظرفیت ساخت زیرمجموعه تکمیل است (${dto.activeSubUsersCount}/${dto.maxSubUsers})")
             else "Sub-User Slots Full (${dto.activeSubUsersCount}/${dto.maxSubUsers})"
         } else {
             if (isFa) "＋ ساخت کاربر زیرمجموعه جدید" else "＋ Create New Sub-User"
@@ -9304,10 +9341,10 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
             }
             qNumsWrap.addView(makeLabel("${formatSmartQuota(su.usedBytes)} / ${formatSmartQuota(su.quotaBytes)}", 10.8f, txtPrimary, bold = true).apply {
-                typeface = android.graphics.Typeface.MONOSPACE
+                typeface = metricTypeface()
             })
-            qNumsWrap.addView(makeLabel("${trimQuotaNum(pct, 1)}%", 9.4f, barColor, bold = true).apply {
-                typeface = android.graphics.Typeface.MONOSPACE
+            qNumsWrap.addView(makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits("${trimQuotaNum(pct, 1)}%"), 9.4f, barColor, bold = true).apply {
+                typeface = metricTypeface()
                 background = makeRoundedBox(statusBg, "#00000000", 5f)
                 setPadding(dp(5f), dp(1f), dp(5f), dp(1f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -9341,7 +9378,7 @@ class MainActivity : Activity() {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     })
                     addView(makeLabel(valStr, 9.8f, valHex, bold = true).apply {
-                        typeface = android.graphics.Typeface.MONOSPACE
+                        typeface = metricTypeface()
                         layoutDirection = View.LAYOUT_DIRECTION_LTR
                     })
                 }
@@ -9605,7 +9642,7 @@ class MainActivity : Activity() {
         val presetChips = ArrayList<Pair<Double, TextView>>()
         for ((idx, pair) in presetValues.withIndex()) {
             val (pNum, pStr) = pair
-            val chip = makeChip("$pStr GB", bgInput, borderCol, txtSecondary).apply {
+            val chip = makeChip(com.seyyedvpn.client.model.UiDigitLocalizer.digits("$pStr GB"), bgInput, borderCol, txtSecondary).apply {
                 gravity = Gravity.CENTER
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f)
                 setPadding(dp(4f), dp(6f), dp(4f), dp(6f))
@@ -9635,7 +9672,8 @@ class MainActivity : Activity() {
         modalCard.addView(livePreviewTxt)
 
         fun updatePresetHighlightAndPreview() {
-            val gbVal = modalQuotaInput.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull() ?: 0.0
+            val gbVal = com.seyyedvpn.client.model.UiDigitLocalizer.toAsciiDigits(modalQuotaInput.text?.toString())
+                .trim().replace(',', '.').toDoubleOrNull() ?: 0.0
             for ((pNum, chip) in presetChips) {
                 val active = kotlin.math.abs(gbVal - pNum) < 0.01
                 if (active) {
@@ -9769,7 +9807,8 @@ class MainActivity : Activity() {
             val uname = modalUserInput.text?.toString()?.trim()?.lowercase().orEmpty()
             val pwd = modalPassInput.text?.toString()?.trim().orEmpty()
             val note = modalNoteInput.text?.toString()?.trim().orEmpty()
-            val quotaGb = modalQuotaInput.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+            val quotaGb = com.seyyedvpn.client.model.UiDigitLocalizer.toAsciiDigits(modalQuotaInput.text?.toString())
+                .trim().replace(',', '.').toDoubleOrNull()
             if (quotaGb == null || quotaGb < 0.1) {
                 toast(if (isFa) "لطفاً حجم معتبر به گیگابایت (مثلاً 10) وارد کنید" else "Enter a valid GB quota (e.g. 10)")
                 return@setOnClickListener

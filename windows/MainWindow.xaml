@@ -177,14 +177,12 @@
                                     <TextBlock x:Name="HomeAccountQuotaText"
                                                Text="0.00 GB / ∞"
                                                Foreground="{DynamicResource ThemeTextSecondary}"
-                                               FontFamily="Consolas"
                                                FontSize="11"
-                                               FontWeight="SemiBold"
+                                               FontWeight="Bold"
                                                HorizontalAlignment="Left"/>
                                     <TextBlock x:Name="HomeAccountPctText"
                                                Text=""
                                                Foreground="{DynamicResource ThemeTextMuted}"
-                                               FontFamily="Consolas"
                                                FontSize="10.5"
                                                FontWeight="Bold"
                                                HorizontalAlignment="Right"/>
@@ -282,9 +280,8 @@
                                     <TextBlock x:Name="TimerText"
                                                Text="00:00:00"
                                                FlowDirection="LeftToRight"
-                                               FontFamily="Consolas"
                                                Foreground="{DynamicResource ThemeTextPrimary}"
-                                               FontSize="36"
+                                               FontSize="35"
                                                FontWeight="ExtraBold"
                                                HorizontalAlignment="Center"/>
                                 </Border>
@@ -438,7 +435,7 @@
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="Download" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.5"/>
-                                            <TextBlock x:Name="DownSpeedText" Text="0.0 KB/s" Foreground="{DynamicResource ThemeTextPrimary}" FontFamily="Consolas" FontSize="13" FontWeight="Bold"/>
+                                            <TextBlock x:Name="DownSpeedText" Text="0.0 KB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" FontWeight="Bold"/>
                                         </StackPanel>
                                     </StackPanel>
 
@@ -450,7 +447,7 @@
                                         </Border>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Text="Upload" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.5"/>
-                                            <TextBlock x:Name="UpSpeedText" Text="0.0 KB/s" Foreground="{DynamicResource ThemeTextPrimary}" FontFamily="Consolas" FontSize="13" FontWeight="Bold"/>
+                                            <TextBlock x:Name="UpSpeedText" Text="0.0 KB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" FontWeight="Bold"/>
                                         </StackPanel>
                                     </StackPanel>
                                 </Grid>
@@ -787,8 +784,8 @@
                                         <TextBlock x:Name="TotalTrafficText"
                                                    Text="0.0 MB"
                                                    Foreground="{DynamicResource ThemeTextMuted}"
-                                                   FontFamily="Consolas"
                                                    FontSize="10.8"
+                                                   FontWeight="SemiBold"
                                                    VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </StackPanel>
@@ -812,7 +809,6 @@
                                         <TextBlock x:Name="HomeLivePingText"
                                                    Text="تست پینگ"
                                                    Foreground="#A78BFA"
-                                                   FontFamily="Consolas"
                                                    FontSize="11.2"
                                                    FontWeight="ExtraBold"
                                                    VerticalAlignment="Center"/>
@@ -967,7 +963,7 @@
 
                                     <StackPanel Grid.Column="0" HorizontalAlignment="Center">
                                         <TextBlock Text="↙ Download" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.2" HorizontalAlignment="Center"/>
-                                        <TextBlock x:Name="ConnHeroDownText" Text="0.0 MB/s" Foreground="{DynamicResource ThemeTextPrimary}" FontFamily="Consolas" FontSize="12.8" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                        <TextBlock x:Name="ConnHeroDownText" Text="0.0 MB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="12.5" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
                                     </StackPanel>
 
                                     <Border Grid.Column="1" Width="1" Background="{DynamicResource ThemeBorder}" Margin="0,3"/>
@@ -988,7 +984,7 @@
                                                 <controls:SignalBarsBadge x:Name="ConnHeroSignal" LatencyMs="120" Width="14" Height="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
                                                 <TextBlock Text="Ping ↻" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="10.2" FontWeight="SemiBold"/>
                                             </StackPanel>
-                                            <TextBlock x:Name="ConnHeroPingText" Text="تست پینگ" Foreground="#4CD08A" FontFamily="Consolas" FontSize="12.5" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                            <TextBlock x:Name="ConnHeroPingText" Text="تست پینگ" FlowDirection="LeftToRight" Foreground="#4CD08A" FontSize="12.2" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
                                         </StackPanel>
                                     </Border>
 
@@ -996,7 +992,7 @@
 
                                     <StackPanel Grid.Column="4" HorizontalAlignment="Center">
                                         <TextBlock Text="↗ Upload" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.2" HorizontalAlignment="Center"/>
-                                        <TextBlock x:Name="ConnHeroUpText" Text="0.0 MB/s" Foreground="{DynamicResource ThemeTextPrimary}" FontFamily="Consolas" FontSize="12.8" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                        <TextBlock x:Name="ConnHeroUpText" Text="0.0 MB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="12.5" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </Grid>
 
@@ -1303,7 +1299,6 @@
                                             <TextBlock Text="{Binding PingDisplayLine}"
                                                        FlowDirection="LeftToRight"
                                                        HorizontalAlignment="Left"
-                                                       FontFamily="Consolas"
                                                        FontSize="10.5"
                                                        FontWeight="SemiBold"
                                                        TextTrimming="CharacterEllipsis"
@@ -1501,7 +1496,7 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="{Binding UsageText}" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextSecondary}" FontFamily="Consolas" FontSize="11"/>
+                                                <TextBlock Grid.Column="0" Text="{Binding UsageText}" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="11" FontWeight="SemiBold"/>
                                                 <TextBlock Grid.Column="2" Text="{Binding ExpiryText}" FlowDirection="LeftToRight" Foreground="#A78BFA" FontSize="11" FontWeight="Bold"/>
                                             </Grid>
                                             <ProgressBar Minimum="0" Maximum="100" Value="{Binding UsagePercent, Mode=OneWay}" Height="5" Background="{DynamicResource ThemeBgInput}" Foreground="#7C5CFC" BorderThickness="0"/>
@@ -1590,7 +1585,6 @@
                                            Text="AI RADAR"
                                            FlowDirection="LeftToRight"
                                            Foreground="#A78BFA"
-                                           FontFamily="Consolas"
                                            FontSize="10.5"
                                            FontWeight="ExtraBold"/>
                             </Border>
@@ -1715,7 +1709,7 @@
                                                             </Grid.ColumnDefinitions>
                                                             <controls:CountryFlagBadge Grid.Column="0" CountryCode="{Binding CountryCode}" IsCircular="False" Width="32" Height="21" Margin="0,0,9,0" VerticalAlignment="Center"/>
                                                             <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                                            <TextBlock Grid.Column="2" Text="{Binding LatencyText}" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontFamily="Consolas" FontSize="10.2" VerticalAlignment="Center"/>
+                                                            <TextBlock Grid.Column="2" Text="{Binding LatencyText}" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.2" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                                         </Grid>
                                                     </DataTemplate>
                                                 </ListBox.ItemTemplate>
@@ -2034,7 +2028,6 @@
                                                             <TextBlock Text="{Binding ScoreBadgeText}"
                                                                        FlowDirection="LeftToRight"
                                                                        Foreground="{Binding ScoreFgBrush}"
-                                                                       FontFamily="Consolas"
                                                                        FontSize="10.5"
                                                                        FontWeight="ExtraBold"/>
                                                         </Border>
@@ -3054,7 +3047,6 @@
                                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" FlowDirection="LeftToRight" VerticalAlignment="Center">
                                                                     <TextBlock Text="{Binding QuotaLine}"
                                                                                Foreground="{DynamicResource ThemeTextPrimary}"
-                                                                               FontFamily="Consolas"
                                                                                FontSize="11.2"
                                                                                FontWeight="ExtraBold"
                                                                                VerticalAlignment="Center"/>
@@ -3065,7 +3057,6 @@
                                                                             VerticalAlignment="Center">
                                                                         <TextBlock Text="{Binding PercentBadge}"
                                                                                    Foreground="{Binding BarColorHex}"
-                                                                                   FontFamily="Consolas"
                                                                                    FontSize="9.6"
                                                                                    FontWeight="ExtraBold"/>
                                                                     </Border>
@@ -3089,13 +3080,13 @@
                                                                 <Border Grid.Column="0" CornerRadius="7" Background="{DynamicResource ThemeBgCard}" Padding="7,4">
                                                                     <Grid>
                                                                         <TextBlock Text="{Binding AndroidLabel}" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.4" FontWeight="SemiBold"/>
-                                                                        <TextBlock Text="{Binding AndroidUsageText}" FlowDirection="LeftToRight" HorizontalAlignment="Right" Foreground="#FFA640" FontFamily="Consolas" FontSize="10" FontWeight="Bold"/>
+                                                                        <TextBlock Text="{Binding AndroidUsageText}" FlowDirection="LeftToRight" HorizontalAlignment="Right" Foreground="#FFA640" FontSize="10" FontWeight="Bold"/>
                                                                     </Grid>
                                                                 </Border>
                                                                 <Border Grid.Column="2" CornerRadius="7" Background="{DynamicResource ThemeBgCard}" Padding="7,4">
                                                                     <Grid>
                                                                         <TextBlock Text="{Binding WindowsLabel}" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.4" FontWeight="SemiBold"/>
-                                                                        <TextBlock Text="{Binding WindowsUsageText}" FlowDirection="LeftToRight" HorizontalAlignment="Right" Foreground="#4895EF" FontFamily="Consolas" FontSize="10" FontWeight="Bold"/>
+                                                                        <TextBlock Text="{Binding WindowsUsageText}" FlowDirection="LeftToRight" HorizontalAlignment="Right" Foreground="#4895EF" FontSize="10" FontWeight="Bold"/>
                                                                     </Grid>
                                                                 </Border>
                                                             </Grid>
@@ -3931,8 +3922,8 @@
                                                             Click="SyncAccount_Click"/>
                                                 </Grid>
 
-                                                <!-- Smart Scaled Quota + Remaining Days -->
-                                                <Grid Margin="0,0,0,5">
+                                                <!-- Smart Scaled Quota + Separated Remaining Days Pill (Zero Collision!) -->
+                                                <Grid Margin="0,0,0,6">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
@@ -3943,17 +3934,25 @@
                                                                FlowDirection="LeftToRight"
                                                                HorizontalAlignment="Left"
                                                                Foreground="{DynamicResource ThemeTextSecondary}"
-                                                               FontFamily="Consolas"
                                                                FontSize="10.5"
                                                                FontWeight="Bold"
-                                                               VerticalAlignment="Center"/>
-                                                    <TextBlock x:Name="DrawerExpiryMiniText"
-                                                               Grid.Column="1"
-                                                               Text="فعال"
-                                                               Foreground="#34D399"
-                                                               FontSize="9.5"
-                                                               FontWeight="Bold"
-                                                               VerticalAlignment="Center"/>
+                                                               VerticalAlignment="Center"
+                                                               Margin="0,0,8,0"/>
+                                                    <Border x:Name="DrawerExpiryMiniPill"
+                                                            Grid.Column="1"
+                                                            CornerRadius="6"
+                                                            Background="#182ACC8A"
+                                                            BorderBrush="#3D2ACC8A"
+                                                            BorderThickness="1"
+                                                            Padding="6,1.5"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock x:Name="DrawerExpiryMiniText"
+                                                                   Text="فعال"
+                                                                   Foreground="#34D399"
+                                                                   FontSize="9.2"
+                                                                   FontWeight="Bold"
+                                                                   VerticalAlignment="Center"/>
+                                                    </Border>
                                                 </Grid>
 
                                                 <!-- Sleek Rounded Quota Bar -->
@@ -4063,7 +4062,7 @@
                                                     </Border>
                                                     <TextBlock x:Name="MenuServersLbl" Grid.Column="2" Text="لیست کشورها و سرورها" FontSize="11.8" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                     <Border Grid.Column="3" CornerRadius="6" Background="#1C38BDF8" BorderBrush="#4038BDF8" BorderThickness="1" Padding="5.5,1" VerticalAlignment="Center">
-                                                        <TextBlock x:Name="DrawerServersCountText" Text="0" FlowDirection="LeftToRight" Foreground="#38BDF8" FontFamily="Consolas" FontSize="9.5" FontWeight="ExtraBold"/>
+                                                        <TextBlock x:Name="DrawerServersCountText" Text="0" FlowDirection="LeftToRight" Foreground="#38BDF8" FontSize="9.5" FontWeight="ExtraBold"/>
                                                     </Border>
                                                 </Grid>
                                             </Button>
@@ -4133,7 +4132,7 @@
                                                     </Border>
                                                     <TextBlock x:Name="MenuSubUsersLbl" Grid.Column="2" Text="مدیریت کاربران زیرمجموعه" FontSize="11.8" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                     <Border x:Name="DrawerSubUsersPill" Grid.Column="3" CornerRadius="6" Background="#20C084FC" BorderBrush="#48C084FC" BorderThickness="1" Padding="5.5,1" VerticalAlignment="Center">
-                                                        <TextBlock x:Name="DrawerSubUsersSlotText" Text="PRO" FlowDirection="LeftToRight" Foreground="#A855F7" FontFamily="Consolas" FontSize="8.9" FontWeight="ExtraBold"/>
+                                                        <TextBlock x:Name="DrawerSubUsersSlotText" Text="PRO" FlowDirection="LeftToRight" Foreground="#A855F7" FontSize="8.9" FontWeight="ExtraBold"/>
                                                     </Border>
                                                 </Grid>
                                             </Button>
@@ -4399,7 +4398,7 @@
                                             Padding="5,8">
                                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                             <TextBlock Text="⚡ PING" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.2" FontWeight="Bold" HorizontalAlignment="Center"/>
-                                            <TextBlock x:Name="SpeedTargetPingText" Text="— ms" Foreground="#4CD08A" FontFamily="Consolas" FontSize="13" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,2"/>
+                                            <TextBlock x:Name="SpeedTargetPingText" Text="— ms" Foreground="#4CD08A" FontSize="13" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,2"/>
                                             <TextBlock Text="Latency" Foreground="{DynamicResource ThemeTextMuted}" FontSize="8.8" HorizontalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
@@ -4412,7 +4411,7 @@
                                             Padding="5,8">
                                         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                             <TextBlock x:Name="SpeedJitterLabelText" Text="〰 JITTER" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.2" FontWeight="Bold" HorizontalAlignment="Center"/>
-                                            <TextBlock x:Name="SpeedTargetJitterText" Text="—" Foreground="#A78BFA" FontFamily="Consolas" FontSize="13" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,2"/>
+                                            <TextBlock x:Name="SpeedTargetJitterText" Text="—" Foreground="#A78BFA" FontSize="13" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,2"/>
                                             <TextBlock Text="Stability" Foreground="{DynamicResource ThemeTextMuted}" FontSize="8.8" HorizontalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
@@ -4428,8 +4427,8 @@
                                                 <TextBlock Text="↓ " Foreground="#38BDF8" FontSize="10.2" FontWeight="ExtraBold"/>
                                                 <TextBlock x:Name="SpeedDownLabelText" Text="DOWNLOAD" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.2" FontWeight="Bold"/>
                                             </StackPanel>
-                                            <TextBlock x:Name="SpeedDownValueText" Text="0.0 MB/s" Foreground="#38BDF8" FontFamily="Consolas" FontSize="13" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,2"/>
-                                            <TextBlock x:Name="SpeedDownSubText" Text="0.0 Mbps" Foreground="{DynamicResource ThemeTextMuted}" FontFamily="Consolas" FontSize="9" HorizontalAlignment="Center"/>
+                                            <TextBlock x:Name="SpeedDownValueText" Text="0.0 MB/s" Foreground="#38BDF8" FontSize="13" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,2"/>
+                                            <TextBlock x:Name="SpeedDownSubText" Text="0.0 Mbps" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9" HorizontalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
 
@@ -4444,8 +4443,8 @@
                                                 <TextBlock Text="↑ " Foreground="#FF9E2C" FontSize="10.2" FontWeight="ExtraBold"/>
                                                 <TextBlock x:Name="SpeedUpLabelText" Text="UPLOAD" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9.2" FontWeight="Bold"/>
                                             </StackPanel>
-                                            <TextBlock x:Name="SpeedUpValueText" Text="0.0 MB/s" Foreground="#FF9E2C" FontFamily="Consolas" FontSize="13" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,2"/>
-                                            <TextBlock x:Name="SpeedUpSubText" Text="0.0 Mbps" Foreground="{DynamicResource ThemeTextMuted}" FontFamily="Consolas" FontSize="9" HorizontalAlignment="Center"/>
+                                            <TextBlock x:Name="SpeedUpValueText" Text="0.0 MB/s" Foreground="#FF9E2C" FontSize="13" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,4,0,2"/>
+                                            <TextBlock x:Name="SpeedUpSubText" Text="0.0 Mbps" Foreground="{DynamicResource ThemeTextMuted}" FontSize="9" HorizontalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
                                 </Grid>

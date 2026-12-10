@@ -1,6 +1,68 @@
 package com.seyyedvpn.client.model
 
+import java.util.Locale
 import java.util.UUID
+
+object UiDigitLocalizer {
+    @Volatile
+    var isPersianUi: Boolean = true
+
+    fun digits(input: String?): String {
+        if (input.isNullOrEmpty() || !isPersianUi) return input ?: ""
+        val chars = input.toCharArray()
+        for (i in chars.indices) {
+            val c = chars[i]
+            when {
+                c in '0'..'9' -> chars[i] = ('۰'.code + (c.code - '0'.code)).toChar()
+                c == '%' -> chars[i] = '٪'
+            }
+        }
+        return String(chars)
+    }
+
+    fun smartTitleDigits(input: String?): String {
+        if (input.isNullOrEmpty() || !isPersianUi) return input ?: ""
+        val sb = StringBuilder(input.length)
+        var i = 0
+        while (i < input.length) {
+            if (input[i] in '0'..'9') {
+                val attachedStart = i > 0 && isAsciiLetter(input[i - 1])
+                var j = i
+                while (j < input.length && (input[j] in '0'..'9' || input[j] == '.')) j++
+                val attachedEnd = j < input.length && isAsciiLetter(input[j])
+                for (k in i until j) {
+                    val c = input[k]
+                    if (!attachedStart && !attachedEnd && c in '0'..'9') {
+                        sb.append(('۰'.code + (c.code - '0'.code)).toChar())
+                    } else {
+                        sb.append(c)
+                    }
+                }
+                i = j
+            } else {
+                sb.append(input[i])
+                i++
+            }
+        }
+        return sb.toString()
+    }
+
+    fun toAsciiDigits(input: String?): String {
+        if (input.isNullOrEmpty()) return ""
+        val chars = input.toCharArray()
+        for (i in chars.indices) {
+            val c = chars[i]
+            when {
+                c in '۰'..'۹' -> chars[i] = ('0'.code + (c.code - '۰'.code)).toChar()
+                c in '٠'..'٩' -> chars[i] = ('0'.code + (c.code - '٠'.code)).toChar()
+                c == '٫' || c == '،' -> chars[i] = '.'
+            }
+        }
+        return String(chars)
+    }
+
+    private fun isAsciiLetter(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z'
+}
 
 data class AccountQuota(
     val appUsername: String = "",
@@ -167,13 +229,13 @@ data class ServerProfile(
     var isSpeedTesting: Boolean = false
 ) {
     val jitterText: String
-        get() = if (jitterMs >= 0) "$jitterMs ms" else "—"
+        get() = if (jitterMs >= 0) UiDigitLocalizer.digits("$jitterMs ms") else "—"
 
     val hasSpeedBadge: Boolean
         get() = downMBps > 0.0 || upMBps > 0.0
 
     val speedBadgeText: String
-        get() = if (hasSpeedBadge) String.format(java.util.Locale.US, "↓%.1f ↑%.1f MB/s", downMBps, upMBps) else ""
+        get() = if (hasSpeedBadge) UiDigitLocalizer.digits(String.format(Locale.US, "↓%.1f ↑%.1f MB/s", downMBps, upMBps)) else ""
 
     val speedBtnText: String
         get() = if (isSpeedTesting) "⏳" else "⏱"
@@ -181,19 +243,19 @@ data class ServerProfile(
     val pingDisplayLine: String
         get() {
             if (isSpeedTesting) {
-                return String.format(java.util.Locale.US, "Testing... ↓%.1f ↑%.1f", downMBps, upMBps)
+                return UiDigitLocalizer.digits(String.format(Locale.US, "Testing... ↓%.1f ↑%.1f", downMBps, upMBps))
             }
             if (hasSpeedBadge && latencyMs > 0) {
-                return String.format(java.util.Locale.US, "%d ms • ↓%.1f ↑%.1f MB/s", latencyMs, downMBps, upMBps)
+                return UiDigitLocalizer.digits(String.format(Locale.US, "%d ms • ↓%.1f ↑%.1f MB/s", latencyMs, downMBps, upMBps))
             }
             val pingPart = when {
                 latencyMs == -2 -> "Ping: ..."
-                latencyMs == -1 -> "$protocolBadge • Ready"
+                latencyMs == -1 -> "$protocolBadge • ${if (UiDigitLocalizer.isPersianUi) "آماده" else "Ready"}"
                 latencyMs == 0 -> "Ping: Timeout"
-                else -> "Ping: $latencyMs ms"
+                else -> UiDigitLocalizer.digits("Ping: $latencyMs ms")
             }
             return if (hasSpeedBadge) {
-                String.format(java.util.Locale.US, "↓%.1f ↑%.1f MB/s", downMBps, upMBps)
+                UiDigitLocalizer.digits(String.format(Locale.US, "↓%.1f ↑%.1f MB/s", downMBps, upMBps))
             } else pingPart
         }
 
@@ -222,7 +284,7 @@ data class ServerProfile(
             latencyMs == -2 -> "..."
             latencyMs == -1 -> "—"
             latencyMs == 0 -> "Timeout"
-            else -> "$latencyMs ms"
+            else -> UiDigitLocalizer.digits("$latencyMs ms")
         }
 }
 
@@ -249,31 +311,43 @@ data class SubscriptionItem(
             val used = uploadBytes + downloadBytes
             return when {
                 totalBytes > 0L -> "${formatBytes(used)} / ${formatBytes(totalBytes)}"
-                used > 0L -> "${formatBytes(used)}"
-                else -> "$serverCount servers"
+                used > 0L -> formatBytes(used)
+                else -> if (UiDigitLocalizer.isPersianUi) "${UiDigitLocalizer.digits(serverCount.toString())} سرور" else "$serverCount servers"
             }
         }
 
     val expiryText: String
         get() {
-            if (expireUnix <= 0L) return "No Expiry"
+            val fa = UiDigitLocalizer.isPersianUi
+            if (expireUnix <= 0L) return if (fa) "بدون انقضا" else "No Expiry"
             val diffMs = (expireUnix * 1000L) - System.currentTimeMillis()
-            if (diffMs < 0) return "Expired"
+            if (diffMs < 0) return if (fa) "منقضی شده" else "Expired"
             val days = (diffMs / (1000L * 3600L * 24L)).toInt() + 1
-            return "$days days left"
+            return if (fa) "${UiDigitLocalizer.digits(days.toString())} روز باقی‌مانده" else "$days days left"
         }
 
     companion object {
         fun formatBytes(bytes: Long): String {
-            if (bytes < 1024L) return "$bytes B"
-            val kb = bytes / 1024.0
-            if (kb < 1024.0) return String.format("%.1f KB", kb)
-            val mb = kb / 1024.0
-            if (mb < 1024.0) return String.format("%.1f MB", mb)
-            val gb = mb / 1024.0
-            if (gb < 1024.0) return String.format("%.2f GB", gb)
-            val tb = gb / 1024.0
-            return String.format("%.2f TB", tb)
+            val raw = when {
+                bytes < 1024L -> "$bytes B"
+                else -> {
+                    val kb = bytes / 1024.0
+                    if (kb < 1024.0) String.format(Locale.US, "%.1f KB", kb)
+                    else {
+                        val mb = kb / 1024.0
+                        if (mb < 1024.0) String.format(Locale.US, "%.1f MB", mb)
+                        else {
+                            val gb = mb / 1024.0
+                            if (gb < 1000.0) String.format(Locale.US, "%.2f GB", gb)
+                            else {
+                                val tb = gb / 1024.0
+                                String.format(Locale.US, "%.2f TB", tb)
+                            }
+                        }
+                    }
+                }
+            }
+            return UiDigitLocalizer.digits(raw)
         }
     }
 }

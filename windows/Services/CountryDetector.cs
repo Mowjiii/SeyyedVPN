@@ -309,7 +309,7 @@ public static partial class CountryDetector
             string custom = GetAdminName(p, isFa);
             if (!string.IsNullOrWhiteSpace(custom))
             {
-                p.Name = custom;
+                p.Name = isFa ? UiDigitLocalizer.SmartTitleDigits(custom) : custom;
                 continue;
             }
 
