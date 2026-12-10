@@ -2376,18 +2376,29 @@ async def client_update_check(platform: str = "windows", version_code: int = 100
         return {"has_update": False, "announcements": [dict(a) for a in ann]}
 
     portable_dl = ""
+    gh_dl = ""
+    gh_portable_dl = ""
+    v_name = rel["version_name"]
+    v_code = rel["version_code"]
+    gh_base = f"https://github.com/Mowjiii/SeyyedVPN/releases/download/v{v_name}"
     if plat == "windows":
-        port_fname = f"SeyyedVPN-Portable-v{rel['version_name']}-code{rel['version_code']}.exe"
+        port_fname = f"SeyyedVPN-Portable-v{v_name}-code{v_code}.exe"
         if (DOWNLOADS_DIR / port_fname).exists() and (DOWNLOADS_DIR / port_fname).stat().st_size > 1_000_000:
             portable_dl = f"{PUBLIC_BASE_URL}/downloads/{port_fname}"
+        gh_dl = f"{gh_base}/SeyyedVPN-Setup-v{v_name}-code{v_code}.exe"
+        gh_portable_dl = f"{gh_base}/SeyyedVPN-Portable-v{v_name}-code{v_code}.exe"
+    elif plat == "android":
+        gh_dl = f"{gh_base}/SeyyedVPN-Android-arm64-v{v_name}-code{v_code}.apk"
 
     return {
         "has_update": True,
         "is_force": bool(rel["is_force"]),
-        "version_name": rel["version_name"],
-        "version_code": rel["version_code"],
+        "version_name": v_name,
+        "version_code": v_code,
         "download_url": rel["download_url"],
         "portable_download_url": portable_dl or rel["download_url"],
+        "github_download_url": gh_dl,
+        "github_portable_download_url": gh_portable_dl,
         "changelog_fa": rel["changelog_fa"],
         "changelog_en": rel["changelog_en"],
         "announcements": [dict(a) for a in ann]

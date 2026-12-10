@@ -184,10 +184,30 @@ data class UpdateCheckInfo(
     val versionName: String = "",
     val versionCode: Int = 0,
     val downloadUrl: String = "",
+    val githubDownloadUrl: String = "",
     val changelogFa: String = "",
     val changelogEn: String = "",
     val announcements: List<AnnouncementItem> = emptyList()
-)
+) {
+    fun resolveSiteUrl(): String {
+        if (downloadUrl.isNotBlank()) return downloadUrl.trim()
+        if (versionName.isNotBlank() && versionCode > 0) {
+            return "https://api.itcenter.blog/downloads/SeyyedVPN-android-v$versionName-code$versionCode.apk"
+        }
+        return ""
+    }
+
+    fun resolveGithubUrl(supportsArm64: Boolean): String {
+        if (!supportsArm64 && versionName.isNotBlank() && versionCode > 0) {
+            return "https://github.com/Mowjiii/SeyyedVPN/releases/download/v$versionName/SeyyedVPN-Android-universal-v$versionName-code$versionCode.apk"
+        }
+        if (githubDownloadUrl.isNotBlank()) return githubDownloadUrl.trim()
+        if (versionName.isNotBlank() && versionCode > 0) {
+            return "https://github.com/Mowjiii/SeyyedVPN/releases/download/v$versionName/SeyyedVPN-Android-arm64-v$versionName-code$versionCode.apk"
+        }
+        return ""
+    }
+}
 
 data class ServerProfile(
     var id: String = UUID.randomUUID().toString().replace("-", ""),

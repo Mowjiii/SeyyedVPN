@@ -4879,28 +4879,76 @@
                     </Grid>
 
                     <!-- ===================================================================== -->
-                    <!-- IN-APP AUTO-UPDATE OVERLAY                                            -->
+                    <!-- IN-APP DUAL-SOURCE AUTO-UPDATE OVERLAY (SITE + GITHUB)                -->
                     <!-- ===================================================================== -->
                     <Grid x:Name="UpdateOverlay"
                           Background="#F2040812"
                           Visibility="Collapsed">
                         <Border VerticalAlignment="Center"
-                                Margin="24"
+                                Margin="20"
                                 CornerRadius="22"
                                 Background="#101A2D"
                                 BorderBrush="#7C5CFC"
                                 BorderThickness="1.8"
-                                Padding="22">
+                                Padding="20,18">
                             <StackPanel>
                                 <TextBlock x:Name="UpdateTitleText" Text="🚀 نسخه جدید SeyyedVPN منتشر شد!" Foreground="#A78BFA" FontSize="15.5" FontWeight="ExtraBold" Margin="0,0,0,6"/>
-                                <TextBlock x:Name="UpdateVersionBadge" Text="v2.2.0" FlowDirection="LeftToRight" Foreground="#FFFFFF" FontSize="13" FontWeight="Bold" Margin="0,0,0,8"/>
-                                <TextBlock x:Name="UpdateChangelogText" Foreground="#CBD5E1" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                                <TextBlock x:Name="UpdateForceNotice" Text="این بروزرسانی اجباری است؛ برای ادامه استفاده لطفاً نصب کنید." Foreground="#FCA5A5" FontSize="11.5" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,12" Visibility="Collapsed"/>
-                                <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Value="0" Height="7" Background="#080E1A" Foreground="#7C5CFC" BorderThickness="0" Margin="0,0,0,14" Visibility="Collapsed"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Button x:Name="UpdateLaterBtn" Content="فعلاً نه" Style="{StaticResource FlatActionButton}" Margin="0,0,8,0" Click="DismissOptionalUpdate_Click"/>
-                                    <Button x:Name="UpdateNowBtn" Content="دانلود و نصب خودکار" Style="{StaticResource GoldPrimaryButton}" Click="DownloadAndInstallUpdate_Click"/>
-                                </StackPanel>
+                                <Border HorizontalAlignment="Left" CornerRadius="9" Background="#1E6366F1" BorderBrush="#4D818CF8" BorderThickness="1" Padding="10,3.5" Margin="0,0,0,10">
+                                    <TextBlock x:Name="UpdateVersionBadge" Text="v3.5.6 (356)" FlowDirection="LeftToRight" Foreground="#C4B5FD" FontSize="12" FontWeight="Bold"/>
+                                </Border>
+                                <TextBlock x:Name="UpdateChangelogText" Foreground="#CBD5E1" FontSize="12.3" LineHeight="19" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <Border x:Name="UpdateForceBanner" CornerRadius="10" Background="#1FEF4444" BorderBrush="#44EF4444" BorderThickness="1" Padding="10,7" Margin="0,0,0,11" Visibility="Collapsed">
+                                    <TextBlock x:Name="UpdateForceNotice" Text="این بروزرسانی اجباری است؛ برای ادامه استفاده لطفاً نصب کنید." Foreground="#FCA5A5" FontSize="11.4" FontWeight="Bold" TextWrapping="Wrap"/>
+                                </Border>
+
+                                <Border CornerRadius="11" Background="#141E33" BorderBrush="#26334D" BorderThickness="1" Padding="10,7" Margin="0,0,0,10">
+                                    <TextBlock x:Name="UpdateSmartHintText" Text="⚡ در حال بررسی سرعت دانلود از سایت و گیت‌هاب..." Foreground="#93C5FD" FontSize="11.2" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                </Border>
+
+                                <Grid Margin="0,0,0,11">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border x:Name="UpdateSiteCard"
+                                            Grid.Column="0"
+                                            CornerRadius="14"
+                                            Background="#17243D"
+                                            BorderBrush="#10B981"
+                                            BorderThickness="1.5"
+                                            Padding="11,10"
+                                            Cursor="Hand"
+                                            MouseLeftButtonUp="DownloadUpdateFromSite_Click">
+                                        <StackPanel>
+                                            <TextBlock x:Name="UpdateSiteBtnTitle" Text="🌐 دانلود از سایت" Foreground="#FFFFFF" FontSize="12.6" FontWeight="ExtraBold" HorizontalAlignment="Center"/>
+                                            <TextBlock x:Name="UpdateSiteMetaText" Text="سرور مستقیم • بررسی..." Foreground="#6EE7B7" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border x:Name="UpdateGithubCard"
+                                            Grid.Column="2"
+                                            CornerRadius="14"
+                                            Background="#17223B"
+                                            BorderBrush="#6366F1"
+                                            BorderThickness="1.5"
+                                            Padding="11,10"
+                                            Cursor="Hand"
+                                            MouseLeftButtonUp="DownloadUpdateFromGithub_Click">
+                                        <StackPanel>
+                                            <TextBlock x:Name="UpdateGithubBtnTitle" Text="🐙 دانلود از گیت‌هاب" Foreground="#FFFFFF" FontSize="12.6" FontWeight="ExtraBold" HorizontalAlignment="Center"/>
+                                            <TextBlock x:Name="UpdateGithubMetaText" Text="GitHub CDN • بررسی..." Foreground="#C4B5FD" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <TextBlock x:Name="UpdateProgressStatusText" Foreground="#6EE7B7" FontSize="11.2" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"/>
+                                <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Value="0" Height="8" Background="#080E1A" Foreground="#7C5CFC" BorderThickness="0" Margin="0,0,0,12" Visibility="Collapsed"/>
+
+                                <Grid>
+                                    <Button x:Name="UpdateLaterBtn" Content="فعلاً نه" HorizontalAlignment="Stretch" Style="{StaticResource FlatActionButton}" Padding="14,9" Click="DismissOptionalUpdate_Click"/>
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </Grid>

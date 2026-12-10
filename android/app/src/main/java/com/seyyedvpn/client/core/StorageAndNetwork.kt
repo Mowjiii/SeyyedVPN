@@ -859,8 +859,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 355
-    const val CURRENT_VERSION_NAME = "3.5.5"
+    const val CURRENT_VERSION_CODE = 356
+    const val CURRENT_VERSION_NAME = "3.5.6"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -1383,102 +1383,209 @@ object BackendApi {
         }
     }
 
+    private fun openUpdateHttpConnection(
+        urlStr: String,
+        useProxy: Boolean,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int
+    ): HttpURLConnection {
+        return if (useProxy) {
+            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 10809))
+            (URL(urlStr).openConnection(proxy) as HttpURLConnection).apply {
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                instanceFollowRedirects = false
+            }
+        } else {
+            if (urlStr.startsWith("https://", ignoreCase = true)) {
+                ResilientDnsHttps.openConnection(urlStr, connectTimeoutMs, readTimeoutMs).apply {
+                    instanceFollowRedirects = false
+                }
+            } else {
+                (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = connectTimeoutMs
+                    readTimeout = readTimeoutMs
+                    instanceFollowRedirects = false
+                }
+            }
+        }
+    }
+
+    suspend fun probeUpdateSourceLatencyMs(
+        url: String,
+        isGithubSource: Boolean,
+        vpnTunnelConnected: Boolean
+    ): Int = withContext(Dispatchers.IO) {
+        if (url.isBlank()) return@withContext -1
+        val modes = if (isGithubSource && vpnTunnelConnected) {
+            listOf(true, false)
+        } else if (vpnTunnelConnected) {
+            listOf(false, true)
+        } else {
+            listOf(false)
+        }
+
+        for (useProxy in modes) {
+            try {
+                val startNs = System.nanoTime()
+                var curUrl = url.trim()
+                var hops = 0
+                while (hops < 5) {
+                    val conn = openUpdateHttpConnection(curUrl, useProxy, 3800, 3800).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("Range", "bytes=0-0")
+                        setRequestProperty("User-Agent", "SeyyedVPN-Android/$CURRENT_VERSION_NAME")
+                    }
+                    try {
+                        val code = conn.responseCode
+                        if (code in listOf(301, 302, 303, 307, 308)) {
+                            val loc = conn.getHeaderField("Location").orEmpty().trim()
+                            if (loc.isBlank()) break
+                            curUrl = if (loc.startsWith("http://", true) || loc.startsWith("https://", true)) loc
+                            else URL(URL(curUrl), loc).toString()
+                            hops++
+                            continue
+                        }
+                        if (code in 200..299) {
+                            val ms = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
+                            return@withContext ms
+                        }
+                        break
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+            } catch (_: Exception) {
+                // Try fallback transport mode
+            }
+        }
+        -1
+    }
+
     suspend fun downloadUpdateApk(
         downloadUrl: String,
         destFile: File,
-        onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
+        isGithubSource: Boolean = false,
+        vpnTunnelConnected: Boolean = false,
+        onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long, speedMBps: Double) -> Unit
     ): File = withContext(Dispatchers.IO) {
         destFile.parentFile?.mkdirs()
         val tmpFile = File(destFile.parentFile, "${destFile.name}.part")
-        if (tmpFile.exists()) tmpFile.delete()
 
-        var currentUrl = downloadUrl.trim()
-        var redirects = 0
-        while (redirects < 6) {
-            val conn = ResilientDnsHttps.openConnection(currentUrl, 15000, 60000).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "SeyyedVPN-Android/$CURRENT_VERSION_NAME")
-                setRequestProperty("Accept", "*/*")
-            }
+        val modes = if (isGithubSource && vpnTunnelConnected) {
+            listOf(true, false)
+        } else if (vpnTunnelConnected) {
+            listOf(false, true)
+        } else {
+            listOf(false)
+        }
+
+        var lastErr: Exception? = null
+        for (useProxy in modes) {
             try {
-                val code = conn.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    val loc = conn.getHeaderField("Location").orEmpty().trim()
-                    if (loc.isBlank()) throw IllegalStateException("Redirect missing Location header")
-                    currentUrl = if (loc.startsWith("http://", true) || loc.startsWith("https://", true)) {
-                        loc
-                    } else {
-                        URL(URL(currentUrl), loc).toString()
+                if (tmpFile.exists()) tmpFile.delete()
+                var currentUrl = downloadUrl.trim()
+                var redirects = 0
+                while (redirects < 6) {
+                    val conn = openUpdateHttpConnection(currentUrl, useProxy, 15000, 60000).apply {
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "SeyyedVPN-Android/$CURRENT_VERSION_NAME")
+                        setRequestProperty("Accept", "*/*")
                     }
-                    redirects++
-                    continue
-                }
-                if (code !in 200..299) {
-                    throw IllegalStateException("HTTP $code while downloading update")
-                }
+                    try {
+                        val code = conn.responseCode
+                        if (code in listOf(301, 302, 303, 307, 308)) {
+                            val loc = conn.getHeaderField("Location").orEmpty().trim()
+                            if (loc.isBlank()) throw IllegalStateException("Redirect missing Location header")
+                            currentUrl = if (loc.startsWith("http://", true) || loc.startsWith("https://", true)) {
+                                loc
+                            } else {
+                                URL(URL(currentUrl), loc).toString()
+                            }
+                            redirects++
+                            continue
+                        }
+                        if (code !in 200..299) {
+                            throw IllegalStateException("HTTP $code while downloading update")
+                        }
 
-                val totalBytes = conn.contentLengthLong
-                var downloaded = 0L
-                var lastReportMs = 0L
+                        val totalBytes = conn.contentLengthLong
+                        var downloaded = 0L
+                        var lastReportMs = 0L
+                        val startMs = System.currentTimeMillis()
 
-                conn.inputStream.use { input ->
-                    tmpFile.outputStream().buffered(64 * 1024).use { out ->
-                        val buf = ByteArray(32 * 1024)
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            out.write(buf, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastReportMs >= 80L) {
-                                lastReportMs = now
-                                val pct = if (totalBytes > 0) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
-                                onProgress(pct, downloaded, totalBytes)
+                        conn.inputStream.use { input ->
+                            tmpFile.outputStream().buffered(64 * 1024).use { out ->
+                                val buf = ByteArray(32 * 1024)
+                                while (true) {
+                                    coroutineContext.ensureActive()
+                                    val read = input.read(buf)
+                                    if (read <= 0) break
+                                    out.write(buf, 0, read)
+                                    downloaded += read
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReportMs >= 85L) {
+                                        lastReportMs = now
+                                        val elapsedSec = ((now - startMs).coerceAtLeast(1L)) / 1000.0
+                                        val spd = if (now - startMs > 120L) (downloaded / (1024.0 * 1024.0)) / elapsedSec else 0.0
+                                        val pct = if (totalBytes > 0) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+                                        onProgress(pct, downloaded, totalBytes, spd)
+                                    }
+                                }
+                                out.flush()
                             }
                         }
-                        out.flush()
+
+                        if (downloaded < 500_000L || (totalBytes > 0L && downloaded < totalBytes)) {
+                            tmpFile.delete()
+                            throw IllegalStateException("فایل دانلودشده ناقص است؛ مجدداً تلاش کنید / Incomplete APK download")
+                        }
+
+                        // Verify APK ZIP magic header (PK\x03\x04) so HTML proxy pages are never passed to PackageInstaller
+                        val hasZipMagic = try {
+                            tmpFile.inputStream().use { ins ->
+                                val hdr = ByteArray(4)
+                                ins.read(hdr) == 4 &&
+                                    hdr[0] == 0x50.toByte() &&
+                                    hdr[1] == 0x4B.toByte() &&
+                                    hdr[2] == 0x03.toByte() &&
+                                    hdr[3] == 0x04.toByte()
+                            }
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (!hasZipMagic) {
+                            tmpFile.delete()
+                            throw IllegalStateException("فایل دریافت‌شده معتبر نیست؛ مجدداً تلاش کنید / Invalid APK archive")
+                        }
+
+                        val totalSec = ((System.currentTimeMillis() - startMs).coerceAtLeast(1L)) / 1000.0
+                        val finalSpd = (downloaded / (1024.0 * 1024.0)) / totalSec
+                        onProgress(100, downloaded, if (totalBytes > 0) totalBytes else downloaded, finalSpd)
+                        if (destFile.exists()) destFile.delete()
+                        if (!tmpFile.renameTo(destFile)) {
+                            tmpFile.copyTo(destFile, overwrite = true)
+                            tmpFile.delete()
+                        }
+                        try {
+                            destFile.setReadable(true, false)
+                        } catch (_: Exception) {
+                        }
+                        return@withContext destFile
+                    } finally {
+                        conn.disconnect()
                     }
                 }
-
-                if (downloaded < 500_000L || (totalBytes > 0L && downloaded < totalBytes)) {
-                    tmpFile.delete()
-                    throw IllegalStateException("فایل دانلودشده ناقص است؛ مجدداً تلاش کنید / Incomplete APK download")
-                }
-
-                // Verify APK ZIP magic header (PK\x03\x04) so HTML proxy pages are never passed to PackageInstaller
-                val hasZipMagic = try {
-                    tmpFile.inputStream().use { ins ->
-                        val hdr = ByteArray(4)
-                        ins.read(hdr) == 4 &&
-                            hdr[0] == 0x50.toByte() &&
-                            hdr[1] == 0x4B.toByte() &&
-                            hdr[2] == 0x03.toByte() &&
-                            hdr[3] == 0x04.toByte()
-                    }
-                } catch (_: Exception) {
-                    false
-                }
-                if (!hasZipMagic) {
-                    tmpFile.delete()
-                    throw IllegalStateException("فایل دریافت‌شده معتبر نیست؛ مجدداً تلاش کنید / Invalid APK archive")
-                }
-
-                onProgress(100, downloaded, if (totalBytes > 0) totalBytes else downloaded)
-                if (destFile.exists()) destFile.delete()
-                if (!tmpFile.renameTo(destFile)) {
-                    tmpFile.copyTo(destFile, overwrite = true)
-                    tmpFile.delete()
-                }
-                try {
-                    destFile.setReadable(true, false)
-                } catch (_: Exception) {
-                }
-                return@withContext destFile
-            } finally {
-                conn.disconnect()
+                throw IllegalStateException("Too many redirects while downloading update")
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                try { if (tmpFile.exists()) tmpFile.delete() } catch (_: Exception) {}
+                throw ce
+            } catch (e: Exception) {
+                lastErr = e
+                try { if (tmpFile.exists()) tmpFile.delete() } catch (_: Exception) {}
             }
         }
-        throw IllegalStateException("Too many redirects while downloading update")
+        throw (lastErr ?: IllegalStateException("Could not download update APK"))
     }
 
     fun getInstalledVersionCode(context: Context): Int {
@@ -1499,9 +1606,9 @@ object BackendApi {
         }
     }
 
-    suspend fun checkUpdate(context: Context? = null): UpdateCheckInfo? = withContext(Dispatchers.IO) {
+    suspend fun checkUpdate(context: Context? = null, vpnTunnelConnected: Boolean = false): UpdateCheckInfo? = withContext(Dispatchers.IO) {
+        val verCode = if (context != null) getInstalledVersionCode(context) else CURRENT_VERSION_CODE
         try {
-            val verCode = if (context != null) getInstalledVersionCode(context) else CURRENT_VERSION_CODE
             val conn = ResilientDnsHttps.openConnection(
                 "$BASE_URL/api/v1/client/update-check?platform=android&version_code=$verCode",
                 10000,
@@ -1510,24 +1617,85 @@ object BackendApi {
                 requestMethod = "GET"
             }
             try {
-                if (conn.responseCode !in 200..299) return@withContext null
-                val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                UpdateCheckInfo(
-                    hasUpdate = o.optBoolean("has_update", false),
-                    isForce = o.optBoolean("is_force", false),
-                    versionName = o.optString("version_name"),
-                    versionCode = o.optInt("version_code"),
-                    downloadUrl = o.optString("download_url"),
-                    changelogFa = o.optString("changelog_fa"),
-                    changelogEn = o.optString("changelog_en"),
-                    announcements = parseAnnouncements(o.optJSONArray("announcements"))
-                )
+                if (conn.responseCode in 200..299) {
+                    val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    return@withContext UpdateCheckInfo(
+                        hasUpdate = o.optBoolean("has_update", false),
+                        isForce = o.optBoolean("is_force", false),
+                        versionName = o.optString("version_name"),
+                        versionCode = o.optInt("version_code"),
+                        downloadUrl = o.optString("download_url"),
+                        githubDownloadUrl = o.optString("github_download_url"),
+                        changelogFa = o.optString("changelog_fa"),
+                        changelogEn = o.optString("changelog_en"),
+                        announcements = parseAnnouncements(o.optJSONArray("announcements"))
+                    )
+                }
             } finally {
                 conn.disconnect()
             }
         } catch (_: Exception) {
-            null
+            // Fall through to GitHub Releases API backup check
         }
+
+        val modes = if (vpnTunnelConnected) listOf(true, false) else listOf(false)
+        for (useProxy in modes) {
+            try {
+                val conn = openUpdateHttpConnection(
+                    "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases/latest",
+                    useProxy,
+                    9000,
+                    10000
+                ).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "SeyyedVPN-Android/$CURRENT_VERSION_NAME")
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) continue
+                    val root = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val tag = root.optString("tag_name").trim()
+                    val vName = tag.trimStart('v', 'V')
+                    var parsedCode = 0
+                    var arm64Gh = ""
+                    val assets = root.optJSONArray("assets")
+                    if (assets != null) {
+                        val codeRegex = Regex("-code(\\d+)\\.")
+                        for (i in 0 until assets.length()) {
+                            val a = assets.getJSONObject(i)
+                            val name = a.optString("name")
+                            val dl = a.optString("browser_download_url")
+                            val m = codeRegex.find(name)
+                            if (m != null) {
+                                val c = m.groupValues[1].toIntOrNull() ?: 0
+                                if (c > parsedCode) parsedCode = c
+                            }
+                            if (name.contains("arm64", ignoreCase = true) && name.endsWith(".apk", ignoreCase = true)) {
+                                arm64Gh = dl
+                            }
+                        }
+                    }
+                    if (parsedCode <= verCode) {
+                        return@withContext UpdateCheckInfo(hasUpdate = false)
+                    }
+                    val body = root.optString("body").trim()
+                    return@withContext UpdateCheckInfo(
+                        hasUpdate = true,
+                        isForce = false,
+                        versionName = vName,
+                        versionCode = parsedCode,
+                        downloadUrl = "$BASE_URL/downloads/SeyyedVPN-android-v$vName-code$parsedCode.apk",
+                        githubDownloadUrl = arm64Gh,
+                        changelogFa = body.ifBlank { "نسخه جدید v$vName از مخزن گیت‌هاب در دسترس است." },
+                        changelogEn = body.ifBlank { "New release v$vName is available on GitHub." }
+                    )
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (_: Exception) {
+            }
+        }
+        null
     }
 
     fun parseSyncObject(obj: JSONObject, deviceId: String): SyncPayloadResult {

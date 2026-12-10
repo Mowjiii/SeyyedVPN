@@ -107,6 +107,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -458,7 +459,7 @@ class MainActivity : Activity() {
         handleDeepLink(intent)
 
         uiScope.launch {
-            val upd = BackendApi.checkUpdate(this@MainActivity)
+            val upd = BackendApi.checkUpdate(this@MainActivity, vpnTunnelConnected = latestSnapshot.state == TunnelState.CONNECTED)
             if (upd != null) {
                 showAnnouncementIfNew(upd.announcements)
                 if (upd.hasUpdate) showUpdateModal(upd)
@@ -3953,7 +3954,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             background = makeRoundedBox(bgCard, "#7C5CFC", 22f)
-            setPadding(dp(20f), dp(18f), dp(20f), dp(18f))
+            setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
@@ -3975,24 +3976,118 @@ class MainActivity : Activity() {
         card.addView(verChip)
 
         val notes = if (isFa && upd.changelogFa.isNotBlank()) upd.changelogFa else upd.changelogEn.ifBlank { upd.changelogFa }
-        card.addView(makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(notes), 12.4f, txtSecondary).apply {
+        card.addView(makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(notes), 12.2f, txtSecondary).apply {
             setLineSpacing(dpF(3.5f), 1f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(12f)
+                bottomMargin = dp(11f)
             }
         })
 
         if (upd.isForce) {
-            card.addView(makeLabel(T("ForceUpdate"), 11.5f, "#FCA5A5", bold = true).apply {
+            card.addView(makeLabel(T("ForceUpdate"), 11.4f, "#FCA5A5", bold = true).apply {
                 background = makeRoundedBox("#1FEF4444", "#44EF4444", 10f)
                 setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(12f)
+                    bottomMargin = dp(11f)
                 }
             })
         }
 
-        val dlStatusText = makeLabel("", 11.3f, "#6EE7B7", bold = true).apply {
+        val smartHintView = makeLabel(
+            if (isFa) "⚡ در حال بررسی پینگ و سرعت دانلود از سایت و گیت‌هاب..."
+            else "⚡ Probing Site & GitHub download latency...",
+            11.0f,
+            "#93C5FD",
+            bold = true
+        ).apply {
+            background = makeRoundedBox("#141E33", "#26334D", 11f)
+            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            setLineSpacing(dpF(2.5f), 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        card.addView(smartHintView)
+
+        val dualRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(11f)
+            }
+        }
+
+        val siteBtnTitle = makeLabel(
+            if (isFa) "🌐 دانلود از سایت" else "🌐 Download (Site)",
+            12.3f,
+            "#FFFFFF",
+            bold = true
+        ).apply { gravity = Gravity.CENTER }
+
+        val siteBtnMeta = makeLabel(
+            if (isFa) "سرور مستقیم • بررسی..." else "Direct Server • Probing...",
+            10.2f,
+            "#6EE7B7",
+            bold = true
+        ).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(3f)
+            }
+        }
+
+        val btnSiteCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = makeRoundedBox("#17243D", "#10B981", 14f)
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(5f)
+            }
+            addView(siteBtnTitle)
+            addView(siteBtnMeta)
+        }
+
+        val ghBtnTitle = makeLabel(
+            if (isFa) "🐙 دانلود از گیت‌هاب" else "🐙 Download (GitHub)",
+            12.3f,
+            "#FFFFFF",
+            bold = true
+        ).apply { gravity = Gravity.CENTER }
+
+        val ghBtnMeta = makeLabel(
+            if (isFa) "GitHub CDN • بررسی..." else "GitHub CDN • Probing...",
+            10.2f,
+            "#C4B5FD",
+            bold = true
+        ).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(3f)
+            }
+        }
+
+        val btnGithubCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = makeRoundedBox("#17223B", "#6366F1", 14f)
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(5f)
+            }
+            addView(ghBtnTitle)
+            addView(ghBtnMeta)
+        }
+
+        dualRow.addView(btnSiteCard)
+        dualRow.addView(btnGithubCard)
+        card.addView(dualRow)
+
+        val dlStatusText = makeLabel("", 11.2f, "#6EE7B7", bold = true).apply {
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(6f)
@@ -4004,7 +4099,7 @@ class MainActivity : Activity() {
             background = makeRoundedBox(bgInput, borderCol, 6f)
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10f)).apply {
-                bottomMargin = dp(14f)
+                bottomMargin = dp(12f)
             }
         }
         val progressFill = View(this).apply {
@@ -4015,22 +4110,20 @@ class MainActivity : Activity() {
         progressTrack.addView(progressFill)
         card.addView(progressTrack)
 
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-
-        val btnDownload = TextView(this).apply {
-            text = T("UpdateNow")
+        val btnInstallReady = TextView(this).apply {
+            text = if (isFa) "✓ نصب آپدیت دانلودشده" else "✓ Install Downloaded Update"
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             gravity = Gravity.CENTER
             background = makeAccentGradient(13f)
             setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.55f)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
         }
+        card.addView(btnInstallReady)
 
         val btnLater = TextView(this).apply {
             text = T("UpdateLater")
@@ -4039,30 +4132,44 @@ class MainActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
             gravity = Gravity.CENTER
             background = makeRoundedBox(bgInput, borderCol, 13f)
-            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             visibility = if (upd.isForce) View.GONE else View.VISIBLE
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f).apply {
-                marginStart = dp(8f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        card.addView(btnLater)
+
+        val supportsArm64 = Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
+        val siteApkUrl = upd.resolveSiteUrl()
+        val githubApkUrl = upd.resolveGithubUrl(supportsArm64)
+
+        val browserLinksRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6f)
             }
         }
-
-        btnRow.addView(btnDownload)
-        btnRow.addView(btnLater)
-        card.addView(btnRow)
-
-        val btnBrowserFallback = TextView(this).apply {
-            text = if (isFa) "🌐 دانلود مستقیم با مرورگر (نصب دستی)" else "🌐 Direct Download via Browser"
+        val btnBrowserSite = TextView(this).apply {
+            text = if (isFa) "مرورگر (سایت)" else "Browser (Site)"
             typeface = AppFonts.regular(this@MainActivity)
             setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
-            gravity = Gravity.CENTER
-            setPadding(dp(8f), dp(10f), dp(8f), dp(2f))
-            visibility = if (upd.downloadUrl.isNotBlank()) View.VISIBLE else View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(4f)
-            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
+            setPadding(dp(8f), dp(6f), dp(8f), dp(2f))
         }
-        card.addView(btnBrowserFallback)
+        val sepDot = makeLabel("•", 10.8f, "#64748B").apply {
+            setPadding(dp(4f), dp(6f), dp(4f), dp(2f))
+        }
+        val btnBrowserGh = TextView(this).apply {
+            text = if (isFa) "مرورگر (گیت‌هاب)" else "Browser (GitHub)"
+            typeface = AppFonts.regular(this@MainActivity)
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
+            setPadding(dp(8f), dp(6f), dp(8f), dp(2f))
+        }
+        browserLinksRow.addView(btnBrowserSite)
+        browserLinksRow.addView(sepDot)
+        browserLinksRow.addView(btnBrowserGh)
+        card.addView(browserLinksRow)
 
         outer.addView(card)
 
@@ -4075,49 +4182,129 @@ class MainActivity : Activity() {
 
         var downloadedReadyFile: File? = null
 
-        val supportsArm64 = Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
-        val universalGhUrl = "https://github.com/Mowjiii/SeyyedVPN/releases/download/v${upd.versionName}/SeyyedVPN-Android-universal-v${upd.versionName}-code${upd.versionCode}.apk"
-
-        btnBrowserFallback.setOnClickListener {
-            val targetUrl = if (supportsArm64) upd.downloadUrl else universalGhUrl
-            if (targetUrl.isNotBlank()) {
-                try {
-                    if (vault.sessionToken.isNotBlank()) {
-                        vault.boundDeviceId = settings.deviceId
-                    }
-                    storage.saveSettings(settings)
-                    storage.saveVault(vault)
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    })
-                } catch (e: Exception) {
-                    toast("Error: ${e.message}")
+        fun highlightSourceCard(preferGithub: Boolean?) {
+            when (preferGithub) {
+                true -> {
+                    btnGithubCard.background = makeRoundedBox("#182E2A", "#22C55E", 14f)
+                    btnSiteCard.background = makeRoundedBox("#151F34", "#334155", 14f)
+                }
+                false -> {
+                    btnSiteCard.background = makeRoundedBox("#162E2B", "#22C55E", 14f)
+                    btnGithubCard.background = makeRoundedBox("#151F34", "#334155", 14f)
+                }
+                null -> {
+                    btnSiteCard.background = makeRoundedBox("#17243D", "#10B981", 14f)
+                    btnGithubCard.background = makeRoundedBox("#17223B", "#6366F1", 14f)
                 }
             }
         }
 
+        fun setSourceCardsEnabled(enabled: Boolean) {
+            btnSiteCard.isEnabled = enabled
+            btnGithubCard.isEnabled = enabled
+            btnSiteCard.alpha = if (enabled) 1f else 0.52f
+            btnGithubCard.alpha = if (enabled) 1f else 0.52f
+        }
+
+        val probeJob = uiScope.launch {
+            val vpnOn = latestSnapshot.state == TunnelState.CONNECTED
+            val siteDeferred = async {
+                BackendApi.probeUpdateSourceLatencyMs(siteApkUrl, isGithubSource = false, vpnTunnelConnected = vpnOn)
+            }
+            val ghDeferred = async {
+                BackendApi.probeUpdateSourceLatencyMs(githubApkUrl, isGithubSource = true, vpnTunnelConnected = vpnOn)
+            }
+            val siteMs = siteDeferred.await()
+            val ghMs = ghDeferred.await()
+
+            val preferGh: Boolean? = when {
+                !supportsArm64 && ghMs > 0 -> true
+                siteMs > 0 && ghMs > 0 -> ghMs < siteMs
+                ghMs > 0 -> true
+                siteMs > 0 -> false
+                else -> null
+            }
+            highlightSourceCard(preferGh)
+
+            siteBtnMeta.text = if (siteMs > 0) {
+                com.seyyedvpn.client.model.UiDigitLocalizer.digits(
+                    if (isFa) "✓ آماده • $siteMs ms${if (preferGh == false) " ★ سریع‌تر" else ""}"
+                    else "✓ Ready • $siteMs ms${if (preferGh == false) " ★ Faster" else ""}"
+                )
+            } else {
+                if (isFa) "مستقیم بدون VPN" else "Direct Server"
+            }
+
+            ghBtnMeta.text = if (ghMs > 0) {
+                com.seyyedvpn.client.model.UiDigitLocalizer.digits(
+                    if (isFa) "✓ آماده • $ghMs ms${if (preferGh == true) " ★ سریع‌تر" else ""}"
+                    else "✓ Ready • $ghMs ms${if (preferGh == true) " ★ Faster" else ""}"
+                )
+            } else {
+                if (isFa) "نیاز به VPN / بک‌آپ" else "Needs VPN / Fallback"
+            }
+
+            smartHintView.text = when (preferGh) {
+                false -> com.seyyedvpn.client.model.UiDigitLocalizer.digits(
+                    if (isFa) "★ پیشنهاد هوشمند: «دانلود از سایت» روی اینترنت فعلی شما سریع‌تر است ($siteMs ms)"
+                    else "★ Smart Pick: 'Download (Site)' is faster on your connection ($siteMs ms)"
+                )
+                true -> com.seyyedvpn.client.model.UiDigitLocalizer.digits(
+                    if (isFa) "★ پیشنهاد هوشمند: «دانلود از گیت‌هاب» روی اتصال فعلی شما سریع‌تر است ($ghMs ms)"
+                    else "★ Smart Pick: 'Download (GitHub)' is faster on your connection ($ghMs ms)"
+                )
+                null -> if (isFa) "هر دو منبع «سایت مستقیم» و «گیت‌هاب» فعال‌اند (با سوییچ خودکار در صورت خطا)."
+                else "Both Site & GitHub sources are active with automatic failover."
+            }
+        }
+
+        fun openExternalBrowserUrl(targetUrl: String) {
+            if (targetUrl.isBlank()) return
+            try {
+                if (vault.sessionToken.isNotBlank()) {
+                    vault.boundDeviceId = settings.deviceId
+                }
+                storage.saveSettings(settings)
+                storage.saveVault(vault)
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            } catch (e: Exception) {
+                toast("Error: ${e.message}")
+            }
+        }
+
+        btnBrowserSite.setOnClickListener { openExternalBrowserUrl(siteApkUrl.ifBlank { githubApkUrl }) }
+        btnBrowserGh.setOnClickListener { openExternalBrowserUrl(githubApkUrl.ifBlank { siteApkUrl }) }
+
         btnLater.setOnClickListener {
+            probeJob.cancel()
             updateDownloadJob?.cancel()
             dialog.dismiss()
         }
 
-        btnDownload.setOnClickListener {
+        btnInstallReady.setOnClickListener {
             val ready = downloadedReadyFile
             if (ready != null && isValidDownloadedApk(ready)) {
                 installDownloadedApkOrRequestPerm(ready)
-                return@setOnClickListener
+            }
+        }
+
+        fun startDualDownload(preferGithubFirst: Boolean) {
+            val ready = downloadedReadyFile
+            if (ready != null && isValidDownloadedApk(ready)) {
+                installDownloadedApkOrRequestPerm(ready)
+                return
             }
 
-            btnDownload.isEnabled = false
-            btnLater.isEnabled = false
+            probeJob.cancel()
+            setSourceCardsEnabled(false)
+            if (upd.isForce) btnLater.isEnabled = false
             dlStatusText.setTextColor(Color.parseColor("#A5B4FC"))
-            dlStatusText.text = if (isFa) "در حال اتصال و دانلود مستقیم آپدیت..." else "Downloading update directly in-app..."
             dlStatusText.visibility = View.VISIBLE
             progressTrack.visibility = View.VISIBLE
             progressFill.layoutParams = FrameLayout.LayoutParams(dp(8f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
 
-            // Always store in internal app cacheDir/updates (ext4/f2fs) instead of externalCacheDir FUSE mount
-            // so FileProvider file descriptors never hit Android 11-16 / MIUI /Android/data permission denials.
             val updatesDir = File(cacheDir, "updates")
             val targetApk = File(updatesDir, "SeyyedVPN-v${upd.versionName}-code${upd.versionCode}.apk")
             if (isValidDownloadedApk(targetApk)) {
@@ -4125,82 +4312,123 @@ class MainActivity : Activity() {
                 dlStatusText.setTextColor(Color.parseColor("#6EE7B7"))
                 dlStatusText.text = if (isFa) "✓ فایل آپدیت آماده است! در حال اجرای نصب‌کننده..." else "✓ Update ready! Launching installer..."
                 progressFill.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
-                btnDownload.text = if (isFa) "نصب آپدیت" else "Install Update"
-                btnDownload.isEnabled = true
+                btnInstallReady.visibility = View.VISIBLE
+                setSourceCardsEnabled(true)
                 btnLater.isEnabled = true
                 installDownloadedApkOrRequestPerm(targetApk)
-                return@setOnClickListener
+                return
             }
             purgeStaleUpdateFiles()
 
+            val plan = if (!supportsArm64) {
+                // Non-arm64 devices require the universal APK from GitHub first
+                listOf(githubApkUrl to true, siteApkUrl to false)
+            } else if (preferGithubFirst) {
+                listOf(githubApkUrl to true, siteApkUrl to false)
+            } else {
+                listOf(siteApkUrl to false, githubApkUrl to true)
+            }
+
             updateDownloadJob?.cancel()
             updateDownloadJob = uiScope.launch {
+                val vpnOn = latestSnapshot.state == TunnelState.CONNECTED
+                var savedApk: File? = null
+                var lastErr: Exception? = null
+
                 try {
-                    val onDlProgress: (Int, Long, Long) -> Unit = { pct, got, total ->
-                        uiScope.launch {
-                            val gotMb = got / (1024.0 * 1024.0)
-                            val totMb = if (total > 0) total / (1024.0 * 1024.0) else 0.0
-                            val trackW = progressTrack.width.takeIf { it > 0 } ?: dp(260f)
-                            val fillW = if (pct >= 0) ((trackW * pct) / 100).coerceAtLeast(dp(6f)) else (trackW / 2)
-                            progressFill.layoutParams = FrameLayout.LayoutParams(fillW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
-                            val rawProgress = if (total > 0 && pct >= 0) {
-                                String.format(
-                                    Locale.US,
-                                    if (isFa) "در حال دانلود درون‌برنامه‌ای... %d%% (%.1f / %.1f MB)"
-                                    else "Downloading in-app... %d%% (%.1f / %.1f MB)",
-                                    pct,
-                                    gotMb,
-                                    totMb
-                                )
-                            } else {
-                                String.format(
-                                    Locale.US,
-                                    if (isFa) "در حال دانلود درون‌برنامه‌ای... %.1f MB"
-                                    else "Downloading in-app... %.1f MB",
-                                    gotMb
+                    for ((stepIdx, pair) in plan.withIndex()) {
+                        val (srcUrl, isGh) = pair
+                        if (srcUrl.isBlank()) continue
+                        val srcFa = if (isGh) "گیت‌هاب (GitHub)" else "سایت مستقیم"
+                        val srcEn = if (isGh) "GitHub" else "Direct Site"
+
+                        if (stepIdx > 0) {
+                            progressFill.layoutParams = FrameLayout.LayoutParams(dp(8f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
+                            dlStatusText.setTextColor(Color.parseColor("#FBBF24"))
+                            dlStatusText.text = if (isFa) "⚠ منبع اول پاسخ نداد؛ سوییچ خودکار به دانلود از $srcFa..."
+                            else "⚠ Primary source failed; switching to $srcEn..."
+                        } else {
+                            dlStatusText.setTextColor(Color.parseColor("#A5B4FC"))
+                            dlStatusText.text = if (isFa) "در حال اتصال و دانلود از $srcFa..."
+                            else "Connecting & downloading from $srcEn..."
+                        }
+
+                        try {
+                            val dlFile = BackendApi.downloadUpdateApk(
+                                downloadUrl = srcUrl,
+                                destFile = targetApk,
+                                isGithubSource = isGh,
+                                vpnTunnelConnected = vpnOn
+                            ) { pct, got, total, spd ->
+                                uiScope.launch {
+                                    val gotMb = got / (1024.0 * 1024.0)
+                                    val totMb = if (total > 0) total / (1024.0 * 1024.0) else 0.0
+                                    val trackW = progressTrack.width.takeIf { it > 0 } ?: dp(260f)
+                                    val fillW = if (pct >= 0) ((trackW * pct) / 100).coerceAtLeast(dp(6f)) else (trackW / 2)
+                                    progressFill.layoutParams = FrameLayout.LayoutParams(fillW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
+                                    val spdStr = if (spd > 0.05) String.format(Locale.US, " • %.1f MB/s", spd) else ""
+                                    val rawProgress = if (total > 0 && pct >= 0) {
+                                        String.format(
+                                            Locale.US,
+                                            if (isFa) "در حال دانلود از $srcFa... %d%% (%.1f / %.1f MB)%s"
+                                            else "Downloading from $srcEn... %d%% (%.1f / %.1f MB)%s",
+                                            pct,
+                                            gotMb,
+                                            totMb,
+                                            spdStr
+                                        )
+                                    } else {
+                                        String.format(
+                                            Locale.US,
+                                            if (isFa) "در حال دانلود از $srcFa... %.1f MB%s"
+                                            else "Downloading from $srcEn... %.1f MB%s",
+                                            gotMb,
+                                            spdStr
+                                        )
+                                    }
+                                    dlStatusText.setTextColor(Color.parseColor("#6EE7B7"))
+                                    dlStatusText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawProgress)
+                                }
+                            }
+                            if (!isValidDownloadedApk(dlFile)) {
+                                try { dlFile.delete() } catch (_: Exception) {}
+                                throw IllegalStateException(
+                                    if (isFa) "پکیج دانلودشده معتبر یا سازگار نیست"
+                                    else "Downloaded APK archive failed verification"
                                 )
                             }
-                            dlStatusText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawProgress)
+                            savedApk = dlFile
+                            break
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (ex: Exception) {
+                            lastErr = ex
                         }
                     }
 
-                    val savedApk = if (!supportsArm64) {
-                        try {
-                            BackendApi.downloadUpdateApk(universalGhUrl, targetApk, onDlProgress)
-                        } catch (_: Exception) {
-                            BackendApi.downloadUpdateApk(upd.downloadUrl, targetApk, onDlProgress)
-                        }
-                    } else {
-                        BackendApi.downloadUpdateApk(upd.downloadUrl, targetApk, onDlProgress)
-                    }
-
-                    if (!isValidDownloadedApk(savedApk)) {
-                        try { savedApk.delete() } catch (_: Exception) {}
-                        throw IllegalStateException(
-                            if (isFa) "پکیج دانلودشده با معماری یا امضای دستگاه سازگار نیست"
-                            else "Downloaded APK archive failed verification"
-                        )
-                    }
-
-                    downloadedReadyFile = savedApk
+                    val finalApk = savedApk ?: throw (lastErr ?: IllegalStateException("Download failed"))
+                    downloadedReadyFile = finalApk
                     dlStatusText.setTextColor(Color.parseColor("#6EE7B7"))
                     dlStatusText.text = if (isFa) "✓ دانلود کامل شد! در حال اجرای نصب‌کننده..." else "✓ Download complete! Launching installer..."
-                    btnDownload.text = if (isFa) "نصب آپدیت" else "Install Update"
-                    btnDownload.isEnabled = true
+                    btnInstallReady.visibility = View.VISIBLE
+                    setSourceCardsEnabled(true)
                     btnLater.isEnabled = true
-                    installDownloadedApkOrRequestPerm(savedApk)
+                    installDownloadedApkOrRequestPerm(finalApk)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     dlStatusText.setTextColor(Color.parseColor("#FB7185"))
                     dlStatusText.text = if (isFa) "خطا در دانلود: ${e.message}" else "Download failed: ${e.message}"
-                    btnDownload.text = if (isFa) "تلاش مجدد دانلود" else "Retry Download"
-                    btnDownload.isEnabled = true
+                    setSourceCardsEnabled(true)
                     btnLater.isEnabled = true
                 }
             }
         }
 
+        btnSiteCard.setOnClickListener { startDualDownload(preferGithubFirst = false) }
+        btnGithubCard.setOnClickListener { startDualDownload(preferGithubFirst = true) }
+
+        dialog.setOnDismissListener { probeJob.cancel() }
         dialog.show()
         animateDialogCardEntrance(card)
     }
@@ -5948,7 +6176,7 @@ class MainActivity : Activity() {
         toast(if (isFa) "در حال بررسی بروزرسانی..." else "Checking for updates...")
         uiScope.launch {
             try {
-                val upd = BackendApi.checkUpdate(this@MainActivity)
+                val upd = BackendApi.checkUpdate(this@MainActivity, vpnTunnelConnected = latestSnapshot.state == TunnelState.CONNECTED)
                 if (upd == null) {
                     toast(
                         if (isFa) "خطا در ارتباط با سرور آپدیت؛ اینترنت خود را بررسی کنید"

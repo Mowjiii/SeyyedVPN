@@ -1636,14 +1636,15 @@ public partial class MainWindow : Window
                 ShowToast(_settings.Language == "fa" ? "در حال بررسی بروزرسانی..." : "Checking for updates...");
             }
 
-            var res = await _apiClient.CheckUpdateAsync();
+            int activeProxyPort = _coreService.IsRunning ? _settings.MixedPort : 0;
+            var res = await _apiClient.CheckUpdateAsync(activeProxyPort);
             if (res == null)
             {
                 if (manualUserTrigger)
                 {
                     ShowToast(_settings.Language == "fa"
-                        ? "خطا در ارتباط با سرور آپدیت؛ اینترنت خود را بررسی کنید"
-                        : "Could not reach update server; check your connection");
+                        ? "خطا در ارتباط با سرور آپدیت و گیت‌هاب؛ اینترنت خود را بررسی کنید"
+                        : "Could not reach update server or GitHub; check your connection");
                 }
                 return;
             }
@@ -1655,21 +1656,35 @@ public partial class MainWindow : Window
                 if (res.HasUpdate)
                 {
                     _pendingUpdate = res;
+                    bool isFa = _settings.Language == "fa";
                     UpdateTitleText.Text = T("UpdateAvailable");
-                    UpdateVersionBadge.Text = $"v{res.VersionName}";
-                    UpdateChangelogText.Text = _settings.Language == "fa" && !string.IsNullOrWhiteSpace(res.ChangelogFa)
+                    UpdateVersionBadge.Text = UiDigitLocalizer.Digits($"v{res.VersionName} ({res.VersionCode})");
+                    string notesRaw = isFa && !string.IsNullOrWhiteSpace(res.ChangelogFa)
                         ? res.ChangelogFa
                         : (string.IsNullOrWhiteSpace(res.ChangelogEn) ? res.ChangelogFa : res.ChangelogEn);
+                    UpdateChangelogText.Text = UiDigitLocalizer.Digits(notesRaw);
 
                     UpdateForceNotice.Text = T("ForceUpdateMsg");
-                    UpdateForceNotice.Visibility = res.IsForce ? Visibility.Visible : Visibility.Collapsed;
+                    UpdateForceBanner.Visibility = res.IsForce ? Visibility.Visible : Visibility.Collapsed;
                     UpdateLaterBtn.Visibility = res.IsForce ? Visibility.Collapsed : Visibility.Visible;
                     UpdateLaterBtn.Content = T("BtnUpdateLater");
                     UpdateLaterBtn.IsEnabled = true;
-                    UpdateNowBtn.Content = T("BtnUpdateNow");
-                    UpdateNowBtn.IsEnabled = true;
+
+                    UpdateSiteBtnTitle.Text = isFa ? "🌐 دانلود از سایت" : "🌐 Download (Site)";
+                    UpdateGithubBtnTitle.Text = isFa ? "🐙 دانلود از گیت‌هاب" : "🐙 Download (GitHub)";
+                    UpdateSiteMetaText.Text = isFa ? "سرور مستقیم • بررسی سرعت..." : "Direct Server • Probing...";
+                    UpdateGithubMetaText.Text = isFa ? "GitHub CDN • بررسی سرعت..." : "GitHub CDN • Probing...";
+                    UpdateSmartHintText.Text = isFa
+                        ? "⚡ در حال بررسی پینگ و سرعت دانلود از سایت و گیت‌هاب..."
+                        : "⚡ Probing Site & GitHub download latency...";
+
+                    SetUpdateSourceCardsEnabled(true);
+                    HighlightRecommendedUpdateSource(preferGithub: null);
+                    UpdateProgressStatusText.Visibility = Visibility.Collapsed;
+                    UpdateProgressBar.Value = 0;
                     UpdateProgressBar.Visibility = Visibility.Collapsed;
                     ShowModalOverlayAnimated(UpdateOverlay);
+                    _ = ProbeDualUpdateSourcesAsync(res);
 
                     if (!manualUserTrigger)
                     {
@@ -1683,7 +1698,7 @@ public partial class MainWindow : Window
                 else if (manualUserTrigger)
                 {
                     ShowToast(_settings.Language == "fa"
-                        ? $"✓ برنامه شما به آخرین نسخه (v{AppSettings.CurrentVersionName}) بروز است"
+                        ? UiDigitLocalizer.Digits($"✓ برنامه شما به آخرین نسخه (v{AppSettings.CurrentVersionName}) بروز است")
                         : $"✓ You are on the latest version (v{AppSettings.CurrentVersionName})");
                 }
             });
@@ -1694,9 +1709,123 @@ public partial class MainWindow : Window
         }
     }
 
+    private CancellationTokenSource? _updateDownloadCts;
+    private CancellationTokenSource? _updateProbeCts;
+    private bool _isUpdateDownloading;
+
+    private void SetUpdateSourceCardsEnabled(bool enabled)
+    {
+        UpdateSiteCard.IsEnabled = enabled;
+        UpdateGithubCard.IsEnabled = enabled;
+        UpdateSiteCard.Opacity = enabled ? 1.0 : 0.55;
+        UpdateGithubCard.Opacity = enabled ? 1.0 : 0.55;
+    }
+
+    private void HighlightRecommendedUpdateSource(bool? preferGithub)
+    {
+        if (preferGithub == true)
+        {
+            UpdateGithubCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#22C55E"));
+            UpdateGithubCard.BorderThickness = new Thickness(2.0);
+            UpdateGithubCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#182E2A"));
+            UpdateSiteCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#334155"));
+            UpdateSiteCard.BorderThickness = new Thickness(1.2);
+            UpdateSiteCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#151F34"));
+        }
+        else if (preferGithub == false)
+        {
+            UpdateSiteCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#22C55E"));
+            UpdateSiteCard.BorderThickness = new Thickness(2.0);
+            UpdateSiteCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#162E2B"));
+            UpdateGithubCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#334155"));
+            UpdateGithubCard.BorderThickness = new Thickness(1.2);
+            UpdateGithubCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#151F34"));
+        }
+        else
+        {
+            UpdateSiteCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#10B981"));
+            UpdateSiteCard.BorderThickness = new Thickness(1.5);
+            UpdateSiteCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#17243D"));
+            UpdateGithubCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#6366F1"));
+            UpdateGithubCard.BorderThickness = new Thickness(1.5);
+            UpdateGithubCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#17223B"));
+        }
+    }
+
+    private async Task ProbeDualUpdateSourcesAsync(UpdateCheckDto dto)
+    {
+        _updateProbeCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _updateProbeCts = cts;
+
+        bool isInstalled = StorageService.IsInstalledEdition;
+        string siteUrl = dto.ResolveSiteUrl(isInstalled);
+        string ghUrl = dto.ResolveGithubUrl(isInstalled);
+        int activeProxyPort = _coreService.IsRunning ? _settings.MixedPort : 0;
+
+        try
+        {
+            var siteTask = _apiClient.ProbeUpdateSourceLatencyAsync(siteUrl, activeProxyPort, isGithubSource: false, cts.Token);
+            var ghTask = _apiClient.ProbeUpdateSourceLatencyAsync(ghUrl, activeProxyPort, isGithubSource: true, cts.Token);
+            await Task.WhenAll(siteTask, ghTask);
+            if (cts.IsCancellationRequested) return;
+
+            int siteMs = siteTask.Result;
+            int ghMs = ghTask.Result;
+            bool isFa = _settings.Language == "fa";
+
+            bool? preferGh = null;
+            if (siteMs > 0 && ghMs > 0)
+                preferGh = ghMs < siteMs;
+            else if (ghMs > 0)
+                preferGh = true;
+            else if (siteMs > 0)
+                preferGh = false;
+
+            HighlightRecommendedUpdateSource(preferGh);
+
+            UpdateSiteMetaText.Text = siteMs > 0
+                ? UiDigitLocalizer.Digits(isFa
+                    ? $"✓ آماده • {siteMs} ms{(preferGh == false ? " ★ سریع‌تر" : "")}"
+                    : $"✓ Ready • {siteMs} ms{(preferGh == false ? " ★ Faster" : "")}")
+                : (isFa ? "مستقیم بدون VPN" : "Direct Server");
+
+            UpdateGithubMetaText.Text = ghMs > 0
+                ? UiDigitLocalizer.Digits(isFa
+                    ? $"✓ آماده • {ghMs} ms{(preferGh == true ? " ★ سریع‌تر" : "")}"
+                    : $"✓ Ready • {ghMs} ms{(preferGh == true ? " ★ Faster" : "")}")
+                : (isFa ? "نیاز به VPN / بک‌آپ" : "Needs VPN / Fallback");
+
+            if (preferGh == false)
+            {
+                UpdateSmartHintText.Text = UiDigitLocalizer.Digits(isFa
+                    ? $"★ پیشنهاد هوشمند: «دانلود از سایت» روی اینترنت فعلی شما سریع‌تر است ({siteMs} ms) — هر کدام را بخواهید می‌توانید انتخاب کنید."
+                    : $"★ Smart Pick: 'Download from Site' is faster on your connection ({siteMs} ms).");
+            }
+            else if (preferGh == true)
+            {
+                UpdateSmartHintText.Text = UiDigitLocalizer.Digits(isFa
+                    ? $"★ پیشنهاد هوشمند: «دانلود از گیت‌هاب» روی اتصال فعلی شما سریع‌تر است ({ghMs} ms) — هر کدام را بخواهید می‌توانید انتخاب کنید."
+                    : $"★ Smart Pick: 'Download from GitHub' is faster on your connection ({ghMs} ms).");
+            }
+            else
+            {
+                UpdateSmartHintText.Text = isFa
+                    ? "هر دو منبع «سایت مستقیم» و «گیت‌هاب» فعال‌اند؛ در صورت خطای یکی، خودکار به دیگری سوییچ می‌شود."
+                    : "Both Site and GitHub sources are ready with automatic cross-source failover.";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
     private void DismissOptionalUpdate_Click(object sender, RoutedEventArgs e)
     {
         if (_pendingUpdate is { IsForce: true }) return;
+        _updateProbeCts?.Cancel();
+        _updateDownloadCts?.Cancel();
+        _isUpdateDownloading = false;
         HideModalOverlayAnimated(UpdateOverlay);
     }
 
@@ -1717,14 +1846,42 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void DownloadAndInstallUpdate_Click(object sender, RoutedEventArgs e)
+    private void DownloadUpdateFromSite_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (_pendingUpdate == null || string.IsNullOrWhiteSpace(_pendingUpdate.DownloadUrl)) return;
+        _ = StartDualSourceUpdateDownloadAsync(preferGithubFirst: false);
+    }
 
-        UpdateNowBtn.IsEnabled = false;
-        UpdateLaterBtn.IsEnabled = false;
+    private void DownloadUpdateFromGithub_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        _ = StartDualSourceUpdateDownloadAsync(preferGithubFirst: true);
+    }
+
+    private async Task StartDualSourceUpdateDownloadAsync(bool preferGithubFirst)
+    {
+        if (_isUpdateDownloading || _pendingUpdate == null) return;
+
+        bool isInstalled = StorageService.IsInstalledEdition;
+        string siteUrl = _pendingUpdate.ResolveSiteUrl(isInstalled);
+        string ghUrl = _pendingUpdate.ResolveGithubUrl(isInstalled);
+        if (string.IsNullOrWhiteSpace(siteUrl) && string.IsNullOrWhiteSpace(ghUrl)) return;
+
+        _isUpdateDownloading = true;
+        _updateProbeCts?.Cancel();
+        _updateDownloadCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _updateDownloadCts = cts;
+
+        bool isFa = _settings.Language == "fa";
+        SetUpdateSourceCardsEnabled(false);
+        if (_pendingUpdate.IsForce) UpdateLaterBtn.IsEnabled = false;
         UpdateProgressBar.Value = 0;
         UpdateProgressBar.Visibility = Visibility.Visible;
+        UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#A5B4FC"));
+        UpdateProgressStatusText.Visibility = Visibility.Visible;
+
+        var plan = preferGithubFirst
+            ? new[] { (Url: ghUrl, IsGh: true), (Url: siteUrl, IsGh: false) }
+            : new[] { (Url: siteUrl, IsGh: false), (Url: ghUrl, IsGh: true) };
 
         try
         {
@@ -1734,14 +1891,74 @@ public partial class MainWindow : Window
             _storage.SaveSettings(_settings);
             _storage.SaveVault(_vault);
 
-            string targetUrl = (!StorageService.IsInstalledEdition && !string.IsNullOrWhiteSpace(_pendingUpdate.PortableDownloadUrl))
-                ? _pendingUpdate.PortableDownloadUrl
-                : _pendingUpdate.DownloadUrl;
+            string? exeFile = null;
+            Exception? lastErr = null;
+            int activeProxyPort = _coreService.IsRunning ? _settings.MixedPort : 0;
 
-            string exeFile = await _apiClient.DownloadUpdateBinaryAsync(targetUrl, pct =>
+            for (int step = 0; step < plan.Length; step++)
             {
-                Dispatcher.BeginInvoke(() => UpdateProgressBar.Value = pct);
-            });
+                var (targetUrl, isGh) = plan[step];
+                if (string.IsNullOrWhiteSpace(targetUrl)) continue;
+
+                string srcLabelFa = isGh ? "گیت‌هاب (GitHub)" : "سایت مستقیم";
+                string srcLabelEn = isGh ? "GitHub" : "Direct Site";
+
+                if (step > 0)
+                {
+                    UpdateProgressBar.Value = 0;
+                    UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#FBBF24"));
+                    UpdateProgressStatusText.Text = isFa
+                        ? $"⚠ منبع اول پاسخ نداد؛ سوییچ خودکار به دانلود از {srcLabelFa}..."
+                        : $"⚠ Primary source failed; automatically switching to {srcLabelEn}...";
+                }
+                else
+                {
+                    UpdateProgressStatusText.Text = isFa
+                        ? $"در حال اتصال و دانلود از {srcLabelFa}..."
+                        : $"Connecting & downloading from {srcLabelEn}...";
+                }
+
+                try
+                {
+                    exeFile = await _apiClient.DownloadUpdateBinaryAsync(
+                        targetUrl,
+                        onProgress: null,
+                        activeLocalProxyPort: activeProxyPort,
+                        isGithubSource: isGh,
+                        onDetailedProgress: (pct, got, total, speedMBps) =>
+                        {
+                            Dispatcher.BeginInvoke(() =>
+                            {
+                                if (pct >= 0) UpdateProgressBar.Value = pct;
+                                double gotMb = got / (1024.0 * 1024.0);
+                                double totMb = total > 0 ? total / (1024.0 * 1024.0) : 0.0;
+                                string spdTxt = speedMBps > 0.05 ? $" • {speedMBps:F1} MB/s" : "";
+                                string line = (total > 0 && pct >= 0)
+                                    ? (isFa
+                                        ? $"در حال دانلود از {srcLabelFa}... {pct}% ({gotMb:F1} / {totMb:F1} MB){spdTxt}"
+                                        : $"Downloading from {srcLabelEn}... {pct}% ({gotMb:F1} / {totMb:F1} MB){spdTxt}")
+                                    : (isFa
+                                        ? $"در حال دانلود از {srcLabelFa}... {gotMb:F1} MB{spdTxt}"
+                                        : $"Downloading from {srcLabelEn}... {gotMb:F1} MB{spdTxt}");
+                                UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#6EE7B7"));
+                                UpdateProgressStatusText.Text = UiDigitLocalizer.Digits(line);
+                            });
+                        },
+                        ct: cts.Token);
+                    break;
+                }
+                catch (OperationCanceledException) when (cts.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(exeFile) || !System.IO.File.Exists(exeFile))
+                throw lastErr ?? new System.IO.IOException("Download failed from both Site and GitHub.");
 
             string? currentExe = Environment.ProcessPath;
             string fileNameLower = System.IO.Path.GetFileName(exeFile).ToLowerInvariant();
@@ -1767,7 +1984,7 @@ public partial class MainWindow : Window
                     start "" "{currentExe}"
                     del /f /q "%~f0" >nul 2>&1
                     """;
-                await System.IO.File.WriteAllTextAsync(batPath, script, new System.Text.UTF8Encoding(false));
+                await System.IO.File.WriteAllTextAsync(batPath, script, new System.Text.UTF8Encoding(false), cts.Token);
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = "cmd.exe",
@@ -1787,11 +2004,24 @@ public partial class MainWindow : Window
             }
             ExitApplicationCleanly();
         }
+        catch (OperationCanceledException)
+        {
+            UpdateProgressStatusText.Visibility = Visibility.Collapsed;
+            UpdateProgressBar.Visibility = Visibility.Collapsed;
+            SetUpdateSourceCardsEnabled(true);
+            if (!_pendingUpdate.IsForce) UpdateLaterBtn.IsEnabled = true;
+        }
         catch (Exception ex)
         {
-            ShowToast($"Update failed: {ex.Message}");
-            UpdateNowBtn.IsEnabled = true;
+            UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#FB7185"));
+            UpdateProgressStatusText.Text = isFa ? $"خطا در دانلود: {ex.Message}" : $"Update failed: {ex.Message}";
+            ShowToast(isFa ? $"خطا در دانلود آپدیت: {ex.Message}" : $"Update failed: {ex.Message}");
+            SetUpdateSourceCardsEnabled(true);
             if (!_pendingUpdate.IsForce) UpdateLaterBtn.IsEnabled = true;
+        }
+        finally
+        {
+            _isUpdateDownloading = false;
         }
     }
 

@@ -154,9 +154,39 @@ public class UpdateCheckDto
     [JsonPropertyName("version_code")] public int VersionCode { get; set; }
     [JsonPropertyName("download_url")] public string DownloadUrl { get; set; } = "";
     [JsonPropertyName("portable_download_url")] public string PortableDownloadUrl { get; set; } = "";
+    [JsonPropertyName("github_download_url")] public string GithubDownloadUrl { get; set; } = "";
+    [JsonPropertyName("github_portable_download_url")] public string GithubPortableDownloadUrl { get; set; } = "";
     [JsonPropertyName("changelog_fa")] public string ChangelogFa { get; set; } = "";
     [JsonPropertyName("changelog_en")] public string ChangelogEn { get; set; } = "";
     [JsonPropertyName("announcements")] public List<AnnouncementDto> Announcements { get; set; } = [];
+
+    public string ResolveSiteUrl(bool isInstalledEdition)
+    {
+        if (!isInstalledEdition && !string.IsNullOrWhiteSpace(PortableDownloadUrl))
+            return PortableDownloadUrl.Trim();
+        if (!string.IsNullOrWhiteSpace(DownloadUrl))
+            return DownloadUrl.Trim();
+        if (!string.IsNullOrWhiteSpace(VersionName) && VersionCode > 0)
+        {
+            string kind = isInstalledEdition ? "Setup" : "Portable";
+            return $"{BackendApiClient.ApiBaseUrl}/downloads/SeyyedVPN-{kind}-v{VersionName}-code{VersionCode}.exe";
+        }
+        return "";
+    }
+
+    public string ResolveGithubUrl(bool isInstalledEdition)
+    {
+        if (!isInstalledEdition && !string.IsNullOrWhiteSpace(GithubPortableDownloadUrl))
+            return GithubPortableDownloadUrl.Trim();
+        if (isInstalledEdition && !string.IsNullOrWhiteSpace(GithubDownloadUrl))
+            return GithubDownloadUrl.Trim();
+        if (!string.IsNullOrWhiteSpace(VersionName) && VersionCode > 0)
+        {
+            string kind = isInstalledEdition ? "Setup" : "Portable";
+            return $"https://github.com/Mowjiii/SeyyedVPN/releases/download/v{VersionName}/SeyyedVPN-{kind}-v{VersionName}-code{VersionCode}.exe";
+        }
+        return "";
+    }
 }
 
 public sealed class SessionRevokedException(string message) : InvalidOperationException(message);
@@ -475,18 +505,182 @@ public class BackendApiClient
                ?? throw new InvalidOperationException("Invalid sync response");
     }
 
-    public async Task<UpdateCheckDto?> CheckUpdateAsync()
+    private static HttpClient CreateExplicitLocalProxyHttpClient(int localProxyPort, TimeSpan timeout)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            UseProxy = true,
+            Proxy = new WebProxy($"http://127.0.0.1:{localProxyPort}"),
+            AutomaticDecompression = DecompressionMethods.All,
+            AllowAutoRedirect = true,
+            MaxAutomaticRedirections = 8,
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+        var c = new HttpClient(handler) { Timeout = timeout };
+        c.DefaultRequestHeaders.UserAgent.ParseAdd($"SeyyedVPN-Windows/{AppSettings.CurrentVersionName}");
+        return c;
+    }
+
+    public async Task<UpdateCheckDto?> CheckUpdateAsync(int activeLocalProxyPort = 0)
     {
         try
         {
             string url = $"{ApiBaseUrl}/api/v1/client/update-check?platform=windows&version_code={AppSettings.CurrentVersionCode}";
             string body = await SendWithFallbackAsync(() => new HttpRequestMessage(HttpMethod.Get, url));
-            return JsonSerializer.Deserialize<UpdateCheckDto>(body, JsonOpts);
+            var dto = JsonSerializer.Deserialize<UpdateCheckDto>(body, JsonOpts);
+            if (dto != null)
+                return dto;
         }
         catch
         {
-            return null;
+            // Fall through to GitHub Releases API backup check
         }
+
+        return await CheckUpdateFromGithubFallbackAsync(activeLocalProxyPort);
+    }
+
+    private static async Task<UpdateCheckDto?> CheckUpdateFromGithubFallbackAsync(int activeLocalProxyPort)
+    {
+        const string ghApi = "https://api.github.com/repos/Mowjiii/SeyyedVPN/releases/latest";
+        var clients = new List<HttpClient>();
+        bool disposeFirst = false;
+        try
+        {
+            if (activeLocalProxyPort > 0)
+            {
+                clients.Add(CreateExplicitLocalProxyHttpClient(activeLocalProxyPort, TimeSpan.FromSeconds(10)));
+                disposeFirst = true;
+            }
+            clients.Add(Http);
+            clients.Add(DirectHttp);
+
+            foreach (var c in clients)
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, ghApi);
+                    req.Headers.UserAgent.ParseAdd($"SeyyedVPN-Windows/{AppSettings.CurrentVersionName}");
+                    req.Headers.Accept.ParseAdd("application/vnd.github+json");
+                    using var resp = await c.SendAsync(req);
+                    if (!resp.IsSuccessStatusCode) continue;
+
+                    string json = await resp.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(json);
+                    var root = doc.RootElement;
+                    string tag = root.TryGetProperty("tag_name", out var tEl) ? (tEl.GetString() ?? "").Trim() : "";
+                    string verName = tag.TrimStart('v', 'V');
+                    int verCode = 0;
+                    string setupGh = "";
+                    string portGh = "";
+
+                    if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var a in assetsEl.EnumerateArray())
+                        {
+                            string name = a.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? "") : "";
+                            string dl = a.TryGetProperty("browser_download_url", out var dEl) ? (dEl.GetString() ?? "") : "";
+                            var m = System.Text.RegularExpressions.Regex.Match(name, @"-code(\d+)\.");
+                            if (m.Success && int.TryParse(m.Groups[1].Value, out int parsedCode) && parsedCode > verCode)
+                                verCode = parsedCode;
+
+                            if (name.Contains("Setup", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                                setupGh = dl;
+                            else if (name.Contains("Portable", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                                portGh = dl;
+                        }
+                    }
+
+                    if (verCode <= 0 && System.Version.TryParse(verName, out var sv))
+                        verCode = (sv.Major * 100) + (sv.Minor * 10) + Math.Max(0, sv.Build);
+
+                    if (verCode <= AppSettings.CurrentVersionCode)
+                        return new UpdateCheckDto { HasUpdate = false };
+
+                    string notes = root.TryGetProperty("body", out var bEl) ? (bEl.GetString() ?? "") : "";
+                    return new UpdateCheckDto
+                    {
+                        HasUpdate = true,
+                        IsForce = false,
+                        VersionName = verName,
+                        VersionCode = verCode,
+                        DownloadUrl = $"{ApiBaseUrl}/downloads/SeyyedVPN-Setup-v{verName}-code{verCode}.exe",
+                        PortableDownloadUrl = $"{ApiBaseUrl}/downloads/SeyyedVPN-Portable-v{verName}-code{verCode}.exe",
+                        GithubDownloadUrl = setupGh,
+                        GithubPortableDownloadUrl = portGh,
+                        ChangelogFa = string.IsNullOrWhiteSpace(notes) ? $"نسخه جدید v{verName} از مخزن گیت‌هاب در دسترس است." : notes,
+                        ChangelogEn = string.IsNullOrWhiteSpace(notes) ? $"New release v{verName} is available on GitHub." : notes
+                    };
+                }
+                catch
+                {
+                    // Try next transport
+                }
+            }
+        }
+        finally
+        {
+            if (disposeFirst && clients.Count > 0)
+                clients[0].Dispose();
+        }
+        return null;
+    }
+
+    public async Task<int> ProbeUpdateSourceLatencyAsync(
+        string url,
+        int activeLocalProxyPort,
+        bool isGithubSource,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return -1;
+
+        var transports = new List<(Func<HttpClient> Factory, bool DisposeClient)>();
+        if (isGithubSource && activeLocalProxyPort > 0)
+        {
+            transports.Add((() => CreateExplicitLocalProxyHttpClient(activeLocalProxyPort, TimeSpan.FromSeconds(4.2)), true));
+            transports.Add((() => CreateResilientHttpClient(TimeSpan.FromSeconds(4.2), useProxy: false), true));
+        }
+        else
+        {
+            transports.Add((() => CreateResilientHttpClient(TimeSpan.FromSeconds(4.2), useProxy: false), true));
+            if (activeLocalProxyPort > 0)
+                transports.Add((() => CreateExplicitLocalProxyHttpClient(activeLocalProxyPort, TimeSpan.FromSeconds(4.2)), true));
+        }
+
+        foreach (var (factory, dispose) in transports)
+        {
+            HttpClient? client = null;
+            try
+            {
+                client = factory();
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(4.0));
+
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.Range = new RangeHeaderValue(0, 0);
+                req.Headers.UserAgent.ParseAdd($"SeyyedVPN-Windows/{AppSettings.CurrentVersionName}");
+
+                using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
+                sw.Stop();
+                int code = (int)resp.StatusCode;
+                if (code is >= 200 and < 400)
+                    return Math.Max(1, (int)sw.ElapsedMilliseconds);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // Try fallback transport
+            }
+            finally
+            {
+                if (dispose) client?.Dispose();
+            }
+        }
+
+        return -1;
     }
 
     public static bool IsExplicitServerKickJson(string body, out string reasonFa, out string reasonEn)
@@ -713,34 +907,107 @@ public class BackendApiClient
         return (false, "", "", 0, false);
     }
 
-    public async Task<string> DownloadUpdateBinaryAsync(string downloadUrl, Action<int>? onProgress)
+    public async Task<string> DownloadUpdateBinaryAsync(
+        string downloadUrl,
+        Action<int>? onProgress,
+        int activeLocalProxyPort = 0,
+        bool isGithubSource = false,
+        Action<int, long, long, double>? onDetailedProgress = null,
+        CancellationToken ct = default)
     {
         string updatesDir = Path.Combine(Path.GetTempPath(), "SeyyedVPN_Updates");
         Directory.CreateDirectory(updatesDir);
         string fileNameFromUrl = "";
         try { fileNameFromUrl = Path.GetFileName(new Uri(downloadUrl).LocalPath); } catch { }
         string prefix = fileNameFromUrl.Contains("setup", StringComparison.OrdinalIgnoreCase) ? "SeyyedVPN-Setup" : "SeyyedVPN-Update";
-        string outExe = Path.Combine(updatesDir, $"{prefix}-{DateTime.Now:yyyyMMddHHmmss}.exe");
+        string srcTag = isGithubSource ? "gh" : "site";
+        string outExe = Path.Combine(updatesDir, $"{prefix}-{srcTag}-{DateTime.Now:yyyyMMddHHmmss}.exe");
+        string tmpPart = outExe + ".part";
 
-        using var client = CreateResilientHttpClient(TimeSpan.FromMinutes(10), useProxy: true);
-        using var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead);
-        resp.EnsureSuccessStatusCode();
-
-        long total = resp.Content.Headers.ContentLength ?? -1;
-        await using var net = await resp.Content.ReadAsStreamAsync();
-        await using var fs = File.Create(outExe);
-
-        byte[] buf = new byte[65536];
-        long readSum = 0;
-        int read;
-        while ((read = await net.ReadAsync(buf)) > 0)
+        var transports = new List<Func<HttpClient>>();
+        if (isGithubSource)
         {
-            await fs.WriteAsync(buf.AsMemory(0, read));
-            readSum += read;
-            if (total > 0)
-                onProgress?.Invoke((int)((readSum * 100L) / total));
+            if (activeLocalProxyPort > 0)
+                transports.Add(() => CreateExplicitLocalProxyHttpClient(activeLocalProxyPort, TimeSpan.FromMinutes(10)));
+            transports.Add(() => CreateResilientHttpClient(TimeSpan.FromMinutes(10), useProxy: true));
+            transports.Add(() => CreateResilientHttpClient(TimeSpan.FromMinutes(10), useProxy: false));
         }
-        return outExe;
+        else
+        {
+            transports.Add(() => CreateResilientHttpClient(TimeSpan.FromMinutes(10), useProxy: false));
+            if (activeLocalProxyPort > 0)
+                transports.Add(() => CreateExplicitLocalProxyHttpClient(activeLocalProxyPort, TimeSpan.FromMinutes(10)));
+            transports.Add(() => CreateResilientHttpClient(TimeSpan.FromMinutes(10), useProxy: true));
+        }
+
+        Exception? lastErr = null;
+        foreach (var makeClient in transports)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (File.Exists(tmpPart)) File.Delete(tmpPart);
+                using var client = makeClient();
+                using var req = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+                req.Headers.UserAgent.ParseAdd($"SeyyedVPN-Windows/{AppSettings.CurrentVersionName}");
+
+                using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                resp.EnsureSuccessStatusCode();
+
+                long total = resp.Content.Headers.ContentLength ?? -1;
+                await using (var net = await resp.Content.ReadAsStreamAsync(ct))
+                await using (var fs = File.Create(tmpPart))
+                {
+                    byte[] buf = new byte[65536];
+                    long readSum = 0;
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    long lastUiTickMs = 0;
+                    int read;
+                    while ((read = await net.ReadAsync(buf, ct)) > 0)
+                    {
+                        await fs.WriteAsync(buf.AsMemory(0, read), ct);
+                        readSum += read;
+                        long elapsedMs = sw.ElapsedMilliseconds;
+                        if (elapsedMs - lastUiTickMs >= 90 || (total > 0 && readSum >= total))
+                        {
+                            lastUiTickMs = elapsedMs;
+                            int pct = total > 0 ? (int)Math.Clamp((readSum * 100L) / total, 0L, 100L) : -1;
+                            double speedMBps = elapsedMs > 120 ? (readSum / (1024.0 * 1024.0)) / (elapsedMs / 1000.0) : 0.0;
+                            if (pct >= 0) onProgress?.Invoke(pct);
+                            onDetailedProgress?.Invoke(pct, readSum, total, speedMBps);
+                        }
+                    }
+                    await fs.FlushAsync(ct);
+
+                    if (readSum < 1_000_000L || (total > 0 && readSum < total))
+                        throw new IOException("Incomplete update binary received.");
+                }
+
+                // Verify Windows PE executable MZ magic header (0x4D, 0x5A)
+                byte[] mz = new byte[2];
+                await using (var chk = File.OpenRead(tmpPart))
+                {
+                    if (await chk.ReadAsync(mz.AsMemory(0, 2), ct) != 2 || mz[0] != 0x4D || mz[1] != 0x5A)
+                        throw new IOException("Invalid executable signature (non-PE response).");
+                }
+
+                if (File.Exists(outExe)) File.Delete(outExe);
+                File.Move(tmpPart, outExe);
+                return outExe;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                try { if (File.Exists(tmpPart)) File.Delete(tmpPart); } catch { }
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastErr = ex;
+                try { if (File.Exists(tmpPart)) File.Delete(tmpPart); } catch { }
+            }
+        }
+
+        throw lastErr ?? new IOException("Could not download update from selected source.");
     }
 
     public static List<ServerProfile> DecryptAndParseLockedServers(string encryptedBase64, string sessionToken, string deviceId, string groupName)
