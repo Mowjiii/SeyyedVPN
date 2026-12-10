@@ -386,5 +386,7 @@ data class AppSettings(
     var selectedServerId: String = "",
     var smartAutoBest: Boolean = false,
     var warpMode: Int = 0, // 0 = Off, 1 = Smart WARP, 2 = Full WARP
-    var customWarpDomains: String = ""
+    var customWarpDomains: String = "",
+    var customBypassPackages: String = "",
+    var excludedAutoBypassPackages: String = ""
 )

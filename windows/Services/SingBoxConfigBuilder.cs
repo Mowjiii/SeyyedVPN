@@ -13,6 +13,46 @@ public static class SingBoxConfigBuilder
         TypeInfoResolver = new DefaultJsonTypeInfoResolver()
     };
 
+    private static readonly string[] CriticalIranDomainSuffixes =
+    [
+        ".ir",
+        ".xn--mgba3a4f16a",
+        "behpardakht.com",
+        "shaparak.com",
+        "blubank.com",
+        "bankino.digital",
+        "bankpasargad.com",
+        "pasargadbank.com",
+        "samanbank.com",
+        "gardeshgari-bank.com",
+        "asanpardakht.net",
+        "mydigipay.com",
+        "zarinpal.com",
+        "nextpay.org",
+        "vandar.io",
+        "ramzinex.com",
+        "tabdeal.org",
+        "ompfinex.com",
+        "abantether.com",
+        "tetherland.com",
+        "arvancloud.com",
+        "digikala.com",
+        "aparat.com",
+        "filimo.com",
+        "telewebion.com",
+        "varzesh3.com",
+        "bale.ai",
+        "eitaa.com"
+    ];
+
+    private static JsonArray BuildCriticalIranSuffixJsonArray()
+    {
+        var arr = new JsonArray();
+        foreach (var s in CriticalIranDomainSuffixes)
+            arr.Add(s);
+        return arr;
+    }
+
     public static string BuildConfigJson(
         ServerProfile profile,
         AppSettings settings,
@@ -63,6 +103,13 @@ public static class SingBoxConfigBuilder
             };
         }
 
+        bool hasGeoipIrSrs = false;
+        if (settings.BypassIran)
+        {
+            var (_, geoipCheckPath) = StorageService.ResolveAndEnsureIranRuleSets();
+            hasGeoipIrSrs = !string.IsNullOrWhiteSpace(geoipCheckPath) && System.IO.File.Exists(geoipCheckPath);
+        }
+
         var root = new JsonObject
         {
             ["log"] = new JsonObject
@@ -77,7 +124,7 @@ public static class SingBoxConfigBuilder
                 physicalDnsIp,
                 enableWarp,
                 useXrayWarpBridge),
-            ["inbounds"] = BuildInbounds(settings, tunExcludeCidrs)
+            ["inbounds"] = BuildInbounds(settings, tunExcludeCidrs, excludeIranGeoipSet: settings.BypassIran && hasGeoipIrSrs)
         };
 
         if (enableWarp && !useXrayWarpBridge && warpAccount != null)
@@ -104,7 +151,7 @@ public static class SingBoxConfigBuilder
         {
             ["type"] = "direct",
             ["tag"] = "direct",
-            ["domain_resolver"] = "dns-direct"
+            ["domain_resolver"] = settings.BypassIran ? "dns-iran" : "dns-direct"
         });
         root["outbounds"] = outboundsArr;
         root["route"] = BuildRoute(settings, enableWarp, useXrayWarpBridge);
@@ -330,21 +377,29 @@ public static class SingBoxConfigBuilder
 
         if (settings.BypassIran)
         {
+            // Dedicated inside-Iran domestic recursive DNS (TIC Telecom Infrastructure 217.218.127.127)
+            // so even if Windows adapter/router has 8.8.8.8, 1.1.1.1, Shecan, or Electro configured,
+            // Iranian banking GeoDNS & WAFs (Dima, Saderat, Shaparak, Arvan, Sotoon) always resolve to Tehran domestic IPs.
+            servers.Add(new JsonObject
+            {
+                ["type"] = "udp",
+                ["tag"] = "dns-iran",
+                ["server"] = "217.218.127.127"
+            });
+
+            rules.Add(new JsonObject
+            {
+                ["domain_suffix"] = BuildCriticalIranSuffixJsonArray(),
+                ["server"] = "dns-iran"
+            });
+
             var (geositePath, _) = StorageService.ResolveAndEnsureIranRuleSets();
             if (!string.IsNullOrWhiteSpace(geositePath) && System.IO.File.Exists(geositePath))
             {
                 rules.Add(new JsonObject
                 {
                     ["rule_set"] = new JsonArray("geosite-ir"),
-                    ["server"] = "dns-direct"
-                });
-            }
-            else
-            {
-                rules.Add(new JsonObject
-                {
-                    ["domain_suffix"] = new JsonArray(".ir", ".xn--mgba3a4f16a", "digikala.com", "snapp.ir", "aparat.com", "shaparak.ir"),
-                    ["server"] = "dns-direct"
+                    ["server"] = "dns-iran"
                 });
             }
         }
@@ -382,7 +437,10 @@ public static class SingBoxConfigBuilder
         return dns;
     }
 
-    private static JsonArray BuildInbounds(AppSettings settings, IReadOnlyList<string>? tunExcludeCidrs = null)
+    private static JsonArray BuildInbounds(
+        AppSettings settings,
+        IReadOnlyList<string>? tunExcludeCidrs = null,
+        bool excludeIranGeoipSet = false)
     {
         var inbounds = new JsonArray
         {
@@ -416,6 +474,13 @@ public static class SingBoxConfigBuilder
                 foreach (var cidr in tunExcludeCidrs)
                     exclArr.Add(cidr);
                 tunObj["route_exclude_address"] = exclArr;
+            }
+
+            if (excludeIranGeoipSet)
+            {
+                // Exclude all official Iranian IP subnets from WindRayTUN at the Windows kernel routing table level
+                // so browsers & desktop apps talk to Iranian banks directly over physical Wi-Fi/Ethernet (native MTU 1500, no TUN IP).
+                tunObj["route_exclude_address_set"] = new JsonArray("geoip-ir");
             }
 
             inbounds.Add(tunObj);
@@ -707,6 +772,16 @@ public static class SingBoxConfigBuilder
             ? "dns-warp"
             : "dns-remote";
 
+        if (settings.BypassIran)
+        {
+            // Block Opportunistic DNS-over-TLS (port 853) so OS/browsers always use Split-DNS on port 53
+            rules.Add(new JsonObject
+            {
+                ["port"] = 853,
+                ["action"] = "reject"
+            });
+        }
+
         if (enableWarp)
         {
             // Block UDP:443 (HTTP/3 QUIC) unconditionally whenever WARP (Smart or Full) is active so Chrome 131+
@@ -730,19 +805,17 @@ public static class SingBoxConfigBuilder
 
         if (settings.BypassIran)
         {
+            rules.Add(new JsonObject
+            {
+                ["domain_suffix"] = BuildCriticalIranSuffixJsonArray(),
+                ["outbound"] = "direct"
+            });
+
             if (hasGeositeSrs)
             {
                 rules.Add(new JsonObject
                 {
                     ["rule_set"] = new JsonArray("geosite-ir"),
-                    ["outbound"] = "direct"
-                });
-            }
-            else
-            {
-                rules.Add(new JsonObject
-                {
-                    ["domain_suffix"] = new JsonArray(".ir", ".xn--mgba3a4f16a", "digikala.com", "snapp.ir", "aparat.com", "shaparak.ir"),
                     ["outbound"] = "direct"
                 });
             }

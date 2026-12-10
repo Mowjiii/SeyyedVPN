@@ -154,7 +154,7 @@ public static class SelfTestRunner
                             p,
                             settings,
                             bridgePort,
-                            mode == ConnectionMode.Tun ? ["1.2.3.4/32"] : null,
+                            mode == ConnectionMode.Tun ? ["1.2.3.4/32", "185.143.234.10/32"] : null,
                             mode == ConnectionMode.Tun ? "1.2.3.4" : null,
                             mode == ConnectionMode.Tun ? physDns : null,
                             warpMode == WarpRoutingMode.Off ? null : sampleWarpAcc,

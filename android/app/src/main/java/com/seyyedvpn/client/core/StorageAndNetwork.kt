@@ -141,7 +141,9 @@ class StorageManager(private val context: Context) {
                 selectedServerId = o.optString("selectedServerId", ""),
                 smartAutoBest = o.optBoolean("smartAutoBest", false),
                 warpMode = o.optInt("warpMode", 0).coerceIn(0, 2),
-                customWarpDomains = o.optString("customWarpDomains", "")
+                customWarpDomains = o.optString("customWarpDomains", ""),
+                customBypassPackages = o.optString("customBypassPackages", ""),
+                excludedAutoBypassPackages = o.optString("excludedAutoBypassPackages", "")
             )
             if (rawDevId.isBlank()) saveSettings(loaded)
             loaded
@@ -167,6 +169,8 @@ class StorageManager(private val context: Context) {
                 .put("smartAutoBest", s.smartAutoBest)
                 .put("warpMode", s.warpMode)
                 .put("customWarpDomains", s.customWarpDomains)
+                .put("customBypassPackages", s.customBypassPackages)
+                .put("excludedAutoBypassPackages", s.excludedAutoBypassPackages)
             writeBytesAtomic(settingsFile, o.toString().toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
         }
@@ -855,8 +859,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 354
-    const val CURRENT_VERSION_NAME = "3.5.4"
+    const val CURRENT_VERSION_CODE = 355
+    const val CURRENT_VERSION_NAME = "3.5.5"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER

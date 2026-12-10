@@ -6335,8 +6335,21 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE); isChecked = settings.bypassLan
         }
         val irChk = CheckBox(this).apply {
-            text = "Bypass .ir"; typeface = AppFonts.regular(this@MainActivity)
+            text = if (settings.language == "fa") "عبور مستقیم ایران + مخفی‌سازی VPN از اپ بانک‌ها" else "Bypass Iran & Banking Apps (Hide VPN)"
+            typeface = AppFonts.regular(this@MainActivity)
             setTextColor(Color.WHITE); isChecked = settings.bypassIran
+        }
+        val perAppBypassBtn = makeChip(
+            if (settings.language == "fa") "📱 مدیریت برنامه‌های عبوری (دیما، صادرات و بانک‌ها)" else "📱 Manage Bypassed Apps (Banks & IR)",
+            "#1E10B981",
+            "#10B981",
+            "#34D399"
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6f)
+                bottomMargin = dp(4f)
+            }
+            setOnClickListener { showPerAppBypassPickerDialog() }
         }
         val warpLbl = makeLabel(T("WarpCustomLabel"), 11f, txtSecondary).apply {
             setPadding(0, dp(8f), 0, dp(4f))
@@ -6367,7 +6380,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        box.addView(dnsIn); box.addView(mtuIn); box.addView(lanChk); box.addView(irChk)
+        box.addView(dnsIn); box.addView(mtuIn); box.addView(lanChk); box.addView(irChk); box.addView(perAppBypassBtn)
         box.addView(warpLbl); box.addView(warpCustomIn); box.addView(refreshWarpBtn)
 
         @Suppress("DEPRECATION")
@@ -6391,6 +6404,155 @@ class MainActivity : Activity() {
             .create()
         setDlg.show()
         animateDialogCardEntrance(box)
+    }
+
+    private fun showPerAppBypassPickerDialog() {
+        val isFa = settings.language == "fa"
+        val entries = com.seyyedvpn.client.core.IranAppBypassDetector.listInstalledAppsForPicker(this, settings)
+        val customSet = com.seyyedvpn.client.core.IranAppBypassDetector.parseCsvSet(settings.customBypassPackages)
+        val excludedAutoSet = com.seyyedvpn.client.core.IranAppBypassDetector.parseCsvSet(settings.excludedAutoBypassPackages)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCard, "#10B981", 20f)
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+        }
+
+        val hint = makeLabel(
+            if (isFa) {
+                "اپ‌های تیک‌خورده کاملاً از تونل VPN خارج می‌شوند تا بانک‌ها (دیما، صادرات، بلوبانک و...) اصلاً متوجه روشن بودن فیلترشکن نشوند."
+            } else {
+                "Checked apps bypass the VPN completely at OS level so banking apps never detect an active VPN."
+            },
+            11.4f,
+            txtSecondary
+        ).apply {
+            setLineSpacing(dpF(3f), 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        root.addView(hint)
+
+        val searchIn = makeEdit(
+            if (isFa) "جستجوی نام برنامه یا پکیج (مثلاً دیما، صادرات)..." else "Search app or package...",
+            ltr = false
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        root.addView(searchIn)
+
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(330f))
+            addView(listBox)
+        }
+        root.addView(scroll)
+
+        fun isCheckedNow(e: com.seyyedvpn.client.core.BypassAppEntry): Boolean {
+            return customSet.contains(e.packageName) ||
+                (settings.bypassIran && e.isAutoIranOrBank && !excludedAutoSet.contains(e.packageName))
+        }
+
+        fun rebuildFilteredRows(qRaw: String) {
+            listBox.removeAllViews()
+            val q = qRaw.trim().lowercase()
+            val filtered = if (q.isEmpty()) entries else entries.filter {
+                it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+            }
+            for (item in filtered) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = makeRoundedBox(bgInput, borderCol, 11f)
+                    setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(5f)
+                    }
+                }
+                val chk = CheckBox(this).apply {
+                    isChecked = isCheckedNow(item)
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) {
+                            excludedAutoSet.remove(item.packageName)
+                            if (!item.isAutoIranOrBank || !settings.bypassIran) {
+                                customSet.add(item.packageName)
+                            }
+                        } else {
+                            customSet.remove(item.packageName)
+                            if (item.isAutoIranOrBank) {
+                                excludedAutoSet.add(item.packageName)
+                            }
+                        }
+                    }
+                }
+                val txtCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = dp(6f)
+                        marginEnd = dp(6f)
+                    }
+                }
+                val badge = if (item.isAutoIranOrBank) {
+                    if (isFa) " • 🏦 خودکار بانک/ایرانی" else " • 🏦 Auto IR/Bank"
+                } else ""
+                txtCol.addView(makeLabel("${item.label}$badge", 12.2f, txtPrimary, bold = true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                txtCol.addView(makeLabel(item.packageName, 10f, txtMuted).apply {
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                row.setOnClickListener { chk.isChecked = !chk.isChecked }
+                row.addView(chk)
+                row.addView(txtCol)
+                listBox.addView(row)
+            }
+        }
+
+        rebuildFilteredRows("")
+        searchIn.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                rebuildFilteredRows(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        val outer = FrameLayout(this).apply {
+            setPadding(dp(16f), dp(10f), dp(16f), dp(10f))
+            addView(root)
+        }
+
+        @Suppress("DEPRECATION")
+        val dlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle(if (isFa) "📱 برنامه‌های عبوری مستقیم (بدون VPN)" else "📱 Direct Bypass Apps (No VPN)")
+            .setView(outer)
+            .setNegativeButton(if (isFa) "انصراف" else "Cancel", null)
+            .setPositiveButton(if (isFa) "ذخیره و اعمال" else "Save & Apply") { _, _ ->
+                settings.customBypassPackages = com.seyyedvpn.client.core.IranAppBypassDetector.toCsv(customSet)
+                settings.excludedAutoBypassPackages = com.seyyedvpn.client.core.IranAppBypassDetector.toCsv(excludedAutoSet)
+                storage.saveSettings(settings)
+                toast(
+                    if (isFa) "لیست برنامه‌های عبوری ذخیره شد ✓"
+                    else "Bypassed apps updated ✓"
+                )
+                if (latestSnapshot.state == TunnelState.CONNECTED) {
+                    val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
+                    if (activeId.isNotBlank()) launchVpnService(activeId)
+                }
+            }
+            .create()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dlg.show()
+        animateDialogCardEntrance(root)
     }
 
     // ==================== AI COMPATIBILITY & IP-REJECTION RADAR CONTROLLER ====================

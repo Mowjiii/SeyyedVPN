@@ -94,11 +94,23 @@ object XrayConfigBuilder {
             )
         }
         if (settings.bypassIran) {
-            // Resolve all Iranian domains directly over physical network so domestic CDNs (Arvan/Sotoon/Shaparak) return local Tehran PoP IPs
+            // Resolve all Iranian & banking domains via genuine inside-Iran TIC Telecom DNS (217.218.127.127 / 217.218.155.155)
+            // over direct physical network so Iranian bank GeoDNS & WAFs (Dima, Saderat, Shaparak, Arvan, Sotoon) always return Tehran domestic IPs.
+            val iranDnsDomains = JSONArray().put("ext:sey_iran_domains.dat:ir")
+            for (d in IranAppBypassDetector.CRITICAL_IRAN_DIRECT_DOMAINS) {
+                iranDnsDomains.put("domain:$d")
+            }
             dnsServers.put(
                 JSONObject()
-                    .put("address", "8.8.4.4")
-                    .put("domains", JSONArray().put("ext:sey_iran_domains.dat:ir"))
+                    .put("address", "217.218.127.127")
+                    .put("domains", iranDnsDomains)
+                    .put("queryStrategy", "UseIPv4")
+                    .put("skipFallback", true)
+            )
+            dnsServers.put(
+                JSONObject()
+                    .put("address", "217.218.155.155")
+                    .put("domains", iranDnsDomains)
                     .put("queryStrategy", "UseIPv4")
                     .put("skipFallback", true)
             )
@@ -195,14 +207,18 @@ object XrayConfigBuilder {
         // Routing
         val rules = JSONArray()
 
-        // Top-priority bootstrap & Iran-direct DNS rule: 8.8.4.4 always exits via direct
-        // so proxy outbound NEVER deadlocks on warp-out or proxy, and Iranian domains get domestic GeoDNS!
+        // Top-priority bootstrap (8.8.4.4) & genuine Iran domestic DNS (217.218.127.127 / 217.218.155.155) always exit via direct
+        // so proxy outbound NEVER deadlocks and Iranian bank domains always get domestic GeoDNS!
         if (isDomainProfileAddr || settings.bypassIran) {
+            val directDnsIps = JSONArray().put("8.8.4.4/32")
+            if (settings.bypassIran) {
+                directDnsIps.put("217.218.127.127/32").put("217.218.155.155/32")
+            }
             rules.put(
                 JSONObject()
                     .put("type", "field")
                     .put("inboundTag", JSONArray().put("dns-internal"))
-                    .put("ip", JSONArray().put("8.8.4.4/32"))
+                    .put("ip", directDnsIps)
                     .put("outboundTag", "direct")
             )
         }
@@ -242,6 +258,18 @@ object XrayConfigBuilder {
                 .put("outboundTag", "dns-out")
         )
 
+        // Block Opportunistic DNS-over-TLS (port 853) when Bypass Iran is active so Android netd / browsers
+        // always use port 53 Split-DNS and never resolve .ir / banking domains via foreign DoT servers.
+        if (settings.bypassIran) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("tun").put("socks"))
+                    .put("port", 853)
+                    .put("outboundTag", "block")
+            )
+        }
+
         // Block UDP:443 (HTTP/3 QUIC) unconditionally when WARP is active so Chrome 131+ 2-packet post-quantum QUIC
         // ClientHello and Gemini/ChatGPT apps always use clean TCP:443 TLS 1.3 (HTTP/2) without SNI leaks or MTU drops.
         if (enableWarp) {
@@ -280,11 +308,15 @@ object XrayConfigBuilder {
         }
 
         if (settings.bypassIran) {
-            // 1) Complete 57,574+ Iranian domains (.ir, .ایران, and all Iranian-hosted .com/.net/.org/.app/.ai/banks/PSPs/exchanges/CDNs)
+            // 1) Complete 57,574+ Iranian domains + explicit critical banking/PSP/fintech non-.ir domains
+            val iranDirectDomArr = JSONArray().put("ext:sey_iran_domains.dat:ir")
+            for (d in IranAppBypassDetector.CRITICAL_IRAN_DIRECT_DOMAINS) {
+                iranDirectDomArr.put("domain:$d")
+            }
             rules.put(
                 JSONObject()
                     .put("type", "field")
-                    .put("domain", JSONArray().put("ext:sey_iran_domains.dat:ir"))
+                    .put("domain", iranDirectDomArr)
                     .put("outboundTag", "direct")
             )
         }

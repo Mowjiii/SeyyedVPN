@@ -345,14 +345,24 @@ class SeyyedVpnService : VpnService() {
                     // Capture IPv6 as well so mobile carrier native IPv6 (MCI/Irancell 5G) never leaks real geolocation outside VPN
                     .addAddress("fd00::1", 126)
                     .addRoute("::", 0)
-                    .addDnsServer("1.1.1.1")
-                    .addDnsServer("8.8.8.8")
-                try {
-                    // Exclude SeyyedVPN itself so Xray's outbound sockets use physical Wi-Fi/Cellular directly
-                    b.addDisallowedApplication(packageName)
-                } catch (e: Exception) {
-                    VpnStateBus.appendLog("[WARN] Disallow self package failed: ${e.message}")
+                    // Use virtual TUN peer 10.10.14.2 (intercepted by Xray port-53 dns-out) instead of 1.1.1.1 / 8.8.8.8
+                    // so Android netd Opportunistic DoT (port 853) and Chrome Automatic DoH NEVER bypass Iran Split-DNS!
+                    .addDnsServer("10.10.14.2")
+
+                val disallowedPackages = com.seyyedvpn.client.core.IranAppBypassDetector
+                    .resolvePackagesToDisallow(this@SeyyedVpnService, settings)
+                var excludedIranAppsCount = 0
+                for (pkg in disallowedPackages) {
+                    try {
+                        b.addDisallowedApplication(pkg)
+                        if (pkg != packageName) excludedIranAppsCount++
+                    } catch (_: Exception) {
+                    }
                 }
+                if (excludedIranAppsCount > 0) {
+                    VpnStateBus.appendLog("[BYPASS-IR] Excluded $excludedIranAppsCount Iranian/banking apps from VPN interface (TRANSPORT_VPN hidden)")
+                }
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     b.setMetered(false)
                 }
