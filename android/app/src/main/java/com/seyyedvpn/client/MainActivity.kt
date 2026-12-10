@@ -561,6 +561,24 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Sync server selection if user switched servers directly inside the Home-Screen Widget
+        try {
+            val diskSettings = storage.loadSettings()
+            if (diskSettings.selectedServerId.isNotBlank() &&
+                (diskSettings.selectedServerId != settings.selectedServerId || diskSettings.smartAutoBest != settings.smartAutoBest)
+            ) {
+                settings.selectedServerId = diskSettings.selectedServerId
+                settings.smartAutoBest = diskSettings.smartAutoBest
+                if (allProfiles.isNotEmpty()) {
+                    selectedProfile = allProfiles.firstOrNull { it.id == settings.selectedServerId } ?: selectedProfile
+                }
+                if (::homeContainer.isInitialized) {
+                    updateActiveHeroCard()
+                    if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+                }
+            }
+        } catch (_: Exception) {
+        }
         val apk = pendingInstallApkFile
         if (apk != null && apk.exists()) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
@@ -571,6 +589,11 @@ class MainActivity : Activity() {
         if (currentScreen == "TunApps" && ::tunAppsContainer.isInitialized) {
             refreshTunAppsSnapshotAsync(fullRebuild = true)
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        com.seyyedvpn.client.service.SeyyedVpnWidgetProvider.refreshAll(this)
     }
 
     @Deprecated("Deprecated in Java")

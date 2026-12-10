@@ -9,26 +9,169 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:contentDescription="SeyyedVPN Widget"
-        android:scaleType="fitCenter" />
+        android:scaleType="fitXY" />
 
+    <!-- MODE 1: Normal Bento Mode Hit-Zones (1:1 aligned with Canvas coordinates) -->
     <LinearLayout
+        android:id="@+id/widget_overlay_normal"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:baselineAligned="false"
         android:layoutDirection="ltr"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:weightSum="1000">
 
-        <FrameLayout
-            android:id="@+id/widget_hit_open"
+        <!-- Left 69.5% Bento Deck -->
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="0.69" />
+            android:layout_weight="695"
+            android:layoutDirection="ltr"
+            android:orientation="vertical"
+            android:weightSum="1000">
 
+            <!-- Top Row (27%): Brand + Status -> Opens Main App -->
+            <FrameLayout
+                android:id="@+id/widget_hit_open"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="270" />
+
+            <!-- Middle Row (45%): In-Widget Server Card (Open Picker + < / > Stepper) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="450"
+                android:baselineAligned="false"
+                android:layoutDirection="ltr"
+                android:orientation="horizontal"
+                android:weightSum="1000">
+
+                <FrameLayout
+                    android:id="@+id/widget_hit_server_pick"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="685" />
+
+                <FrameLayout
+                    android:id="@+id/widget_hit_prev_srv"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="130" />
+
+                <FrameLayout
+                    android:id="@+id/widget_hit_next_srv"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="185" />
+            </LinearLayout>
+
+            <!-- Bottom Row (28%): Quota & Progress -> Opens Main App -->
+            <FrameLayout
+                android:id="@+id/widget_hit_quota_open"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="280" />
+        </LinearLayout>
+
+        <!-- Right 30.5% Power Orb: Instant 1-Tap Connect / Disconnect -->
         <FrameLayout
             android:id="@+id/widget_hit_toggle"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="0.31" />
+            android:layout_weight="305" />
+    </LinearLayout>
+
+    <!-- MODE 2: In-Widget 2x2 Server Picker Deck Hit-Zones (Zero App Launch!) -->
+    <LinearLayout
+        android:id="@+id/widget_overlay_picker"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layoutDirection="ltr"
+        android:orientation="vertical"
+        android:visibility="gone"
+        android:weightSum="1000">
+
+        <!-- Picker Header (25%): Close + Title + < / > Page Buttons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="250"
+            android:baselineAligned="false"
+            android:layoutDirection="ltr"
+            android:orientation="horizontal"
+            android:weightSum="1000">
+
+            <FrameLayout
+                android:id="@+id/widget_picker_close"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="240" />
+
+            <FrameLayout
+                android:id="@+id/widget_picker_title_close"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="500" />
+
+            <FrameLayout
+                android:id="@+id/widget_picker_prev_page"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="130" />
+
+            <FrameLayout
+                android:id="@+id/widget_picker_next_page"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="130" />
+        </LinearLayout>
+
+        <!-- Picker Grid Row 1 (37.5%): Slot 0 & Slot 1 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="375"
+            android:baselineAligned="false"
+            android:layoutDirection="ltr"
+            android:orientation="horizontal"
+            android:weightSum="1000">
+
+            <FrameLayout
+                android:id="@+id/widget_picker_slot_0"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="500" />
+
+            <FrameLayout
+                android:id="@+id/widget_picker_slot_1"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="500" />
+        </LinearLayout>
+
+        <!-- Picker Grid Row 2 (37.5%): Slot 2 & Slot 3 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="375"
+            android:baselineAligned="false"
+            android:layoutDirection="ltr"
+            android:orientation="horizontal"
+            android:weightSum="1000">
+
+            <FrameLayout
+                android:id="@+id/widget_picker_slot_2"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="500" />
+
+            <FrameLayout
+                android:id="@+id/widget_picker_slot_3"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="500" />
+        </LinearLayout>
     </LinearLayout>
 
 </FrameLayout>
