@@ -8,7 +8,15 @@ import com.seyyedvpn.client.BuildConfig
 import com.seyyedvpn.client.model.AccountQuota
 import com.seyyedvpn.client.model.AnnouncementItem
 import com.seyyedvpn.client.model.AppSettings
+import com.seyyedvpn.client.model.CloudDeviceUsage
+import com.seyyedvpn.client.model.CloudGrandPlatforms
+import com.seyyedvpn.client.model.CloudPlatformSplit
+import com.seyyedvpn.client.model.CloudPlatformsBundle
+import com.seyyedvpn.client.model.CloudUsageOverview
 import com.seyyedvpn.client.model.ServerProfile
+import com.seyyedvpn.client.model.SubUserActiveDevice
+import com.seyyedvpn.client.model.SubUserItem
+import com.seyyedvpn.client.model.SubUsersOverview
 import com.seyyedvpn.client.model.SubscriptionItem
 import com.seyyedvpn.client.model.UpdateCheckInfo
 import com.seyyedvpn.client.model.WarpAccount
@@ -186,7 +194,15 @@ class StorageManager(private val context: Context) {
                     usedBytes = accObj.optLong("usedBytes"),
                     totalBytes = accObj.optLong("totalBytes"),
                     expireUnix = accObj.optLong("expireUnix"),
-                    maxDevices = accObj.optInt("maxDevices", 3)
+                    maxDevices = accObj.optInt("maxDevices", 3),
+                    isSubUser = accObj.optBoolean("isSubUser", false),
+                    canManageSubUsers = accObj.optBoolean("canManageSubUsers", !accObj.optBoolean("isSubUser", false)),
+                    maxSubUsers = accObj.optInt("maxSubUsers", 3),
+                    activeSubUsersCount = accObj.optInt("activeSubUsersCount", 0),
+                    allocatedToSubsBytes = accObj.optLong("allocatedToSubsBytes", 0L),
+                    deletedSubsUsedBytes = accObj.optLong("deletedSubsUsedBytes", 0L),
+                    rawPlanTotalBytes = accObj.optLong("rawPlanTotalBytes", 0L),
+                    rawPlanUsedBytes = accObj.optLong("rawPlanUsedBytes", 0L)
                 )
             } else null
 
@@ -289,6 +305,14 @@ class StorageManager(private val context: Context) {
                         .put("totalBytes", a.totalBytes)
                         .put("expireUnix", a.expireUnix)
                         .put("maxDevices", a.maxDevices)
+                        .put("isSubUser", a.isSubUser)
+                        .put("canManageSubUsers", a.canManageSubUsers)
+                        .put("maxSubUsers", a.maxSubUsers)
+                        .put("activeSubUsersCount", a.activeSubUsersCount)
+                        .put("allocatedToSubsBytes", a.allocatedToSubsBytes)
+                        .put("deletedSubsUsedBytes", a.deletedSubsUsedBytes)
+                        .put("rawPlanTotalBytes", a.rawPlanTotalBytes)
+                        .put("rawPlanUsedBytes", a.rawPlanUsedBytes)
                 )
             }
 
@@ -463,7 +487,8 @@ data class HeartbeatResult(
     val shouldKick: Boolean,
     val reasonFa: String = "",
     val reasonEn: String = "",
-    val serversRev: Long = 0L
+    val serversRev: Long = 0L,
+    val flushedBytes: Long = 0L
 )
 
 /**
@@ -830,8 +855,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 343
-    const val CURRENT_VERSION_NAME = "3.4.3"
+    const val CURRENT_VERSION_CODE = 350
+    const val CURRENT_VERSION_NAME = "3.5.0"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -940,6 +965,33 @@ object BackendApi {
         }
     }
 
+    private val pendingCloudDown = java.util.concurrent.atomic.AtomicLong(0L)
+    private val pendingCloudUp = java.util.concurrent.atomic.AtomicLong(0L)
+    private val pendingCloudSec = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun addPendingTrafficDelta(downBytes: Long, upBytes: Long, sec: Long = 1L) {
+        if (downBytes > 0L) pendingCloudDown.addAndGet(downBytes)
+        if (upBytes > 0L) pendingCloudUp.addAndGet(upBytes)
+        if (sec > 0L && (downBytes > 0L || upBytes > 0L)) pendingCloudSec.addAndGet(sec)
+    }
+
+    private data class TrafficDeltaBatch(val down: Long, val up: Long, val sec: Long, val batchId: String)
+
+    private fun takePendingTrafficDelta(): TrafficDeltaBatch {
+        val d = pendingCloudDown.getAndSet(0L)
+        val u = pendingCloudUp.getAndSet(0L)
+        val s = pendingCloudSec.getAndSet(0L)
+        if (d <= 0L && u <= 0L && s <= 0L) return TrafficDeltaBatch(0L, 0L, 0L, "")
+        val bid = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        return TrafficDeltaBatch(d, u, s, bid)
+    }
+
+    private fun restorePendingTrafficDelta(b: TrafficDeltaBatch) {
+        if (b.down > 0L) pendingCloudDown.addAndGet(b.down)
+        if (b.up > 0L) pendingCloudUp.addAndGet(b.up)
+        if (b.sec > 0L) pendingCloudSec.addAndGet(b.sec)
+    }
+
     private fun attachTelemetryHeaders(conn: HttpURLConnection, deviceId: String) {
         conn.setRequestProperty("X-Device-Id", deviceId)
         conn.setRequestProperty("X-Device-Code", hardwareDeviceCode)
@@ -947,6 +999,14 @@ object BackendApi {
         conn.setRequestProperty("X-Os-Version", urlEncodeHeader(hardwareOsSummary))
         conn.setRequestProperty("X-App-Version", cachedAppVerName.ifBlank { CURRENT_VERSION_NAME })
         conn.setRequestProperty("X-App-Build", (if (cachedAppVerCode > 0) cachedAppVerCode else CURRENT_VERSION_CODE).toString())
+    }
+
+    private fun attachTrafficDeltaHeaders(conn: HttpURLConnection, b: TrafficDeltaBatch) {
+        if (b.batchId.isBlank() || (b.down <= 0L && b.up <= 0L && b.sec <= 0L)) return
+        conn.setRequestProperty("X-Traffic-Down", b.down.coerceAtLeast(0L).toString())
+        conn.setRequestProperty("X-Traffic-Up", b.up.coerceAtLeast(0L).toString())
+        conn.setRequestProperty("X-Traffic-Sec", b.sec.coerceAtLeast(0L).toString())
+        conn.setRequestProperty("X-Traffic-Batch", b.batchId)
     }
 
     fun parseExplicitServerKickJson(body: String): Triple<Boolean, String, String> {
@@ -972,11 +1032,13 @@ object BackendApi {
 
     suspend fun checkHeartbeat(sessionToken: String, deviceId: String): HeartbeatResult = withContext(Dispatchers.IO) {
         if (sessionToken.isBlank()) return@withContext HeartbeatResult(false)
+        val batch = takePendingTrafficDelta()
         try {
             val conn = ResilientDnsHttps.openConnection("$BASE_URL/api/v1/client/heartbeat", 5000, 5000).apply {
                 requestMethod = "GET"
                 setRequestProperty("Authorization", "Bearer $sessionToken")
                 attachTelemetryHeaders(this, deviceId)
+                attachTrafficDeltaHeaders(this, batch)
             }
             try {
                 val code = conn.responseCode
@@ -984,22 +1046,256 @@ object BackendApi {
                     val body = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                     val (isKick, rFa, rEn) = parseExplicitServerKickJson(body)
                     return@withContext if (isKick) {
-                        HeartbeatResult(shouldKick = true, reasonFa = rFa, reasonEn = rEn)
+                        HeartbeatResult(shouldKick = true, reasonFa = rFa, reasonEn = rEn, flushedBytes = batch.down + batch.up)
                     } else {
+                        restorePendingTrafficDelta(batch)
                         HeartbeatResult(false)
                     }
                 }
                 if (code in 200..299) {
                     val okBody = conn.inputStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                     val rev = try { JSONObject(okBody).optLong("servers_rev", 0L) } catch (_: Exception) { 0L }
-                    return@withContext HeartbeatResult(false, serversRev = rev)
+                    return@withContext HeartbeatResult(false, serversRev = rev, flushedBytes = batch.down + batch.up)
                 }
+                restorePendingTrafficDelta(batch)
                 HeartbeatResult(false)
             } finally {
                 conn.disconnect()
             }
         } catch (_: Exception) {
+            restorePendingTrafficDelta(batch)
             HeartbeatResult(false)
+        }
+    }
+
+    suspend fun logoutSession(sessionToken: String, deviceId: String) = withContext(Dispatchers.IO) {
+        if (sessionToken.isBlank()) return@withContext
+        val batch = takePendingTrafficDelta()
+        try {
+            val conn = ResilientDnsHttps.openConnection("$BASE_URL/api/v1/auth/logout", 4500, 4500).apply {
+                requestMethod = "POST"
+                setRequestProperty("Authorization", "Bearer $sessionToken")
+                attachTelemetryHeaders(this, deviceId)
+                attachTrafficDeltaHeaders(this, batch)
+            }
+            try {
+                conn.responseCode
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun requestAuthedJson(
+        method: String,
+        path: String,
+        sessionToken: String,
+        deviceId: String,
+        payload: JSONObject? = null
+    ): JSONObject {
+        val conn = ResilientDnsHttps.openConnection("$BASE_URL$path", 14000, 20000).apply {
+            requestMethod = method
+            setRequestProperty("Authorization", "Bearer $sessionToken")
+            attachTelemetryHeaders(this, deviceId)
+            if (payload != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+        }
+        try {
+            if (payload != null) {
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                if (code == 401 || code == 403) {
+                    val (isKick, rFa, _) = parseExplicitServerKickJson(body)
+                    if (isKick) throw SessionRevokedException(rFa)
+                }
+                throw IllegalStateException(extractError(body, code))
+            }
+            return JSONObject(body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun parseSubUserItem(o: JSONObject): SubUserItem {
+        val devObj = o.optJSONObject("active_device")
+        val actDev = if (devObj != null) {
+            SubUserActiveDevice(
+                deviceCode = devObj.optString("device_code"),
+                deviceModel = devObj.optString("device_model"),
+                platform = devObj.optString("platform"),
+                osVersion = devObj.optString("os_version"),
+                appVersion = devObj.optString("app_version"),
+                isOnlineNow = devObj.optBoolean("is_online_now", false)
+            )
+        } else null
+        return SubUserItem(
+            id = o.optInt("id"),
+            username = o.optString("username"),
+            note = o.optString("note"),
+            quotaBytes = o.optLong("quota_bytes"),
+            usedBytes = o.optLong("used_bytes"),
+            androidBytes = o.optLong("android_bytes"),
+            windowsBytes = o.optLong("windows_bytes"),
+            connectedSeconds = o.optLong("connected_seconds"),
+            isBlocked = o.optBoolean("is_blocked", false),
+            activeDevice = actDev
+        )
+    }
+
+    private fun parseSubUsersOverview(o: JSONObject): SubUsersOverview {
+        val arr = o.optJSONArray("sub_users")
+        val list = mutableListOf<SubUserItem>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                list.add(parseSubUserItem(arr.getJSONObject(i)))
+            }
+        }
+        return SubUsersOverview(
+            ok = o.optBoolean("ok", true),
+            maxSubUsers = o.optInt("max_sub_users", 3),
+            activeSubUsersCount = o.optInt("active_sub_users_count", list.size),
+            isUnlimitedPlan = o.optBoolean("is_unlimited_plan", false),
+            rawPlanTotalBytes = o.optLong("raw_plan_total_bytes"),
+            rawPlanUsedBytes = o.optLong("raw_plan_used_bytes"),
+            ownerEffectiveTotalBytes = o.optLong("owner_effective_total_bytes"),
+            ownerPersonalUsedBytes = o.optLong("owner_personal_used_bytes"),
+            allocatedToSubsBytes = o.optLong("allocated_to_subs_bytes"),
+            deletedSubsUsedBytes = o.optLong("deleted_subs_used_bytes"),
+            maxAllocatableNewBytes = o.optLong("max_allocatable_new_bytes"),
+            subUsers = list
+        )
+    }
+
+    suspend fun getSubUsers(sessionToken: String, deviceId: String): SubUsersOverview = withContext(Dispatchers.IO) {
+        parseSubUsersOverview(requestAuthedJson("GET", "/api/v1/client/sub-users", sessionToken, deviceId))
+    }
+
+    suspend fun createSubUser(
+        sessionToken: String,
+        deviceId: String,
+        username: String,
+        password: String,
+        quotaGb: Double,
+        note: String
+    ): SubUsersOverview = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("username", username)
+            .put("password", password)
+            .put("quota_gb", quotaGb)
+            .put("note", note)
+        parseSubUsersOverview(requestAuthedJson("POST", "/api/v1/client/sub-users/create", sessionToken, deviceId, body))
+    }
+
+    suspend fun updateSubUser(
+        sessionToken: String,
+        deviceId: String,
+        subId: Int,
+        quotaGb: Double,
+        password: String,
+        note: String
+    ): SubUsersOverview = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("quota_gb", quotaGb)
+            .put("password", password)
+            .put("note", note)
+        parseSubUsersOverview(requestAuthedJson("POST", "/api/v1/client/sub-users/$subId/update", sessionToken, deviceId, body))
+    }
+
+    suspend fun toggleBlockSubUser(sessionToken: String, deviceId: String, subId: Int): SubUsersOverview = withContext(Dispatchers.IO) {
+        parseSubUsersOverview(requestAuthedJson("POST", "/api/v1/client/sub-users/$subId/toggle-block", sessionToken, deviceId))
+    }
+
+    suspend fun logoutSubUserDevice(sessionToken: String, deviceId: String, subId: Int): SubUsersOverview = withContext(Dispatchers.IO) {
+        parseSubUsersOverview(requestAuthedJson("POST", "/api/v1/client/sub-users/$subId/logout-device", sessionToken, deviceId))
+    }
+
+    suspend fun deleteSubUser(sessionToken: String, deviceId: String, subId: Int): SubUsersOverview = withContext(Dispatchers.IO) {
+        parseSubUsersOverview(requestAuthedJson("DELETE", "/api/v1/client/sub-users/$subId", sessionToken, deviceId))
+    }
+
+    private fun parseCloudDevice(o: JSONObject?): CloudDeviceUsage? {
+        if (o == null) return null
+        return CloudDeviceUsage(
+            deviceCode = o.optString("device_code"),
+            platform = o.optString("platform", "android"),
+            deviceModel = o.optString("device_model"),
+            osVersion = o.optString("os_version"),
+            downBytes = o.optLong("down_bytes"),
+            upBytes = o.optLong("up_bytes"),
+            totalBytes = o.optLong("total_bytes"),
+            connectedSeconds = o.optLong("connected_seconds"),
+            isOnlineNow = o.optBoolean("is_online_now", false),
+            isCurrentDevice = o.optBoolean("is_current_device", false)
+        )
+    }
+
+    private fun parsePlatformSplit(o: JSONObject?): CloudPlatformSplit {
+        if (o == null) return CloudPlatformSplit()
+        return CloudPlatformSplit(
+            downBytes = o.optLong("down_bytes"),
+            upBytes = o.optLong("up_bytes"),
+            totalBytes = o.optLong("total_bytes"),
+            connectedSeconds = o.optLong("connected_seconds")
+        )
+    }
+
+    suspend fun getCloudUsageOverview(sessionToken: String, deviceId: String): CloudUsageOverview? = withContext(Dispatchers.IO) {
+        if (sessionToken.isBlank()) return@withContext null
+        try {
+            val o = requestAuthedJson("GET", "/api/v1/client/usage-overview", sessionToken, deviceId)
+            val platObj = o.optJSONObject("platforms")
+            val grandObj = o.optJSONObject("grand_platforms")
+            val myDevs = mutableListOf<CloudDeviceUsage>()
+            val devArr = o.optJSONArray("my_devices")
+            if (devArr != null) {
+                for (i in 0 until devArr.length()) {
+                    parseCloudDevice(devArr.optJSONObject(i))?.let { myDevs.add(it) }
+                }
+            }
+            val subUsageList = mutableListOf<SubUserItem>()
+            val subArr = o.optJSONArray("sub_users_usage")
+            if (subArr != null) {
+                for (i in 0 until subArr.length()) {
+                    subUsageList.add(parseSubUserItem(subArr.getJSONObject(i)))
+                }
+            }
+            CloudUsageOverview(
+                ok = o.optBoolean("ok", true),
+                isSubUser = o.optBoolean("is_sub_user", false),
+                username = o.optString("username"),
+                quotaBytes = o.optLong("quota_bytes"),
+                usedBytes = o.optLong("used_bytes"),
+                rawPlanTotalBytes = o.optLong("raw_plan_total_bytes"),
+                rawPlanUsedBytes = o.optLong("raw_plan_used_bytes"),
+                allocatedToSubsBytes = o.optLong("allocated_to_subs_bytes"),
+                deletedSubsUsedBytes = o.optLong("deleted_subs_used_bytes"),
+                maxSubUsers = o.optInt("max_sub_users", 0),
+                thisDevice = parseCloudDevice(o.optJSONObject("this_device")),
+                platforms = CloudPlatformsBundle(
+                    android = parsePlatformSplit(platObj?.optJSONObject("android")),
+                    windows = parsePlatformSplit(platObj?.optJSONObject("windows")),
+                    combined = parsePlatformSplit(platObj?.optJSONObject("combined"))
+                ),
+                grandPlatforms = if (grandObj != null) {
+                    CloudGrandPlatforms(
+                        android = grandObj.optLong("android"),
+                        windows = grandObj.optLong("windows"),
+                        combined = grandObj.optLong("combined"),
+                        connectedSeconds = grandObj.optLong("connected_seconds")
+                    )
+                } else null,
+                myDevices = myDevs,
+                subUsersUsage = subUsageList
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -1211,6 +1507,7 @@ object BackendApi {
     fun parseSyncObject(obj: JSONObject, deviceId: String): SyncPayloadResult {
         val tok = obj.optString("session_token")
         val accObj = obj.getJSONObject("account")
+        val isSub = accObj.optBoolean("is_sub_user", false)
         val acc = AccountQuota(
             appUsername = accObj.optString("app_username"),
             pgUsername = accObj.optString("pg_username"),
@@ -1218,7 +1515,15 @@ object BackendApi {
             usedBytes = accObj.optLong("used_bytes"),
             totalBytes = accObj.optLong("total_bytes"),
             expireUnix = accObj.optLong("expire_unix"),
-            maxDevices = accObj.optInt("max_devices", 3)
+            maxDevices = accObj.optInt("max_devices", 3),
+            isSubUser = isSub,
+            canManageSubUsers = accObj.optBoolean("can_manage_sub_users", !isSub),
+            maxSubUsers = accObj.optInt("max_sub_users", 3),
+            activeSubUsersCount = accObj.optInt("active_sub_users_count", 0),
+            allocatedToSubsBytes = accObj.optLong("allocated_to_subs_bytes", 0L),
+            deletedSubsUsedBytes = accObj.optLong("deleted_subs_used_bytes", 0L),
+            rawPlanTotalBytes = accObj.optLong("raw_plan_total_bytes", 0L),
+            rawPlanUsedBytes = accObj.optLong("raw_plan_used_bytes", 0L)
         )
         val enc = obj.optString("encrypted_payload")
         val profiles = decryptAndParseProfiles(enc, tok, deviceId)

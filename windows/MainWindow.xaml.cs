@@ -469,6 +469,8 @@ public partial class MainWindow : Window
         MenuUsageAnalyticsBtn.Content = T("MenuUsageAnalytics");
         MenuExtSubsBtn.Content = T("MenuExtSubs");
         ApplyUsageAnalyticsLocalization();
+        ApplySubUsersLocalization();
+        MenuSubUsersBtn.Content = T("MenuSubUsers");
         MenuLogsBtn.Content = T("MenuLogs");
         MenuSpeedTestBtn.Content = T("MenuSpeedTest");
         MenuSettingsBtn.Content = T("MenuSettings");
@@ -962,12 +964,33 @@ public partial class MainWindow : Window
         DisplayLatestAnnouncement(sync.Announcements);
     }
 
-    private async void Logout_Click(object sender, RoutedEventArgs e)
+    private long _pendingCloudDownBytes;
+    private long _pendingCloudUpBytes;
+    private long _pendingCloudSec;
+
+    private (long Down, long Up, long Sec, string BatchId) TakePendingCloudTrafficDelta()
     {
-        await PerformLogoutAsync();
+        long d = Interlocked.Exchange(ref _pendingCloudDownBytes, 0);
+        long u = Interlocked.Exchange(ref _pendingCloudUpBytes, 0);
+        long s = Interlocked.Exchange(ref _pendingCloudSec, 0);
+        if (d <= 0 && u <= 0 && s <= 0)
+            return (0, 0, 0, "");
+        return (d, u, s, Guid.NewGuid().ToString("N")[..16]);
     }
 
-    private async Task PerformLogoutAsync()
+    private void RestorePendingCloudTrafficDelta(long d, long u, long s)
+    {
+        if (d > 0) Interlocked.Add(ref _pendingCloudDownBytes, d);
+        if (u > 0) Interlocked.Add(ref _pendingCloudUpBytes, u);
+        if (s > 0) Interlocked.Add(ref _pendingCloudSec, s);
+    }
+
+    private async void Logout_Click(object sender, RoutedEventArgs e)
+    {
+        await PerformLogoutAsync(notifyServerLogout: true);
+    }
+
+    private async Task PerformLogoutAsync(bool notifyServerLogout = false)
     {
         _heartbeatTimer.Stop();
         _speedTestCts?.Cancel();
@@ -976,15 +999,32 @@ public partial class MainWindow : Window
         SpeedTestOverlay.Visibility = Visibility.Collapsed;
         TutorialOverlay.Visibility = Visibility.Collapsed;
 
+        string prevToken = _vault.SessionToken;
+        string prevDevId = _settings.DeviceId;
+
         await DisconnectAsync(userInitiated: true);
+
+        if (notifyServerLogout && !string.IsNullOrWhiteSpace(prevToken))
+        {
+            var (d, u, s, bid) = TakePendingCloudTrafficDelta();
+            try
+            {
+                await _apiClient.LogoutAsync(prevToken, prevDevId, d, u, s, bid);
+            }
+            catch { }
+        }
+
         _vault.SessionToken = "";
         _vault.BoundDeviceId = "";
         _vault.Account = null;
         _vault.AccountProfiles.Clear();
         _storage.SaveVault(_vault);
+        _cachedCloudUsage = null;
+        _cachedSubUsersOverview = null;
 
         RebuildCombinedProfiles();
         RefreshServerList();
+        HighlightActiveTab("Home");
         SetLoginTabUi("signin", 1);
         ResetStageElement(LoginGateOverlay);
         LoginGateOverlay.Visibility = Visibility.Visible;
@@ -1004,9 +1044,24 @@ public partial class MainWindow : Window
             return;
 
         _heartbeatBusy = true;
+        var (dDelta, uDelta, sDelta, batchId) = TakePendingCloudTrafficDelta();
         try
         {
-            var (shouldKick, reasonFa, reasonEn, serversRev) = await _apiClient.CheckHeartbeatAsync(_vault.SessionToken, _settings.DeviceId);
+            var (shouldKick, reasonFa, reasonEn, serversRev, reachedServer) =
+                await _apiClient.CheckHeartbeatAsync(_vault.SessionToken, _settings.DeviceId, dDelta, uDelta, sDelta, batchId);
+
+            if (!reachedServer)
+            {
+                RestorePendingCloudTrafficDelta(dDelta, uDelta, sDelta);
+                return;
+            }
+
+            if ((dDelta + uDelta) > 0 && _vault.Account != null)
+            {
+                _vault.Account.UsedBytes += (dDelta + uDelta);
+                UpdateAccountQuotaUi();
+            }
+
             if (shouldKick && !string.IsNullOrWhiteSpace(_vault.SessionToken))
             {
                 string msg = _settings.Language == "fa"
@@ -1014,7 +1069,7 @@ public partial class MainWindow : Window
                     : (string.IsNullOrWhiteSpace(reasonEn) ? "Your account was suspended by admin and VPN disconnected." : reasonEn);
 
                 AppendLog($"[SECURITY] Live session revoked by server: {msg}");
-                await PerformLogoutAsync();
+                await PerformLogoutAsync(notifyServerLogout: false);
 
                 LoginErrorText.Text = msg;
                 LoginErrorText.Visibility = Visibility.Visible;
@@ -1036,7 +1091,10 @@ public partial class MainWindow : Window
                 }
             }
         }
-        catch { }
+        catch
+        {
+            RestorePendingCloudTrafficDelta(dDelta, uDelta, sDelta);
+        }
         finally
         {
             _heartbeatBusy = false;
@@ -1047,6 +1105,12 @@ public partial class MainWindow : Window
     {
         var acc = _vault.Account;
         bool isFa = _settings.Language == "fa";
+
+        bool isOwnerRole = acc == null || !acc.IsSubUser;
+        if (MenuSubUsersBtn != null)
+            MenuSubUsersBtn.Visibility = isOwnerRole ? Visibility.Visible : Visibility.Collapsed;
+        if (!isOwnerRole && _activeTabName == "SubUsers")
+            HighlightActiveTab("Home");
 
         if (acc == null)
         {
@@ -2966,6 +3030,9 @@ public partial class MainWindow : Window
         _sessionTotalBytes += (upBps + downBps);
         if (_isConnected)
         {
+            if (downBps > 0) Interlocked.Add(ref _pendingCloudDownBytes, downBps);
+            if (upBps > 0) Interlocked.Add(ref _pendingCloudUpBytes, upBps);
+            Interlocked.Increment(ref _pendingCloudSec);
             _usageService.RecordTrafficTick(
                 _connectedProfile,
                 upBps,
@@ -3101,8 +3168,9 @@ public partial class MainWindow : Window
         "Servers" => 1,
         "AiRadar" => 2,
         "Usage" => 3,
-        "Subs" => 4,
-        "Logs" => 5,
+        "SubUsers" => 4,
+        "Subs" => 5,
+        "Logs" => 6,
         _ => 0
     };
 
@@ -3111,6 +3179,7 @@ public partial class MainWindow : Window
         "Servers" => LocationsPanel,
         "AiRadar" => AiRadarPanel,
         "Usage" => UsageAnalyticsPanel,
+        "SubUsers" => SubUsersPanel,
         "Subs" => SubscriptionsPanel,
         "Logs" => LogsPanel,
         _ => HomeViewGrid
@@ -3132,6 +3201,7 @@ public partial class MainWindow : Window
         SetBtn(MenuServersBtn, tab is "All" or "Fav" or "Servers");
         SetBtn(MenuAiRadarBtn, tab == "AiRadar");
         SetBtn(MenuUsageAnalyticsBtn, tab == "Usage");
+        SetBtn(MenuSubUsersBtn, tab == "SubUsers");
         SetBtn(MenuExtSubsBtn, tab == "Subs");
         SetBtn(MenuLogsBtn, tab == "Logs");
     }
@@ -3145,6 +3215,7 @@ public partial class MainWindow : Window
         ResetStageElement(LocationsPanel);
         ResetStageElement(AiRadarPanel);
         ResetStageElement(UsageAnalyticsPanel);
+        ResetStageElement(SubUsersPanel);
         ResetStageElement(SubscriptionsPanel);
         ResetStageElement(LogsPanel);
 
@@ -3152,6 +3223,7 @@ public partial class MainWindow : Window
         LocationsPanel.Visibility = tab is "All" or "Fav" or "Servers" ? Visibility.Visible : Visibility.Collapsed;
         AiRadarPanel.Visibility = tab == "AiRadar" ? Visibility.Visible : Visibility.Collapsed;
         UsageAnalyticsPanel.Visibility = tab == "Usage" ? Visibility.Visible : Visibility.Collapsed;
+        SubUsersPanel.Visibility = tab == "SubUsers" ? Visibility.Visible : Visibility.Collapsed;
         SubscriptionsPanel.Visibility = tab == "Subs" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = tab == "Logs" ? Visibility.Visible : Visibility.Collapsed;
 
@@ -3175,6 +3247,11 @@ public partial class MainWindow : Window
         else if (tab == "Usage")
         {
             RefreshUsageAnalyticsUi();
+            _ = RefreshCloudUsageOverviewAsync();
+        }
+        else if (tab == "SubUsers")
+        {
+            _ = LoadSubUsersOverviewAsync();
         }
 
         if (tab == "Logs")
@@ -3219,7 +3296,7 @@ public partial class MainWindow : Window
 
         UpdateTabButtonsStyle(targetTab);
 
-        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubscriptionsPanel, LogsPanel })
+        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubUsersPanel, SubscriptionsPanel, LogsPanel })
         {
             if (!ReferenceEquals(p, outPanel) && !ReferenceEquals(p, inPanel))
             {
@@ -3240,6 +3317,11 @@ public partial class MainWindow : Window
         else if (nextGroup == "Usage")
         {
             RefreshUsageAnalyticsUi();
+            _ = RefreshCloudUsageOverviewAsync();
+        }
+        else if (nextGroup == "SubUsers")
+        {
+            _ = LoadSubUsersOverviewAsync();
         }
         else if (nextGroup == "Logs")
         {
@@ -3927,6 +4009,14 @@ public partial class MainWindow : Window
         ResetStageElement(HamburgerDrawerCard);
         RefreshUsageAnalyticsUi();
         NavigateToTabAnimated("Usage");
+    }
+
+    private void MenuSubUsers_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vault.Account is { IsSubUser: true }) return;
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        ResetStageElement(HamburgerDrawerCard);
+        NavigateToTabAnimated("SubUsers");
     }
 
     private void MenuExtSubs_Click(object sender, RoutedEventArgs e)
@@ -4919,6 +5009,7 @@ public partial class MainWindow : Window
                 ? WindRay.Controls.VibeCartesianMode.GroupedBar
                 : WindRay.Controls.VibeCartesianMode.Area;
             _usageService.LoadDemoSampleDataForPreview(_allProfiles);
+            _cachedCloudUsage = BuildDemoCloudUsageForPreview(isSubUser: viewMode.Contains("subrole", StringComparison.OrdinalIgnoreCase));
             HighlightActiveTab("Usage");
             RefreshUsageAnalyticsUi();
             if (viewMode.Contains("bar", StringComparison.OrdinalIgnoreCase))
@@ -4932,6 +5023,17 @@ public partial class MainWindow : Window
                 UsageLinksDonutChart.SetExternalHighlight(_usageLinkRows.FirstOrDefault()?.LinkKey);
                 OnDonutHoveredLinkChanged(_usageLinkRows.FirstOrDefault()?.LinkKey);
             }
+        }
+        else if (viewMode.StartsWith("subusers", StringComparison.OrdinalIgnoreCase))
+        {
+            if (viewMode.Contains("light", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.IsLightTheme = true;
+                ApplyThemePalette();
+            }
+            _cachedSubUsersOverview = BuildDemoSubUsersOverviewForPreview();
+            HighlightActiveTab("SubUsers");
+            ApplySubUsersOverviewToUi(_cachedSubUsersOverview);
         }
         else if (viewMode.StartsWith("tour", StringComparison.OrdinalIgnoreCase))
         {
@@ -6314,6 +6416,9 @@ public partial class MainWindow : Window
                 });
             }
         }
+
+        // 8. Cloud Multi-Device, Cross-Platform (Android/Windows) & Sub-Users Analytics Card
+        ApplyCloudUsageOverviewToUi(_cachedCloudUsage);
     }
 
     private void OnDonutHoveredLinkChanged(string? hoveredKey)
@@ -6383,4 +6488,884 @@ public partial class MainWindow : Window
     }
 
     #endregion
+
+    #region Link-Owner Sub-Users & Cloud Multi-Device Analytics
+
+    private CloudUsageOverviewDto? _cachedCloudUsage;
+    private SubUsersOverviewDto? _cachedSubUsersOverview;
+    private int _editingSubUserId;
+    private bool _subUsersActionBusy;
+    private bool _cloudUsageFetchBusy;
+    private readonly Dictionary<string, string> _recentSubPasswords = new(StringComparer.OrdinalIgnoreCase);
+
+    private void ApplySubUsersLocalization()
+    {
+        bool fa = _settings.Language == "fa";
+
+        // Cloud Multi-Device Card inside Usage Analytics
+        UsageDevicesTitleText.Text = fa ? "💻📱 آمار مصرف دستگاه‌ها و پلتفرم‌ها" : "💻📱 Multi-Device & Cross-Platform Usage";
+        UsageDevicesSubText.Text = fa
+            ? "تفکیک این دستگاه، اندروید، ویندوز و مجموع کل مصرف"
+            : "This device, Android, Windows & combined platform consumption";
+        RefreshCloudUsageBtn.Content = fa ? "↻ همگام‌سازی" : "↻ Sync";
+        UsagePlatThisLbl.Text = fa ? "★ این دستگاه" : "★ This Device";
+        UsagePlatAndLbl.Text = fa ? "📱 اندروید" : "📱 Android";
+        UsagePlatWinLbl.Text = fa ? "💻 ویندوز" : "💻 Windows";
+        UsageSubUsersHeaderText.Text = fa ? "👥 آمار مصرف کاربران زیرمجموعه شما" : "👥 Your Sub-Users Consumption";
+        UsageGoSubUsersBtn.Content = fa ? "👥 مدیریت زیرمجموعه" : "👥 Manage Sub-Users";
+        UsageSubUsersEmptyHint.Text = fa ? "هنوز کاربر زیرمجموعه‌ای نساخته‌اید." : "No sub-users created yet.";
+
+        // Sub-Users Management Screen
+        SubUsersTitleText.Text = T("SubUsersTitle");
+        SubUsersSubText.Text = T("SubUsersSub");
+        SubOwnerShareLbl.Text = fa ? "سهم شخصی شما" : "Your Personal Share";
+        SubAllocatedLbl.Text = fa ? "اختصاص‌یافته به زیرمجموعه" : "Allocated to Sub-Users";
+        SubUserFieldLbl.Text = fa ? "نام کاربری (انگلیسی/عدد)" : "Username (a-z, 0-9)";
+        SubPassFieldLbl.Text = _editingSubUserId > 0
+            ? (fa ? "رمز جدید (خالی = بدون تغییر)" : "New Password (empty = keep)")
+            : (fa ? "رمز عبور" : "Password");
+        SubQuotaFieldLbl.Text = fa ? "حجم اختصاصی (گیگابایت)" : "Dedicated Quota (GB)";
+        SubNoteFieldLbl.Text = fa ? "عنوان / نام شخص (اختیاری)" : "Label / Person Name (optional)";
+        SubSingleDeviceRuleText.Text = fa
+            ? "🔒 هر کاربر زیرمجموعه فقط روی ۱ دستگاه هم‌زمان فعال می‌شود (برای جابه‌جایی بین اندروید و ویندوز ابتدا باید از دستگاه قبلی خارج شود). در صورت حذف کاربر، حجم مصرف‌شدهٔ او از اشتراک شما کسر باقی می‌ماند."
+            : "🔒 Each sub-user can only be logged into 1 device at a time (must log out before switching Android/Windows). Consumed traffic of deleted sub-users stays deducted from your plan.";
+        SubFormHeaderText.Text = _editingSubUserId > 0
+            ? (fa ? "✎ ویرایش حجم یا رمز کاربر زیرمجموعه" : "✎ Edit Sub-User Quota / Password")
+            : (fa ? "➕ ساخت کاربر زیرمجموعه جدید" : "➕ Create New Sub-User");
+        SubUserSubmitBtn.Content = _editingSubUserId > 0
+            ? (fa ? "💾 ذخیره تغییرات کاربر زیرمجموعه" : "💾 Save Sub-User Changes")
+            : (fa ? "✨ ساخت کاربر زیرمجموعه و اختصاص حجم" : "✨ Create Sub-User & Allocate Quota");
+        SubUserCancelEditBtn.Content = fa ? "انصراف" : "Cancel";
+        SubListHeaderText.Text = fa ? "👥 لیست کاربران زیرمجموعه شما" : "👥 Your Sub-Users";
+        SubUsersEmptyText.Text = fa ? "هنوز کاربر زیرمجموعه‌ای ثبت نکرده‌اید." : "You haven't created any sub-users yet.";
+
+        if (_cachedSubUsersOverview != null && SubUsersPanel.Visibility == Visibility.Visible)
+            ApplySubUsersOverviewToUi(_cachedSubUsersOverview);
+        if (UsageAnalyticsPanel.Visibility == Visibility.Visible)
+            ApplyCloudUsageOverviewToUi(_cachedCloudUsage);
+    }
+
+    private async Task FlushPendingTrafficBeforeQueryAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken)) return;
+        var (d, u, s, bid) = TakePendingCloudTrafficDelta();
+        if (d <= 0 && u <= 0 && s <= 0) return;
+        var (_, _, _, _, reached) = await _apiClient.CheckHeartbeatAsync(_vault.SessionToken, _settings.DeviceId, d, u, s, bid);
+        if (!reached)
+            RestorePendingCloudTrafficDelta(d, u, s);
+    }
+
+    private async void RefreshCloudUsage_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshCloudUsageOverviewAsync(showToastOnSync: true);
+    }
+
+    private async Task RefreshCloudUsageOverviewAsync(bool showToastOnSync = false)
+    {
+        if (_cloudUsageFetchBusy || string.IsNullOrWhiteSpace(_vault.SessionToken))
+        {
+            ApplyCloudUsageOverviewToUi(_cachedCloudUsage);
+            return;
+        }
+        _cloudUsageFetchBusy = true;
+        try
+        {
+            await FlushPendingTrafficBeforeQueryAsync();
+            var dto = await _apiClient.GetCloudUsageOverviewAsync(_vault.SessionToken, _settings.DeviceId);
+            if (dto is { Ok: true })
+            {
+                _cachedCloudUsage = dto;
+                ApplyCloudUsageOverviewToUi(dto);
+                if (showToastOnSync)
+                    ShowToast(_settings.Language == "fa" ? "آمار ابری دستگاه‌ها بروزرسانی شد" : "Cloud device analytics synced");
+            }
+            else
+            {
+                ApplyCloudUsageOverviewToUi(_cachedCloudUsage);
+            }
+        }
+        finally
+        {
+            _cloudUsageFetchBusy = false;
+        }
+    }
+
+    private void ApplyCloudUsageOverviewToUi(CloudUsageOverviewDto? dto)
+    {
+        bool fa = _settings.Language == "fa";
+        bool light = _settings.IsLightTheme;
+        string lang = _settings.Language;
+        var localSnap = _usageService.GetSummarySnapshot();
+        long localTotal = localSnap.TotalDown + localSnap.TotalUp;
+
+        if (dto == null)
+        {
+            bool isSubRole = _vault.Account?.IsSubUser == true;
+            UsagePlatThisVal.Text = UsageAnalyticsService.FormatBytesLocalized(localTotal, lang, true);
+            UsagePlatThisSub.Text = AppSettings.HardwareDeviceCode;
+            UsagePlatAndVal.Text = UsageAnalyticsService.FormatBytesLocalized(0, lang, true);
+            UsagePlatAndSub.Text = fa ? "↓ ۰ • ↑ ۰" : "↓ 0 • ↑ 0";
+            UsagePlatWinVal.Text = UsageAnalyticsService.FormatBytesLocalized(localTotal, lang, true);
+            UsagePlatWinSub.Text = $"↓ {UsageAnalyticsService.FormatBytesLocalized(localSnap.TotalDown, lang, true)} • ↑ {UsageAnalyticsService.FormatBytesLocalized(localSnap.TotalUp, lang, true)}";
+            UsageCombinedSummaryText.Text = fa
+                ? $"🌐 مجموع کل پلتفرم‌ها (اندروید + ویندوز): {UsageAnalyticsService.FormatBytesLocalized(localTotal, lang)}"
+                : $"🌐 Combined Platforms Total (Android + Windows): {UsageAnalyticsService.FormatBytesLocalized(localTotal, lang)}";
+
+            UsageMyDevicesItemsControl.ItemsSource = new List<CloudDeviceRowVm>
+            {
+                new()
+                {
+                    TitleLine = $"★ 💻 {AppSettings.HardwareDeviceModel} ({(fa ? "این دستگاه" : "This Device")})",
+                    TotalBadge = UsageAnalyticsService.FormatBytesLocalized(localTotal, lang, true),
+                    AccentHex = "#2ACC8A",
+                    BorderBrushHex = "#552ACC8A",
+                    FillRatio = localTotal > 0 ? 1.0 : 0.04,
+                    DownShare = localTotal > 0 ? Math.Clamp(localSnap.TotalDown / (double)localTotal, 0.05, 1.0) : 0.85,
+                    IsLightMode = light,
+                    SubMetaLine = $"↓ {UsageAnalyticsService.FormatBytesLocalized(localSnap.TotalDown, lang, true)} • ↑ {UsageAnalyticsService.FormatBytesLocalized(localSnap.TotalUp, lang, true)} • {AppSettings.HardwareDeviceCode}"
+                }
+            };
+            UsageSubUsersSection.Visibility = isSubRole ? Visibility.Collapsed : Visibility.Collapsed;
+            return;
+        }
+
+        long thisTotal = Math.Max(dto.ThisDevice?.TotalBytes ?? 0, 0);
+        long thisDown = dto.ThisDevice?.DownBytes ?? 0;
+        long thisUp = dto.ThisDevice?.UpBytes ?? 0;
+        if (thisTotal == 0 && localTotal > 0)
+        {
+            thisTotal = localTotal;
+            thisDown = localSnap.TotalDown;
+            thisUp = localSnap.TotalUp;
+        }
+
+        long andTotal = dto.Platforms.Android.TotalBytes;
+        long winTotal = Math.Max(dto.Platforms.Windows.TotalBytes, thisTotal);
+        long combinedPersonal = Math.Max(dto.Platforms.Combined.TotalBytes, andTotal + winTotal);
+
+        UsagePlatAndVal.Text = UsageAnalyticsService.FormatBytesLocalized(andTotal, lang, false);
+        UsagePlatAndSub.Text = $"↓ {UsageAnalyticsService.FormatBytesLocalized(dto.Platforms.Android.DownBytes, "en", true)}  •  ↑ {UsageAnalyticsService.FormatBytesLocalized(dto.Platforms.Android.UpBytes, "en", true)}";
+        UsagePlatAndSub.FlowDirection = System.Windows.FlowDirection.LeftToRight;
+
+        UsagePlatWinVal.Text = UsageAnalyticsService.FormatBytesLocalized(winTotal, lang, false);
+        long winDown = Math.Max(dto.Platforms.Windows.DownBytes, thisDown);
+        long winUp = Math.Max(dto.Platforms.Windows.UpBytes, thisUp);
+        UsagePlatWinSub.Text = $"↓ {UsageAnalyticsService.FormatBytesLocalized(winDown, "en", true)}  •  ↑ {UsageAnalyticsService.FormatBytesLocalized(winUp, "en", true)}";
+        UsagePlatWinSub.FlowDirection = System.Windows.FlowDirection.LeftToRight;
+        string thisModel = !string.IsNullOrWhiteSpace(dto.ThisDevice?.DeviceModel) ? dto.ThisDevice.DeviceModel : AppSettings.HardwareDeviceModel;
+        UsagePlatThisVal.Text = UsageAnalyticsService.FormatBytesLocalized(thisTotal, lang, false);
+        UsagePlatThisSub.Text = thisModel;
+
+        if (dto.IsSubUser)
+        {
+            string quotaTxt = dto.QuotaBytes > 0
+                ? UsageAnalyticsService.FormatBytesLocalized(dto.QuotaBytes, lang, false)
+                : (fa ? "نامحدود" : "Unlimited");
+            long officialUsed = Math.Max(dto.UsedBytes, combinedPersonal);
+            UsageCombinedSummaryText.Text = fa
+                ? $"🌐 مجموع کل مصرف شما در اندروید و ویندوز: {UsageAnalyticsService.FormatBytesLocalized(officialUsed, lang, false)} از {quotaTxt}"
+                : $"🌐 Your Combined Total (Android + Windows): {UsageAnalyticsService.FormatBytesLocalized(officialUsed, lang, true)} / {quotaTxt}";
+            UsageSubUsersSection.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            long grandCombined = Math.Max(dto.GrandPlatforms?.Combined ?? combinedPersonal, combinedPersonal);
+            long grandAnd = Math.Max(dto.GrandPlatforms?.Android ?? andTotal, andTotal);
+            long grandWin = Math.Max(dto.GrandPlatforms?.Windows ?? winTotal, winTotal);
+            if (dto.SubUsersUsage.Count > 0 || dto.DeletedSubsUsedBytes > 0)
+            {
+                UsageCombinedSummaryText.Text = fa
+                    ? $"🌐 مصرف شخصی: {UsageAnalyticsService.FormatBytesLocalized(combinedPersonal, lang, false)}  •  کل با زیرمجموعه: {UsageAnalyticsService.FormatBytesLocalized(grandCombined, lang, false)}\n📱 کل اندروید: {UsageAnalyticsService.FormatBytesLocalized(grandAnd, lang, false)}   •   💻 کل ویندوز: {UsageAnalyticsService.FormatBytesLocalized(grandWin, lang, false)}"
+                    : $"🌐 Personal: {UsageAnalyticsService.FormatBytesLocalized(combinedPersonal, lang, true)}  •  Grand Total w/ Sub-Users: {UsageAnalyticsService.FormatBytesLocalized(grandCombined, lang, true)} (📱 {UsageAnalyticsService.FormatBytesLocalized(grandAnd, lang, true)} + 💻 {UsageAnalyticsService.FormatBytesLocalized(grandWin, lang, true)})";
+            }
+            else
+            {
+                UsageCombinedSummaryText.Text = fa
+                    ? $"🌐 مجموع کل پلتفرم‌ها (اندروید + ویندوز): {UsageAnalyticsService.FormatBytesLocalized(combinedPersonal, lang, false)}"
+                    : $"🌐 Combined Platforms Total (Android + Windows): {UsageAnalyticsService.FormatBytesLocalized(combinedPersonal, lang, true)}";
+            }
+
+            // Owner-Only Sub-Users Breakdown inside Analytics
+            UsageSubUsersSection.Visibility = Visibility.Visible;
+            if (dto.SubUsersUsage.Count == 0)
+            {
+                UsageSubUsersEmptyHint.Visibility = Visibility.Visible;
+                UsageSubUsersItemsControl.ItemsSource = null;
+            }
+            else
+            {
+                UsageSubUsersEmptyHint.Visibility = Visibility.Collapsed;
+                var subRows = new List<CloudSubUserUsageRowVm>();
+                foreach (var su in dto.SubUsersUsage)
+                {
+                    double ratio = su.QuotaBytes > 0 ? Math.Clamp(su.UsedBytes / (double)su.QuotaBytes, 0.03, 1.0) : 0.05;
+                    string col = su.IsBlocked ? "#FB7185" : (ratio >= 0.88 ? "#F59E0B" : "#A78BFA");
+                    string notePart = string.IsNullOrWhiteSpace(su.Note) ? "" : $" ({su.Note})";
+                    string statusDot = su.ActiveDevice is { IsOnlineNow: true } ? "🟢 " : "👤 ";
+                    string devSummary = su.ActiveDevice != null
+                        ? $" • {(su.ActiveDevice.Platform == "android" ? "📱" : "💻")} {su.ActiveDevice.DeviceModel}"
+                        : (fa ? " • بدون دستگاه متصل" : " • No active device");
+
+                    subRows.Add(new CloudSubUserUsageRowVm
+                    {
+                        TitleLine = $"{statusDot}{su.Username}{notePart}",
+                        QuotaBadge = $"{FormatGbClean(su.UsedBytes)} / {FormatGbClean(su.QuotaBytes)}",
+                        AccentHex = col,
+                        FillRatio = su.UsedBytes > 0 ? ratio : 0.02,
+                        IsLightMode = light,
+                        SubMetaLine = $"📱 {(fa ? "اندروید" : "Android")}: {UsageAnalyticsService.FormatBytesLocalized(su.AndroidBytes, lang, false)}   •   💻 {(fa ? "ویندوز" : "Windows")}: {UsageAnalyticsService.FormatBytesLocalized(su.WindowsBytes, lang, false)}{devSummary}"
+                    });
+                }
+                UsageSubUsersItemsControl.ItemsSource = subRows;
+            }
+
+            if (dto.DeletedSubsUsedBytes > 0)
+            {
+                UsageDeletedSubsNoteText.Visibility = Visibility.Visible;
+                UsageDeletedSubsNoteText.Text = fa
+                    ? $"🔥 حجم مصرف‌شده توسط کاربران زیرمجموعهٔ حذف‌شده (کسرشده از اشتراک شما): {UsageAnalyticsService.FormatBytesLocalized(dto.DeletedSubsUsedBytes, lang, true)}"
+                    : $"🔥 Consumed traffic of deleted sub-users (permanently deducted): {UsageAnalyticsService.FormatBytesLocalized(dto.DeletedSubsUsedBytes, lang, true)}";
+            }
+            else
+            {
+                UsageDeletedSubsNoteText.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        // Per-device list for current user (Owner's own devices OR Sub-User's own Android/Windows devices)
+        var devRows = new List<CloudDeviceRowVm>();
+        long maxDevBytes = Math.Max(1, dto.MyDevices.Count > 0 ? dto.MyDevices.Max(d => d.TotalBytes) : thisTotal);
+        foreach (var dv in dto.MyDevices)
+        {
+            bool isAnd = dv.Platform.Equals("android", StringComparison.OrdinalIgnoreCase);
+            string icon = isAnd ? "📱" : "💻";
+            string modelName = !string.IsNullOrWhiteSpace(dv.DeviceModel)
+                ? dv.DeviceModel
+                : (isAnd ? "Android Phone" : "Windows PC");
+            string curTag = dv.IsCurrentDevice
+                ? (fa ? " ★ این دستگاه" : " ★ This Device")
+                : (dv.IsOnlineNow ? (fa ? " • آنلاین" : " • Online") : "");
+            string accent = dv.IsCurrentDevice ? "#2ACC8A" : (isAnd ? "#FFA640" : "#4895EF");
+            string border = dv.IsCurrentDevice ? "#552ACC8A" : (light ? "#221A1512" : "#24FFFFFF");
+            long effTotal = dv.IsCurrentDevice ? Math.Max(dv.TotalBytes, thisTotal) : dv.TotalBytes;
+            long effDown = dv.IsCurrentDevice ? Math.Max(dv.DownBytes, thisDown) : dv.DownBytes;
+            long effUp = dv.IsCurrentDevice ? Math.Max(dv.UpBytes, thisUp) : dv.UpBytes;
+            maxDevBytes = Math.Max(maxDevBytes, effTotal);
+
+            string durTxt = dv.ConnectedSeconds > 0
+                ? $"  •  ⏱ {UsageAnalyticsService.FormatDurationLocalized(dv.ConnectedSeconds, "en")}"
+                : "";
+
+            devRows.Add(new CloudDeviceRowVm
+            {
+                TitleLine = $"{icon} {modelName}{curTag}",
+                TotalBadge = UsageAnalyticsService.FormatBytesLocalized(effTotal, lang, false),
+                AccentHex = accent,
+                BorderBrushHex = border,
+                FillRatio = effTotal > 0 ? Math.Clamp(effTotal / (double)maxDevBytes, 0.04, 1.0) : 0.02,
+                DownShare = effTotal > 0 ? Math.Clamp(effDown / (double)effTotal, 0.05, 1.0) : 0.85,
+                IsLightMode = light,
+                SubMetaLine = $"↓ {UsageAnalyticsService.FormatBytesLocalized(effDown, "en", true)}  •  ↑ {UsageAnalyticsService.FormatBytesLocalized(effUp, "en", true)}{durTxt}  •  {dv.DeviceCode}"
+            });
+        }
+        UsageMyDevicesItemsControl.ItemsSource = devRows;
+    }
+
+    private void BackFromSubUsers_Click(object sender, RoutedEventArgs e) =>
+        NavigateToTabAnimated("Home");
+
+    private async void RefreshSubUsersList_Click(object sender, RoutedEventArgs e) =>
+        await LoadSubUsersOverviewAsync(showToast: true);
+
+    private void SubQuotaPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is string gb && !string.IsNullOrWhiteSpace(gb))
+            SubUserQuotaGbBox.Text = gb;
+    }
+
+    private async Task LoadSubUsersOverviewAsync(bool showToast = false)
+    {
+        if (_vault.Account is { IsSubUser: true })
+        {
+            NavigateToTabAnimated("Home");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken)) return;
+
+        try
+        {
+            await FlushPendingTrafficBeforeQueryAsync();
+            var dto = await _apiClient.GetSubUsersAsync(_vault.SessionToken, _settings.DeviceId);
+            if (dto.Ok)
+            {
+                _cachedSubUsersOverview = dto;
+                ApplySubUsersOverviewToUi(dto);
+                if (showToast)
+                    ShowToast(_settings.Language == "fa" ? "لیست زیرمجموعه‌ها بروزرسانی شد" : "Sub-users list refreshed");
+            }
+        }
+        catch (SessionRevokedException srex)
+        {
+            await PerformLogoutAsync(notifyServerLogout: false);
+            LoginErrorText.Text = srex.Message;
+            LoginErrorText.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+        }
+    }
+
+    private static string FormatGbClean(long bytes) =>
+        $"{bytes / 1073741824.0:0.##} GB";
+
+    private void ApplySubUsersOverviewToUi(SubUsersOverviewDto dto)
+    {
+        bool fa = _settings.Language == "fa";
+        bool light = _settings.IsLightTheme;
+        string lang = _settings.Language;
+
+        SubUsersSlotsBadgeText.Text = $"{dto.ActiveSubUsersCount} / {dto.MaxSubUsers}";
+
+        string ownerCapTxt = dto.IsUnlimitedPlan ? "∞" : FormatGbClean(dto.OwnerEffectiveTotalBytes);
+        SubOwnerShareVal.Text = $"{FormatGbClean(dto.OwnerPersonalUsedBytes)} / {ownerCapTxt}";
+
+        if (dto.DeletedSubsUsedBytes > 0)
+            SubAllocatedVal.Text = $"{FormatGbClean(dto.AllocatedToSubsBytes)} (+{FormatGbClean(dto.DeletedSubsUsedBytes)})";
+        else
+            SubAllocatedVal.Text = FormatGbClean(dto.AllocatedToSubsBytes);
+
+        int remSlots = Math.Max(0, dto.MaxSubUsers - dto.ActiveSubUsersCount);
+        string allocCapTxt = dto.IsUnlimitedPlan ? (fa ? "نامحدود" : "Unlimited") : FormatGbClean(dto.MaxAllocatableNewBytes);
+        SubAllocatableHintText.Text = fa
+            ? $"ظرفیت باقی‌مانده ساخت کاربر: {remSlots} از {dto.MaxSubUsers}  •  حجم قابل اختصاص جدید: {allocCapTxt}"
+            : $"Remaining user slots: {remSlots}/{dto.MaxSubUsers}  •  Available to allocate: {allocCapTxt}";
+
+        // Sync top Home AccountQuotaInfo immediately so Owner's 40 GB ceiling stays accurate everywhere
+        if (_vault.Account != null && !dto.IsUnlimitedPlan)
+        {
+            _vault.Account.TotalBytes = dto.OwnerEffectiveTotalBytes;
+            _vault.Account.UsedBytes = dto.OwnerPersonalUsedBytes;
+            _vault.Account.MaxSubUsers = dto.MaxSubUsers;
+            _vault.Account.ActiveSubUsersCount = dto.ActiveSubUsersCount;
+            _vault.Account.AllocatedToSubsBytes = dto.AllocatedToSubsBytes;
+            _vault.Account.DeletedSubsUsedBytes = dto.DeletedSubsUsedBytes;
+            UpdateAccountQuotaUi();
+        }
+
+        if (dto.SubUsers.Count == 0)
+        {
+            SubUsersEmptyText.Visibility = Visibility.Visible;
+            SubUsersListItemsControl.ItemsSource = null;
+            return;
+        }
+
+        SubUsersEmptyText.Visibility = Visibility.Collapsed;
+        var cards = new List<SubUserManageCardVm>();
+        foreach (var su in dto.SubUsers)
+        {
+            double pct = su.QuotaBytes > 0 ? Math.Clamp(su.UsedBytes * 100.0 / su.QuotaBytes, 0.0, 100.0) : 0.0;
+            double ratio = su.QuotaBytes > 0 ? Math.Clamp(su.UsedBytes / (double)su.QuotaBytes, 0.02, 1.0) : 0.02;
+            bool exhausted = su.QuotaBytes > 0 && su.UsedBytes >= su.QuotaBytes;
+
+            string statusTxt;
+            string statusBg;
+            string statusFg;
+            string barColor;
+            string cardBorder;
+            if (su.IsBlocked)
+            {
+                statusTxt = fa ? "⛔ متوقف‌شده" : "⛔ Paused";
+                statusBg = "#24FB7185";
+                statusFg = "#FB7185";
+                barColor = "#FB7185";
+                cardBorder = "#55FB7185";
+            }
+            else if (exhausted)
+            {
+                statusTxt = fa ? "⚠ اتمام حجم" : "⚠ Quota Full";
+                statusBg = "#24F59E0B";
+                statusFg = "#FBBF24";
+                barColor = "#F59E0B";
+                cardBorder = "#55F59E0B";
+            }
+            else if (su.ActiveDevice is { IsOnlineNow: true })
+            {
+                statusTxt = fa ? "🟢 آنلاین" : "🟢 Online";
+                statusBg = "#222ACC8A";
+                statusFg = "#34D399";
+                barColor = "#2ACC8A";
+                cardBorder = "#4D2ACC8A";
+            }
+            else
+            {
+                statusTxt = fa ? "✓ فعال" : "✓ Active";
+                statusBg = "#1F818CF8";
+                statusFg = "#A78BFA";
+                barColor = "#818CF8";
+                cardBorder = light ? "#241A1512" : "#262D42";
+            }
+
+            string devLine;
+            if (su.ActiveDevice != null)
+            {
+                string pIcon = su.ActiveDevice.Platform.Equals("android", StringComparison.OrdinalIgnoreCase) ? "📱" : "💻";
+                string model = !string.IsNullOrWhiteSpace(su.ActiveDevice.DeviceModel) ? su.ActiveDevice.DeviceModel : su.ActiveDevice.Platform;
+                devLine = fa
+                    ? $"🔒 دستگاه قفل‌شده: {pIcon} {model} ({su.ActiveDevice.DeviceCode})"
+                    : $"🔒 Locked Device: {pIcon} {model} ({su.ActiveDevice.DeviceCode})";
+            }
+            else
+            {
+                devLine = fa ? "🔓 بدون دستگاه فعال (آماده ورود در ۱ دستگاه)" : "🔓 No locked device (ready for 1 device login)";
+            }
+
+            string platSplit = fa
+                ? $"📱 اندروید: {UsageAnalyticsService.FormatBytesLocalized(su.AndroidBytes, lang, true)}  •  💻 ویندوز: {UsageAnalyticsService.FormatBytesLocalized(su.WindowsBytes, lang, true)}"
+                : $"📱 Android: {UsageAnalyticsService.FormatBytesLocalized(su.AndroidBytes, lang, true)}  •  💻 Windows: {UsageAnalyticsService.FormatBytesLocalized(su.WindowsBytes, lang, true)}";
+
+            cards.Add(new SubUserManageCardVm
+            {
+                Raw = su,
+                HeaderTitle = string.IsNullOrWhiteSpace(su.Note) ? $"👤 {su.Username}" : $"👤 {su.Username}  ({su.Note})",
+                StatusBadge = statusTxt,
+                StatusBgHex = statusBg,
+                StatusFgHex = statusFg,
+                CardBorderHex = cardBorder,
+                QuotaLine = $"{FormatGbClean(su.UsedBytes)} / {FormatGbClean(su.QuotaBytes)}",
+                PercentBadge = $"{pct:0.#}%",
+                BarColorHex = barColor,
+                FillRatio = su.UsedBytes > 0 ? ratio : 0.015,
+                IsLightMode = light,
+                DeviceAndPlatformLine = $"{devLine}\n{platSplit}",
+                BlockActionText = su.IsBlocked
+                    ? (fa ? "▶ فعال‌سازی" : "▶ Unblock")
+                    : (fa ? "⏸ قطع دسترسی" : "⏸ Pause")
+            });
+        }
+        SubUsersListItemsControl.ItemsSource = cards;
+    }
+
+    private void ResetSubUserFormMode()
+    {
+        _editingSubUserId = 0;
+        SubUserNameBox.IsEnabled = true;
+        SubUserNameBox.Text = "";
+        SubUserPassBox.Text = "";
+        SubUserQuotaGbBox.Text = "10";
+        SubUserNoteBox.Text = "";
+        SubUserCancelEditBtn.Visibility = Visibility.Collapsed;
+        ApplySubUsersLocalization();
+    }
+
+    private void CancelSubUserEdit_Click(object sender, RoutedEventArgs e) =>
+        ResetSubUserFormMode();
+
+    private async void SubmitSubUserForm_Click(object sender, RoutedEventArgs e)
+    {
+        if (_subUsersActionBusy || string.IsNullOrWhiteSpace(_vault.SessionToken)) return;
+        bool fa = _settings.Language == "fa";
+
+        string uname = SubUserNameBox.Text.Trim().ToLowerInvariant();
+        string pwd = SubUserPassBox.Text.Trim();
+        string note = SubUserNoteBox.Text.Trim();
+        if (!double.TryParse(SubUserQuotaGbBox.Text.Trim().Replace(',', '.'),
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out double quotaGb) || quotaGb < 0.1)
+        {
+            ShowToast(fa ? "لطفاً حجم معتبر به گیگابایت (مثلاً 10) وارد کنید" : "Please enter a valid GB quota (e.g. 10)");
+            return;
+        }
+
+        if (_editingSubUserId == 0)
+        {
+            if (uname.Length < 3)
+            {
+                ShowToast(fa ? "نام کاربری حداقل ۳ کاراکتر انگلیسی/عدد باشد" : "Username must be at least 3 alphanumeric chars");
+                return;
+            }
+            if (pwd.Length < 4)
+            {
+                ShowToast(fa ? "رمز عبور حداقل ۴ کاراکتر باشد" : "Password must be at least 4 characters");
+                return;
+            }
+        }
+        else if (pwd.Length > 0 && pwd.Length < 4)
+        {
+            ShowToast(fa ? "رمز عبور جدید باید حداقل ۴ کاراکتر باشد" : "New password must be at least 4 characters");
+            return;
+        }
+
+        _subUsersActionBusy = true;
+        SubUserSubmitBtn.IsEnabled = false;
+        try
+        {
+            SubUsersOverviewDto dto;
+            if (_editingSubUserId == 0)
+            {
+                dto = await _apiClient.CreateSubUserAsync(_vault.SessionToken, _settings.DeviceId, uname, pwd, quotaGb, note);
+                _recentSubPasswords[uname] = pwd;
+                ShowToast(fa ? $"کاربر «{uname}» با حجم {quotaGb:0.##} GB ساخته شد ✓" : $"Sub-user '{uname}' ({quotaGb:0.##} GB) created ✓");
+            }
+            else
+            {
+                dto = await _apiClient.UpdateSubUserAsync(_vault.SessionToken, _settings.DeviceId, _editingSubUserId, quotaGb, pwd, note);
+                if (!string.IsNullOrEmpty(pwd))
+                    _recentSubPasswords[uname] = pwd;
+                ShowToast(fa ? $"تغییرات «{uname}» ذخیره شد ✓" : $"Updated '{uname}' ✓");
+            }
+
+            _cachedSubUsersOverview = dto;
+            ResetSubUserFormMode();
+            ApplySubUsersOverviewToUi(dto);
+            _ = RefreshCloudUsageOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+        }
+        finally
+        {
+            _subUsersActionBusy = false;
+            SubUserSubmitBtn.IsEnabled = true;
+        }
+    }
+
+    private void CopySubUserCreds_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not SubUserManageCardVm vm) return;
+        bool fa = _settings.Language == "fa";
+        _recentSubPasswords.TryGetValue(vm.Raw.Username, out string? cachedPwd);
+        string pwdPart = !string.IsNullOrEmpty(cachedPwd)
+            ? cachedPwd
+            : (fa ? "(رمز تعیین‌شده توسط شما)" : "(Password set by you)");
+        string text = fa
+            ? $"🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: {vm.Raw.Username}\n🔑 رمز عبور: {pwdPart}\n📦 حجم اختصاصی: {FormatGbClean(vm.Raw.QuotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
+            : $"🔐 SeyyedVPN Dedicated Access\n👤 Username: {vm.Raw.Username}\n🔑 Password: {pwdPart}\n📦 Quota: {FormatGbClean(vm.Raw.QuotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)";
+        try
+        {
+            System.Windows.Clipboard.SetText(text);
+            ShowToast(fa ? "مشخصات کاربر زیرمجموعه کپی شد 📋" : "Sub-user credentials copied 📋");
+        }
+        catch { }
+    }
+
+    private void EditSubUserRow_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not SubUserManageCardVm vm) return;
+        _editingSubUserId = vm.Raw.Id;
+        SubUserNameBox.Text = vm.Raw.Username;
+        SubUserNameBox.IsEnabled = false;
+        SubUserPassBox.Text = "";
+        SubUserQuotaGbBox.Text = (vm.Raw.QuotaBytes / 1073741824.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        SubUserNoteBox.Text = vm.Raw.Note;
+        SubUserCancelEditBtn.Visibility = Visibility.Visible;
+        ApplySubUsersLocalization();
+        ShowToast(_settings.Language == "fa" ? $"در حال ویرایش «{vm.Raw.Username}»" : $"Editing '{vm.Raw.Username}'");
+    }
+
+    private async void ReleaseSubUserDevice_Click(object sender, RoutedEventArgs e)
+    {
+        if (_subUsersActionBusy || (sender as FrameworkElement)?.Tag is not SubUserManageCardVm vm) return;
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken)) return;
+        bool fa = _settings.Language == "fa";
+        _subUsersActionBusy = true;
+        try
+        {
+            var dto = await _apiClient.LogoutSubUserDeviceAsync(_vault.SessionToken, _settings.DeviceId, vm.Raw.Id);
+            _cachedSubUsersOverview = dto;
+            ApplySubUsersOverviewToUi(dto);
+            ShowToast(fa ? $"دستگاه فعال «{vm.Raw.Username}» آزاد شد 🔓" : $"Released active device for '{vm.Raw.Username}' 🔓");
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+        }
+        finally
+        {
+            _subUsersActionBusy = false;
+        }
+    }
+
+    private async void ToggleBlockSubUserRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_subUsersActionBusy || (sender as FrameworkElement)?.Tag is not SubUserManageCardVm vm) return;
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken)) return;
+        bool fa = _settings.Language == "fa";
+        _subUsersActionBusy = true;
+        try
+        {
+            var dto = await _apiClient.ToggleBlockSubUserAsync(_vault.SessionToken, _settings.DeviceId, vm.Raw.Id);
+            _cachedSubUsersOverview = dto;
+            ApplySubUsersOverviewToUi(dto);
+            ShowToast(fa ? $"وضعیت دسترسی «{vm.Raw.Username}» تغییر کرد" : $"Toggled access for '{vm.Raw.Username}'");
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+        }
+        finally
+        {
+            _subUsersActionBusy = false;
+        }
+    }
+
+    private async void DeleteSubUserRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_subUsersActionBusy || (sender as FrameworkElement)?.Tag is not SubUserManageCardVm vm) return;
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken)) return;
+        bool fa = _settings.Language == "fa";
+
+        string usedStr = FormatGbClean(vm.Raw.UsedBytes);
+        string freeReturnStr = FormatGbClean(Math.Max(0, vm.Raw.QuotaBytes - vm.Raw.UsedBytes));
+        var ans = MessageBox.Show(
+            this,
+            fa
+                ? $"آیا از حذف کاربر زیرمجموعه «{vm.Raw.Username}» اطمینان دارید؟\n\n• حجم مصرف‌شده ({usedStr}) از اشتراک کل شما کسر باقی می‌ماند.\n• حجم مصرف‌نشده ({freeReturnStr}) به سهم شخصی شما بازگردانده می‌شود و اتصال او فوراً قطع می‌گردد."
+                : $"Delete sub-user '{vm.Raw.Username}'?\n\n• Already consumed traffic ({usedStr}) stays deducted from your plan.\n• Unused allocated quota ({freeReturnStr}) returns to your personal balance and their VPN disconnects immediately.",
+            fa ? "حذف کاربر زیرمجموعه" : "Delete Sub-User",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (ans != MessageBoxResult.Yes) return;
+
+        _subUsersActionBusy = true;
+        try
+        {
+            var dto = await _apiClient.DeleteSubUserAsync(_vault.SessionToken, _settings.DeviceId, vm.Raw.Id);
+            _cachedSubUsersOverview = dto;
+            if (_editingSubUserId == vm.Raw.Id)
+                ResetSubUserFormMode();
+            ApplySubUsersOverviewToUi(dto);
+            _ = RefreshCloudUsageOverviewAsync();
+            ShowToast(fa ? $"کاربر «{vm.Raw.Username}» حذف شد 🗑" : $"Deleted '{vm.Raw.Username}' 🗑");
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message);
+        }
+        finally
+        {
+            _subUsersActionBusy = false;
+        }
+    }
+
+    internal bool VerifySubUserRoleGatingAndAnalytics(out string detail)
+    {
+        // 1) Owner role: MenuSubUsersBtn & UsageSubUsersSection MUST be Visible
+        _vault.Account = new AccountQuotaInfo
+        {
+            AppUsername = "owner_demo",
+            Status = "active",
+            TotalBytes = 40L * 1073741824L,
+            UsedBytes = 6L * 1073741824L,
+            IsSubUser = false,
+            CanManageSubUsers = true,
+            MaxSubUsers = 3,
+            ActiveSubUsersCount = 2
+        };
+        UpdateAccountQuotaUi();
+        _cachedCloudUsage = BuildDemoCloudUsageForPreview(isSubUser: false);
+        ApplyCloudUsageOverviewToUi(_cachedCloudUsage);
+        if (MenuSubUsersBtn.Visibility != Visibility.Visible || UsageSubUsersSection.Visibility != Visibility.Visible)
+        {
+            detail = $"FAILED Owner role visibility: Menu={MenuSubUsersBtn.Visibility}, UsageSubs={UsageSubUsersSection.Visibility}";
+            return false;
+        }
+
+        // 2) Sub-User role: MenuSubUsersBtn & UsageSubUsersSection MUST be Collapsed
+        _vault.Account = new AccountQuotaInfo
+        {
+            AppUsername = "brother_ali",
+            Status = "active",
+            TotalBytes = 10L * 1073741824L,
+            UsedBytes = 3L * 1073741824L,
+            IsSubUser = true,
+            CanManageSubUsers = false,
+            MaxSubUsers = 0
+        };
+        UpdateAccountQuotaUi();
+        _cachedCloudUsage = BuildDemoCloudUsageForPreview(isSubUser: true);
+        ApplyCloudUsageOverviewToUi(_cachedCloudUsage);
+        if (MenuSubUsersBtn.Visibility != Visibility.Collapsed || UsageSubUsersSection.Visibility != Visibility.Collapsed)
+        {
+            detail = $"FAILED Sub-User role gating: Menu={MenuSubUsersBtn.Visibility}, UsageSubs={UsageSubUsersSection.Visibility}";
+            return false;
+        }
+
+        detail = "Owner vs Sub-User role gating & Multi-Device Cross-Platform Analytics VERIFIED!";
+        return true;
+    }
+
+    private static SubUsersOverviewDto BuildDemoSubUsersOverviewForPreview()
+    {
+        const long GB = 1073741824L;
+        return new SubUsersOverviewDto
+        {
+            Ok = true,
+            MaxSubUsers = 3,
+            ActiveSubUsersCount = 2,
+            IsUnlimitedPlan = false,
+            RawPlanTotalBytes = 50 * GB,
+            RawPlanUsedBytes = (long)(14.6 * GB),
+            OwnerEffectiveTotalBytes = 35 * GB,
+            OwnerPersonalUsedBytes = (long)(8.9 * GB),
+            AllocatedToSubsBytes = 15 * GB,
+            DeletedSubsUsedBytes = 0,
+            MaxAllocatableNewBytes = 26 * GB,
+            SubUsers =
+            [
+                new SubUserItemDto
+                {
+                    Id = 101,
+                    Username = "brother_ali",
+                    Note = "داداش علی",
+                    QuotaBytes = 10 * GB,
+                    UsedBytes = (long)(4.25 * GB),
+                    AndroidBytes = (long)(3.10 * GB),
+                    WindowsBytes = (long)(1.15 * GB),
+                    ConnectedSeconds = 18400,
+                    IsBlocked = false,
+                    ActiveDevice = new SubUserActiveDeviceDto
+                    {
+                        DeviceCode = "SVPN-AND-8F3A21C90B",
+                        DeviceModel = "Xiaomi 14T Pro",
+                        Platform = "android",
+                        OsVersion = "Android 15",
+                        AppVersion = "3.5.0",
+                        IsOnlineNow = true
+                    }
+                },
+                new SubUserItemDto
+                {
+                    Id = 102,
+                    Username = "friend_reza",
+                    Note = "رضا",
+                    QuotaBytes = 5 * GB,
+                    UsedBytes = (long)(1.45 * GB),
+                    AndroidBytes = 0,
+                    WindowsBytes = (long)(1.45 * GB),
+                    ConnectedSeconds = 6200,
+                    IsBlocked = false,
+                    ActiveDevice = new SubUserActiveDeviceDto
+                    {
+                        DeviceCode = "SVPN-WIN-44D91E7C2A",
+                        DeviceModel = "ASUS ROG Zephyrus",
+                        Platform = "windows",
+                        OsVersion = "Windows 11",
+                        AppVersion = "3.5.0",
+                        IsOnlineNow = false
+                    }
+                }
+            ]
+        };
+    }
+
+    private static CloudUsageOverviewDto BuildDemoCloudUsageForPreview(bool isSubUser)
+    {
+        const long GB = 1073741824L;
+        var myDevs = new List<CloudDeviceUsageDto>
+        {
+            new()
+            {
+                DeviceCode = AppSettings.HardwareDeviceCode,
+                Platform = "windows",
+                DeviceModel = "Windows 11 Workstation",
+                OsVersion = "Windows 11",
+                DownBytes = (long)(5.20 * GB),
+                UpBytes = (long)(0.85 * GB),
+                TotalBytes = (long)(6.05 * GB),
+                ConnectedSeconds = 26400,
+                IsOnlineNow = true,
+                IsCurrentDevice = true
+            },
+            new()
+            {
+                DeviceCode = "SVPN-AND-91AC4E801F",
+                Platform = "android",
+                DeviceModel = "Samsung Galaxy S24 Ultra",
+                OsVersion = "Android 14",
+                DownBytes = (long)(2.45 * GB),
+                UpBytes = (long)(0.40 * GB),
+                TotalBytes = (long)(2.85 * GB),
+                ConnectedSeconds = 14100,
+                IsOnlineNow = false,
+                IsCurrentDevice = false
+            }
+        };
+
+        return new CloudUsageOverviewDto
+        {
+            Ok = true,
+            IsSubUser = isSubUser,
+            Username = isSubUser ? "brother_ali" : "mowjiii",
+            QuotaBytes = isSubUser ? 10 * GB : 35 * GB,
+            UsedBytes = (long)(8.90 * GB),
+            RawPlanTotalBytes = 50 * GB,
+            RawPlanUsedBytes = (long)(14.60 * GB),
+            AllocatedToSubsBytes = isSubUser ? 0 : 15 * GB,
+            DeletedSubsUsedBytes = isSubUser ? 0 : (long)(0.65 * GB),
+            MaxSubUsers = isSubUser ? 0 : 3,
+            ThisDevice = myDevs[0],
+            Platforms = new CloudPlatformsBundleDto
+            {
+                Android = new CloudPlatformSplitDto { DownBytes = (long)(2.45 * GB), UpBytes = (long)(0.40 * GB), TotalBytes = (long)(2.85 * GB), ConnectedSeconds = 14100 },
+                Windows = new CloudPlatformSplitDto { DownBytes = (long)(5.20 * GB), UpBytes = (long)(0.85 * GB), TotalBytes = (long)(6.05 * GB), ConnectedSeconds = 26400 },
+                Combined = new CloudPlatformSplitDto { DownBytes = (long)(7.65 * GB), UpBytes = (long)(1.25 * GB), TotalBytes = (long)(8.90 * GB), ConnectedSeconds = 40500 }
+            },
+            GrandPlatforms = isSubUser
+                ? null
+                : new CloudGrandPlatformsDto
+                {
+                    Android = (long)(5.95 * GB),
+                    Windows = (long)(8.65 * GB),
+                    Combined = (long)(14.60 * GB),
+                    ConnectedSeconds = 65100
+                },
+            MyDevices = myDevs,
+            SubUsersUsage = isSubUser ? [] : BuildDemoSubUsersOverviewForPreview().SubUsers
+        };
+    }
+
+    #endregion
+}
+
+public sealed class CloudDeviceRowVm
+{
+    public string TitleLine { get; set; } = "";
+    public string TotalBadge { get; set; } = "";
+    public string AccentHex { get; set; } = "#2ACC8A";
+    public string BorderBrushHex { get; set; } = "#442ACC8A";
+    public double FillRatio { get; set; }
+    public double DownShare { get; set; } = 0.85;
+    public bool IsLightMode { get; set; }
+    public string SubMetaLine { get; set; } = "";
+}
+
+public sealed class CloudSubUserUsageRowVm
+{
+    public string TitleLine { get; set; } = "";
+    public string QuotaBadge { get; set; } = "";
+    public string AccentHex { get; set; } = "#A78BFA";
+    public double FillRatio { get; set; }
+    public bool IsLightMode { get; set; }
+    public string SubMetaLine { get; set; } = "";
+}
+
+public sealed class SubUserManageCardVm
+{
+    public SubUserItemDto Raw { get; set; } = new();
+    public string HeaderTitle { get; set; } = "";
+    public string StatusBadge { get; set; } = "";
+    public string StatusBgHex { get; set; } = "#1F818CF8";
+    public string StatusFgHex { get; set; } = "#A78BFA";
+    public string CardBorderHex { get; set; } = "#262D42";
+    public string QuotaLine { get; set; } = "";
+    public string PercentBadge { get; set; } = "";
+    public string BarColorHex { get; set; } = "#818CF8";
+    public double FillRatio { get; set; }
+    public bool IsLightMode { get; set; }
+    public string DeviceAndPlatformLine { get; set; } = "";
+    public string BlockActionText { get; set; } = "";
 }

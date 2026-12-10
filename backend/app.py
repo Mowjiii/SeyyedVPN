@@ -125,12 +125,17 @@ def init_db():
         );
         """)
 
-        # Non-destructive column migrations for local PasarGuard quota & links cache
+        # Non-destructive column migrations for local PasarGuard quota, sub-users & links cache
         existing_cols = {r["name"] for r in db.execute("PRAGMA table_info(accounts)").fetchall()}
         for col_def in [
             ("cached_links_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("cached_pg_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("cached_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("parent_account_id", "INTEGER DEFAULT NULL"),
+            ("max_sub_users", "INTEGER NOT NULL DEFAULT 3"),
+            ("sub_quota_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("sub_used_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("deleted_sub_used_bytes", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             if col_def[0] not in existing_cols:
                 db.execute(f"ALTER TABLE accounts ADD COLUMN {col_def[0]} {col_def[1]}")
@@ -146,9 +151,40 @@ def init_db():
             ("last_ip", "TEXT NOT NULL DEFAULT ''"),
             ("created_at", "INTEGER NOT NULL DEFAULT 0"),
             ("is_whitelisted", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_batch_id", "TEXT NOT NULL DEFAULT ''"),
         ]:
             if col_def[0] not in dev_cols:
                 db.execute(f"ALTER TABLE devices ADD COLUMN {col_def[0]} {col_def[1]}")
+
+        # Persistent cross-device & multi-platform usage analytics tables
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS usage_device_ledger (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id INTEGER NOT NULL,
+            device_code TEXT NOT NULL,
+            platform TEXT NOT NULL DEFAULT 'windows',
+            device_model TEXT NOT NULL DEFAULT '',
+            os_version TEXT NOT NULL DEFAULT '',
+            down_bytes INTEGER NOT NULL DEFAULT 0,
+            up_bytes INTEGER NOT NULL DEFAULT 0,
+            connected_seconds INTEGER NOT NULL DEFAULT 0,
+            last_active_at INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(account_id, device_code),
+            FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS usage_daily_buckets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id INTEGER NOT NULL,
+            day_key TEXT NOT NULL,
+            platform TEXT NOT NULL DEFAULT 'windows',
+            down_bytes INTEGER NOT NULL DEFAULT 0,
+            up_bytes INTEGER NOT NULL DEFAULT 0,
+            connected_seconds INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(account_id, day_key, platform),
+            FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
+        );
+        """)
 
         # Backfill deterministic legacy device codes & timestamps for any pre-v3.4.3 active sessions
         alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -476,6 +512,16 @@ def issue_device_session(
     if account["is_blocked"]:
         raise HTTPException(status_code=403, detail="این حساب توسط پشتیبانی مسدود شده است / Account is suspended")
 
+    is_sub = bool(account["parent_account_id"])
+    if is_sub:
+        owner_row = db.execute("SELECT id, is_blocked FROM accounts WHERE id = ?", (account["parent_account_id"],)).fetchone()
+        if not owner_row or owner_row["is_blocked"]:
+            raise HTTPException(status_code=403, detail="اشتراک اصلی این حساب مسدود یا غیرفعال است / Parent subscription is suspended")
+        sub_q = int(account["sub_quota_bytes"] or 0)
+        sub_u = int(account["sub_used_bytes"] or 0)
+        if sub_q > 0 and sub_u >= sub_q:
+            raise HTTPException(status_code=403, detail="حجم اختصاصی حساب شما به پایان رسیده است / Your allocated data quota is finished")
+
     dev_id = (device_id or "").strip()[:80] or secrets.token_hex(8)
     dev_name = (device_name or "").strip()[:100]
     plat = (platform or "windows").lower().strip()[:24]
@@ -488,7 +534,7 @@ def issue_device_session(
     app_code = max(0, safe_int(app_version_code))
     ip_str = (client_ip or "").strip()[:64]
     now = int(time.time())
-    max_dev = max(1, safe_int(account["max_devices"]) or 3)
+    max_dev = 1 if is_sub else max(1, safe_int(account["max_devices"]) or 3)
 
     # 1) Match by unique hardware device_code FIRST: if this device code is already registered on the server
     #    (either from an earlier login or manually added/whitelisted by admin), ALWAYS let it log in even if max_devices is full!
@@ -506,8 +552,8 @@ def issue_device_session(
             (account["id"], dev_id)
         ).fetchone()
 
-    # 3) Seamless upgrade of a pre-v3.4.3 slot on the exact same physical device (same platform + device_name with old/unknown version)
-    if not existing and dev_name:
+    # 3) Seamless upgrade of a pre-v3.4.3 slot on the exact same physical device (Primary Link Owners only)
+    if not existing and not is_sub and dev_name:
         existing = db.execute(
             """SELECT * FROM devices
                WHERE account_id = ? AND platform = ? AND LOWER(device_name) = LOWER(?) AND app_version_code < 343
@@ -515,12 +561,24 @@ def issue_device_session(
             (account["id"], plat, dev_name)
         ).fetchone()
 
-    # Only enforce max_devices quota if this device_code is NOT registered on the server yet!
+    # Enforce strict 1-device active lock for Sub-Users, and max_devices quota for unregistered Owner devices
     if not existing:
         rows = db.execute(
-            "SELECT id, last_seen_at FROM devices WHERE account_id = ? ORDER BY last_seen_at ASC",
+            "SELECT * FROM devices WHERE account_id = ? ORDER BY last_seen_at ASC",
             (account["id"],)
         ).fetchall()
+        if is_sub and len(rows) >= 1:
+            other = rows[0]
+            other_plat_fa = "اندروید" if (other["platform"] or "").lower() == "android" else "ویندوز"
+            other_lbl = (other["device_model"] or other["device_name"] or other_plat_fa).strip()
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"کاربر زیرمجموعه فقط روی ۱ دستگاه هم‌زمان مجاز است و هم‌اکنون روی «{other_lbl}» ({other_plat_fa}) فعال است. "
+                    f"ابتدا در دستگاه قبلی «خروج از حساب» را بزنید و سپس اینجا وارد شوید. "
+                    f"/ Sub-account is active on '{other_lbl}'. Please sign out there first."
+                )
+            )
         if len(rows) >= max_dev:
             raise HTTPException(
                 status_code=403,
@@ -569,6 +627,17 @@ def issue_device_session(
             )
         )
 
+    # Ensure device appears in persistent usage_device_ledger immediately upon login
+    db.execute(
+        """INSERT INTO usage_device_ledger (account_id, device_code, platform, device_model, os_version, last_active_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(account_id, device_code) DO UPDATE SET
+               platform = excluded.platform,
+               device_model = CASE WHEN excluded.device_model != '' THEN excluded.device_model ELSE usage_device_ledger.device_model END,
+               os_version = CASE WHEN excluded.os_version != '' THEN excluded.os_version ELSE usage_device_ledger.os_version END,
+               last_active_at = excluded.last_active_at""",
+        (account["id"], dev_code, plat, dev_model, os_ver, now)
+    )
     db.execute("UPDATE accounts SET last_login_at = ? WHERE id = ?", (now, account["id"]))
     db.commit()
     return token
@@ -953,7 +1022,7 @@ async def discover_pasarguard_servers() -> int:
 
     with get_db() as db:
         acc_rows = db.execute(
-            "SELECT pg_username, sub_url, cached_links_json FROM accounts WHERE is_blocked = 0 ORDER BY last_login_at DESC, id DESC LIMIT 6"
+            "SELECT pg_username, sub_url, cached_links_json FROM accounts WHERE is_blocked = 0 AND parent_account_id IS NULL ORDER BY last_login_at DESC, id DESC LIMIT 6"
         ).fetchall()
         for r in acc_rows:
             candidates.append((r["pg_username"], r["sub_url"] or ""))
@@ -1020,15 +1089,58 @@ async def _refresh_account_cache_bg(account_id: int, pg_username: str, sub_url: 
     except Exception:
         pass
 
+def compute_owner_quota_breakdown(db: sqlite3.Connection, owner_row: sqlite3.Row, pg_used_bytes: int, pg_total_bytes: int) -> dict:
+    agg = db.execute(
+        """SELECT COALESCE(SUM(sub_quota_bytes), 0) AS sq,
+                  COALESCE(SUM(sub_used_bytes), 0) AS su,
+                  COUNT(*) AS sc
+           FROM accounts WHERE parent_account_id = ?""",
+        (owner_row["id"],)
+    ).fetchone()
+    sum_sub_quota = max(0, int(agg["sq"] or 0))
+    sum_sub_used = max(0, int(agg["su"] or 0))
+    sub_count = int(agg["sc"] or 0)
+    deleted_sub_used = max(0, int(owner_row["deleted_sub_used_bytes"] or 0))
+
+    owner_personal_used = max(0, pg_used_bytes - sum_sub_used - deleted_sub_used)
+    if pg_total_bytes > 0:
+        owner_effective_total = max(0, pg_total_bytes - sum_sub_quota - deleted_sub_used)
+        max_allocatable_new = max(0, pg_total_bytes - sum_sub_quota - deleted_sub_used - owner_personal_used)
+    else:
+        owner_effective_total = 0
+        max_allocatable_new = 0
+
+    return {
+        "sub_count": sub_count,
+        "max_sub_users": max(0, safe_int(owner_row["max_sub_users"]) if owner_row["max_sub_users"] is not None else 3),
+        "sum_sub_quota": sum_sub_quota,
+        "sum_sub_used": sum_sub_used,
+        "deleted_sub_used": deleted_sub_used,
+        "owner_personal_used": owner_personal_used,
+        "owner_effective_total": owner_effective_total,
+        "max_allocatable_new": max_allocatable_new,
+        "raw_plan_used": pg_used_bytes,
+        "raw_plan_total": pg_total_bytes,
+    }
+
 async def build_sync_response(account: sqlite3.Row, session_token: str, device_id: str, force_fresh: bool = False) -> dict:
     now = int(time.time())
+    is_sub = bool(account["parent_account_id"])
+    root_acc = account
+    if is_sub:
+        with get_db() as db:
+            parent_row = db.execute("SELECT * FROM accounts WHERE id = ?", (account["parent_account_id"],)).fetchone()
+            if not parent_row or parent_row["is_blocked"]:
+                raise HTTPException(status_code=403, detail="اشتراک اصلی مسدود یا حذف شده است / Parent subscription suspended")
+            root_acc = parent_row
+
     cached_links: list[str] = []
     cached_pg: dict = {}
     cached_at = 0
     try:
-        cached_links = json.loads(account["cached_links_json"] or "[]")
-        cached_pg = json.loads(account["cached_pg_json"] or "{}")
-        cached_at = int(account["cached_at"] or 0)
+        cached_links = json.loads(root_acc["cached_links_json"] or "[]")
+        cached_pg = json.loads(root_acc["cached_pg_json"] or "{}")
+        cached_at = int(root_acc["cached_at"] or 0)
     except Exception:
         cached_links, cached_pg, cached_at = [], {}, 0
 
@@ -1039,11 +1151,11 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
     if not force_fresh and cached_links and cached_pg and (now - cached_at) < 90:
         pg_user = cached_pg
         raw_links = cached_links
-        asyncio.create_task(_refresh_account_cache_bg(account["id"], account["pg_username"], account["sub_url"]))
+        asyncio.create_task(_refresh_account_cache_bg(root_acc["id"], root_acc["pg_username"], root_acc["sub_url"]))
     else:
         try:
             live_user, live_links = await asyncio.wait_for(
-                _fetch_live_pg_and_cache(account["id"], account["pg_username"], account["sub_url"]),
+                _fetch_live_pg_and_cache(root_acc["id"], root_acc["pg_username"], root_acc["sub_url"]),
                 timeout=6.8,
             )
             if live_user is None and not cached_links:
@@ -1121,17 +1233,53 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
         device_id,
     )
 
+    pg_raw_used = safe_int(pg_user.get("used_traffic"))
+    pg_raw_total = safe_int(pg_user.get("data_limit"))
+    pg_expire = parse_pg_expire_unix(pg_user.get("expire"))
+
+    with get_db() as db:
+        fresh_acc = db.execute("SELECT * FROM accounts WHERE id = ?", (account["id"],)).fetchone() or account
+        if is_sub:
+            acc_payload = {
+                "app_username": fresh_acc["app_username"] or "subuser",
+                "pg_username": root_acc["pg_username"],
+                "status": str(pg_user.get("status") or "active"),
+                "used_bytes": max(0, int(fresh_acc["sub_used_bytes"] or 0)),
+                "total_bytes": max(0, int(fresh_acc["sub_quota_bytes"] or 0)),
+                "expire_unix": pg_expire,
+                "max_devices": 1,
+                "is_sub_user": True,
+                "can_manage_sub_users": False,
+                "max_sub_users": 0,
+                "active_sub_users_count": 0,
+                "allocated_to_subs_bytes": 0,
+                "deleted_subs_used_bytes": 0,
+                "raw_plan_total_bytes": max(0, int(fresh_acc["sub_quota_bytes"] or 0)),
+                "raw_plan_used_bytes": max(0, int(fresh_acc["sub_used_bytes"] or 0)),
+            }
+        else:
+            q_info = compute_owner_quota_breakdown(db, fresh_acc, pg_raw_used, pg_raw_total)
+            acc_payload = {
+                "app_username": fresh_acc["app_username"] or fresh_acc["pg_username"],
+                "pg_username": fresh_acc["pg_username"],
+                "status": str(pg_user.get("status") or "active"),
+                "used_bytes": q_info["owner_personal_used"],
+                "total_bytes": q_info["owner_effective_total"],
+                "expire_unix": pg_expire,
+                "max_devices": safe_int(fresh_acc["max_devices"]) or 3,
+                "is_sub_user": False,
+                "can_manage_sub_users": True,
+                "max_sub_users": q_info["max_sub_users"],
+                "active_sub_users_count": q_info["sub_count"],
+                "allocated_to_subs_bytes": q_info["sum_sub_quota"],
+                "deleted_subs_used_bytes": q_info["deleted_sub_used"],
+                "raw_plan_total_bytes": pg_raw_total,
+                "raw_plan_used_bytes": pg_raw_used,
+            }
+
     return {
         "session_token": session_token,
-        "account": {
-            "app_username": account["app_username"] or account["pg_username"],
-            "pg_username": account["pg_username"],
-            "status": str(pg_user.get("status") or "active"),
-            "used_bytes": safe_int(pg_user.get("used_traffic")),
-            "total_bytes": safe_int(pg_user.get("data_limit")),
-            "expire_unix": parse_pg_expire_unix(pg_user.get("expire")),
-            "max_devices": safe_int(account["max_devices"]) or 3
-        },
+        "account": acc_payload,
         "encrypted_payload": encrypted_blob,
         "servers_rev": servers_rev,
         "announcements": [dict(r) for r in ann_rows]
@@ -1407,7 +1555,107 @@ def _refresh_device_telemetry_row(
             final_ver, final_build, final_ip, final_created, now_ts, dev["id"]
         )
     )
+    # Keep device entry present in persistent usage_device_ledger
+    db.execute(
+        """INSERT INTO usage_device_ledger (account_id, device_code, platform, device_model, os_version, last_active_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(account_id, device_code) DO UPDATE SET
+               platform = excluded.platform,
+               device_model = CASE WHEN excluded.device_model != '' THEN excluded.device_model ELSE usage_device_ledger.device_model END,
+               os_version = CASE WHEN excluded.os_version != '' THEN excluded.os_version ELSE usage_device_ledger.os_version END,
+               last_active_at = excluded.last_active_at""",
+        (dev["account_id"], final_code, dev["platform"], final_model, final_os, now_ts)
+    )
     return effective_dev_id
+
+def _record_device_traffic_delta(
+    db: sqlite3.Connection,
+    dev: sqlite3.Row,
+    acc: sqlite3.Row,
+    x_device_code: Optional[str],
+    x_device_model: Optional[str],
+    x_os_version: Optional[str],
+    x_traffic_down: Optional[str],
+    x_traffic_up: Optional[str],
+    x_traffic_sec: Optional[str],
+    x_traffic_batch: Optional[str],
+):
+    down_d = max(0, min(safe_int(x_traffic_down), 50_000_000_000))
+    up_d = max(0, min(safe_int(x_traffic_up), 50_000_000_000))
+    sec_d = max(0, min(safe_int(x_traffic_sec), 86400))
+    if down_d <= 0 and up_d <= 0 and sec_d <= 0:
+        return
+
+    batch_id = (x_traffic_batch or "").strip()[:64]
+    if batch_id and batch_id == (dev["last_batch_id"] or ""):
+        return
+    if batch_id:
+        db.execute("UPDATE devices SET last_batch_id = ? WHERE id = ?", (batch_id, dev["id"]))
+
+    now_ts = int(time.time())
+    plat = (dev["platform"] or "windows").lower()
+    dev_code = normalize_device_code(x_device_code, plat, "") or dev["device_code"] or synthesize_device_code(plat, dev["device_id"])
+    dev_model = decode_header_str(x_device_model, 120) or dev["device_model"] or dev["device_name"]
+    os_ver = decode_header_str(x_os_version, 100) or dev["os_version"]
+
+    db.execute(
+        """INSERT INTO usage_device_ledger
+           (account_id, device_code, platform, device_model, os_version, down_bytes, up_bytes, connected_seconds, last_active_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(account_id, device_code) DO UPDATE SET
+               platform = excluded.platform,
+               device_model = CASE WHEN excluded.device_model != '' THEN excluded.device_model ELSE usage_device_ledger.device_model END,
+               os_version = CASE WHEN excluded.os_version != '' THEN excluded.os_version ELSE usage_device_ledger.os_version END,
+               down_bytes = usage_device_ledger.down_bytes + excluded.down_bytes,
+               up_bytes = usage_device_ledger.up_bytes + excluded.up_bytes,
+               connected_seconds = usage_device_ledger.connected_seconds + excluded.connected_seconds,
+               last_active_at = excluded.last_active_at""",
+        (acc["id"], dev_code, plat, dev_model, os_ver, down_d, up_d, sec_d, now_ts)
+    )
+
+    day_key = datetime.fromtimestamp(now_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+    db.execute(
+        """INSERT INTO usage_daily_buckets (account_id, day_key, platform, down_bytes, up_bytes, connected_seconds)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(account_id, day_key, platform) DO UPDATE SET
+               down_bytes = usage_daily_buckets.down_bytes + excluded.down_bytes,
+               up_bytes = usage_daily_buckets.up_bytes + excluded.up_bytes,
+               connected_seconds = usage_daily_buckets.connected_seconds + excluded.connected_seconds""",
+        (acc["id"], day_key, plat, down_d, up_d, sec_d)
+    )
+
+    if acc["parent_account_id"] and (down_d + up_d) > 0:
+        db.execute(
+            "UPDATE accounts SET sub_used_bytes = sub_used_bytes + ? WHERE id = ?",
+            (down_d + up_d, acc["id"])
+        )
+
+@app.post("/api/v1/auth/logout")
+async def auth_logout(
+    authorization: Optional[str] = Header(default=None),
+    x_device_code: Optional[str] = Header(default=None),
+    x_device_model: Optional[str] = Header(default=None),
+    x_os_version: Optional[str] = Header(default=None),
+    x_traffic_down: Optional[str] = Header(default=None),
+    x_traffic_up: Optional[str] = Header(default=None),
+    x_traffic_sec: Optional[str] = Header(default=None),
+    x_traffic_batch: Optional[str] = Header(default=None),
+):
+    if not authorization or not authorization.startswith("Bearer "):
+        return {"ok": True}
+    tok = authorization[7:].strip()
+    with get_db() as db:
+        dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
+        if dev:
+            acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
+            if acc:
+                _record_device_traffic_delta(
+                    db, dev, acc, x_device_code, x_device_model, x_os_version,
+                    x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch
+                )
+            db.execute("DELETE FROM devices WHERE id = ?", (dev["id"],))
+            db.commit()
+    return {"ok": True}
 
 @app.post("/api/v1/client/sync")
 async def client_sync(
@@ -1420,6 +1668,10 @@ async def client_sync(
     x_os_version: Optional[str] = Header(default=None),
     x_app_version: Optional[str] = Header(default=None),
     x_app_build: Optional[str] = Header(default=None),
+    x_traffic_down: Optional[str] = Header(default=None),
+    x_traffic_up: Optional[str] = Header(default=None),
+    x_traffic_sec: Optional[str] = Header(default=None),
+    x_traffic_batch: Optional[str] = Header(default=None),
     x_force_refresh: Optional[str] = Header(default=None),
 ):
     if not authorization or not authorization.startswith("Bearer "):
@@ -1444,14 +1696,27 @@ async def client_sync(
         acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
         if not acc or acc["is_blocked"]:
             return JSONResponse(status_code=403, content={
-                "detail": "حساب کاربری شما توسط مدیریت مسدود شده است / Account suspended",
+                "detail": "حساب کاربری شما غیرفعال یا مسدود شده است / Account suspended",
                 "kick": True,
                 "svpn_kick": True
             })
+        if acc["parent_account_id"]:
+            parent_acc = db.execute("SELECT id, is_blocked FROM accounts WHERE id = ?", (acc["parent_account_id"],)).fetchone()
+            if not parent_acc or parent_acc["is_blocked"]:
+                return JSONResponse(status_code=403, content={
+                    "detail": "اشتراک اصلی مسدود شده است / Parent subscription suspended",
+                    "kick": True,
+                    "svpn_kick": True
+                })
         effective_dev_id = _refresh_device_telemetry_row(
             db, dev, dev_id, x_device_code, x_device_model, x_os_version, x_app_version, x_app_build, cip
         )
+        _record_device_traffic_delta(
+            db, dev, acc, x_device_code, x_device_model, x_os_version,
+            x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch
+        )
         db.commit()
+        acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["id"],)).fetchone()
 
     return await build_sync_response(acc, tok, effective_dev_id, force_fresh=force_fresh)
 
@@ -1468,6 +1733,10 @@ async def client_heartbeat(
     x_os_version: Optional[str] = Header(default=None),
     x_app_version: Optional[str] = Header(default=None),
     x_app_build: Optional[str] = Header(default=None),
+    x_traffic_down: Optional[str] = Header(default=None),
+    x_traffic_up: Optional[str] = Header(default=None),
+    x_traffic_sec: Optional[str] = Header(default=None),
+    x_traffic_batch: Optional[str] = Header(default=None),
 ):
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(status_code=401, content={
@@ -1491,16 +1760,44 @@ async def client_heartbeat(
         if not acc or acc["is_blocked"]:
             return JSONResponse(status_code=403, content={
                 "ok": False, "kick": True, "svpn_kick": True,
-                "reason_fa": "حساب کاربری شما توسط مدیریت مسدود شد و اتصال قطع گردید.",
-                "reason_en": "Your account was blocked by administrator."
+                "reason_fa": "دسترسی حساب کاربری شما متوقف شد و اتصال قطع گردید.",
+                "reason_en": "Your account access was suspended."
             })
+
+        root_pg_u = acc["pg_username"]
+        if acc["parent_account_id"]:
+            parent_acc = db.execute("SELECT id, pg_username, is_blocked FROM accounts WHERE id = ?", (acc["parent_account_id"],)).fetchone()
+            if not parent_acc or parent_acc["is_blocked"]:
+                return JSONResponse(status_code=403, content={
+                    "ok": False, "kick": True, "svpn_kick": True,
+                    "reason_fa": "اشتراک اصلی متوقف شده است و اتصال قطع گردید.",
+                    "reason_en": "Primary subscription was suspended."
+                })
+            root_pg_u = parent_acc["pg_username"]
+
         _refresh_device_telemetry_row(
             db, dev, dev_id, x_device_code, x_device_model, x_os_version, x_app_version, x_app_build, cip
         )
+        _record_device_traffic_delta(
+            db, dev, acc, x_device_code, x_device_model, x_os_version,
+            x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch
+        )
+        if acc["parent_account_id"]:
+            fresh_sub = db.execute("SELECT sub_quota_bytes, sub_used_bytes FROM accounts WHERE id = ?", (acc["id"],)).fetchone()
+            sq = int(fresh_sub["sub_quota_bytes"] or 0) if fresh_sub else 0
+            su = int(fresh_sub["sub_used_bytes"] or 0) if fresh_sub else 0
+            if sq > 0 and su >= sq:
+                db.execute("DELETE FROM devices WHERE id = ?", (dev["id"],))
+                db.commit()
+                return JSONResponse(status_code=403, content={
+                    "ok": False, "kick": True, "svpn_kick": True,
+                    "reason_fa": "حجم اختصاصی حساب شما به پایان رسید و اتصال قطع گردید.",
+                    "reason_en": "Your allocated data quota has been reached."
+                })
         db.commit()
 
     # Check PasarGuard status every 35s
-    pg_u = acc["pg_username"]
+    pg_u = root_pg_u
     now = time.time()
     cached = _pg_status_cache.get(pg_u)
     pg_status = "active"
@@ -1523,6 +1820,424 @@ async def client_heartbeat(
         })
 
     return {"ok": True, "kick": False, "servers_rev": get_servers_rev()}
+
+# ==================== LINK OWNER SUB-USERS & CLOUD ANALYTICS API ====================
+
+def _require_authenticated_account(db: sqlite3.Connection, authorization: Optional[str]) -> tuple[sqlite3.Row, sqlite3.Row]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="نشست کاربری معتبر نیست / Unauthorized")
+    tok = authorization[7:].strip()
+    dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
+    if not dev:
+        raise HTTPException(status_code=401, detail="نشست منقضی شده است / Session expired")
+    acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
+    if not acc or acc["is_blocked"]:
+        raise HTTPException(status_code=403, detail="حساب کاربری مسدود است / Account suspended")
+    return dev, acc
+
+def _require_owner_account(db: sqlite3.Connection, authorization: Optional[str]) -> tuple[sqlite3.Row, sqlite3.Row]:
+    dev, acc = _require_authenticated_account(db, authorization)
+    if acc["parent_account_id"]:
+        raise HTTPException(status_code=403, detail="فقط مدیر اصلی اشتراک به بخش مدیریت کاربران زیرمجموعه دسترسی دارد / Only link owner can manage sub-users")
+    return dev, acc
+
+async def _get_owner_pg_traffic(owner_row: sqlite3.Row) -> tuple[int, int]:
+    try:
+        u = await asyncio.wait_for(pg.get_user(owner_row["pg_username"]), timeout=4.2)
+        if u:
+            return safe_int(u.get("used_traffic")), safe_int(u.get("data_limit"))
+    except Exception:
+        pass
+    try:
+        cached_pg = json.loads(owner_row["cached_pg_json"] or "{}")
+        return safe_int(cached_pg.get("used_traffic")), safe_int(cached_pg.get("data_limit"))
+    except Exception:
+        return 0, 0
+
+class SubUserCreateReq(BaseModel):
+    username: str
+    password: str
+    quota_gb: float
+    note: str = ""
+
+class SubUserUpdateReq(BaseModel):
+    quota_gb: float
+    password: str = ""
+    note: str = ""
+
+def _build_owner_sub_users_payload(db: sqlite3.Connection, owner_acc: sqlite3.Row, pg_used: int, pg_total: int) -> dict:
+    now = int(time.time())
+    fresh_owner = db.execute("SELECT * FROM accounts WHERE id = ?", (owner_acc["id"],)).fetchone() or owner_acc
+    q_info = compute_owner_quota_breakdown(db, fresh_owner, pg_used, pg_total)
+
+    sub_rows = db.execute(
+        "SELECT * FROM accounts WHERE parent_account_id = ? ORDER BY id DESC",
+        (fresh_owner["id"],)
+    ).fetchall()
+
+    subs_out = []
+    for sr in sub_rows:
+        sid = int(sr["id"])
+        dev = db.execute("SELECT * FROM devices WHERE account_id = ? ORDER BY last_seen_at DESC LIMIT 1", (sid,)).fetchone()
+        ledgers = db.execute("SELECT * FROM usage_device_ledger WHERE account_id = ?", (sid,)).fetchall()
+        and_b = sum(int(r["down_bytes"] or 0) + int(r["up_bytes"] or 0) for r in ledgers if (r["platform"] or "").lower() == "android")
+        win_b = sum(int(r["down_bytes"] or 0) + int(r["up_bytes"] or 0) for r in ledgers if (r["platform"] or "").lower() != "android")
+        conn_s = sum(int(r["connected_seconds"] or 0) for r in ledgers)
+
+        active_dev = None
+        if dev and not str(dev["session_token"]).startswith("WL_PENDING_"):
+            active_dev = {
+                "device_code": dev["device_code"],
+                "device_model": dev["device_model"] or dev["device_name"] or dev["platform"],
+                "platform": dev["platform"],
+                "os_version": dev["os_version"],
+                "app_version": dev["app_version"],
+                "is_online_now": (now - int(dev["last_seen_at"] or 0)) <= 45,
+                "last_seen_at": int(dev["last_seen_at"] or 0),
+            }
+
+        subs_out.append({
+            "id": sid,
+            "username": sr["app_username"] or "",
+            "note": sr["note"] or "",
+            "quota_bytes": max(0, int(sr["sub_quota_bytes"] or 0)),
+            "used_bytes": max(0, int(sr["sub_used_bytes"] or 0)),
+            "android_bytes": and_b,
+            "windows_bytes": win_b,
+            "connected_seconds": conn_s,
+            "is_blocked": bool(sr["is_blocked"]),
+            "created_at": int(sr["created_at"] or 0),
+            "last_login_at": int(sr["last_login_at"] or 0),
+            "active_device": active_dev,
+        })
+
+    return {
+        "ok": True,
+        "max_sub_users": q_info["max_sub_users"],
+        "active_sub_users_count": q_info["sub_count"],
+        "is_unlimited_plan": (pg_total == 0),
+        "raw_plan_total_bytes": pg_total,
+        "raw_plan_used_bytes": pg_used,
+        "owner_effective_total_bytes": q_info["owner_effective_total"],
+        "owner_personal_used_bytes": q_info["owner_personal_used"],
+        "allocated_to_subs_bytes": q_info["sum_sub_quota"],
+        "deleted_subs_used_bytes": q_info["deleted_sub_used"],
+        "max_allocatable_new_bytes": q_info["max_allocatable_new"],
+        "sub_users": subs_out,
+    }
+
+@app.get("/api/v1/client/sub-users")
+async def client_list_sub_users(authorization: Optional[str] = Header(default=None)):
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+    pg_used, pg_total = await _get_owner_pg_traffic(owner)
+    with get_db() as db:
+        return _build_owner_sub_users_payload(db, owner, pg_used, pg_total)
+
+@app.post("/api/v1/client/sub-users/create")
+async def client_create_sub_user(req: SubUserCreateReq, authorization: Optional[str] = Header(default=None)):
+    uname = (req.username or "").strip().lower()
+    if len(uname) < 3 or not re.match(r"^[a-z0-9_.\-]+$", uname):
+        raise HTTPException(status_code=400, detail="نام کاربری باید حداقل ۳ کاراکتر انگلیسی/عدد باشد / Username must be >= 3 alphanumeric chars")
+    if len(req.password or "") < 4:
+        raise HTTPException(status_code=400, detail="رمز عبور باید حداقل ۴ کاراکتر باشد / Password must be >= 4 chars")
+    if req.quota_gb <= 0.05:
+        raise HTTPException(status_code=400, detail="حجم اختصاصی باید بزرگ‌تر از ۰.۱ گیگابایت باشد / Allocated quota must be > 0.1 GB")
+
+    quota_bytes = int(round(req.quota_gb * (1024 ** 3)))
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+    pg_used, pg_total = await _get_owner_pg_traffic(owner)
+
+    now = int(time.time())
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+        q_info = compute_owner_quota_breakdown(db, owner, pg_used, pg_total)
+        if q_info["sub_count"] >= q_info["max_sub_users"]:
+            raise HTTPException(
+                status_code=403,
+                detail=f"سقف مجاز ساخت کاربر زیرمجموعه برای اشتراک شما ({q_info['max_sub_users']} کاربر) تکمیل است. / Maximum sub-users ({q_info['max_sub_users']}) reached."
+            )
+        if pg_total > 0 and quota_bytes > q_info["max_allocatable_new"]:
+            avail_gb = q_info["max_allocatable_new"] / (1024 ** 3)
+            raise HTTPException(
+                status_code=400,
+                detail=f"حجم قابل اختصاص باقی‌مانده شما {avail_gb:.2f} گیگابایت است. / Available quota to allocate is {avail_gb:.2f} GB."
+            )
+        dup = db.execute("SELECT id FROM accounts WHERE LOWER(app_username) = ?", (uname,)).fetchone()
+        if dup:
+            raise HTTPException(status_code=409, detail="این نام کاربری قبلاً ثبت شده است؛ نام دیگری انتخاب کنید / Username already taken")
+
+        sub_pg_marker = f"@sub:{owner['id']}:{uname}"
+        db.execute(
+            """INSERT INTO accounts
+               (app_username, password_hash, pg_username, sub_url, access_code, allow_direct_code,
+                max_devices, max_sub_users, parent_account_id, sub_quota_bytes, sub_used_bytes, note, created_at)
+               VALUES (?, ?, ?, '', ?, 0, 1, 0, ?, ?, 0, ?, ?)""",
+            (
+                uname,
+                hash_password(req.password),
+                sub_pg_marker,
+                generate_access_code(),
+                owner["id"],
+                quota_bytes,
+                (req.note or "").strip()[:100],
+                now,
+            )
+        )
+        db.commit()
+        return _build_owner_sub_users_payload(db, owner, pg_used, pg_total)
+
+@app.post("/api/v1/client/sub-users/{sub_id}/update")
+async def client_update_sub_user(sub_id: int, req: SubUserUpdateReq, authorization: Optional[str] = Header(default=None)):
+    if req.quota_gb <= 0.05:
+        raise HTTPException(status_code=400, detail="حجم اختصاصی باید بزرگ‌تر از ۰.۱ گیگابایت باشد")
+    new_quota = int(round(req.quota_gb * (1024 ** 3)))
+
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+    pg_used, pg_total = await _get_owner_pg_traffic(owner)
+
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+        sub = db.execute("SELECT * FROM accounts WHERE id = ? AND parent_account_id = ?", (sub_id, owner["id"])).fetchone()
+        if not sub:
+            raise HTTPException(status_code=404, detail="کاربر زیرمجموعه یافت نشد")
+        cur_used = int(sub["sub_used_bytes"] or 0)
+        cur_quota = int(sub["sub_quota_bytes"] or 0)
+        if new_quota < cur_used:
+            used_gb = cur_used / (1024 ** 3)
+            raise HTTPException(status_code=400, detail=f"حجم جدید نمی‌تواند کمتر از مصرف فعلی کاربر ({used_gb:.2f} GB) باشد")
+
+        q_info = compute_owner_quota_breakdown(db, owner, pg_used, pg_total)
+        delta_increase = new_quota - cur_quota
+        if pg_total > 0 and delta_increase > q_info["max_allocatable_new"]:
+            max_possible_gb = (cur_quota + q_info["max_allocatable_new"]) / (1024 ** 3)
+            raise HTTPException(status_code=400, detail=f"حداکثر حجم قابل تنظیم برای این کاربر {max_possible_gb:.2f} GB است")
+
+        if req.password and len(req.password.strip()) > 0:
+            if len(req.password.strip()) < 4:
+                raise HTTPException(status_code=400, detail="رمز عبور باید حداقل ۴ کاراکتر باشد")
+            db.execute(
+                "UPDATE accounts SET sub_quota_bytes = ?, password_hash = ?, note = ? WHERE id = ?",
+                (new_quota, hash_password(req.password.strip()), (req.note or "").strip()[:100], sub_id)
+            )
+        else:
+            db.execute(
+                "UPDATE accounts SET sub_quota_bytes = ?, note = ? WHERE id = ?",
+                (new_quota, (req.note or "").strip()[:100], sub_id)
+            )
+        db.commit()
+        return _build_owner_sub_users_payload(db, owner, pg_used, pg_total)
+
+@app.post("/api/v1/client/sub-users/{sub_id}/toggle-block")
+async def client_toggle_block_sub_user(sub_id: int, authorization: Optional[str] = Header(default=None)):
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+    pg_used, pg_total = await _get_owner_pg_traffic(owner)
+
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+        sub = db.execute("SELECT * FROM accounts WHERE id = ? AND parent_account_id = ?", (sub_id, owner["id"])).fetchone()
+        if not sub:
+            raise HTTPException(status_code=404, detail="کاربر زیرمجموعه یافت نشد")
+        new_val = 0 if sub["is_blocked"] else 1
+        db.execute("UPDATE accounts SET is_blocked = ? WHERE id = ?", (new_val, sub_id))
+        if new_val == 1:
+            db.execute("DELETE FROM devices WHERE account_id = ?", (sub_id,))
+        db.commit()
+        return _build_owner_sub_users_payload(db, owner, pg_used, pg_total)
+
+@app.post("/api/v1/client/sub-users/{sub_id}/logout-device")
+async def client_logout_sub_user_device(sub_id: int, authorization: Optional[str] = Header(default=None)):
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+    pg_used, pg_total = await _get_owner_pg_traffic(owner)
+
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+        sub = db.execute("SELECT id FROM accounts WHERE id = ? AND parent_account_id = ?", (sub_id, owner["id"])).fetchone()
+        if not sub:
+            raise HTTPException(status_code=404, detail="کاربر زیرمجموعه یافت نشد")
+        db.execute("DELETE FROM devices WHERE account_id = ?", (sub_id,))
+        db.commit()
+        return _build_owner_sub_users_payload(db, owner, pg_used, pg_total)
+
+@app.delete("/api/v1/client/sub-users/{sub_id}")
+async def client_delete_sub_user(sub_id: int, authorization: Optional[str] = Header(default=None)):
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+    pg_used, pg_total = await _get_owner_pg_traffic(owner)
+
+    with get_db() as db:
+        _, owner = _require_owner_account(db, authorization)
+        sub = db.execute("SELECT * FROM accounts WHERE id = ? AND parent_account_id = ?", (sub_id, owner["id"])).fetchone()
+        if not sub:
+            raise HTTPException(status_code=404, detail="کاربر زیرمجموعه یافت نشد")
+        consumed = max(0, int(sub["sub_used_bytes"] or 0))
+        # Permanently deduct whatever bytes the deleted sub-user already consumed from the Owner's quota!
+        db.execute(
+            "UPDATE accounts SET deleted_sub_used_bytes = COALESCE(deleted_sub_used_bytes, 0) + ? WHERE id = ?",
+            (consumed, owner["id"])
+        )
+        db.execute("DELETE FROM devices WHERE account_id = ?", (sub_id,))
+        db.execute("DELETE FROM usage_device_ledger WHERE account_id = ?", (sub_id,))
+        db.execute("DELETE FROM usage_daily_buckets WHERE account_id = ?", (sub_id,))
+        db.execute("DELETE FROM accounts WHERE id = ?", (sub_id,))
+        db.commit()
+        return _build_owner_sub_users_payload(db, owner, pg_used, pg_total)
+
+@app.get("/api/v1/client/usage-overview")
+async def client_usage_overview(
+    authorization: Optional[str] = Header(default=None),
+    x_device_code: Optional[str] = Header(default=None),
+):
+    now = int(time.time())
+    with get_db() as db:
+        caller_dev, acc = _require_authenticated_account(db, authorization)
+        caller_code = normalize_device_code(x_device_code, caller_dev["platform"], "") or caller_dev["device_code"]
+        is_sub = bool(acc["parent_account_id"])
+        owner_row = acc
+        if is_sub:
+            owner_row = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["parent_account_id"],)).fetchone() or acc
+
+    pg_used, pg_total = await _get_owner_pg_traffic(owner_row)
+
+    def _summarize_ledgers(rows_list: list[sqlite3.Row], active_devs_by_code: dict[str, sqlite3.Row]):
+        and_down = and_up = and_sec = 0
+        win_down = win_up = win_sec = 0
+        dev_items = []
+        seen_codes = set()
+        for lr in rows_list:
+            dc = (lr["device_code"] or "").upper()
+            seen_codes.add(dc)
+            plat = (lr["platform"] or "windows").lower()
+            d_b = max(0, int(lr["down_bytes"] or 0))
+            u_b = max(0, int(lr["up_bytes"] or 0))
+            s_c = max(0, int(lr["connected_seconds"] or 0))
+            if plat == "android":
+                and_down += d_b; and_up += u_b; and_sec += s_c
+            else:
+                win_down += d_b; win_up += u_b; win_sec += s_c
+
+            live_d = active_devs_by_code.get(dc)
+            is_online = bool(live_d and (now - int(live_d["last_seen_at"] or 0)) <= 45)
+            model_lbl = (live_d["device_model"] if live_d and live_d["device_model"] else lr["device_model"]) or plat
+            os_lbl = (live_d["os_version"] if live_d and live_d["os_version"] else lr["os_version"]) or ""
+            dev_items.append({
+                "device_code": dc,
+                "platform": plat,
+                "device_model": model_lbl,
+                "os_version": os_lbl,
+                "down_bytes": d_b,
+                "up_bytes": u_b,
+                "total_bytes": d_b + u_b,
+                "connected_seconds": s_c,
+                "last_active_at": max(int(lr["last_active_at"] or 0), int(live_d["last_seen_at"] or 0) if live_d else 0),
+                "is_online_now": is_online,
+                "is_current_device": (dc == caller_code),
+            })
+
+        for dc, live_d in active_devs_by_code.items():
+            if dc in seen_codes or str(live_d["session_token"]).startswith("WL_PENDING_"):
+                continue
+            plat = (live_d["platform"] or "windows").lower()
+            dev_items.append({
+                "device_code": dc,
+                "platform": plat,
+                "device_model": live_d["device_model"] or live_d["device_name"] or plat,
+                "os_version": live_d["os_version"] or "",
+                "down_bytes": 0,
+                "up_bytes": 0,
+                "total_bytes": 0,
+                "connected_seconds": 0,
+                "last_active_at": int(live_d["last_seen_at"] or 0),
+                "is_online_now": (now - int(live_d["last_seen_at"] or 0)) <= 45,
+                "is_current_device": (dc == caller_code),
+            })
+
+        dev_items.sort(key=lambda x: (0 if x["is_current_device"] else 1, -x["total_bytes"], -x["last_active_at"]))
+        platforms = {
+            "android": {"down_bytes": and_down, "up_bytes": and_up, "total_bytes": and_down + and_up, "connected_seconds": and_sec},
+            "windows": {"down_bytes": win_down, "up_bytes": win_up, "total_bytes": win_down + win_up, "connected_seconds": win_sec},
+            "combined": {
+                "down_bytes": and_down + win_down,
+                "up_bytes": and_up + win_up,
+                "total_bytes": and_down + and_up + win_down + win_up,
+                "connected_seconds": and_sec + win_sec,
+            },
+        }
+        return dev_items, platforms
+
+    with get_db() as db:
+        fresh_acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["id"],)).fetchone() or acc
+        my_live_devs = {
+            (r["device_code"] or "").upper(): r
+            for r in db.execute("SELECT * FROM devices WHERE account_id = ?", (fresh_acc["id"],)).fetchall()
+            if (r["device_code"] or "").strip()
+        }
+        my_ledgers = db.execute("SELECT * FROM usage_device_ledger WHERE account_id = ?", (fresh_acc["id"],)).fetchall()
+        my_devices, my_platforms = _summarize_ledgers(my_ledgers, my_live_devs)
+        this_dev = next((d for d in my_devices if d["is_current_device"]), None) or {
+            "device_code": caller_code,
+            "platform": caller_dev["platform"],
+            "device_model": caller_dev["device_model"] or caller_dev["device_name"] or caller_dev["platform"],
+            "os_version": caller_dev["os_version"] or "",
+            "down_bytes": 0,
+            "up_bytes": 0,
+            "total_bytes": 0,
+            "connected_seconds": 0,
+            "is_online_now": True,
+            "is_current_device": True,
+        }
+
+        if is_sub:
+            return {
+                "ok": True,
+                "is_sub_user": True,
+                "username": fresh_acc["app_username"] or "",
+                "quota_bytes": max(0, int(fresh_acc["sub_quota_bytes"] or 0)),
+                "used_bytes": max(0, int(fresh_acc["sub_used_bytes"] or 0)),
+                "this_device": this_dev,
+                "platforms": my_platforms,
+                "my_devices": my_devices,
+                "sub_users_usage": [],
+            }
+
+        # Primary Link Owner: include all own devices + all sub-users' device & platform breakdowns + grand total!
+        sub_payload = _build_owner_sub_users_payload(db, fresh_acc, pg_used, pg_total)
+        sub_ids = [s["id"] for s in sub_payload["sub_users"]]
+        subs_and = sum(int(s["android_bytes"]) for s in sub_payload["sub_users"])
+        subs_win = sum(int(s["windows_bytes"]) for s in sub_payload["sub_users"])
+        subs_sec = sum(int(s["connected_seconds"]) for s in sub_payload["sub_users"])
+
+        grand_platforms = {
+            "android": my_platforms["android"]["total_bytes"] + subs_and,
+            "windows": my_platforms["windows"]["total_bytes"] + subs_win,
+            "combined": max(
+                sub_payload["raw_plan_used_bytes"],
+                my_platforms["combined"]["total_bytes"] + subs_and + subs_win + sub_payload["deleted_subs_used_bytes"],
+            ),
+            "connected_seconds": my_platforms["combined"]["connected_seconds"] + subs_sec,
+        }
+
+        return {
+            "ok": True,
+            "is_sub_user": False,
+            "username": fresh_acc["app_username"] or fresh_acc["pg_username"],
+            "quota_bytes": sub_payload["owner_effective_total_bytes"],
+            "used_bytes": sub_payload["owner_personal_used_bytes"],
+            "raw_plan_total_bytes": sub_payload["raw_plan_total_bytes"],
+            "raw_plan_used_bytes": sub_payload["raw_plan_used_bytes"],
+            "allocated_to_subs_bytes": sub_payload["allocated_to_subs_bytes"],
+            "deleted_subs_used_bytes": sub_payload["deleted_subs_used_bytes"],
+            "max_sub_users": sub_payload["max_sub_users"],
+            "this_device": this_dev,
+            "platforms": my_platforms,
+            "grand_platforms": grand_platforms,
+            "my_devices": my_devices,
+            "sub_users_usage": sub_payload["sub_users"],
+        }
 
 # Pre-allocated 64KB random chunk for zero-CPU high-speed Download SpeedTest streaming
 _SPEED_CHUNK = os.urandom(65536)
@@ -1726,8 +2441,15 @@ async def admin_overview(authorization: Optional[str] = Header(default=None)):
         win_count = db.execute("SELECT COUNT(*) AS c FROM devices WHERE platform = 'windows'").fetchone()["c"]
         and_count = db.execute("SELECT COUNT(*) AS c FROM devices WHERE platform = 'android'").fetchone()["c"]
         accounts = db.execute("""
-            SELECT a.*, (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id) AS active_devices
-            FROM accounts a ORDER BY a.id DESC LIMIT 300
+            SELECT a.*,
+                   (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id) AS active_devices,
+                   (SELECT COUNT(*) FROM accounts s WHERE s.parent_account_id = a.id) AS sub_users_count,
+                   p.app_username AS parent_app_username,
+                   p.pg_username AS parent_pg_username
+            FROM accounts a
+            LEFT JOIN accounts p ON p.id = a.parent_account_id
+            ORDER BY COALESCE(a.parent_account_id, a.id) DESC, (CASE WHEN a.parent_account_id IS NULL THEN 0 ELSE 1 END) ASC, a.id DESC
+            LIMIT 400
         """).fetchall()
         releases = db.execute("SELECT * FROM app_releases ORDER BY id DESC").fetchall()
         anns = db.execute("SELECT * FROM announcements ORDER BY id DESC").fetchall()
@@ -1907,7 +2629,20 @@ class AdminCreateAccountReq(BaseModel):
     password: str = ""
     allow_direct_code: bool = True
     max_devices: int = 3
+    max_sub_users: int = 3
     note: str = ""
+
+class AdminSetMaxSubUsersReq(BaseModel):
+    max_sub_users: int
+
+@app.post("/api/admin/accounts/{acc_id}/set-max-sub-users")
+async def admin_set_max_sub_users(acc_id: int, req: AdminSetMaxSubUsersReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    val = max(0, min(int(req.max_sub_users), 100))
+    with get_db() as db:
+        db.execute("UPDATE accounts SET max_sub_users = ? WHERE id = ?", (val, acc_id))
+        db.commit()
+    return {"ok": True, "max_sub_users": val}
 
 @app.post("/api/admin/accounts/create")
 async def admin_create_account(req: AdminCreateAccountReq, authorization: Optional[str] = Header(default=None)):
@@ -1924,6 +2659,7 @@ async def admin_create_account(req: AdminCreateAccountReq, authorization: Option
     pw_h = hash_password(req.password) if req.password.strip() else ""
     code = generate_access_code()
     now = int(time.time())
+    max_subs = max(0, min(int(req.max_sub_users), 100))
 
     with get_db() as db:
         existing = db.execute("SELECT * FROM accounts WHERE pg_username = ?", (pg_user["username"],)).fetchone()
@@ -1934,19 +2670,20 @@ async def admin_create_account(req: AdminCreateAccountReq, authorization: Option
                    password_hash = CASE WHEN ? != '' THEN ? ELSE password_hash END,
                    allow_direct_code = ?,
                    max_devices = ?,
+                   max_sub_users = ?,
                    note = ?,
                    sub_url = ?
                    WHERE id = ?""",
-                (app_u, pw_h, pw_h, 1 if req.allow_direct_code else 0, req.max_devices, req.note, sub_url, existing["id"])
+                (app_u, pw_h, pw_h, 1 if req.allow_direct_code else 0, req.max_devices, max_subs, req.note, sub_url, existing["id"])
             )
             db.commit()
             code = existing["access_code"]
         else:
             db.execute(
                 """INSERT INTO accounts
-                   (app_username, password_hash, pg_username, sub_url, access_code, allow_direct_code, max_devices, note, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (app_u, pw_h, pg_user["username"], sub_url, code, 1 if req.allow_direct_code else 0, req.max_devices, req.note, now)
+                   (app_username, password_hash, pg_username, sub_url, access_code, allow_direct_code, max_devices, max_sub_users, note, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (app_u, pw_h, pg_user["username"], sub_url, code, 1 if req.allow_direct_code else 0, req.max_devices, max_subs, req.note, now)
             )
             db.commit()
 
@@ -2037,7 +2774,10 @@ async def admin_toggle_block(acc_id: int, authorization: Optional[str] = Header(
         new_val = 0 if row["is_blocked"] else 1
         db.execute("UPDATE accounts SET is_blocked = ? WHERE id = ?", (new_val, acc_id))
         if new_val == 1:
-            db.execute("DELETE FROM devices WHERE account_id = ?", (acc_id,))
+            db.execute(
+                "DELETE FROM devices WHERE account_id = ? OR account_id IN (SELECT id FROM accounts WHERE parent_account_id = ?)",
+                (acc_id, acc_id)
+            )
         db.commit()
         _pg_status_cache.pop(row["pg_username"], None)
     return {"ok": True, "is_blocked": bool(new_val)}
@@ -2046,7 +2786,18 @@ async def admin_toggle_block(acc_id: int, authorization: Optional[str] = Header(
 async def admin_delete_account(acc_id: int, authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
     with get_db() as db:
-        db.execute("DELETE FROM devices WHERE account_id = ?", (acc_id,))
+        row = db.execute("SELECT id, parent_account_id, sub_used_bytes FROM accounts WHERE id = ?", (acc_id,)).fetchone()
+        if row and row["parent_account_id"]:
+            consumed = max(0, int(row["sub_used_bytes"] or 0))
+            db.execute(
+                "UPDATE accounts SET deleted_sub_used_bytes = COALESCE(deleted_sub_used_bytes, 0) + ? WHERE id = ?",
+                (consumed, row["parent_account_id"])
+            )
+        db.execute(
+            "DELETE FROM devices WHERE account_id = ? OR account_id IN (SELECT id FROM accounts WHERE parent_account_id = ?)",
+            (acc_id, acc_id)
+        )
+        db.execute("DELETE FROM accounts WHERE parent_account_id = ?", (acc_id,))
         db.execute("DELETE FROM accounts WHERE id = ?", (acc_id,))
         db.commit()
     return {"ok": True}

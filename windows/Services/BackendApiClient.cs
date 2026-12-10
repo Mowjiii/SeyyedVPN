@@ -22,6 +22,110 @@ public class AccountQuotaInfo
     [JsonPropertyName("total_bytes")] public long TotalBytes { get; set; }
     [JsonPropertyName("expire_unix")] public long ExpireUnix { get; set; }
     [JsonPropertyName("max_devices")] public int MaxDevices { get; set; } = 3;
+    [JsonPropertyName("is_sub_user")] public bool IsSubUser { get; set; }
+    [JsonPropertyName("can_manage_sub_users")] public bool CanManageSubUsers { get; set; } = true;
+    [JsonPropertyName("max_sub_users")] public int MaxSubUsers { get; set; } = 3;
+    [JsonPropertyName("active_sub_users_count")] public int ActiveSubUsersCount { get; set; }
+    [JsonPropertyName("allocated_to_subs_bytes")] public long AllocatedToSubsBytes { get; set; }
+    [JsonPropertyName("deleted_subs_used_bytes")] public long DeletedSubsUsedBytes { get; set; }
+    [JsonPropertyName("raw_plan_total_bytes")] public long RawPlanTotalBytes { get; set; }
+    [JsonPropertyName("raw_plan_used_bytes")] public long RawPlanUsedBytes { get; set; }
+}
+
+public class SubUserActiveDeviceDto
+{
+    [JsonPropertyName("device_code")] public string DeviceCode { get; set; } = "";
+    [JsonPropertyName("device_model")] public string DeviceModel { get; set; } = "";
+    [JsonPropertyName("platform")] public string Platform { get; set; } = "";
+    [JsonPropertyName("os_version")] public string OsVersion { get; set; } = "";
+    [JsonPropertyName("app_version")] public string AppVersion { get; set; } = "";
+    [JsonPropertyName("is_online_now")] public bool IsOnlineNow { get; set; }
+}
+
+public class SubUserItemDto
+{
+    [JsonPropertyName("id")] public int Id { get; set; }
+    [JsonPropertyName("username")] public string Username { get; set; } = "";
+    [JsonPropertyName("note")] public string Note { get; set; } = "";
+    [JsonPropertyName("quota_bytes")] public long QuotaBytes { get; set; }
+    [JsonPropertyName("used_bytes")] public long UsedBytes { get; set; }
+    [JsonPropertyName("android_bytes")] public long AndroidBytes { get; set; }
+    [JsonPropertyName("windows_bytes")] public long WindowsBytes { get; set; }
+    [JsonPropertyName("connected_seconds")] public long ConnectedSeconds { get; set; }
+    [JsonPropertyName("is_blocked")] public bool IsBlocked { get; set; }
+    [JsonPropertyName("active_device")] public SubUserActiveDeviceDto? ActiveDevice { get; set; }
+}
+
+public class SubUsersOverviewDto
+{
+    [JsonPropertyName("ok")] public bool Ok { get; set; }
+    [JsonPropertyName("max_sub_users")] public int MaxSubUsers { get; set; }
+    [JsonPropertyName("active_sub_users_count")] public int ActiveSubUsersCount { get; set; }
+    [JsonPropertyName("is_unlimited_plan")] public bool IsUnlimitedPlan { get; set; }
+    [JsonPropertyName("raw_plan_total_bytes")] public long RawPlanTotalBytes { get; set; }
+    [JsonPropertyName("raw_plan_used_bytes")] public long RawPlanUsedBytes { get; set; }
+    [JsonPropertyName("owner_effective_total_bytes")] public long OwnerEffectiveTotalBytes { get; set; }
+    [JsonPropertyName("owner_personal_used_bytes")] public long OwnerPersonalUsedBytes { get; set; }
+    [JsonPropertyName("allocated_to_subs_bytes")] public long AllocatedToSubsBytes { get; set; }
+    [JsonPropertyName("deleted_subs_used_bytes")] public long DeletedSubsUsedBytes { get; set; }
+    [JsonPropertyName("max_allocatable_new_bytes")] public long MaxAllocatableNewBytes { get; set; }
+    [JsonPropertyName("sub_users")] public List<SubUserItemDto> SubUsers { get; set; } = [];
+}
+
+public class CloudDeviceUsageDto
+{
+    [JsonPropertyName("device_code")] public string DeviceCode { get; set; } = "";
+    [JsonPropertyName("platform")] public string Platform { get; set; } = "windows";
+    [JsonPropertyName("device_model")] public string DeviceModel { get; set; } = "";
+    [JsonPropertyName("os_version")] public string OsVersion { get; set; } = "";
+    [JsonPropertyName("down_bytes")] public long DownBytes { get; set; }
+    [JsonPropertyName("up_bytes")] public long UpBytes { get; set; }
+    [JsonPropertyName("total_bytes")] public long TotalBytes { get; set; }
+    [JsonPropertyName("connected_seconds")] public long ConnectedSeconds { get; set; }
+    [JsonPropertyName("is_online_now")] public bool IsOnlineNow { get; set; }
+    [JsonPropertyName("is_current_device")] public bool IsCurrentDevice { get; set; }
+}
+
+public class CloudPlatformSplitDto
+{
+    [JsonPropertyName("down_bytes")] public long DownBytes { get; set; }
+    [JsonPropertyName("up_bytes")] public long UpBytes { get; set; }
+    [JsonPropertyName("total_bytes")] public long TotalBytes { get; set; }
+    [JsonPropertyName("connected_seconds")] public long ConnectedSeconds { get; set; }
+}
+
+public class CloudPlatformsBundleDto
+{
+    [JsonPropertyName("android")] public CloudPlatformSplitDto Android { get; set; } = new();
+    [JsonPropertyName("windows")] public CloudPlatformSplitDto Windows { get; set; } = new();
+    [JsonPropertyName("combined")] public CloudPlatformSplitDto Combined { get; set; } = new();
+}
+
+public class CloudGrandPlatformsDto
+{
+    [JsonPropertyName("android")] public long Android { get; set; }
+    [JsonPropertyName("windows")] public long Windows { get; set; }
+    [JsonPropertyName("combined")] public long Combined { get; set; }
+    [JsonPropertyName("connected_seconds")] public long ConnectedSeconds { get; set; }
+}
+
+public class CloudUsageOverviewDto
+{
+    [JsonPropertyName("ok")] public bool Ok { get; set; }
+    [JsonPropertyName("is_sub_user")] public bool IsSubUser { get; set; }
+    [JsonPropertyName("username")] public string Username { get; set; } = "";
+    [JsonPropertyName("quota_bytes")] public long QuotaBytes { get; set; }
+    [JsonPropertyName("used_bytes")] public long UsedBytes { get; set; }
+    [JsonPropertyName("raw_plan_total_bytes")] public long RawPlanTotalBytes { get; set; }
+    [JsonPropertyName("raw_plan_used_bytes")] public long RawPlanUsedBytes { get; set; }
+    [JsonPropertyName("allocated_to_subs_bytes")] public long AllocatedToSubsBytes { get; set; }
+    [JsonPropertyName("deleted_subs_used_bytes")] public long DeletedSubsUsedBytes { get; set; }
+    [JsonPropertyName("max_sub_users")] public int MaxSubUsers { get; set; }
+    [JsonPropertyName("this_device")] public CloudDeviceUsageDto? ThisDevice { get; set; }
+    [JsonPropertyName("platforms")] public CloudPlatformsBundleDto Platforms { get; set; } = new();
+    [JsonPropertyName("grand_platforms")] public CloudGrandPlatformsDto? GrandPlatforms { get; set; }
+    [JsonPropertyName("my_devices")] public List<CloudDeviceUsageDto> MyDevices { get; set; } = [];
+    [JsonPropertyName("sub_users_usage")] public List<SubUserItemDto> SubUsersUsage { get; set; } = [];
 }
 
 public class AnnouncementDto
@@ -425,7 +529,149 @@ public class BackendApiClient
         }
     }
 
-    public async Task<(bool ShouldKick, string ReasonFa, string ReasonEn, long ServersRev)> CheckHeartbeatAsync(string sessionToken, string deviceId)
+    private static void AttachTrafficDeltaHeaders(HttpRequestMessage req, long downDelta, long upDelta, long secDelta, string batchId)
+    {
+        if (downDelta <= 0 && upDelta <= 0 && secDelta <= 0) return;
+        req.Headers.TryAddWithoutValidation("X-Traffic-Down", downDelta.ToString());
+        req.Headers.TryAddWithoutValidation("X-Traffic-Up", upDelta.ToString());
+        req.Headers.TryAddWithoutValidation("X-Traffic-Sec", secDelta.ToString());
+        if (!string.IsNullOrWhiteSpace(batchId))
+            req.Headers.TryAddWithoutValidation("X-Traffic-Batch", batchId);
+    }
+
+    public async Task LogoutAsync(string sessionToken, string deviceId, long downDelta = 0, long upDelta = 0, long secDelta = 0, string batchId = "")
+    {
+        if (string.IsNullOrWhiteSpace(sessionToken)) return;
+        foreach (var client in new[] { DirectHttp, Http })
+        {
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/auth/logout");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+                AttachTelemetryHeaders(req, deviceId);
+                AttachTrafficDeltaHeaders(req, downDelta, upDelta, secDelta, batchId);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4.0));
+                using var resp = await client.SendAsync(req, cts.Token);
+                if (resp.IsSuccessStatusCode || (int)resp.StatusCode < 500)
+                    return;
+            }
+            catch { }
+        }
+    }
+
+    public async Task<SubUsersOverviewDto> GetSubUsersAsync(string sessionToken, string deviceId)
+    {
+        string body = await SendWithFallbackAsync(() =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Get, $"{ApiBaseUrl}/api/v1/client/sub-users");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+            AttachTelemetryHeaders(req, deviceId);
+            return req;
+        });
+        return JsonSerializer.Deserialize<SubUsersOverviewDto>(body, JsonOpts)
+               ?? throw new InvalidOperationException("Invalid sub-users response");
+    }
+
+    public async Task<SubUsersOverviewDto> CreateSubUserAsync(string sessionToken, string deviceId, string username, string password, double quotaGb, string note)
+    {
+        string json = JsonSerializer.Serialize(new { username, password, quota_gb = quotaGb, note }, JsonOpts);
+        string body = await SendWithFallbackAsync(() =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sub-users/create")
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+            AttachTelemetryHeaders(req, deviceId);
+            return req;
+        });
+        return JsonSerializer.Deserialize<SubUsersOverviewDto>(body, JsonOpts)
+               ?? throw new InvalidOperationException("Invalid sub-user creation response");
+    }
+
+    public async Task<SubUsersOverviewDto> UpdateSubUserAsync(string sessionToken, string deviceId, int subId, double quotaGb, string password, string note)
+    {
+        string json = JsonSerializer.Serialize(new { quota_gb = quotaGb, password, note }, JsonOpts);
+        string body = await SendWithFallbackAsync(() =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sub-users/{subId}/update")
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+            AttachTelemetryHeaders(req, deviceId);
+            return req;
+        });
+        return JsonSerializer.Deserialize<SubUsersOverviewDto>(body, JsonOpts)
+               ?? throw new InvalidOperationException("Invalid sub-user update response");
+    }
+
+    public async Task<SubUsersOverviewDto> ToggleBlockSubUserAsync(string sessionToken, string deviceId, int subId)
+    {
+        string body = await SendWithFallbackAsync(() =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sub-users/{subId}/toggle-block");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+            AttachTelemetryHeaders(req, deviceId);
+            return req;
+        });
+        return JsonSerializer.Deserialize<SubUsersOverviewDto>(body, JsonOpts)
+               ?? throw new InvalidOperationException("Invalid toggle-block response");
+    }
+
+    public async Task<SubUsersOverviewDto> LogoutSubUserDeviceAsync(string sessionToken, string deviceId, int subId)
+    {
+        string body = await SendWithFallbackAsync(() =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/sub-users/{subId}/logout-device");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+            AttachTelemetryHeaders(req, deviceId);
+            return req;
+        });
+        return JsonSerializer.Deserialize<SubUsersOverviewDto>(body, JsonOpts)
+               ?? throw new InvalidOperationException("Invalid logout-device response");
+    }
+
+    public async Task<SubUsersOverviewDto> DeleteSubUserAsync(string sessionToken, string deviceId, int subId)
+    {
+        string body = await SendWithFallbackAsync(() =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Delete, $"{ApiBaseUrl}/api/v1/client/sub-users/{subId}");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+            AttachTelemetryHeaders(req, deviceId);
+            return req;
+        });
+        return JsonSerializer.Deserialize<SubUsersOverviewDto>(body, JsonOpts)
+               ?? throw new InvalidOperationException("Invalid delete sub-user response");
+    }
+
+    public async Task<CloudUsageOverviewDto?> GetCloudUsageOverviewAsync(string sessionToken, string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionToken)) return null;
+        try
+        {
+            string body = await SendWithFallbackAsync(() =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Get, $"{ApiBaseUrl}/api/v1/client/usage-overview");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+                AttachTelemetryHeaders(req, deviceId);
+                return req;
+            });
+            return JsonSerializer.Deserialize<CloudUsageOverviewDto>(body, JsonOpts);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<(bool ShouldKick, string ReasonFa, string ReasonEn, long ServersRev, bool ReachedServer)> CheckHeartbeatAsync(
+        string sessionToken,
+        string deviceId,
+        long downDelta = 0,
+        long upDelta = 0,
+        long secDelta = 0,
+        string batchId = "")
     {
         foreach (var client in new[] { DirectHttp, Http })
         {
@@ -434,6 +680,7 @@ public class BackendApiClient
                 using var req = new HttpRequestMessage(HttpMethod.Get, $"{ApiBaseUrl}/api/v1/client/heartbeat");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
                 AttachTelemetryHeaders(req, deviceId);
+                AttachTrafficDeltaHeaders(req, downDelta, upDelta, secDelta, batchId);
 
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4.5));
                 using var resp = await client.SendAsync(req, cts.Token);
@@ -441,8 +688,8 @@ public class BackendApiClient
                 {
                     string body = await resp.Content.ReadAsStringAsync(cts.Token);
                     if (IsExplicitServerKickJson(body, out string rFa, out string rEn))
-                        return (true, rFa, rEn, 0);
-                    return (false, "", "", 0);
+                        return (true, rFa, rEn, 0, true);
+                    return (false, "", "", 0, false);
                 }
                 if (resp.IsSuccessStatusCode)
                 {
@@ -455,15 +702,15 @@ public class BackendApiClient
                             rev = parsedRev;
                     }
                     catch { }
-                    return (false, "", "", rev);
+                    return (false, "", "", rev, true);
                 }
             }
             catch
             {
-                // Try fallback client (e.g. via proxy if Kill Switch blocks direct, or direct if proxy node is dead)
+                // Try fallback client
             }
         }
-        return (false, "", "", 0);
+        return (false, "", "", 0, false);
     }
 
     public async Task<string> DownloadUpdateBinaryAsync(string downloadUrl, Action<int>? onProgress)

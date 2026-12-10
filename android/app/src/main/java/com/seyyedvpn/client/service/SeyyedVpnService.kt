@@ -687,6 +687,7 @@ class SeyyedVpnService : VpnService() {
                     lastTrafficActiveAtMs = System.currentTimeMillis()
                 }
                 UsageAnalyticsManager.recordTrafficTick(this@SeyyedVpnService, profile, upDelta, downDelta, warpActive)
+                BackendApi.addPendingTrafficDelta(downDelta, upDelta, 1L)
 
                 VpnStateBus.update { cur ->
                     val nextHistory = (cur.sparkline.drop(1) + downDelta)

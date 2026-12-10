@@ -265,6 +265,10 @@
             <input id="fMaxDev" type="number" value="3">
           </div>
           <div>
+            <label>حداکثر کاربران زیرمجموعه مجاز (که این کاربر بتواند داخل اپ بسازد)</label>
+            <input id="fMaxSubUsers" type="number" value="3">
+          </div>
+          <div>
             <label>نام کاربری ورود به اپ (اختیاری - خالی بماند کاربر خودش می‌سازد)</label>
             <input id="fAppUser" placeholder="اختیاری">
           </div>
@@ -565,23 +569,28 @@
             `).join('') + `</div>`
           : `<div style="font-size:11.5px;opacity:.65;margin-top:3px;">بدون دستگاه فعال</div>`;
 
+        const isSub = Boolean(a.parent_account_id);
+        const roleMetaHtml = isSub
+          ? `<div style="margin-top:4px;"><span class="badge bg-warn">↳ 👤 زیرمجموعهٔ ${escHtml(a.parent_app_username || a.parent_pg_username || '#' + a.parent_account_id)}</span> <span class="badge bg-ok" style="direction:ltr;">${fmtBytes(a.sub_used_bytes)} / ${fmtBytes(a.sub_quota_bytes)}</span></div>`
+          : `<div style="margin-top:4px;"><span class="badge bg-ok">👑 ادمین لینک</span> <span class="badge bg-warn" style="cursor:pointer;" title="کلیک برای تغییر سقف مجاز ساخت زیرمجموعه" onclick="editMaxSubUsers(${a.id}, ${a.max_sub_users ?? 3})">👥 زیرمجموعه: ${a.sub_users_count || 0} / ${a.max_sub_users ?? 3} ✎</span></div>`;
+
         return `
-        <tr>
-          <td><b>${escHtml(a.pg_username)}</b></td>
+        <tr style="${isSub ? 'background:rgba(255,255,255,0.025);' : ''}">
+          <td><b>${escHtml(isSub ? (a.parent_pg_username || 'زیرمجموعه') : a.pg_username)}</b>${roleMetaHtml}</td>
           <td>${a.app_username ? `<b>${escHtml(a.app_username)}</b>` : '<span class="badge bg-warn">ثبت‌نشده</span>'}</td>
           <td>
-            <span class="code-pill">${escHtml(a.access_code)}</span>
-            <button class="btn btn-sm btn-outline" onclick="copyText('${escHtml(a.dedicated_link)}','لینک اختصاصی کپی شد!')">کپی لینک</button>
+            ${isSub ? '<span style="font-size:11.5px;opacity:.75;">ورود با یوزر/رمز (۱ دیوایس)</span>' : `<span class="code-pill">${escHtml(a.access_code)}</span> <button class="btn btn-sm btn-outline" onclick="copyText('${escHtml(a.dedicated_link)}','لینک اختصاصی کپی شد!')">کپی لینک</button>`}
           </td>
           <td>
             <div style="display:flex;align-items:center;justify-content:space-between;">
-              <span class="badge ${a.active_devices >= a.max_devices ? 'bg-warn' : 'bg-ok'}">${a.active_devices} / ${a.max_devices} دستگاه</span>
+              <span class="badge ${a.active_devices >= (isSub ? 1 : a.max_devices) ? 'bg-warn' : 'bg-ok'}">${a.active_devices} / ${isSub ? 1 : a.max_devices} دستگاه</span>
               <button class="btn btn-sm btn-outline" style="padding:3px 9px;font-size:11.5px;" onclick="openAccDevicesModal(${a.id})">📱 جزئیات و کدها</button>
             </div>
             ${devHtml}
           </td>
           <td>${a.is_blocked ? '<span class="badge bg-err">مسدود</span>' : '<span class="badge bg-ok">فعال</span>'}</td>
           <td style="display:flex;gap:5px;flex-wrap:wrap;">
+            ${!isSub ? `<button class="btn btn-sm btn-outline" onclick="editMaxSubUsers(${a.id}, ${a.max_sub_users ?? 3})">👥 سقف زیرمجموعه</button>` : ''}
             <button class="btn btn-sm btn-outline" onclick="openAccDevicesModal(${a.id})">📱 دستگاه‌ها</button>
             <button class="btn btn-sm btn-outline" onclick="resetDevs(${a.id})">ریست همه</button>
             <button class="btn btn-sm btn-outline" onclick="toggleBlk(${a.id})">${a.is_blocked ? 'رفع مسدودی' : 'مسدود'}</button>
@@ -762,6 +771,21 @@
     `).join('');
   }
 
+  async function editMaxSubUsers(accId, curMax) {
+    const val = prompt('حداکثر تعداد کاربران زیرمجموعه‌ای که این کاربر اجازه دارد در اپلیکیشن بسازد را وارد کنید (۰ برای غیرفعال کردن):', String(curMax ?? 3));
+    if (val === null) return;
+    const n = parseInt(val);
+    if (isNaN(n) || n < 0) { alert('عدد معتبر وارد کنید'); return; }
+    try {
+      await api(`/api/admin/accounts/${accId}/set-max-sub-users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ max_sub_users: n })
+      });
+      await loadOverview();
+    } catch (e) { alert(e.message); }
+  }
+
   async function createOrUpdateAccount() {
     try {
       const body = {
@@ -769,6 +793,7 @@
         app_username: document.getElementById('fAppUser').value,
         password: document.getElementById('fAppPass').value,
         max_devices: parseInt(document.getElementById('fMaxDev').value || '3'),
+        max_sub_users: parseInt(document.getElementById('fMaxSubUsers')?.value || '3'),
         allow_direct_code: document.getElementById('fAllowDirect').checked
       };
       const r = await api('/api/admin/accounts/create', {

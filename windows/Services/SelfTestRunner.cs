@@ -209,15 +209,17 @@ public static class SelfTestRunner
             bool aiClearOk = uiWin.AiLeaderboardSection.Visibility == System.Windows.Visibility.Collapsed &&
                              uiWin.AiRecommendationCard.Visibility == System.Windows.Visibility.Collapsed &&
                              uiWin.AiHeaderScoreText.Text == "AI RADAR";
+            bool subRoleOk = uiWin.VerifySubUserRoleGatingAndAnalytics(out string subRoleDetail);
             uiWin.ForceCleanDisposeForTest();
             sb.AppendLine(swipeDetail);
-            if (!swipeOk || !aiClearOk)
+            sb.AppendLine(subRoleDetail);
+            if (!swipeOk || !aiClearOk || !subRoleOk)
             {
-                sb.AppendLine($"aiClearOk={aiClearOk}");
+                sb.AppendLine($"aiClearOk={aiClearOk}, subRoleOk={subRoleOk}");
                 File.WriteAllText(logPath, sb.ToString());
                 return 6;
             }
-            sb.AppendLine("AI Radar clear history & UI reset VERIFIED!");
+            sb.AppendLine("AI Radar clear history & Sub-User role gating VERIFIED!");
 
             // Verify vault + BoundDeviceId round-trip & false-kick immunity
             {

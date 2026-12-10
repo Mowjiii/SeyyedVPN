@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -70,7 +71,10 @@ import com.seyyedvpn.client.core.VaultData
 import com.seyyedvpn.client.core.WarpManager
 import com.seyyedvpn.client.model.AnnouncementItem
 import com.seyyedvpn.client.model.AppSettings
+import com.seyyedvpn.client.model.CloudUsageOverview
 import com.seyyedvpn.client.model.ServerProfile
+import com.seyyedvpn.client.model.SubUserItem
+import com.seyyedvpn.client.model.SubUsersOverview
 import com.seyyedvpn.client.model.SubscriptionItem
 import com.seyyedvpn.client.model.UpdateCheckInfo
 import com.seyyedvpn.client.service.TunnelState
@@ -346,6 +350,44 @@ class MainActivity : Activity() {
     private var usageShowUp = true
     private var usageSelectedLinkKey: String? = null
     private var usageLiveTick = 0
+
+    // Cloud Multi-Device & Cross-Platform Usage Views (inside Screen 6)
+    private lateinit var usagePlatThisVal: TextView
+    private lateinit var usagePlatThisSub: TextView
+    private lateinit var usagePlatAndVal: TextView
+    private lateinit var usagePlatAndSub: TextView
+    private lateinit var usagePlatWinVal: TextView
+    private lateinit var usagePlatWinSub: TextView
+    private lateinit var usageCombinedSummaryTxt: TextView
+    private lateinit var usageMyDevicesListBox: LinearLayout
+    private lateinit var usageSubUsersSection: LinearLayout
+    private lateinit var usageSubUsersEmptyTxt: TextView
+    private lateinit var usageSubUsersListBox: LinearLayout
+    private lateinit var usageDeletedSubsNoteTxt: TextView
+    private var cachedCloudUsage: CloudUsageOverview? = null
+    private var cloudUsageFetchBusy = false
+
+    // Screen 7: Link-Owner Sub-Users & Quota Sharing Manager Views
+    private lateinit var subUsersContainer: LinearLayout
+    private lateinit var subUsersScrollView: ScrollView
+    private lateinit var subSlotsPillView: TextView
+    private lateinit var subOwnerShareValView: TextView
+    private lateinit var subAllocatedValView: TextView
+    private lateinit var subAllocatableHintView: TextView
+    private lateinit var subFormHeaderView: TextView
+    private lateinit var subUserInput: EditText
+    private lateinit var subPassLabelView: TextView
+    private lateinit var subPassInput: EditText
+    private lateinit var subQuotaInput: EditText
+    private lateinit var subNoteInput: EditText
+    private lateinit var subSubmitBtnView: TextView
+    private lateinit var subCancelEditBtnView: TextView
+    private lateinit var subEmptyHintView: TextView
+    private lateinit var subUsersListBox: LinearLayout
+    private var editingSubUserId = 0
+    private var subUsersActionBusy = false
+    private var cachedSubUsersOverview: SubUsersOverview? = null
+    private val recentSubPasswords = HashMap<String, String>()
 
     // Login / 2-Step Sign-Up Views
     private lateinit var loginSubtitleText: TextView
@@ -769,6 +811,7 @@ class MainActivity : Activity() {
         locationsContainer = buildLocationsScreen()
         aiRadarContainer = buildAiRadarScreen()
         usageAnalyticsContainer = buildUsageAnalyticsScreen()
+        subUsersContainer = buildSubUsersScreen()
         subsContainer = buildSubsScreen()
         logsContainer = buildLogsScreen()
 
@@ -776,6 +819,7 @@ class MainActivity : Activity() {
         mainContentStack.addView(locationsContainer)
         mainContentStack.addView(aiRadarContainer)
         mainContentStack.addView(usageAnalyticsContainer)
+        mainContentStack.addView(subUsersContainer)
         mainContentStack.addView(subsContainer)
         mainContentStack.addView(logsContainer)
 
@@ -2983,19 +3027,30 @@ class MainActivity : Activity() {
         showAnnouncementIfNew(res.announcements)
     }
 
-    private fun performLogout() {
+    private fun performLogout(notifyServerLogout: Boolean = false) {
         speedTestJob?.cancel()
         aiScanJob?.cancel()
         isTutorialOpen = false
         if (::tutorialOverlay.isInitialized) tutorialOverlay.visibility = View.GONE
+        val prevToken = vault.sessionToken
+        val prevDevId = vault.boundDeviceId.ifBlank { settings.deviceId }
         stopVpnService()
+        if (notifyServerLogout && prevToken.isNotBlank()) {
+            uiScope.launch {
+                BackendApi.logoutSession(prevToken, prevDevId)
+            }
+        }
         vault.sessionToken = ""
         vault.boundDeviceId = ""
         vault.account = null
         vault.accountProfiles.clear()
         storage.saveVault(vault)
+        cachedCloudUsage = null
+        cachedSubUsersOverview = null
+        editingSubUserId = 0
         rebuildCombinedProfiles()
         refreshVisibleServers()
+        switchScreen("Home")
         setLoginModeUi("signin", 1)
         resetPageTransforms(loginOverlay)
         loginOverlay.alpha = 0f
@@ -4390,6 +4445,12 @@ class MainActivity : Activity() {
                     hbTick++
                     if (hbTick % 6 == 0) {
                         val hb = BackendApi.checkHeartbeat(vault.sessionToken, settings.deviceId)
+                        if (hb.flushedBytes > 0L) {
+                            vault.account?.let { acc ->
+                                acc.usedBytes += hb.flushedBytes
+                                updateAccountPillUi()
+                            }
+                        }
                         if (hb.shouldKick && vault.sessionToken.isNotBlank()) {
                             val reason = if (settings.language == "fa") {
                                 hb.reasonFa.ifBlank { "حساب کاربری شما توسط مدیریت مسدود شد." }
@@ -4890,7 +4951,12 @@ class MainActivity : Activity() {
             val qTxt = if (acc.totalBytes > 0) {
                 "${SubscriptionItem.formatBytes(acc.usedBytes)} / ${SubscriptionItem.formatBytes(acc.totalBytes)}"
             } else "${SubscriptionItem.formatBytes(acc.usedBytes)} / ∞"
-            qBox.addView(makeLabel("👤 ${acc.appUsername}   •   $qTxt", 11f, txtSecondary).apply {
+            val roleBadge = if (acc.isSubUser) {
+                if (isFa) "👤 کاربر زیرمجموعه (۱ دستگاه)" else "👤 Sub-User (1 Device)"
+            } else {
+                if (isFa) "👑 ادمین اصلی لینک" else "👑 Link Owner"
+            }
+            qBox.addView(makeLabel("$roleBadge   •   ${acc.appUsername}   •   $qTxt", 10.6f, txtSecondary).apply {
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
             })
             val pct = if (acc.totalBytes > 0) ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 20
@@ -4969,13 +5035,16 @@ class MainActivity : Activity() {
             openAiRadarForProfile(activeSrv, autoStart = false, returnScreen = "Home")
         }
         addMenuBtn(T("MenuUsage"), active = (currentScreen == "Usage")) { navigateToScreenAnimated("Usage") }
+        if (vault.account?.isSubUser != true) {
+            addMenuBtn(T("MenuSubUsers"), active = (currentScreen == "SubUsers")) { navigateToScreenAnimated("SubUsers") }
+        }
         addMenuBtn(T("MenuExtSubs"), active = (currentScreen == "Subs")) { navigateToScreenAnimated("Subs") }
         addMenuBtn(T("MenuLogs"), active = (currentScreen == "Logs")) { navigateToScreenAnimated("Logs") }
         addMenuBtn(T("MenuSpeed")) { showSpeedTestDialog() }
         addMenuBtn(T("MenuSettings")) { showSettingsDialog() }
         addMenuBtn(T("MenuTutorial")) { showTutorialStep(1) }
         addMenuBtn(T("MenuCheckUpdate"), emerald = true) { manualCheckForUpdate() }
-        addMenuBtn(T("MenuLogout"), danger = true) { performLogout() }
+        addMenuBtn(T("MenuLogout"), danger = true) { performLogout(notifyServerLogout = true) }
 
         dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dlg.show()
@@ -6129,6 +6198,7 @@ class MainActivity : Activity() {
         "Servers" -> locationsContainer
         "AiRadar" -> aiRadarContainer
         "Usage" -> usageAnalyticsContainer
+        "SubUsers" -> subUsersContainer
         "Subs" -> subsContainer
         "Logs" -> logsContainer
         else -> homeContainer
@@ -6139,8 +6209,9 @@ class MainActivity : Activity() {
         "Servers" -> 1
         "AiRadar" -> 2
         "Usage" -> 3
-        "Subs" -> 4
-        "Logs" -> 5
+        "SubUsers" -> 4
+        "Subs" -> 5
+        "Logs" -> 6
         else -> 0
     }
 
@@ -6169,6 +6240,7 @@ class MainActivity : Activity() {
         resetPageTransforms(locationsContainer)
         resetPageTransforms(aiRadarContainer)
         resetPageTransforms(usageAnalyticsContainer)
+        resetPageTransforms(subUsersContainer)
         resetPageTransforms(subsContainer)
         resetPageTransforms(logsContainer)
 
@@ -6176,6 +6248,7 @@ class MainActivity : Activity() {
         locationsContainer.visibility = if (screen == "Servers") View.VISIBLE else View.GONE
         aiRadarContainer.visibility = if (screen == "AiRadar") View.VISIBLE else View.GONE
         usageAnalyticsContainer.visibility = if (screen == "Usage") View.VISIBLE else View.GONE
+        subUsersContainer.visibility = if (screen == "SubUsers") View.VISIBLE else View.GONE
         subsContainer.visibility = if (screen == "Subs") View.VISIBLE else View.GONE
         logsContainer.visibility = if (screen == "Logs") View.VISIBLE else View.GONE
 
@@ -6198,11 +6271,15 @@ class MainActivity : Activity() {
             ensureAiRadarReadyUi()
         } else if (screen == "Usage") {
             refreshUsageAnalyticsUi()
+            refreshCloudUsageOverviewAsync()
+        } else if (screen == "SubUsers") {
+            loadSubUsersOverviewAsync()
         }
         if (screen == "Subs") subsAdapter.notifyDataSetChanged()
     }
 
     private fun navigateToScreenAnimated(target: String) {
+        if (target == "SubUsers" && vault.account?.isSubUser == true) return
         if (target == currentScreen) {
             switchScreen(target)
             return
@@ -6225,7 +6302,7 @@ class MainActivity : Activity() {
         isSheetTransitioning = false
         currentScreen = target
 
-        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subsContainer, logsContainer)) {
+        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, logsContainer)) {
             if (v !== outView && v !== inView) {
                 v.visibility = View.GONE
                 resetPageTransforms(v)
@@ -6249,6 +6326,9 @@ class MainActivity : Activity() {
             ensureAiRadarReadyUi()
         } else if (target == "Usage") {
             refreshUsageAnalyticsUi()
+            refreshCloudUsageOverviewAsync()
+        } else if (target == "SubUsers") {
+            loadSubUsersOverviewAsync()
         } else if (target == "Subs") {
             subsAdapter.notifyDataSetChanged()
         }
@@ -6326,6 +6406,7 @@ class MainActivity : Activity() {
         }
         aiRadarContainer.visibility = View.GONE
         usageAnalyticsContainer.visibility = View.GONE
+        subUsersContainer.visibility = View.GONE
         subsContainer.visibility = View.GONE
         logsContainer.visibility = View.GONE
         updateFavFilterButtonUi()
@@ -7013,6 +7094,151 @@ class MainActivity : Activity() {
         kpiRow2.addView(kpiCard4)
         content.addView(kpiRow2)
 
+        // 1.5. Cloud Multi-Device, Cross-Platform (Android/Windows) & Owner Sub-Users Card
+        val cloudCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, "#444895EF", 12f)
+            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val cloudHdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        val cloudTitleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        cloudTitleCol.addView(makeLabel(if (isFa) "📱💻 آمار مصرف دستگاه‌ها و پلتفرم‌ها" else "📱💻 Multi-Device & Cross-Platform Usage", 12.8f, txtPrimary, bold = true))
+        cloudTitleCol.addView(makeLabel(if (isFa) "تفکیک این دستگاه، اندروید، ویندوز و مجموع کل مصرف" else "This device, Android, Windows & combined totals", 9.5f, txtMuted))
+        cloudHdr.addView(cloudTitleCol)
+        cloudHdr.addView(makeChip(if (isFa) "↻ همگام‌سازی" else "↻ Sync", bgCardElevated, borderCol, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+            setOnClickListener { refreshCloudUsageOverviewAsync(showToast = true) }
+        })
+        cloudCard.addView(cloudHdr)
+
+        val platRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(7f)
+            }
+        }
+        val platCard1 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgInput, "#442ACC8A", 10f)
+            setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(3f) }
+        }
+        platCard1.addView(makeLabel(if (isFa) "★ این دستگاه" else "★ This Device", 9.3f, "#2ACC8A", bold = true))
+        usagePlatThisVal = makeLabel("0 MB", 12.2f, txtPrimary, bold = true).apply { setPadding(0, dp(2f), 0, dp(1f)) }
+        usagePlatThisSub = makeLabel("—", 8.8f, txtMuted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        platCard1.addView(usagePlatThisVal)
+        platCard1.addView(usagePlatThisSub)
+
+        val platCard2 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgInput, "#44FFA640", 10f)
+            setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(3f); marginEnd = dp(3f) }
+        }
+        platCard2.addView(makeLabel(if (isFa) "📱 اندروید" else "📱 Android", 9.3f, "#FFA640", bold = true))
+        usagePlatAndVal = makeLabel("0 MB", 12.2f, txtPrimary, bold = true).apply { setPadding(0, dp(2f), 0, dp(1f)) }
+        usagePlatAndSub = makeLabel("↓ 0 • ↑ 0", 8.8f, txtMuted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        platCard2.addView(usagePlatAndVal)
+        platCard2.addView(usagePlatAndSub)
+
+        val platCard3 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgInput, "#444895EF", 10f)
+            setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(3f) }
+        }
+        platCard3.addView(makeLabel(if (isFa) "💻 ویندوز" else "💻 Windows", 9.3f, "#4895EF", bold = true))
+        usagePlatWinVal = makeLabel("0 MB", 12.2f, txtPrimary, bold = true).apply { setPadding(0, dp(2f), 0, dp(1f)) }
+        usagePlatWinSub = makeLabel("↓ 0 • ↑ 0", 8.8f, txtMuted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        platCard3.addView(usagePlatWinVal)
+        platCard3.addView(usagePlatWinSub)
+
+        platRow.addView(platCard1)
+        platRow.addView(platCard2)
+        platRow.addView(platCard3)
+        cloudCard.addView(platRow)
+
+        usageCombinedSummaryTxt = makeLabel("", 10.2f, "#C4B5FD", bold = true).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            background = makeRoundedBox("#14818CF8", "#33818CF8", 9f)
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        cloudCard.addView(usageCombinedSummaryTxt)
+
+        usageMyDevicesListBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        cloudCard.addView(usageMyDevicesListBox)
+
+        // Owner-Only Sub-Users Breakdown inside Usage Analytics
+        usageSubUsersSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6f)
+            }
+        }
+        usageSubUsersSection.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor(borderCol))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
+                bottomMargin = dp(8f)
+            }
+        })
+        val subSecHdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(7f)
+            }
+        }
+        subSecHdr.addView(makeLabel(if (isFa) "👥 آمار مصرف کاربران زیرمجموعه شما" else "👥 Your Sub-Users Consumption", 11.5f, "#A78BFA", bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        subSecHdr.addView(makeChip(if (isFa) "👥 مدیریت زیرمجموعه" else "👥 Manage", bgCardElevated, borderCol, "#C4B5FD").apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+            setOnClickListener { navigateToScreenAnimated("SubUsers") }
+        })
+        usageSubUsersSection.addView(subSecHdr)
+
+        usageSubUsersEmptyTxt = makeLabel(if (isFa) "هنوز کاربر زیرمجموعه‌ای نساخته‌اید." else "No sub-users created yet.", 10.0f, txtMuted).apply {
+            visibility = View.GONE
+            setPadding(dp(2f), 0, dp(2f), dp(4f))
+        }
+        usageSubUsersSection.addView(usageSubUsersEmptyTxt)
+
+        usageSubUsersListBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        usageSubUsersSection.addView(usageSubUsersListBox)
+
+        usageDeletedSubsNoteTxt = makeLabel("", 9.6f, "#FBBF24", bold = true).apply {
+            visibility = View.GONE
+            setPadding(dp(2f), dp(2f), dp(2f), 0)
+        }
+        usageSubUsersSection.addView(usageDeletedSubsNoteTxt)
+        cloudCard.addView(usageSubUsersSection)
+        content.addView(cloudCard)
+
         // 2. VibeFarsi Overall Traffic Timeline Card (Area | Grouped | Stacked + 24h | 7d | 30d + Interactive Legend)
         val timelineCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -7422,5 +7648,967 @@ class MainActivity : Activity() {
                 usageRankingListBox.addView(rowCard)
             }
         }
+
+        applyCloudUsageOverviewToUi(cachedCloudUsage)
+    }
+
+    // ==================== CLOUD MULTI-DEVICE ANALYTICS & SCREEN 7: LINK-OWNER SUB-USERS ====================
+
+    private fun formatGbClean(bytes: Long): String =
+        String.format(Locale.US, "%.2f GB", bytes.toDouble() / 1073741824.0)
+            .replace(".00 GB", " GB")
+
+    private fun refreshCloudUsageOverviewAsync(showToast: Boolean = false) {
+        if (cloudUsageFetchBusy || vault.sessionToken.isBlank()) {
+            if (::usageMyDevicesListBox.isInitialized) applyCloudUsageOverviewToUi(cachedCloudUsage)
+            return
+        }
+        cloudUsageFetchBusy = true
+        uiScope.launch {
+            try {
+                val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                // Flush any pending 1-5s traffic delta first so numbers are up-to-the-second
+                val hb = BackendApi.checkHeartbeat(vault.sessionToken, devId)
+                if (hb.flushedBytes > 0L) {
+                    vault.account?.let { it.usedBytes += hb.flushedBytes; updateAccountPillUi() }
+                }
+                val dto = BackendApi.getCloudUsageOverview(vault.sessionToken, devId)
+                if (dto != null && dto.ok) {
+                    cachedCloudUsage = dto
+                    if (::usageMyDevicesListBox.isInitialized) {
+                        applyCloudUsageOverviewToUi(dto)
+                    }
+                    if (showToast) {
+                        toast(if (settings.language == "fa") "آمار ابری دستگاه‌ها بروزرسانی شد" else "Cloud device analytics synced")
+                    }
+                } else if (::usageMyDevicesListBox.isInitialized) {
+                    applyCloudUsageOverviewToUi(cachedCloudUsage)
+                }
+            } finally {
+                cloudUsageFetchBusy = false
+            }
+        }
+    }
+
+    private fun applyCloudUsageOverviewToUi(dto: CloudUsageOverview?) {
+        if (!::usageMyDevicesListBox.isInitialized) return
+        val isFa = settings.language == "fa"
+        val lang = settings.language
+        val light = settings.isLightTheme
+        val localSnap = UsageAnalyticsManager.getSummarySnapshot(this)
+        val localTotal = localSnap.totalDown + localSnap.totalUp
+
+        if (dto == null) {
+            usagePlatThisVal.text = UsageAnalyticsManager.formatBytesLocalized(localTotal, lang, true)
+            usagePlatThisSub.text = BackendApi.hardwareDeviceModel
+            usagePlatAndVal.text = UsageAnalyticsManager.formatBytesLocalized(localTotal, lang, true)
+            usagePlatAndSub.text = "↓ ${UsageAnalyticsManager.formatBytesLocalized(localSnap.totalDown, lang, true)} • ↑ ${UsageAnalyticsManager.formatBytesLocalized(localSnap.totalUp, lang, true)}"
+            usagePlatWinVal.text = UsageAnalyticsManager.formatBytesLocalized(0L, lang, true)
+            usagePlatWinSub.text = if (isFa) "↓ ۰ • ↑ ۰" else "↓ 0 • ↑ 0"
+            usageCombinedSummaryTxt.text = if (isFa) {
+                "🌐 مجموع کل پلتفرم‌ها (اندروید + ویندوز): ${UsageAnalyticsManager.formatBytesLocalized(localTotal, lang)}"
+            } else {
+                "🌐 Combined Platforms Total (Android + Windows): ${UsageAnalyticsManager.formatBytesLocalized(localTotal, lang)}"
+            }
+            usageMyDevicesListBox.removeAllViews()
+            usageMyDevicesListBox.addView(
+                buildCloudDeviceRowView(
+                    title = "★ 📱 ${BackendApi.hardwareDeviceModel} (${if (isFa) "این دستگاه" else "This Device"})",
+                    badge = UsageAnalyticsManager.formatBytesLocalized(localTotal, lang, true),
+                    accentHex = "#2ACC8A",
+                    borderHex = "#552ACC8A",
+                    fillRatio = if (localTotal > 0L) 1f else 0.04f,
+                    downShare = if (localTotal > 0L) (localSnap.totalDown.toFloat() / localTotal.toFloat()).coerceIn(0.05f, 1f) else 0.85f,
+                    subMeta = "↓ ${UsageAnalyticsManager.formatBytesLocalized(localSnap.totalDown, lang, true)} • ↑ ${UsageAnalyticsManager.formatBytesLocalized(localSnap.totalUp, lang, true)} • ${BackendApi.hardwareDeviceCode}",
+                    light = light,
+                    isFa = isFa
+                )
+            )
+            usageSubUsersSection.visibility = View.GONE
+            return
+        }
+
+        var thisTotal = (dto.thisDevice?.totalBytes ?: 0L).coerceAtLeast(0L)
+        var thisDown = dto.thisDevice?.downBytes ?: 0L
+        var thisUp = dto.thisDevice?.upBytes ?: 0L
+        if (thisTotal == 0L && localTotal > 0L) {
+            thisTotal = localTotal
+            thisDown = localSnap.totalDown
+            thisUp = localSnap.totalUp
+        }
+
+        val andTotal = maxOf(dto.platforms.android.totalBytes, thisTotal)
+        val andDown = maxOf(dto.platforms.android.downBytes, thisDown)
+        val andUp = maxOf(dto.platforms.android.upBytes, thisUp)
+        val winTotal = dto.platforms.windows.totalBytes
+        val combinedPersonal = maxOf(dto.platforms.combined.totalBytes, andTotal + winTotal)
+
+        usagePlatThisVal.text = UsageAnalyticsManager.formatBytesLocalized(thisTotal, lang, true)
+        usagePlatThisSub.text = dto.thisDevice?.deviceModel?.ifBlank { BackendApi.hardwareDeviceModel } ?: BackendApi.hardwareDeviceModel
+
+        usagePlatAndVal.text = UsageAnalyticsManager.formatBytesLocalized(andTotal, lang, true)
+        usagePlatAndSub.text = "↓ ${UsageAnalyticsManager.formatBytesLocalized(andDown, lang, true)} • ↑ ${UsageAnalyticsManager.formatBytesLocalized(andUp, lang, true)}"
+
+        usagePlatWinVal.text = UsageAnalyticsManager.formatBytesLocalized(winTotal, lang, true)
+        usagePlatWinSub.text = "↓ ${UsageAnalyticsManager.formatBytesLocalized(dto.platforms.windows.downBytes, lang, true)} • ↑ ${UsageAnalyticsManager.formatBytesLocalized(dto.platforms.windows.upBytes, lang, true)}"
+
+        if (dto.isSubUser) {
+            val quotaTxt = if (dto.quotaBytes > 0L) {
+                UsageAnalyticsManager.formatBytesLocalized(dto.quotaBytes, lang, true)
+            } else {
+                if (isFa) "نامحدود" else "Unlimited"
+            }
+            val officialUsed = maxOf(dto.usedBytes, combinedPersonal)
+            usageCombinedSummaryTxt.text = if (isFa) {
+                "🌐 مجموع کل مصرف شما (اندروید + ویندوز): ${UsageAnalyticsManager.formatBytesLocalized(officialUsed, lang)} از $quotaTxt"
+            } else {
+                "🌐 Your Combined Total (Android + Windows): ${UsageAnalyticsManager.formatBytesLocalized(officialUsed, lang)} / $quotaTxt"
+            }
+            usageSubUsersSection.visibility = View.GONE
+        } else {
+            val grandCombined = maxOf(dto.grandPlatforms?.combined ?: combinedPersonal, combinedPersonal)
+            val grandAnd = maxOf(dto.grandPlatforms?.android ?: andTotal, andTotal)
+            val grandWin = maxOf(dto.grandPlatforms?.windows ?: winTotal, winTotal)
+            usageCombinedSummaryTxt.text = if (dto.subUsersUsage.isNotEmpty() || dto.deletedSubsUsedBytes > 0L) {
+                if (isFa) {
+                    "🌐 مصرف شخصی: ${UsageAnalyticsManager.formatBytesLocalized(combinedPersonal, lang)}  •  کل با زیرمجموعه: ${UsageAnalyticsManager.formatBytesLocalized(grandCombined, lang)}\n📱 کل اندروید: ${UsageAnalyticsManager.formatBytesLocalized(grandAnd, lang)}   •   💻 کل ویندوز: ${UsageAnalyticsManager.formatBytesLocalized(grandWin, lang)}"
+                } else {
+                    "🌐 Personal: ${UsageAnalyticsManager.formatBytesLocalized(combinedPersonal, lang, true)}  •  Grand Total w/ Sub-Users: ${UsageAnalyticsManager.formatBytesLocalized(grandCombined, lang, true)} (📱 ${UsageAnalyticsManager.formatBytesLocalized(grandAnd, lang, true)} + 💻 ${UsageAnalyticsManager.formatBytesLocalized(grandWin, lang, true)})"
+                }
+            } else {
+                if (isFa) {
+                    "🌐 مجموع کل پلتفرم‌ها (اندروید + ویندوز): ${UsageAnalyticsManager.formatBytesLocalized(combinedPersonal, lang)}"
+                } else {
+                    "🌐 Combined Platforms Total (Android + Windows): ${UsageAnalyticsManager.formatBytesLocalized(combinedPersonal, lang)}"
+                }
+            }
+
+            // Owner-Only Sub-Users Breakdown
+            usageSubUsersSection.visibility = View.VISIBLE
+            usageSubUsersListBox.removeAllViews()
+            if (dto.subUsersUsage.isEmpty()) {
+                usageSubUsersEmptyTxt.visibility = View.VISIBLE
+            } else {
+                usageSubUsersEmptyTxt.visibility = View.GONE
+                for (su in dto.subUsersUsage) {
+                    val ratio = if (su.quotaBytes > 0L) (su.usedBytes.toFloat() / su.quotaBytes.toFloat()).coerceIn(0.03f, 1f) else 0.05f
+                    val col = when {
+                        su.isBlocked -> "#FB7185"
+                        ratio >= 0.88f -> "#F59E0B"
+                        else -> "#A78BFA"
+                    }
+                    val notePart = if (su.note.isNotBlank()) " (${su.note})" else ""
+                    val dot = if (su.activeDevice?.isOnlineNow == true) "🟢 " else "👤 "
+                    val devPart = su.activeDevice?.let {
+                        " • ${if (it.platform == "android") "📱" else "💻"} ${it.deviceModel}"
+                    } ?: (if (isFa) " • بدون دستگاه متصل" else " • No active device")
+
+                    usageSubUsersListBox.addView(
+                        buildCloudDeviceRowView(
+                            title = "$dot${su.username}$notePart",
+                            badge = "${formatGbClean(su.usedBytes)} / ${formatGbClean(su.quotaBytes)}",
+                            accentHex = col,
+                            borderHex = borderCol,
+                            fillRatio = if (su.usedBytes > 0L) ratio else 0.02f,
+                            downShare = 1f,
+                            subMeta = "📱 ${if (isFa) "اندروید" else "Android"}: ${UsageAnalyticsManager.formatBytesLocalized(su.androidBytes, lang)}   •   💻 ${if (isFa) "ویندوز" else "Windows"}: ${UsageAnalyticsManager.formatBytesLocalized(su.windowsBytes, lang)}$devPart",
+                            light = light,
+                            isFa = isFa,
+                            ltrSubMeta = false
+                        )
+                    )
+                }
+            }
+
+            if (dto.deletedSubsUsedBytes > 0L) {
+                usageDeletedSubsNoteTxt.visibility = View.VISIBLE
+                usageDeletedSubsNoteTxt.text = if (isFa) {
+                    "🔥 حجم مصرف‌شده توسط کاربران زیرمجموعهٔ حذف‌شده (کسرشده از اشتراک شما): ${UsageAnalyticsManager.formatBytesLocalized(dto.deletedSubsUsedBytes, lang)}"
+                } else {
+                    "🔥 Consumed traffic of deleted sub-users (permanently deducted): ${UsageAnalyticsManager.formatBytesLocalized(dto.deletedSubsUsedBytes, lang, true)}"
+                }
+            } else {
+                usageDeletedSubsNoteTxt.visibility = View.GONE
+            }
+        }
+
+        usageMyDevicesListBox.removeAllViews()
+        var maxDevBytes = maxOf(1L, dto.myDevices.maxOfOrNull { it.totalBytes } ?: thisTotal, thisTotal)
+        for (dv in dto.myDevices) {
+            val isAnd = dv.platform.equals("android", ignoreCase = true)
+            val icon = if (isAnd) "📱" else "💻"
+            val modelName = dv.deviceModel.ifBlank { if (isAnd) "Android Phone" else "Windows PC" }
+            val curTag = when {
+                dv.isCurrentDevice -> if (isFa) " ★ این دستگاه" else " ★ This Device"
+                dv.isOnlineNow -> if (isFa) " • آنلاین" else " • Online"
+                else -> ""
+            }
+            val accent = when {
+                dv.isCurrentDevice -> "#2ACC8A"
+                isAnd -> "#FFA640"
+                else -> "#4895EF"
+            }
+            val stroke = if (dv.isCurrentDevice) "#552ACC8A" else borderCol
+            val effTotal = if (dv.isCurrentDevice) maxOf(dv.totalBytes, thisTotal) else dv.totalBytes
+            val effDown = if (dv.isCurrentDevice) maxOf(dv.downBytes, thisDown) else dv.downBytes
+            val effUp = if (dv.isCurrentDevice) maxOf(dv.upBytes, thisUp) else dv.upBytes
+            maxDevBytes = maxOf(maxDevBytes, effTotal)
+            val durPart = if (dv.connectedSeconds > 0L) "  •  ⏱ ${UsageAnalyticsManager.formatDurationLocalized(dv.connectedSeconds, "en")}" else ""
+
+            usageMyDevicesListBox.addView(
+                buildCloudDeviceRowView(
+                    title = "$icon $modelName$curTag",
+                    badge = UsageAnalyticsManager.formatBytesLocalized(effTotal, lang),
+                    accentHex = accent,
+                    borderHex = stroke,
+                    fillRatio = if (effTotal > 0L) (effTotal.toFloat() / maxDevBytes.toFloat()).coerceIn(0.04f, 1f) else 0.02f,
+                    downShare = if (effTotal > 0L) (effDown.toFloat() / effTotal.toFloat()).coerceIn(0.05f, 1f) else 0.85f,
+                    subMeta = "↓ ${UsageAnalyticsManager.formatBytesLocalized(effDown, "en", true)}  •  ↑ ${UsageAnalyticsManager.formatBytesLocalized(effUp, "en", true)}$durPart  •  ${dv.deviceCode}",
+                    light = light,
+                    isFa = isFa,
+                    ltrSubMeta = true
+                )
+            )
+        }
+    }
+
+    private fun buildCloudDeviceRowView(
+        title: String,
+        badge: String,
+        accentHex: String,
+        borderHex: String,
+        fillRatio: Float,
+        downShare: Float,
+        subMeta: String,
+        light: Boolean,
+        isFa: Boolean,
+        ltrSubMeta: Boolean = true
+    ): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgInput, borderHex, 10f)
+            setPadding(dp(9f), dp(7f), dp(9f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6f)
+            }
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(4f)
+            }
+        }
+        top.addView(makeLabel(title, 11.0f, txtPrimary, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        top.addView(makeLabel(badge, 10.8f, accentHex, bold = true).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(8f)
+            }
+        })
+        card.addView(top)
+        card.addView(VibeFarsiHorizontalBarView(this).apply {
+            configure(fillRatio, downShare, accentHex, false, light, isFa)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6f)).apply {
+                bottomMargin = dp(4f)
+            }
+        })
+        card.addView(makeLabel(subMeta, 9.3f, txtMuted).apply {
+            if (ltrSubMeta) layoutDirection = View.LAYOUT_DIRECTION_LTR
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        return card
+    }
+
+    private fun buildSubUsersScreen(): LinearLayout {
+        val isFa = settings.language == "fa"
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        // Top Chrome Header
+        val hdr = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(14f), dp(10f), dp(14f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        hdr.addView(makeChip("←", bgCard, borderCol, txtPrimary).apply {
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(dp(36f), dp(36f), Gravity.START or Gravity.CENTER_VERTICAL)
+            setOnClickListener { navigateToScreenAnimated("Home") }
+        })
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        }
+        titleCol.addView(makeLabel(T("SubUsersTitle"), 14.2f, txtPrimary, bold = true).apply { gravity = Gravity.CENTER })
+        titleCol.addView(makeLabel(T("SubUsersSub"), 9.4f, txtMuted).apply { gravity = Gravity.CENTER })
+        hdr.addView(titleCol)
+
+        subSlotsPillView = makeChip("0 / 3", "#1F818CF8", "#55818CF8", "#A78BFA").apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.4f)
+            setPadding(dp(9f), dp(4f), dp(9f), dp(4f))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL)
+        }
+        hdr.addView(subSlotsPillView)
+        root.addView(hdr)
+
+        subUsersScrollView = ScrollView(this).apply {
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14f), dp(4f), dp(14f), dp(24f))
+        }
+
+        // 1. Quota Allocation Overview Card
+        val overviewCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCardElevated, "#4D6D4AFF", 16f)
+            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val splitRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(7f)
+            }
+        }
+        val ownCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgInput, "#442ACC8A", 11f)
+            setPadding(dp(9f), dp(7f), dp(9f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
+        }
+        ownCard.addView(makeLabel(if (isFa) "سهم شخصی شما" else "Your Personal Share", 9.6f, "#2ACC8A", bold = true))
+        subOwnerShareValView = makeLabel("0 GB / ∞", 12.0f, txtPrimary, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(0, dp(3f), 0, 0)
+        }
+        ownCard.addView(subOwnerShareValView)
+
+        val allocCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgInput, "#44FFA640", 11f)
+            setPadding(dp(9f), dp(7f), dp(9f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
+        }
+        allocCard.addView(makeLabel(if (isFa) "اختصاص‌یافته به زیرمجموعه" else "Allocated to Sub-Users", 9.6f, "#FFA640", bold = true))
+        subAllocatedValView = makeLabel("0 GB", 12.0f, txtPrimary, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(0, dp(3f), 0, 0)
+        }
+        allocCard.addView(subAllocatedValView)
+        splitRow.addView(ownCard)
+        splitRow.addView(allocCard)
+        overviewCard.addView(splitRow)
+
+        subAllocatableHintView = makeLabel(
+            if (isFa) "حجم قابل اختصاص برای ساخت کاربر جدید: —" else "Available to allocate: —",
+            10.2f,
+            "#C4B5FD",
+            bold = true
+        ).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+        }
+        overviewCard.addView(subAllocatableHintView)
+        content.addView(overviewCard)
+
+        // 2. Create / Edit Sub-User Form Card
+        val formCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        subFormHeaderView = makeLabel(
+            if (isFa) "➕ ساخت کاربر زیرمجموعه جدید" else "➕ Create New Sub-User",
+            12.3f,
+            "#A78BFA",
+            bold = true
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        formCard.addView(subFormHeaderView)
+
+        val rowCreds = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        val colUser = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
+        }
+        colUser.addView(makeLabel(if (isFa) "نام کاربری (انگلیسی/عدد)" else "Username (a-z, 0-9)", 10.4f, txtSecondary).apply {
+            setPadding(0, 0, 0, dp(3f))
+        })
+        subUserInput = makeEdit("", ltr = true)
+        colUser.addView(subUserInput)
+
+        val colPass = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
+        }
+        subPassLabelView = makeLabel(if (isFa) "رمز عبور" else "Password", 10.4f, txtSecondary).apply {
+            setPadding(0, 0, 0, dp(3f))
+        }
+        colPass.addView(subPassLabelView)
+        subPassInput = makeEdit("", ltr = true)
+        colPass.addView(subPassInput)
+        rowCreds.addView(colUser)
+        rowCreds.addView(colPass)
+        formCard.addView(rowCreds)
+
+        val rowQuota = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(7f)
+            }
+        }
+        val colGb = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.92f).apply { marginEnd = dp(4f) }
+        }
+        colGb.addView(makeLabel(if (isFa) "حجم اختصاصی (GB)" else "Dedicated Quota (GB)", 10.4f, txtSecondary).apply {
+            setPadding(0, 0, 0, dp(3f))
+        })
+        subQuotaInput = makeEdit("10", ltr = true).apply { setText("10") }
+        colGb.addView(subQuotaInput)
+
+        val colNote = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginStart = dp(4f) }
+        }
+        colNote.addView(makeLabel(if (isFa) "عنوان / نام شخص (اختیاری)" else "Person Label (optional)", 10.4f, txtSecondary).apply {
+            setPadding(0, 0, 0, dp(3f))
+        })
+        subNoteInput = makeEdit("", ltr = false)
+        colNote.addView(subNoteInput)
+        rowQuota.addView(colGb)
+        rowQuota.addView(colNote)
+        formCard.addView(rowQuota)
+
+        val presetsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        for (gb in listOf("5", "10", "20", "50")) {
+            presetsRow.addView(makeChip("$gb GB", bgCardElevated, borderCol, txtSecondary).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.0f)
+                setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(dp(3f), 0, dp(3f), 0)
+                }
+                setOnClickListener {
+                    subQuotaInput.setText(gb)
+                    subQuotaInput.setSelection(gb.length)
+                }
+            })
+        }
+        formCard.addView(presetsRow)
+
+        formCard.addView(makeLabel(
+            if (isFa) {
+                "🔒 هر کاربر زیرمجموعه فقط روی ۱ دستگاه هم‌زمان فعال می‌شود (برای جابه‌جایی بین اندروید و ویندوز ابتدا باید از دستگاه قبلی خارج شود). در صورت حذف کاربر، حجم مصرف‌شدهٔ او از اشتراک شما کسر باقی می‌ماند."
+            } else {
+                "🔒 Each sub-user can only log into 1 device at a time (must log out before switching Android/Windows). Consumed traffic of deleted sub-users stays deducted from your plan."
+            },
+            9.6f,
+            "#FCD34D"
+        ).apply {
+            background = makeRoundedBox("#14F59E0B", "#33F59E0B", 9f)
+            setPadding(dp(9f), dp(6f), dp(9f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(9f)
+            }
+        })
+
+        val submitRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        subSubmitBtnView = TextView(this).apply {
+            text = if (isFa) "✨ ساخت کاربر زیرمجموعه و اختصاص حجم" else "✨ Create Sub-User & Allocate Quota"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.4f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(12f)
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { submitSubUserForm() }
+        }
+        subCancelEditBtnView = makeChip(if (isFa) "انصراف" else "Cancel", bgCardElevated, borderCol, txtSecondary).apply {
+            visibility = View.GONE
+            setPadding(dp(11f), dp(10f), dp(11f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(7f)
+            }
+            setOnClickListener { resetSubUserFormMode() }
+        }
+        submitRow.addView(subSubmitBtnView)
+        submitRow.addView(subCancelEditBtnView)
+        formCard.addView(submitRow)
+        content.addView(formCard)
+
+        // 3. Created Sub-Users List Header + Container
+        val listHdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        listHdr.addView(makeLabel(if (isFa) "👥 لیست کاربران زیرمجموعه شما" else "👥 Your Sub-Users", 12.0f, "#A78BFA", bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        listHdr.addView(makeChip(if (isFa) "↻ بروزرسانی" else "↻ Refresh", bgCardElevated, borderCol, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+            setOnClickListener { loadSubUsersOverviewAsync(showToast = true) }
+        })
+        content.addView(listHdr)
+
+        subEmptyHintView = makeLabel(
+            if (isFa) "هنوز کاربر زیرمجموعه‌ای ثبت نکرده‌اید." else "You haven't created any sub-users yet.",
+            10.8f,
+            txtMuted
+        ).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            setPadding(0, dp(12f), 0, dp(12f))
+        }
+        content.addView(subEmptyHintView)
+
+        subUsersListBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        content.addView(subUsersListBox)
+
+        subUsersScrollView.addView(content)
+        root.addView(subUsersScrollView)
+        return root
+    }
+
+    private fun loadSubUsersOverviewAsync(showToast: Boolean = false) {
+        if (vault.account?.isSubUser == true) {
+            navigateToScreenAnimated("Home")
+            return
+        }
+        if (vault.sessionToken.isBlank()) return
+        cachedSubUsersOverview?.let { applySubUsersOverviewToUi(it) }
+        uiScope.launch {
+            try {
+                val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                val hb = BackendApi.checkHeartbeat(vault.sessionToken, devId)
+                if (hb.flushedBytes > 0L) {
+                    vault.account?.let { it.usedBytes += hb.flushedBytes; updateAccountPillUi() }
+                }
+                val dto = BackendApi.getSubUsers(vault.sessionToken, devId)
+                if (dto.ok) {
+                    cachedSubUsersOverview = dto
+                    applySubUsersOverviewToUi(dto)
+                    if (showToast) {
+                        toast(if (settings.language == "fa") "لیست زیرمجموعه‌ها بروزرسانی شد" else "Sub-users list refreshed")
+                    }
+                }
+            } catch (e: SessionRevokedException) {
+                handleServerKickOnUi(e.message ?: "")
+            } catch (e: Exception) {
+                toast(e.message ?: "Error")
+            }
+        }
+    }
+
+    private fun applySubUsersOverviewToUi(dto: SubUsersOverview) {
+        if (!::subUsersListBox.isInitialized) return
+        val isFa = settings.language == "fa"
+        val lang = settings.language
+        val light = settings.isLightTheme
+
+        subSlotsPillView.text = "${dto.activeSubUsersCount} / ${dto.maxSubUsers}"
+        val ownerCapTxt = if (dto.isUnlimitedPlan) "∞" else formatGbClean(dto.ownerEffectiveTotalBytes)
+        subOwnerShareValView.text = "${formatGbClean(dto.ownerPersonalUsedBytes)} / $ownerCapTxt"
+        subAllocatedValView.text = if (dto.deletedSubsUsedBytes > 0L) {
+            "${formatGbClean(dto.allocatedToSubsBytes)} (+${formatGbClean(dto.deletedSubsUsedBytes)})"
+        } else {
+            formatGbClean(dto.allocatedToSubsBytes)
+        }
+
+        val remSlots = (dto.maxSubUsers - dto.activeSubUsersCount).coerceAtLeast(0)
+        val allocCapTxt = if (dto.isUnlimitedPlan) (if (isFa) "نامحدود" else "Unlimited") else formatGbClean(dto.maxAllocatableNewBytes)
+        subAllocatableHintView.text = if (isFa) {
+            "ظرفیت باقی‌مانده ساخت کاربر: $remSlots از ${dto.maxSubUsers}  •  حجم قابل اختصاص جدید: $allocCapTxt"
+        } else {
+            "Remaining user slots: $remSlots/${dto.maxSubUsers}  •  Available to allocate: $allocCapTxt"
+        }
+
+        // Sync Owner's effective personal ceiling (e.g. 50 GB -> 40 GB) on Home card immediately
+        if (!dto.isUnlimitedPlan) {
+            vault.account?.let { acc ->
+                acc.totalBytes = dto.ownerEffectiveTotalBytes
+                acc.usedBytes = dto.ownerPersonalUsedBytes
+                acc.maxSubUsers = dto.maxSubUsers
+                acc.activeSubUsersCount = dto.activeSubUsersCount
+                acc.allocatedToSubsBytes = dto.allocatedToSubsBytes
+                acc.deletedSubsUsedBytes = dto.deletedSubsUsedBytes
+                storage.saveVault(vault)
+                updateAccountPillUi()
+            }
+        }
+
+        subUsersListBox.removeAllViews()
+        if (dto.subUsers.isEmpty()) {
+            subEmptyHintView.visibility = View.VISIBLE
+            return
+        }
+        subEmptyHintView.visibility = View.GONE
+
+        for (su in dto.subUsers) {
+            val pct = if (su.quotaBytes > 0L) (su.usedBytes.toDouble() * 100.0 / su.quotaBytes.toDouble()).coerceIn(0.0, 100.0) else 0.0
+            val ratio = if (su.quotaBytes > 0L) (su.usedBytes.toFloat() / su.quotaBytes.toFloat()).coerceIn(0.02f, 1f) else 0.02f
+            val exhausted = su.quotaBytes > 0L && su.usedBytes >= su.quotaBytes
+
+            val (statusTxt, statusBg, statusFg, barColor, cardBorder) = when {
+                su.isBlocked -> Quintuple(if (isFa) "⛔ متوقف‌شده" else "⛔ Paused", "#24FB7185", "#FB7185", "#FB7185", "#55FB7185")
+                exhausted -> Quintuple(if (isFa) "⚠ اتمام حجم" else "⚠ Quota Full", "#24F59E0B", "#FBBF24", "#F59E0B", "#55F59E0B")
+                su.activeDevice?.isOnlineNow == true -> Quintuple(if (isFa) "🟢 آنلاین" else "🟢 Online", "#222ACC8A", "#34D399", "#2ACC8A", "#4D2ACC8A")
+                else -> Quintuple(if (isFa) "✓ فعال" else "✓ Active", "#1F818CF8", "#A78BFA", "#818CF8", borderCol)
+            }
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBox(bgCard, cardBorder, 15f)
+                setPadding(dp(11f), dp(10f), dp(11f), dp(10f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8f)
+                }
+            }
+
+            val headRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(5f)
+                }
+            }
+            val titleTxt = if (su.note.isBlank()) "👤 ${su.username}" else "👤 ${su.username}  (${su.note})"
+            headRow.addView(makeLabel(titleTxt, 12.3f, txtPrimary, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            headRow.addView(makeLabel(statusTxt, 9.5f, statusFg, bold = true).apply {
+                background = makeRoundedBox(statusBg, "#00000000", 7f)
+                setPadding(dp(7f), dp(2.5f), dp(7f), dp(2.5f))
+            })
+            card.addView(headRow)
+
+            val qRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(4f)
+                }
+            }
+            qRow.addView(makeLabel("${formatGbClean(su.usedBytes)} / ${formatGbClean(su.quotaBytes)}", 10.8f, txtSecondary, bold = true).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            qRow.addView(makeLabel(String.format(Locale.US, "%.1f%%", pct), 10.6f, barColor, bold = true).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+            })
+            card.addView(qRow)
+
+            card.addView(VibeFarsiHorizontalBarView(this).apply {
+                configure(if (su.usedBytes > 0L) ratio else 0.015f, 1f, barColor, false, light, isFa)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(7f)).apply {
+                    bottomMargin = dp(6f)
+                }
+            })
+
+            val devLine = su.activeDevice?.let { dv ->
+                val pIcon = if (dv.platform.equals("android", true)) "📱" else "💻"
+                val mdl = dv.deviceModel.ifBlank { dv.platform }
+                if (isFa) "🔒 دستگاه قفل‌شده: $pIcon $mdl (${dv.deviceCode})"
+                else "🔒 Locked Device: $pIcon $mdl (${dv.deviceCode})"
+            } ?: (if (isFa) "🔓 بدون دستگاه فعال (آماده ورود در ۱ دستگاه)" else "🔓 No locked device (ready for 1 device login)")
+
+            val platSplit = if (isFa) {
+                "📱 اندروید: ${UsageAnalyticsManager.formatBytesLocalized(su.androidBytes, lang, true)}  •  💻 ویندوز: ${UsageAnalyticsManager.formatBytesLocalized(su.windowsBytes, lang, true)}"
+            } else {
+                "📱 Android: ${UsageAnalyticsManager.formatBytesLocalized(su.androidBytes, lang, true)}  •  💻 Windows: ${UsageAnalyticsManager.formatBytesLocalized(su.windowsBytes, lang, true)}"
+            }
+            card.addView(makeLabel("$devLine\n$platSplit", 9.7f, txtMuted).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8f)
+                }
+            })
+
+            // Action Buttons (2 tidy horizontal rows so buttons never clip on narrow screens)
+            val actRow1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(5f)
+                }
+            }
+            actRow1.addView(makeChip(if (isFa) "📋 کپی" else "📋 Copy", bgCardElevated, borderCol, txtPrimary).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
+                setPadding(dp(7f), dp(5.5f), dp(7f), dp(5.5f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginEnd = dp(4f) }
+                setOnClickListener { copySubUserCreds(su) }
+            })
+            actRow1.addView(makeChip(if (isFa) "✎ ویرایش حجم/رمز" else "✎ Edit", bgCardElevated, borderCol, txtPrimary).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
+                setPadding(dp(7f), dp(5.5f), dp(7f), dp(5.5f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(4f) }
+                setOnClickListener { startEditSubUser(su) }
+            })
+            actRow1.addView(makeChip(if (isFa) "🔓 خروج دستگاه" else "🔓 Free Device", bgCardElevated, borderCol, txtPrimary).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
+                setPadding(dp(7f), dp(5.5f), dp(7f), dp(5.5f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f)
+                setOnClickListener { releaseSubUserDevice(su) }
+            })
+            card.addView(actRow1)
+
+            val actRow2 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            val blockLabel = if (su.isBlocked) {
+                if (isFa) "▶ فعال‌سازی دسترسی" else "▶ Unblock Access"
+            } else {
+                if (isFa) "⏸ قطع دسترسی کاربر" else "⏸ Pause Access"
+            }
+            actRow2.addView(makeChip(blockLabel, bgCardElevated, borderCol, txtPrimary).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
+                setPadding(dp(8f), dp(5.5f), dp(8f), dp(5.5f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply { marginEnd = dp(5f) }
+                setOnClickListener { toggleBlockSubUser(su) }
+            })
+            actRow2.addView(makeChip(if (isFa) "🗑 حذف کاربر" else "🗑 Delete", "#1AFB7185", "#55FB7185", "#FB7185").apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
+                setPadding(dp(8f), dp(5.5f), dp(8f), dp(5.5f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f)
+                setOnClickListener { confirmDeleteSubUser(su) }
+            })
+            card.addView(actRow2)
+
+            subUsersListBox.addView(card)
+        }
+    }
+
+    private data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
+
+    private fun resetSubUserFormMode() {
+        val isFa = settings.language == "fa"
+        editingSubUserId = 0
+        subUserInput.isEnabled = true
+        subUserInput.setText("")
+        subPassInput.setText("")
+        subQuotaInput.setText("10")
+        subNoteInput.setText("")
+        subCancelEditBtnView.visibility = View.GONE
+        subFormHeaderView.text = if (isFa) "➕ ساخت کاربر زیرمجموعه جدید" else "➕ Create New Sub-User"
+        subPassLabelView.text = if (isFa) "رمز عبور" else "Password"
+        subSubmitBtnView.text = if (isFa) "✨ ساخت کاربر زیرمجموعه و اختصاص حجم" else "✨ Create Sub-User & Allocate Quota"
+    }
+
+    private fun startEditSubUser(su: SubUserItem) {
+        val isFa = settings.language == "fa"
+        editingSubUserId = su.id
+        subUserInput.setText(su.username)
+        subUserInput.isEnabled = false
+        subPassInput.setText("")
+        val gbVal = String.format(Locale.US, "%.2f", su.quotaBytes.toDouble() / 1073741824.0).removeSuffix(".00")
+        subQuotaInput.setText(gbVal)
+        subNoteInput.setText(su.note)
+        subCancelEditBtnView.visibility = View.VISIBLE
+        subFormHeaderView.text = if (isFa) "✎ ویرایش حجم یا رمز کاربر زیرمجموعه" else "✎ Edit Sub-User Quota / Password"
+        subPassLabelView.text = if (isFa) "رمز جدید (خالی = بدون تغییر)" else "New Password (empty = keep)"
+        subSubmitBtnView.text = if (isFa) "💾 ذخیره تغییرات کاربر زیرمجموعه" else "💾 Save Sub-User Changes"
+        subUsersScrollView.post { subUsersScrollView.smoothScrollTo(0, 0) }
+        toast(if (isFa) "در حال ویرایش «${su.username}»" else "Editing '${su.username}'")
+    }
+
+    private fun submitSubUserForm() {
+        if (subUsersActionBusy || vault.sessionToken.isBlank()) return
+        val isFa = settings.language == "fa"
+        val uname = subUserInput.text?.toString()?.trim()?.lowercase().orEmpty()
+        val pwd = subPassInput.text?.toString()?.trim().orEmpty()
+        val note = subNoteInput.text?.toString()?.trim().orEmpty()
+        val quotaGb = subQuotaInput.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+        if (quotaGb == null || quotaGb < 0.1) {
+            toast(if (isFa) "لطفاً حجم معتبر به گیگابایت (مثلاً 10) وارد کنید" else "Enter a valid GB quota (e.g. 10)")
+            return
+        }
+        if (editingSubUserId == 0) {
+            if (uname.length < 3) {
+                toast(if (isFa) "نام کاربری حداقل ۳ کاراکتر انگلیسی/عدد باشد" else "Username must be at least 3 chars")
+                return
+            }
+            if (pwd.length < 4) {
+                toast(if (isFa) "رمز عبور حداقل ۴ کاراکتر باشد" else "Password must be at least 4 chars")
+                return
+            }
+        } else if (pwd.isNotEmpty() && pwd.length < 4) {
+            toast(if (isFa) "رمز عبور جدید باید حداقل ۴ کاراکتر باشد" else "New password must be at least 4 chars")
+            return
+        }
+
+        subUsersActionBusy = true
+        subSubmitBtnView.alpha = 0.6f
+        uiScope.launch {
+            try {
+                val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                val dto = if (editingSubUserId == 0) {
+                    val created = BackendApi.createSubUser(vault.sessionToken, devId, uname, pwd, quotaGb, note)
+                    recentSubPasswords[uname] = pwd
+                    toast(if (isFa) "کاربر «$uname» با حجم ${String.format(Locale.US, "%.1f", quotaGb).removeSuffix(".0")} GB ساخته شد ✓" else "Created '$uname' ✓")
+                    created
+                } else {
+                    val updated = BackendApi.updateSubUser(vault.sessionToken, devId, editingSubUserId, quotaGb, pwd, note)
+                    if (pwd.isNotEmpty()) recentSubPasswords[uname] = pwd
+                    toast(if (isFa) "تغییرات «$uname» ذخیره شد ✓" else "Updated '$uname' ✓")
+                    updated
+                }
+                cachedSubUsersOverview = dto
+                resetSubUserFormMode()
+                applySubUsersOverviewToUi(dto)
+                refreshCloudUsageOverviewAsync()
+            } catch (e: Exception) {
+                toast(e.message ?: "Error")
+            } finally {
+                subUsersActionBusy = false
+                subSubmitBtnView.alpha = 1f
+            }
+        }
+    }
+
+    private fun copySubUserCreds(su: SubUserItem) {
+        val isFa = settings.language == "fa"
+        val pwdPart = recentSubPasswords[su.username.lowercase()]
+            ?: (if (isFa) "(رمز تعیین‌شده توسط شما)" else "(Password set by you)")
+        val text = if (isFa) {
+            "🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: ${su.username}\n🔑 رمز عبور: $pwdPart\n📦 حجم اختصاصی: ${formatGbClean(su.quotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
+        } else {
+            "🔐 SeyyedVPN Dedicated Access\n👤 Username: ${su.username}\n🔑 Password: $pwdPart\n📦 Quota: ${formatGbClean(su.quotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)"
+        }
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("SeyyedVPN Sub-User", text))
+            toast(if (isFa) "مشخصات کاربر زیرمجموعه کپی شد 📋" else "Sub-user credentials copied 📋")
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseSubUserDevice(su: SubUserItem) {
+        if (subUsersActionBusy || vault.sessionToken.isBlank()) return
+        val isFa = settings.language == "fa"
+        subUsersActionBusy = true
+        uiScope.launch {
+            try {
+                val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                val dto = BackendApi.logoutSubUserDevice(vault.sessionToken, devId, su.id)
+                cachedSubUsersOverview = dto
+                applySubUsersOverviewToUi(dto)
+                toast(if (isFa) "دستگاه فعال «${su.username}» آزاد شد 🔓" else "Released active device for '${su.username}' 🔓")
+            } catch (e: Exception) {
+                toast(e.message ?: "Error")
+            } finally {
+                subUsersActionBusy = false
+            }
+        }
+    }
+
+    private fun toggleBlockSubUser(su: SubUserItem) {
+        if (subUsersActionBusy || vault.sessionToken.isBlank()) return
+        val isFa = settings.language == "fa"
+        subUsersActionBusy = true
+        uiScope.launch {
+            try {
+                val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                val dto = BackendApi.toggleBlockSubUser(vault.sessionToken, devId, su.id)
+                cachedSubUsersOverview = dto
+                applySubUsersOverviewToUi(dto)
+                toast(if (isFa) "وضعیت دسترسی «${su.username}» تغییر کرد" else "Toggled access for '${su.username}'")
+            } catch (e: Exception) {
+                toast(e.message ?: "Error")
+            } finally {
+                subUsersActionBusy = false
+            }
+        }
+    }
+
+    private fun confirmDeleteSubUser(su: SubUserItem) {
+        if (subUsersActionBusy || vault.sessionToken.isBlank()) return
+        val isFa = settings.language == "fa"
+        val usedStr = formatGbClean(su.usedBytes)
+        val freeReturnStr = formatGbClean((su.quotaBytes - su.usedBytes).coerceAtLeast(0L))
+
+        @Suppress("DEPRECATION")
+        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle(if (isFa) "حذف کاربر زیرمجموعه" else "Delete Sub-User")
+            .setMessage(
+                if (isFa) {
+                    "آیا از حذف کاربر زیرمجموعه «${su.username}» اطمینان دارید؟\n\n• حجم مصرف‌شده ($usedStr) از اشتراک کل شما کسر باقی می‌ماند.\n• حجم مصرف‌نشده ($freeReturnStr) به سهم شخصی شما بازگردانده می‌شود و اتصال او فوراً قطع می‌گردد."
+                } else {
+                    "Delete sub-user '${su.username}'?\n\n• Already consumed traffic ($usedStr) stays deducted from your plan.\n• Unused allocated quota ($freeReturnStr) returns to your personal balance and their VPN disconnects immediately."
+                }
+            )
+            .setPositiveButton(if (isFa) "🗑 بله، حذف شود" else "🗑 Delete") { _, _ ->
+                subUsersActionBusy = true
+                uiScope.launch {
+                    try {
+                        val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                        val dto = BackendApi.deleteSubUser(vault.sessionToken, devId, su.id)
+                        cachedSubUsersOverview = dto
+                        if (editingSubUserId == su.id) resetSubUserFormMode()
+                        applySubUsersOverviewToUi(dto)
+                        refreshCloudUsageOverviewAsync()
+                        toast(if (isFa) "کاربر «${su.username}» حذف شد 🗑" else "Deleted '${su.username}' 🗑")
+                    } catch (e: Exception) {
+                        toast(e.message ?: "Error")
+                    } finally {
+                        subUsersActionBusy = false
+                    }
+                }
+            }
+            .setNegativeButton(if (isFa) "انصراف" else "Cancel", null)
+            .show()
     }
 }

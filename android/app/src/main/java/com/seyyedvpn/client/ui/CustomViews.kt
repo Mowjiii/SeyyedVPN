@@ -175,7 +175,10 @@ object I18n {
         "ForceUpdate" to ("این بروزرسانی اجباری است؛ برای ادامه استفاده لطفاً نصب کنید." to "This update is mandatory to continue using SeyyedVPN."),
         "UpdateNow" to ("دریافت و نصب بروزرسانی" to "Download & Install Update"),
         "UpdateLater" to ("فعلاً نه" to "Later"),
-        "MenuUsage" to ("📊 آمار و نمودار مصرف" to "📊 Usage & Analytics")
+        "MenuUsage" to ("📊 آمار و نمودار مصرف" to "📊 Usage & Analytics"),
+        "MenuSubUsers" to ("👥 کاربران زیرمجموعه و اشتراک حجم" to "👥 Sub-Users & Quota Sharing"),
+        "SubUsersTitle" to ("مدیریت کاربران زیرمجموعه" to "Sub-Users & Quota Manager"),
+        "SubUsersSub" to ("اختصاص حجم مجزا از اشتراک شما به دوستان و خانواده" to "Share dedicated GB slices from your plan")
     )
 
     fun t(key: String, lang: String): String {

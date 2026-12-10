@@ -6,10 +6,106 @@ data class AccountQuota(
     val appUsername: String = "",
     val pgUsername: String = "",
     val status: String = "active",
-    val usedBytes: Long = 0L,
-    val totalBytes: Long = 0L,
+    var usedBytes: Long = 0L,
+    var totalBytes: Long = 0L,
     val expireUnix: Long = 0L,
-    val maxDevices: Int = 3
+    val maxDevices: Int = 3,
+    val isSubUser: Boolean = false,
+    val canManageSubUsers: Boolean = true,
+    var maxSubUsers: Int = 3,
+    var activeSubUsersCount: Int = 0,
+    var allocatedToSubsBytes: Long = 0L,
+    var deletedSubsUsedBytes: Long = 0L,
+    val rawPlanTotalBytes: Long = 0L,
+    val rawPlanUsedBytes: Long = 0L
+)
+
+data class SubUserActiveDevice(
+    val deviceCode: String = "",
+    val deviceModel: String = "",
+    val platform: String = "",
+    val osVersion: String = "",
+    val appVersion: String = "",
+    val isOnlineNow: Boolean = false
+)
+
+data class SubUserItem(
+    val id: Int = 0,
+    val username: String = "",
+    val note: String = "",
+    val quotaBytes: Long = 0L,
+    val usedBytes: Long = 0L,
+    val androidBytes: Long = 0L,
+    val windowsBytes: Long = 0L,
+    val connectedSeconds: Long = 0L,
+    val isBlocked: Boolean = false,
+    val activeDevice: SubUserActiveDevice? = null
+)
+
+data class SubUsersOverview(
+    val ok: Boolean = true,
+    val maxSubUsers: Int = 3,
+    val activeSubUsersCount: Int = 0,
+    val isUnlimitedPlan: Boolean = false,
+    val rawPlanTotalBytes: Long = 0L,
+    val rawPlanUsedBytes: Long = 0L,
+    val ownerEffectiveTotalBytes: Long = 0L,
+    val ownerPersonalUsedBytes: Long = 0L,
+    val allocatedToSubsBytes: Long = 0L,
+    val deletedSubsUsedBytes: Long = 0L,
+    val maxAllocatableNewBytes: Long = 0L,
+    val subUsers: List<SubUserItem> = emptyList()
+)
+
+data class CloudDeviceUsage(
+    val deviceCode: String = "",
+    val platform: String = "android",
+    val deviceModel: String = "",
+    val osVersion: String = "",
+    val downBytes: Long = 0L,
+    val upBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val connectedSeconds: Long = 0L,
+    val isOnlineNow: Boolean = false,
+    val isCurrentDevice: Boolean = false
+)
+
+data class CloudPlatformSplit(
+    val downBytes: Long = 0L,
+    val upBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val connectedSeconds: Long = 0L
+)
+
+data class CloudPlatformsBundle(
+    val android: CloudPlatformSplit = CloudPlatformSplit(),
+    val windows: CloudPlatformSplit = CloudPlatformSplit(),
+    val combined: CloudPlatformSplit = CloudPlatformSplit()
+)
+
+data class CloudGrandPlatforms(
+    val android: Long = 0L,
+    val windows: Long = 0L,
+    val combined: Long = 0L,
+    val connectedSeconds: Long = 0L
+)
+
+data class CloudUsageOverview(
+    val ok: Boolean = true,
+    val isSubUser: Boolean = false,
+    val username: String = "",
+    val quotaBytes: Long = 0L,
+    val usedBytes: Long = 0L,
+    val rawPlanTotalBytes: Long = 0L,
+    val rawPlanUsedBytes: Long = 0L,
+    val allocatedToSubsBytes: Long = 0L,
+    val deletedSubsUsedBytes: Long = 0L,
+    val maxSubUsers: Int = 0,
+    val thisDevice: CloudDeviceUsage? = null,
+    val platforms: CloudPlatformsBundle = CloudPlatformsBundle(),
+    val grandPlatforms: CloudGrandPlatforms? = null,
+    val myDevices: List<CloudDeviceUsage> = emptyList(),
+    val subUsersUsage: List<SubUserItem> = emptyList()
 )
 
 data class AnnouncementItem(
