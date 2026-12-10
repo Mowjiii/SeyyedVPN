@@ -3823,11 +3823,55 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun isValidDownloadedApk(apkFile: File): Boolean {
+        if (!apkFile.exists() || apkFile.length() < 500_000L) return false
+        return try {
+            @Suppress("DEPRECATION")
+            val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+            archiveInfo != null && archiveInfo.packageName == packageName
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun purgeStaleUpdateFiles(keepFile: File? = null) {
+        val dirs = listOfNotNull(
+            File(cacheDir, "updates"),
+            externalCacheDir?.let { File(it, "updates") }
+        )
+        for (dir in dirs) {
+            try {
+                dir.listFiles()?.forEach { f ->
+                    if (keepFile == null || f.absolutePath != keepFile.absolutePath) {
+                        f.delete()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun installDownloadedApkOrRequestPerm(apkFile: File) {
+        if (!isValidDownloadedApk(apkFile)) {
+            try { apkFile.delete() } catch (_: Exception) {}
+            toast(
+                if (settings.language == "fa") "فایل آپدیت ناقص است؛ لطفاً دوباره دانلود کنید"
+                else "Downloaded APK is incomplete; please download again"
+            )
+            return
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             pendingInstallApkFile = apkFile
             toast(
-                if (settings.language == "fa") "برای نصب خودکار آپدیت، مجوز نصب را برای SeyyedVPN فعال کنید"
+                if (settings.language == "fa") "برای نصب آپدیت، مجوز «نصب برنامه‌های ناشناس» را برای SeyyedVPN فعال کنید"
                 else "Please allow installing updates from SeyyedVPN"
             )
             try {
@@ -3835,8 +3879,14 @@ class MainActivity : Activity() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 startActivity(permIntent)
-            } catch (e: Exception) {
-                toast("Error: ${e.message}")
+            } catch (_: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } catch (e2: Exception) {
+                    toast("Error: ${e2.message}")
+                }
             }
             return
         }
@@ -3850,6 +3900,14 @@ class MainActivity : Activity() {
         storage.saveSettings(settings)
         storage.saveVault(vault)
 
+        // Primary universal installer across Xiaomi MIUI/HyperOS, Samsung OneUI, Pixel, ColorOS, Vivo, Huawei:
+        // Uses FileProvider + ACTION_VIEW with explicit URI grants so the OEM's privileged system PackageInstaller
+        // runs the session (avoiding MIUI/HyperOS blocking third-party PackageInstaller.Session.commit with Permission Denied).
+        if (com.seyyedvpn.client.service.ApkInstallerHelper.launchSystemApkInstaller(this, apkFile)) {
+            return
+        }
+
+        // Secondary fallback only for headless/custom ROMs without an ACTION_VIEW package installer Activity
         uiScope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -3857,9 +3915,6 @@ class MainActivity : Activity() {
                     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                         setAppPackageName(packageName)
                         setSize(apkFile.length())
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-                        }
                     }
                     val sessionId = installer.createSession(params)
                     installer.openSession(sessionId).use { session ->
@@ -3871,6 +3926,7 @@ class MainActivity : Activity() {
                         }
                         val cbIntent = Intent(this@MainActivity, com.seyyedvpn.client.service.UpdateInstallReceiver::class.java).apply {
                             setPackage(packageName)
+                            putExtra(com.seyyedvpn.client.service.UpdateInstallReceiver.EXTRA_APK_PATH, apkFile.absolutePath)
                         }
                         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
                             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
@@ -3907,7 +3963,8 @@ class MainActivity : Activity() {
             }
         })
 
-        val verChip = makeLabel("v${upd.versionName} (${upd.versionCode})", 12f, "#C4B5FD", bold = true).apply {
+        val verChipLabel = com.seyyedvpn.client.model.UiDigitLocalizer.digits("v${upd.versionName} (${upd.versionCode})")
+        val verChip = makeLabel(verChipLabel, 12f, "#C4B5FD", bold = true).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             background = makeRoundedBox("#1E6366F1", "#4D818CF8", 9f)
             setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
@@ -3918,7 +3975,7 @@ class MainActivity : Activity() {
         card.addView(verChip)
 
         val notes = if (isFa && upd.changelogFa.isNotBlank()) upd.changelogFa else upd.changelogEn.ifBlank { upd.changelogFa }
-        card.addView(makeLabel(notes, 12.4f, txtSecondary).apply {
+        card.addView(makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(notes), 12.4f, txtSecondary).apply {
             setLineSpacing(dpF(3.5f), 1f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12f)
@@ -3992,6 +4049,21 @@ class MainActivity : Activity() {
         btnRow.addView(btnDownload)
         btnRow.addView(btnLater)
         card.addView(btnRow)
+
+        val btnBrowserFallback = TextView(this).apply {
+            text = if (isFa) "🌐 دانلود مستقیم با مرورگر (نصب دستی)" else "🌐 Direct Download via Browser"
+            typeface = AppFonts.regular(this@MainActivity)
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+            gravity = Gravity.CENTER
+            setPadding(dp(8f), dp(10f), dp(8f), dp(2f))
+            visibility = if (upd.downloadUrl.isNotBlank()) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(4f)
+            }
+        }
+        card.addView(btnBrowserFallback)
+
         outer.addView(card)
 
         @Suppress("DEPRECATION")
@@ -4003,6 +4075,27 @@ class MainActivity : Activity() {
 
         var downloadedReadyFile: File? = null
 
+        val supportsArm64 = Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
+        val universalGhUrl = "https://github.com/Mowjiii/SeyyedVPN/releases/download/v${upd.versionName}/SeyyedVPN-Android-universal-v${upd.versionName}-code${upd.versionCode}.apk"
+
+        btnBrowserFallback.setOnClickListener {
+            val targetUrl = if (supportsArm64) upd.downloadUrl else universalGhUrl
+            if (targetUrl.isNotBlank()) {
+                try {
+                    if (vault.sessionToken.isNotBlank()) {
+                        vault.boundDeviceId = settings.deviceId
+                    }
+                    storage.saveSettings(settings)
+                    storage.saveVault(vault)
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                } catch (e: Exception) {
+                    toast("Error: ${e.message}")
+                }
+            }
+        }
+
         btnLater.setOnClickListener {
             updateDownloadJob?.cancel()
             dialog.dismiss()
@@ -4010,7 +4103,7 @@ class MainActivity : Activity() {
 
         btnDownload.setOnClickListener {
             val ready = downloadedReadyFile
-            if (ready != null && ready.exists() && ready.length() > 500_000L) {
+            if (ready != null && isValidDownloadedApk(ready)) {
                 installDownloadedApkOrRequestPerm(ready)
                 return@setOnClickListener
             }
@@ -4023,20 +4116,34 @@ class MainActivity : Activity() {
             progressTrack.visibility = View.VISIBLE
             progressFill.layoutParams = FrameLayout.LayoutParams(dp(8f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
 
-            val baseCache = externalCacheDir ?: cacheDir
-            val targetApk = File(File(baseCache, "updates"), "SeyyedVPN-v${upd.versionName}-code${upd.versionCode}.apk")
+            // Always store in internal app cacheDir/updates (ext4/f2fs) instead of externalCacheDir FUSE mount
+            // so FileProvider file descriptors never hit Android 11-16 / MIUI /Android/data permission denials.
+            val updatesDir = File(cacheDir, "updates")
+            val targetApk = File(updatesDir, "SeyyedVPN-v${upd.versionName}-code${upd.versionCode}.apk")
+            if (isValidDownloadedApk(targetApk)) {
+                downloadedReadyFile = targetApk
+                dlStatusText.setTextColor(Color.parseColor("#6EE7B7"))
+                dlStatusText.text = if (isFa) "✓ فایل آپدیت آماده است! در حال اجرای نصب‌کننده..." else "✓ Update ready! Launching installer..."
+                progressFill.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
+                btnDownload.text = if (isFa) "نصب آپدیت" else "Install Update"
+                btnDownload.isEnabled = true
+                btnLater.isEnabled = true
+                installDownloadedApkOrRequestPerm(targetApk)
+                return@setOnClickListener
+            }
+            purgeStaleUpdateFiles()
 
             updateDownloadJob?.cancel()
             updateDownloadJob = uiScope.launch {
                 try {
-                    val savedApk = BackendApi.downloadUpdateApk(upd.downloadUrl, targetApk) { pct, got, total ->
+                    val onDlProgress: (Int, Long, Long) -> Unit = { pct, got, total ->
                         uiScope.launch {
                             val gotMb = got / (1024.0 * 1024.0)
                             val totMb = if (total > 0) total / (1024.0 * 1024.0) else 0.0
                             val trackW = progressTrack.width.takeIf { it > 0 } ?: dp(260f)
                             val fillW = if (pct >= 0) ((trackW * pct) / 100).coerceAtLeast(dp(6f)) else (trackW / 2)
                             progressFill.layoutParams = FrameLayout.LayoutParams(fillW, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
-                            dlStatusText.text = if (total > 0 && pct >= 0) {
+                            val rawProgress = if (total > 0 && pct >= 0) {
                                 String.format(
                                     Locale.US,
                                     if (isFa) "در حال دانلود درون‌برنامه‌ای... %d%% (%.1f / %.1f MB)"
@@ -4053,7 +4160,26 @@ class MainActivity : Activity() {
                                     gotMb
                                 )
                             }
+                            dlStatusText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawProgress)
                         }
+                    }
+
+                    val savedApk = if (!supportsArm64) {
+                        try {
+                            BackendApi.downloadUpdateApk(universalGhUrl, targetApk, onDlProgress)
+                        } catch (_: Exception) {
+                            BackendApi.downloadUpdateApk(upd.downloadUrl, targetApk, onDlProgress)
+                        }
+                    } else {
+                        BackendApi.downloadUpdateApk(upd.downloadUrl, targetApk, onDlProgress)
+                    }
+
+                    if (!isValidDownloadedApk(savedApk)) {
+                        try { savedApk.delete() } catch (_: Exception) {}
+                        throw IllegalStateException(
+                            if (isFa) "پکیج دانلودشده با معماری یا امضای دستگاه سازگار نیست"
+                            else "Downloaded APK archive failed verification"
+                        )
                     }
 
                     downloadedReadyFile = savedApk

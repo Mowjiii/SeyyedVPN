@@ -855,8 +855,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 353
-    const val CURRENT_VERSION_NAME = "3.5.3"
+    const val CURRENT_VERSION_CODE = 354
+    const val CURRENT_VERSION_NAME = "3.5.4"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -1436,9 +1436,27 @@ object BackendApi {
                     }
                 }
 
-                if (downloaded < 500_000L) {
+                if (downloaded < 500_000L || (totalBytes > 0L && downloaded < totalBytes)) {
                     tmpFile.delete()
                     throw IllegalStateException("فایل دانلودشده ناقص است؛ مجدداً تلاش کنید / Incomplete APK download")
+                }
+
+                // Verify APK ZIP magic header (PK\x03\x04) so HTML proxy pages are never passed to PackageInstaller
+                val hasZipMagic = try {
+                    tmpFile.inputStream().use { ins ->
+                        val hdr = ByteArray(4)
+                        ins.read(hdr) == 4 &&
+                            hdr[0] == 0x50.toByte() &&
+                            hdr[1] == 0x4B.toByte() &&
+                            hdr[2] == 0x03.toByte() &&
+                            hdr[3] == 0x04.toByte()
+                    }
+                } catch (_: Exception) {
+                    false
+                }
+                if (!hasZipMagic) {
+                    tmpFile.delete()
+                    throw IllegalStateException("فایل دریافت‌شده معتبر نیست؛ مجدداً تلاش کنید / Invalid APK archive")
                 }
 
                 onProgress(100, downloaded, if (totalBytes > 0) totalBytes else downloaded)
@@ -1446,6 +1464,10 @@ object BackendApi {
                 if (!tmpFile.renameTo(destFile)) {
                     tmpFile.copyTo(destFile, overwrite = true)
                     tmpFile.delete()
+                }
+                try {
+                    destFile.setReadable(true, false)
+                } catch (_: Exception) {
                 }
                 return@withContext destFile
             } finally {
