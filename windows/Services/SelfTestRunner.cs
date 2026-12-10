@@ -109,6 +109,34 @@ public static class SelfTestRunner
                         File.WriteAllText(logPath, sb.ToString());
                         return 4;
                     }
+
+                    string xDualWarpCfg = XrayWinConfigBuilder.BuildDualBridgeWithWarpConfig(
+                        p,
+                        proxySocksPort: 19080,
+                        warpSocksPort: 19081,
+                        sampleWarpAcc,
+                        outboundInterfaceName: physNic,
+                        preResolvedServerIp: "1.2.3.4");
+                    string tmpXDual = Path.Combine(Path.GetTempPath(), $"windray_xwtest_{Guid.NewGuid():N}.json");
+                    File.WriteAllText(tmpXDual, xDualWarpCfg, utf8NoBom);
+                    using var xDualProc = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = xrayExe,
+                        Arguments = $"run -test -c \"{tmpXDual}\"",
+                        CreateNoWindow = true,
+                        UseShellExecute = false,
+                        RedirectStandardError = true,
+                        RedirectStandardOutput = true
+                    })!;
+                    string xDualErr = xDualProc.StandardError.ReadToEnd() + xDualProc.StandardOutput.ReadToEnd();
+                    xDualProc.WaitForExit();
+                    File.Delete(tmpXDual);
+                    if (xDualProc.ExitCode != 0)
+                    {
+                        sb.AppendLine($"FAILED xray dual-WARP test for {p.Name}: {xDualErr}");
+                        File.WriteAllText(logPath, sb.ToString());
+                        return 4;
+                    }
                 }
 
                 foreach (var mode in new[] { ConnectionMode.SystemProxy, ConnectionMode.Tun })
@@ -116,7 +144,9 @@ public static class SelfTestRunner
                     foreach (var warpMode in new[] { WarpRoutingMode.Off, WarpRoutingMode.Smart, WarpRoutingMode.Full })
                     {
                         var settings = new AppSettings { Mode = mode, WarpMode = warpMode, CustomWarpDomains = "custom.example.org" };
-                        int bridgePort = needsBridge ? 19080 : 0;
+                        bool useXrayDual = warpMode != WarpRoutingMode.Off && XrayWinConfigBuilder.IsXrayProtocol(p);
+                        int bridgePort = (needsBridge || useXrayDual) ? 19080 : 0;
+                        int warpSocksPort = useXrayDual ? 19081 : 0;
                         string cfg = SingBoxConfigBuilder.BuildConfigJson(
                             p,
                             settings,
@@ -124,7 +154,8 @@ public static class SelfTestRunner
                             mode == ConnectionMode.Tun ? ["1.2.3.4/32"] : null,
                             mode == ConnectionMode.Tun ? "1.2.3.4" : null,
                             mode == ConnectionMode.Tun ? physDns : null,
-                            warpMode == WarpRoutingMode.Off ? null : sampleWarpAcc);
+                            warpMode == WarpRoutingMode.Off ? null : sampleWarpAcc,
+                            xrayWarpSocksPort: warpSocksPort);
                         string tmpCfg = Path.Combine(Path.GetTempPath(), $"windray_test_{Guid.NewGuid():N}.json");
                         File.WriteAllText(tmpCfg, cfg, utf8NoBom);
 

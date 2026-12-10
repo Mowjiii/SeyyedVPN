@@ -328,7 +328,13 @@ public static class AiRadarService
 
             if (proxyPort <= 0)
             {
-                int maxAttempts = (testWithWarp && warpAccount is { IsValid: true }) ? 2 : 1;
+                bool useWarpHunter = testWithWarp && warpAccount is { IsValid: true };
+                int maxAttempts = useWarpHunter ? 4 : 1;
+                int? firstAliveAttempt = null;
+                string firstAliveIp = "";
+                string firstAliveCc = "";
+                bool firstAliveWarp = false;
+
                 for (int attempt = 0; attempt < maxAttempts; attempt++)
                 {
                     KillQuiet(tempMainProc);
@@ -345,15 +351,79 @@ public static class AiRadarService
 
                     if (proxyPort > 0)
                     {
-                        var trace = await ProbeExitTraceAsync(proxyPort, ct);
-                        if (trace.Reachable)
+                        if (useWarpHunter)
                         {
-                            reachable = true;
-                            exitIp = trace.Ip;
-                            exitCc = trace.Country;
-                            isWarpActive = trace.WarpOn;
-                            break;
+                            var traceTask = ProbeExitTraceAsync(proxyPort, ct);
+                            var cleanTask = WarpService.ProbeWarpGoogleCleanAsync(proxyPort, 4600, ct);
+                            await Task.WhenAll(traceTask, cleanTask);
+                            var trace = await traceTask;
+                            var clean = await cleanTask;
+
+                            if (trace.Reachable && clean.GoogleClean)
+                            {
+                                var cands = WarpService.BuildCandidateEndpoints(warpAccount!, profile, null);
+                                if (attempt < cands.Count)
+                                    WarpService.RememberWorkingEndpoint(profile, cands[attempt].Host, cands[attempt].Port);
+                                reachable = true;
+                                exitIp = trace.Ip;
+                                exitCc = trace.Country;
+                                isWarpActive = trace.WarpOn;
+                                break;
+                            }
+
+                            if (trace.Reachable)
+                            {
+                                if (firstAliveAttempt == null)
+                                {
+                                    firstAliveAttempt = attempt;
+                                    firstAliveIp = trace.Ip;
+                                    firstAliveCc = trace.Country;
+                                    firstAliveWarp = trace.WarpOn;
+                                }
+                                WarpService.ClearRememberedEndpoint(profile);
+                                if (attempt == maxAttempts - 1)
+                                {
+                                    reachable = true;
+                                    exitIp = trace.Ip;
+                                    exitCc = trace.Country;
+                                    isWarpActive = trace.WarpOn;
+                                    break;
+                                }
+                            }
                         }
+                        else
+                        {
+                            var trace = await ProbeExitTraceAsync(proxyPort, ct);
+                            if (trace.Reachable)
+                            {
+                                reachable = true;
+                                exitIp = trace.Ip;
+                                exitCc = trace.Country;
+                                isWarpActive = trace.WarpOn;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (!reachable && firstAliveAttempt != null)
+                {
+                    KillQuiet(tempMainProc);
+                    KillQuiet(tempBridgeProc);
+                    SecureDelete(tmpCfgMain);
+                    SecureDelete(tmpCfgBridge);
+                    var started = await StartEphemeralProxyForAuditAsync(profile, warpAccount, testWithWarp, firstAliveAttempt.Value, ct);
+                    if (started.ProxyPort > 0)
+                    {
+                        proxyPort = started.ProxyPort;
+                        tempMainProc = started.MainProc;
+                        tempBridgeProc = started.BridgeProc;
+                        tmpCfgMain = started.MainCfg;
+                        tmpCfgBridge = started.BridgeCfg;
+                        reachable = true;
+                        exitIp = firstAliveIp;
+                        exitCc = firstAliveCc;
+                        isWarpActive = firstAliveWarp;
                     }
                 }
 
@@ -961,6 +1031,47 @@ public static class AiRadarService
                     UseShellExecute = false
                 });
                 if (mainProc == null || !await WaitPortReadyAsync(mixedPort, mainProc, 2200, ct))
+                {
+                    KillQuiet(mainProc);
+                    SecureDelete(tmpMain);
+                    return (0, null, null, "", "");
+                }
+                SecureDelete(tmpMain);
+                return (mixedPort, mainProc, null, "", "");
+            }
+
+            if (testWithWarp && warpAccount is { IsValid: true } && XrayWinConfigBuilder.IsXrayProtocol(profile) && File.Exists(xrayExe))
+            {
+                var cands = WarpService.BuildCandidateEndpoints(warpAccount, profile, preIp);
+                string? xrEpHost = null;
+                int xrEpPort = 0;
+                if (cands.Count > 0)
+                {
+                    int idx = Math.Clamp(warpCandidateIndex, 0, cands.Count - 1);
+                    xrEpHost = cands[idx].Host;
+                    xrEpPort = cands[idx].Port;
+                }
+
+                string xrWarpJson = XrayWinConfigBuilder.BuildDualBridgeWithWarpConfig(
+                    profile,
+                    proxySocksPort: 0,
+                    warpSocksPort: mixedPort,
+                    warpAccount,
+                    outboundInterfaceName: physNic,
+                    preResolvedServerIp: preIp,
+                    overrideWarpHost: xrEpHost,
+                    overrideWarpPort: xrEpPort,
+                    warpInboundAsMixedHttp: true);
+                await File.WriteAllTextAsync(tmpMain, xrWarpJson, Utf8NoBom, ct);
+                mainProc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = xrayExe,
+                    Arguments = $"run -c \"{tmpMain}\"",
+                    WorkingDirectory = Path.GetDirectoryName(xrayExe) ?? "",
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                });
+                if (mainProc == null || !await WaitPortReadyAsync(mixedPort, mainProc, 2400, ct))
                 {
                     KillQuiet(mainProc);
                     SecureDelete(tmpMain);

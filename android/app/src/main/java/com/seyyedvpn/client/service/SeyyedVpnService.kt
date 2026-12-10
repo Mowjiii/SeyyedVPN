@@ -459,6 +459,8 @@ class SeyyedVpnService : VpnService() {
                 if (warpAcc != null) {
                     val mName = if (settings.warpMode == 2) "Full" else "Smart"
                     var warpVerified = false
+                    var firstAliveFallback: Pair<String, Int>? = null
+                    var lastAttemptWasAlive = false
                     val candidates = WarpManager.buildCandidateEndpoints(warpAcc, profile, preResolvedIp)
 
                     for ((idx, ep) in candidates.withIndex()) {
@@ -479,14 +481,41 @@ class SeyyedVpnService : VpnService() {
                         pfd = pair.first
                         controller = pair.second
 
-                        val probeMs = if (idx == 0) 3100 else 2500
-                        if (WarpManager.probeWarpTunnel(10809, probeMs)) {
+                        val probeMs = if (idx == 0) 4600 else 4000
+                        val probe = WarpManager.probeWarpGoogleClean(10809, probeMs)
+                        if (probe.alive && probe.googleClean) {
                             WarpManager.rememberWorkingEndpoint(profile, epHost, epPort)
-                            VpnStateBus.appendLog("[WARP] Cloudflare WARP chain verified ($mName • ${warpAcc.addressV4} via $epHost:$epPort)")
+                            VpnStateBus.appendLog("[WARP] Clean dual-stack WARP verified ($mName • Google Geo=${probe.googleCountry} via $epHost:$epPort)")
                             warpVerified = true
                             break
                         }
+                        if (probe.alive) {
+                            if (firstAliveFallback == null) firstAliveFallback = ep
+                            lastAttemptWasAlive = true
+                            WarpManager.clearRememberedEndpoint(profile)
+                            VpnStateBus.appendLog("[WARP] Endpoint $epHost:$epPort responded (Google Geo=${probe.googleCountry}); rotating to clean slice for Gemini...")
+                            continue
+                        }
+                        lastAttemptWasAlive = false
                         VpnStateBus.appendLog("[WARN] WARP handshake timed out on $epHost:$epPort via '${profile.name}'.")
+                    }
+
+                    if (!warpVerified && firstAliveFallback != null) {
+                        if (!lastAttemptWasAlive) {
+                            val fbCfg = XrayConfigBuilder.buildConfig(
+                                profile = profile,
+                                settings = settings,
+                                includeTun = true,
+                                warpAccount = warpAcc,
+                                preResolvedServerIp = preResolvedIp,
+                                overrideWarpHost = firstAliveFallback.first,
+                                overrideWarpPort = firstAliveFallback.second
+                            )
+                            val fbPair = startCoreInstance(fbCfg)
+                            pfd = fbPair.first
+                            controller = fbPair.second
+                        }
+                        warpVerified = true
                     }
 
                     // One-time self-heal in case cached WARP device key was invalidated upstream

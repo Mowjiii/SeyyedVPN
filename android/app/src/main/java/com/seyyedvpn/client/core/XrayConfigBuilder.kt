@@ -82,8 +82,8 @@ object XrayConfigBuilder {
             )
         }
         if (enableWarp && settings.warpMode == 2) {
-            dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", "UseIPv4"))
-            dnsServers.put(JSONObject().put("address", "tcp://1.0.0.1").put("queryStrategy", "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", "UseIP"))
+            dnsServers.put(JSONObject().put("address", "tcp://1.0.0.1").put("queryStrategy", "UseIP"))
         } else if (enableWarp && settings.warpMode == 1) {
             val warpDnsDomArr = JSONArray()
             smartWarpDomains.forEach { d -> warpDnsDomArr.put("domain:$d") }
@@ -91,9 +91,9 @@ object XrayConfigBuilder {
                 JSONObject()
                     .put("address", "tcp://1.1.1.1")
                     .put("domains", warpDnsDomArr)
-                    .put("queryStrategy", "UseIPv4")
+                    .put("queryStrategy", "UseIP")
             )
-            dnsServers.put(JSONObject().put("address", "tcp://$nonWarpDns").put("queryStrategy", "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", "tcp://$nonWarpDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
         } else {
             dnsServers.put(JSONObject().put("address", "tcp://$rawDns").put("queryStrategy", "UseIPv4"))
             dnsServers.put(JSONObject().put("address", "tcp://1.1.1.1").put("queryStrategy", "UseIPv4"))
@@ -101,7 +101,7 @@ object XrayConfigBuilder {
 
         val dnsObj = JSONObject()
             .put("tag", "dns-internal")
-            .put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4")
+            .put("queryStrategy", if (enableWarp || isIpv6Server) "UseIP" else "UseIPv4")
             .put("servers", dnsServers)
         if (isDomainProfileAddr && !preResolvedServerIp.isNullOrBlank()) {
             dnsObj.put("hosts", JSONObject().put(cleanProfileAddr, preResolvedServerIp.trim()))
@@ -237,29 +237,16 @@ object XrayConfigBuilder {
                 .put("outboundTag", "dns-out")
         )
 
-        // Block UDP:443 (HTTP/3 QUIC) on WARP-routed traffic so browsers & Gemini/ChatGPT apps
-        // use clean TCP:443 TLS 1.3 (HTTP/2) without 1350-byte QUIC MTU drops or connection coalescing leaks.
+        // Block UDP:443 (HTTP/3 QUIC) unconditionally when WARP is active so Chrome 131+ 2-packet post-quantum QUIC
+        // ClientHello and Gemini/ChatGPT apps always use clean TCP:443 TLS 1.3 (HTTP/2) without SNI leaks or MTU drops.
         if (enableWarp) {
-            if (settings.warpMode == 1 && smartWarpDomains.isNotEmpty()) {
-                val quicDomArr = JSONArray()
-                smartWarpDomains.forEach { d -> quicDomArr.put("domain:$d") }
-                rules.put(
-                    JSONObject()
-                        .put("type", "field")
-                        .put("network", "udp")
-                        .put("port", 443)
-                        .put("domain", quicDomArr)
-                        .put("outboundTag", "block")
-                )
-            } else {
-                rules.put(
-                    JSONObject()
-                        .put("type", "field")
-                        .put("network", "udp")
-                        .put("port", 443)
-                        .put("outboundTag", "block")
-                )
-            }
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("network", "udp")
+                    .put("port", 443)
+                    .put("outboundTag", "block")
+            )
         }
 
         if (settings.bypassLan) {
@@ -373,7 +360,7 @@ object XrayConfigBuilder {
             .put("reserved", resArr)
             .put("mtu", 1220)
             .put("noKernelTun", true)
-            .put("domainStrategy", if (host.contains(':')) "UseIP" else "UseIPv4")
+            .put("domainStrategy", if (warp.addressV6.isNotBlank()) "UseIPv6v4" else "UseIPv4")
 
         return JSONObject()
             .put("tag", "warp-out")

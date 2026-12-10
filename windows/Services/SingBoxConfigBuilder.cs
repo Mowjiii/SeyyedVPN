@@ -22,7 +22,8 @@ public static class SingBoxConfigBuilder
         string? physicalDnsIp = null,
         WarpAccountInfo? warpAccount = null,
         string? overrideWarpEndpointHost = null,
-        int overrideWarpEndpointPort = 0)
+        int overrideWarpEndpointPort = 0,
+        int xrayWarpSocksPort = 0)
     {
         string cleanProfileAddr = (profile.Address ?? "").Trim().Trim('[', ']');
         bool isDomainProfileAddr = xrayBridgeSocksPort <= 0
@@ -31,7 +32,8 @@ public static class SingBoxConfigBuilder
 
         bool usePreResolvedHost = isDomainProfileAddr && !string.IsNullOrWhiteSpace(preResolvedServerIp);
 
-        bool enableWarp = settings.WarpMode != WarpRoutingMode.Off && warpAccount is { IsValid: true };
+        bool enableWarp = settings.WarpMode != WarpRoutingMode.Off && (warpAccount is { IsValid: true } || xrayWarpSocksPort > 0);
+        bool useXrayWarpBridge = enableWarp && xrayWarpSocksPort > 0;
 
         JsonObject proxyOutbound = xrayBridgeSocksPort > 0
             ? new JsonObject
@@ -73,26 +75,39 @@ public static class SingBoxConfigBuilder
                 isDomainProfileAddr ? cleanProfileAddr : null,
                 usePreResolvedHost ? preResolvedServerIp : null,
                 physicalDnsIp,
-                enableWarp),
+                enableWarp,
+                useXrayWarpBridge),
             ["inbounds"] = BuildInbounds(settings, tunExcludeCidrs)
         };
 
-        if (enableWarp && warpAccount != null)
+        if (enableWarp && !useXrayWarpBridge && warpAccount != null)
         {
             root["endpoints"] = BuildWarpEndpoints(warpAccount, overrideWarpEndpointHost, overrideWarpEndpointPort);
         }
 
-        root["outbounds"] = new JsonArray
+        var outboundsArr = new JsonArray
         {
-            proxyOutbound,
-            new JsonObject
-            {
-                ["type"] = "direct",
-                ["tag"] = "direct",
-                ["domain_resolver"] = "dns-direct"
-            }
+            proxyOutbound
         };
-        root["route"] = BuildRoute(settings, enableWarp);
+        if (useXrayWarpBridge)
+        {
+            outboundsArr.Add(new JsonObject
+            {
+                ["type"] = "socks",
+                ["tag"] = "warp-out",
+                ["server"] = "127.0.0.1",
+                ["server_port"] = xrayWarpSocksPort,
+                ["version"] = "5"
+            });
+        }
+        outboundsArr.Add(new JsonObject
+        {
+            ["type"] = "direct",
+            ["tag"] = "direct",
+            ["domain_resolver"] = "dns-direct"
+        });
+        root["outbounds"] = outboundsArr;
+        root["route"] = BuildRoute(settings, enableWarp, useXrayWarpBridge);
         root["experimental"] = new JsonObject
         {
             ["clash_api"] = new JsonObject
@@ -230,7 +245,8 @@ public static class SingBoxConfigBuilder
         string? preResolvedHostDomain = null,
         string? preResolvedServerIp = null,
         string? physicalDnsIp = null,
-        bool enableWarp = false)
+        bool enableWarp = false,
+        bool useXrayWarpBridge = false)
     {
         string remoteServer = string.IsNullOrWhiteSpace(settings.RemoteDns) ? "8.8.8.8" : settings.RemoteDns.Trim();
         string directSetting = string.IsNullOrWhiteSpace(settings.DirectDns) ? "local" : settings.DirectDns.Trim();
@@ -339,11 +355,14 @@ public static class SingBoxConfigBuilder
             foreach (var d in WarpService.BuildSmartDomainList(settings.CustomWarpDomains))
                 warpDnsDomains.Add(d);
 
-            rules.Add(new JsonObject
+            var warpDnsRule = new JsonObject
             {
                 ["domain_suffix"] = warpDnsDomains,
                 ["server"] = "dns-warp"
-            });
+            };
+            if (useXrayWarpBridge)
+                warpDnsRule["strategy"] = "prefer_ipv6";
+            rules.Add(warpDnsRule);
         }
 
         string finalDnsTag = (enableWarp && settings.WarpMode == WarpRoutingMode.Full)
@@ -354,7 +373,7 @@ public static class SingBoxConfigBuilder
         {
             ["servers"] = servers,
             ["final"] = finalDnsTag,
-            ["strategy"] = "ipv4_only"
+            ["strategy"] = (useXrayWarpBridge && settings.WarpMode == WarpRoutingMode.Full) ? "prefer_ipv6" : "ipv4_only"
         };
 
         if (rules.Count > 0)
@@ -651,7 +670,7 @@ public static class SingBoxConfigBuilder
         };
     }
 
-    private static JsonObject BuildRoute(AppSettings settings, bool enableWarp = false)
+    private static JsonObject BuildRoute(AppSettings settings, bool enableWarp = false, bool useXrayWarpBridge = false)
     {
         var rules = new JsonArray
         {
@@ -682,31 +701,14 @@ public static class SingBoxConfigBuilder
 
         if (enableWarp)
         {
-            // Block UDP:443 (HTTP/3 QUIC) on WARP-routed traffic so browsers & AI apps
-            // immediately use clean TCP:443 TLS 1.3 (HTTP/2) without 1350-byte QUIC MTU stalls or connection coalescing leaks.
-            if (settings.WarpMode == WarpRoutingMode.Smart && smartDomainsList is { Count: > 0 })
+            // Block UDP:443 (HTTP/3 QUIC) unconditionally whenever WARP (Smart or Full) is active so Chrome 131+
+            // 2-packet ML-KEM post-quantum QUIC ClientHello NEVER slips past Smart WARP SNI rules in TUN mode!
+            rules.Add(new JsonObject
             {
-                var quicRejectDomains = new JsonArray();
-                foreach (var d in smartDomainsList)
-                    quicRejectDomains.Add(d);
-
-                rules.Add(new JsonObject
-                {
-                    ["network"] = "udp",
-                    ["port"] = 443,
-                    ["domain_suffix"] = quicRejectDomains,
-                    ["action"] = "reject"
-                });
-            }
-            else
-            {
-                rules.Add(new JsonObject
-                {
-                    ["network"] = "udp",
-                    ["port"] = 443,
-                    ["action"] = "reject"
-                });
-            }
+                ["network"] = "udp",
+                ["port"] = 443,
+                ["action"] = "reject"
+            });
         }
 
         if (settings.BypassLan)
@@ -784,7 +786,7 @@ public static class SingBoxConfigBuilder
             ["default_domain_resolver"] = new JsonObject
             {
                 ["server"] = defaultResolverTag,
-                ["strategy"] = "ipv4_only"
+                ["strategy"] = (useXrayWarpBridge && settings.WarpMode == WarpRoutingMode.Full) ? "prefer_ipv6" : "ipv4_only"
             },
             ["auto_detect_interface"] = true,
             ["final"] = finalOutbound,

@@ -133,6 +133,213 @@ public static class XrayWinConfigBuilder
         return root.ToJsonString(PrettyJson);
     }
 
+    /// <summary>
+    /// Builds a dual-inbound Xray config (or single WARP mixed inbound when proxySocksPort &lt;= 0) providing:
+    /// 1) Local SOCKS5 raw proxy bridge on proxySocksPort -> "proxy"
+    /// 2) Local SOCKS5/Mixed WARP WireGuard bridge on warpSocksPort -> "warp-out" (dialerProxy: "proxy", UseIPv6v4 dual-stack)
+    /// Using Xray's WireGuard engine with UseIPv6v4 routes Gemini/Google/ChatGPT/Claude over Cloudflare WARP's dedicated
+    /// unshared IPv6 (/128) so Google internal GeoDB (MgUcDb) never hits tainted shared IPv4 (104.28.215.x = IR),
+    /// while automatically falling back to WARP IPv4 for IPv4-only hosts (e.g. GitHub / ipify).
+    /// </summary>
+    public static string BuildDualBridgeWithWarpConfig(
+        ServerProfile p,
+        int proxySocksPort,
+        int warpSocksPort,
+        WarpAccountInfo warp,
+        string? outboundInterfaceName = null,
+        string? preResolvedServerIp = null,
+        string? overrideWarpHost = null,
+        int overrideWarpPort = 0,
+        bool warpInboundAsMixedHttp = false)
+    {
+        string cleanAddr = (p.Address ?? "").Trim().Trim('[', ']');
+        bool isDomainAddr = !string.IsNullOrWhiteSpace(cleanAddr) && !System.Net.IPAddress.TryParse(cleanAddr, out _);
+
+        string epHost = !string.IsNullOrWhiteSpace(overrideWarpHost)
+            ? overrideWarpHost.Trim().Trim('[', ']')
+            : (string.IsNullOrWhiteSpace(warp.EndpointHost) ||
+               warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal)
+                ? "188.114.98.224"
+                : warp.EndpointHost.Trim().Trim('[', ']'));
+
+        int epPort = overrideWarpPort > 0
+            ? overrideWarpPort
+            : (warp.EndpointHost.StartsWith("162.159.192.", StringComparison.Ordinal) || warp.EndpointPort <= 0
+                ? 500
+                : warp.EndpointPort);
+
+        string epFormatted = epHost.Contains(':') ? $"[{epHost}]:{epPort}" : $"{epHost}:{epPort}";
+
+        var addrArr = new JsonArray(warp.AddressV4.Contains('/') ? warp.AddressV4.Trim() : $"{warp.AddressV4.Trim()}/32");
+        if (!string.IsNullOrWhiteSpace(warp.AddressV6))
+        {
+            string rawV6 = warp.AddressV6.Trim();
+            addrArr.Add(rawV6.Contains('/') ? rawV6 : $"{rawV6}/128");
+        }
+
+        var resArr = warp.Reserved is { Length: >= 3 }
+            ? new JsonArray(warp.Reserved[0], warp.Reserved[1], warp.Reserved[2])
+            : new JsonArray(0, 0, 0);
+
+        var warpOb = new JsonObject
+        {
+            ["tag"] = "warp-out",
+            ["protocol"] = "wireguard",
+            ["settings"] = new JsonObject
+            {
+                ["secretKey"] = warp.PrivateKey,
+                ["address"] = addrArr,
+                ["peers"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["publicKey"] = warp.PeerPublicKey,
+                        ["endpoint"] = epFormatted,
+                        ["keepAlive"] = 25
+                    }
+                },
+                ["reserved"] = resArr,
+                ["mtu"] = 1220,
+                ["noKernelTun"] = true,
+                ["domainStrategy"] = string.IsNullOrWhiteSpace(warp.AddressV6) ? "UseIPv4" : "UseIPv6v4"
+            },
+            ["streamSettings"] = new JsonObject
+            {
+                ["sockopt"] = new JsonObject
+                {
+                    ["dialerProxy"] = "proxy"
+                }
+            }
+        };
+
+        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr);
+        var directOb = new JsonObject
+        {
+            ["protocol"] = "freedom",
+            ["tag"] = "direct"
+        };
+        if (!string.IsNullOrWhiteSpace(outboundInterfaceName))
+        {
+            directOb["streamSettings"] = new JsonObject
+            {
+                ["sockopt"] = new JsonObject { ["interface"] = outboundInterfaceName }
+            };
+        }
+
+        var inbounds = new JsonArray();
+        var rules = new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "field",
+                ["inboundTag"] = new JsonArray("dns-internal"),
+                ["ip"] = new JsonArray("8.8.4.4/32"),
+                ["outboundTag"] = "direct"
+            },
+            new JsonObject
+            {
+                ["type"] = "field",
+                ["inboundTag"] = new JsonArray("dns-internal"),
+                ["outboundTag"] = "warp-out"
+            }
+        };
+
+        if (proxySocksPort > 0)
+        {
+            inbounds.Add(new JsonObject
+            {
+                ["tag"] = "in-proxy",
+                ["port"] = proxySocksPort,
+                ["listen"] = "127.0.0.1",
+                ["protocol"] = "socks",
+                ["settings"] = new JsonObject
+                {
+                    ["auth"] = "noauth",
+                    ["udp"] = true,
+                    ["ip"] = "127.0.0.1"
+                }
+            });
+            rules.Add(new JsonObject
+            {
+                ["type"] = "field",
+                ["inboundTag"] = new JsonArray("in-proxy"),
+                ["outboundTag"] = "proxy"
+            });
+        }
+
+        var warpIn = new JsonObject
+        {
+            ["tag"] = "in-warp",
+            ["port"] = warpSocksPort,
+            ["listen"] = "127.0.0.1",
+            ["protocol"] = warpInboundAsMixedHttp ? "mixed" : "socks",
+            ["sniffing"] = new JsonObject
+            {
+                ["enabled"] = true,
+                ["routeOnly"] = false,
+                ["destOverride"] = new JsonArray("http", "tls")
+            }
+        };
+        if (!warpInboundAsMixedHttp)
+        {
+            warpIn["settings"] = new JsonObject
+            {
+                ["auth"] = "noauth",
+                ["udp"] = true,
+                ["ip"] = "127.0.0.1"
+            };
+        }
+        inbounds.Add(warpIn);
+        rules.Add(new JsonObject
+        {
+            ["type"] = "field",
+            ["inboundTag"] = new JsonArray("in-warp"),
+            ["outboundTag"] = "warp-out"
+        });
+
+        var dnsServers = new JsonArray();
+        if (isDomainAddr && string.IsNullOrWhiteSpace(preResolvedServerIp))
+        {
+            dnsServers.Add(new JsonObject
+            {
+                ["address"] = "8.8.4.4",
+                ["domains"] = new JsonArray($"full:{cleanAddr}"),
+                ["queryStrategy"] = "UseIP"
+            });
+        }
+        dnsServers.Add("tcp://1.1.1.1");
+        dnsServers.Add("tcp://1.0.0.1");
+
+        var dnsObj = new JsonObject
+        {
+            ["tag"] = "dns-internal",
+            ["queryStrategy"] = "UseIP",
+            ["servers"] = dnsServers
+        };
+        if (!string.IsNullOrWhiteSpace(preResolvedServerIp) && isDomainAddr)
+        {
+            dnsObj["hosts"] = new JsonObject
+            {
+                [cleanAddr] = preResolvedServerIp.Trim()
+            };
+        }
+
+        var root = new JsonObject
+        {
+            ["log"] = new JsonObject { ["loglevel"] = "warning" },
+            ["dns"] = dnsObj,
+            ["inbounds"] = inbounds,
+            ["outbounds"] = new JsonArray { warpOb, proxyOb, directOb },
+            ["routing"] = new JsonObject
+            {
+                ["domainStrategy"] = "AsIs",
+                ["rules"] = rules
+            }
+        };
+
+        return root.ToJsonString(PrettyJson);
+    }
+
     public static string BuildBatchPingConfig(
         IReadOnlyList<(ServerProfile Profile, int Port)> items,
         string? outboundInterfaceName = null)

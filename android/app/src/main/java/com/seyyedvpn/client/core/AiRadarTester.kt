@@ -124,20 +124,26 @@ object AiRadarTester {
 
                 if (!useActiveConnectedProxy) {
                     val preIp = ResilientDnsHttps.resolveServerBootstrapIp(profile.address)
-                    val warpCandidates = if (testWithWarp && warpAccount != null && warpAccount.isValid) {
-                        WarpManager.buildCandidateEndpoints(warpAccount, profile, preIp).take(2).ifEmpty {
-                            listOf("188.114.98.224" to 500, "188.114.98.224" to 2408)
+                    val useWarpHunter = testWithWarp && warpAccount != null && warpAccount.isValid
+                    val warpCandidates = if (useWarpHunter) {
+                        WarpManager.buildCandidateEndpoints(warpAccount!!, profile, preIp).take(4).ifEmpty {
+                            listOf("188.114.98.224" to 500, "188.114.96.192" to 1701, "188.114.97.224" to 854, "162.159.195.1" to 2408)
                         }
                     } else {
                         listOf("" to 0)
                     }
 
-                    for ((candHost, candPort) in warpCandidates) {
+                    var firstAliveEp: Pair<String, Int>? = null
+                    var firstAliveTrace: TraceInfo? = null
+                    var lastWasAlive = false
+
+                    for ((idx, ep) in warpCandidates.withIndex()) {
+                        val (candHost, candPort) = ep
                         val tempHttp = ServerSocket(0).use { it.localPort }
                         val tempSocks = ServerSocket(0).use { it.localPort }
                         proxyPort = tempHttp
 
-                        val cfgJson = if (testWithWarp && warpAccount != null && warpAccount.isValid) {
+                        val cfgJson = if (useWarpHunter) {
                             val tempSettings = settings.copy(warpMode = 2, bypassIran = false)
                             XrayConfigBuilder.buildConfig(
                                 profile = profile,
@@ -160,14 +166,76 @@ object AiRadarTester {
                         } catch (_: Exception) {}
                         ctrl.startLoop(cfgJson, 0)
                         if (ctrl.isRunning && waitForLocalPort(tempHttp, 1600L)) {
-                            val (tReach, tIp, tCc, tWarp) = probeExitTrace(proxyPort)
-                            if (tReach) {
-                                reachable = true
-                                exitIp = tIp
-                                exitCc = tCc
-                                warpOn = tWarp
-                                break
+                            if (useWarpHunter) {
+                                val (trace, cleanProbe) = coroutineScope {
+                                    val tDef = async { probeExitTrace(proxyPort) }
+                                    val cDef = async { WarpManager.probeWarpGoogleClean(proxyPort, 4500) }
+                                    tDef.await() to cDef.await()
+                                }
+                                if (trace.reachable && cleanProbe.googleClean) {
+                                    WarpManager.rememberWorkingEndpoint(profile, candHost, candPort)
+                                    reachable = true
+                                    exitIp = trace.ip
+                                    exitCc = trace.country
+                                    warpOn = trace.warpOn
+                                    break
+                                }
+                                if (trace.reachable) {
+                                    if (firstAliveEp == null) {
+                                        firstAliveEp = ep
+                                        firstAliveTrace = trace
+                                    }
+                                    lastWasAlive = true
+                                    WarpManager.clearRememberedEndpoint(profile)
+                                    if (idx == warpCandidates.lastIndex) {
+                                        reachable = true
+                                        exitIp = trace.ip
+                                        exitCc = trace.country
+                                        warpOn = trace.warpOn
+                                        break
+                                    }
+                                    continue
+                                }
+                                lastWasAlive = false
+                            } else {
+                                val trace = probeExitTrace(proxyPort)
+                                if (trace.reachable) {
+                                    reachable = true
+                                    exitIp = trace.ip
+                                    exitCc = trace.country
+                                    warpOn = trace.warpOn
+                                    break
+                                }
                             }
+                        } else {
+                            lastWasAlive = false
+                        }
+                    }
+
+                    if (!reachable && useWarpHunter && firstAliveEp != null && firstAliveTrace != null && !lastWasAlive) {
+                        val tempHttp = ServerSocket(0).use { it.localPort }
+                        val tempSocks = ServerSocket(0).use { it.localPort }
+                        proxyPort = tempHttp
+                        val tempSettings = settings.copy(warpMode = 2, bypassIran = false)
+                        val fbJson = XrayConfigBuilder.buildConfig(
+                            profile = profile,
+                            settings = tempSettings,
+                            includeTun = false,
+                            socksPort = tempSocks,
+                            httpPort = tempHttp,
+                            warpAccount = warpAccount,
+                            preResolvedServerIp = preIp,
+                            overrideWarpHost = firstAliveEp.first,
+                            overrideWarpPort = firstAliveEp.second
+                        )
+                        ctrl = getOrCreateController()
+                        try { if (ctrl.isRunning) ctrl.stopLoop() } catch (_: Exception) {}
+                        ctrl.startLoop(fbJson, 0)
+                        if (ctrl.isRunning && waitForLocalPort(tempHttp, 1600L)) {
+                            reachable = true
+                            exitIp = firstAliveTrace.ip
+                            exitCc = firstAliveTrace.country
+                            warpOn = firstAliveTrace.warpOn
                         }
                     }
 

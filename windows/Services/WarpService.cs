@@ -41,12 +41,24 @@ public static class WarpService
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Host, int Port)> WorkingEndpointCache =
         new(StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> BlockedGoogleRegions = new(StringComparer.OrdinalIgnoreCase)
+        { "IR", "RU", "CN", "HK", "MO", "KP", "SY", "CU", "BY" };
+
     public static void RememberWorkingEndpoint(ServerProfile profile, string host, int port)
     {
         string key = $"{profile.Address}:{profile.Port}".Trim();
         if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(host) && port > 0)
         {
             WorkingEndpointCache[key] = (host.Trim().Trim('[', ']'), port);
+        }
+    }
+
+    public static void ClearRememberedEndpoint(ServerProfile profile)
+    {
+        string key = $"{profile.Address}:{profile.Port}".Trim();
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            WorkingEndpointCache.TryRemove(key, out _);
         }
     }
 
@@ -67,7 +79,7 @@ public static class WarpService
         ServerProfile profile,
         string? preResolvedIp)
     {
-        var list = new List<(string Host, int Port)>(6);
+        var list = new List<(string Host, int Port)>(8);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         void Add(string h, int p)
@@ -97,17 +109,101 @@ public static class WarpService
             // Cloudflare WARP's official IPv6 endpoints handshake directly over the VPS's native IPv6 interface!
             Add("2606:4700:d0::a29f:c001", 2408);
             Add("2606:4700:d0::a29f:c002", 500);
+            Add("2606:4700:d0::a29f:c101", 1701);
             Add(accHost, accPort);
         }
         else
         {
+            // Multiple distinct Cloudflare Anycast / ECMP worker slices so if one slice's egress range is geo-tainted
+            // in Google's internal MgUcDb (e.g. IR/RU), the Clean-Geo Hunter automatically locks onto a clean US/EU slice!
             Add(accHost, accPort);
-            Add("188.114.98.224", 2408);
+            Add("188.114.96.192", 1701);
+            Add("188.114.97.224", 854);
+            Add("162.159.195.1", 2408);
             // Fallback in case an IPv4 front relay (e.g. Iran tunnel) forwards to an IPv6-only upstream exit VPS!
             Add("2606:4700:d0::a29f:c001", 2408);
         }
 
-        return list.Take(3).ToList();
+        return list.Take(5).ToList();
+    }
+
+    /// <summary>
+    /// Verifies BOTH WARP WireGuard tunnel liveness AND Google internal GeoDB (MgUcDb) cleanliness so Gemini never
+    /// hits an Anycast ECMP slice flagged as "IR" in Google's proprietary GeoDB!
+    /// </summary>
+    public static async Task<(bool Alive, bool GoogleClean, string GoogleCountry)> ProbeWarpGoogleCleanAsync(
+        int localMixedPort,
+        int timeoutMs = 4800,
+        CancellationToken ct = default)
+    {
+        if (localMixedPort <= 0) return (false, false, "");
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeoutMs);
+
+        try
+        {
+            using var handler = new System.Net.Http.SocketsHttpHandler
+            {
+                Proxy = new System.Net.WebProxy($"http://127.0.0.1:{localMixedPort}"),
+                UseProxy = true,
+                AllowAutoRedirect = false,
+                AutomaticDecompression = System.Net.DecompressionMethods.All,
+                ConnectTimeout = TimeSpan.FromMilliseconds(timeoutMs),
+                PooledConnectionLifetime = TimeSpan.FromSeconds(5)
+            };
+            using var client = new System.Net.Http.HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromMilliseconds(timeoutMs)
+            };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+            client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
+
+            var aliveTask = ProbeWarpTunnelAsync(localMixedPort, Math.Min(timeoutMs, 3600), cts.Token);
+            var googleTask = Task.Run(async () =>
+            {
+                try
+                {
+                    using var resp = await client.GetAsync("https://www.google.com/webhp?hl=en", cts.Token);
+                    int code = (int)resp.StatusCode;
+                    string loc = resp.Headers.Location?.ToString() ?? "";
+                    if (loc.Contains("/sorry", StringComparison.OrdinalIgnoreCase))
+                        return (HttpOk: true, Country: "SORRY");
+
+                    if (code is >= 200 and < 300)
+                    {
+                        string html = await resp.Content.ReadAsStringAsync(cts.Token);
+                        if (html.Length > 380_000) html = html[..380_000];
+                        var m1 = System.Text.RegularExpressions.Regex.Match(html, @"""MgUcDb""\s*:\s*""([A-Za-z]{2})""");
+                        if (m1.Success)
+                            return (HttpOk: true, Country: m1.Groups[1].Value.ToUpperInvariant());
+
+                        var m2 = System.Text.RegularExpressions.Regex.Match(html, @"""[a-z]{2}_([A-Z]{2})""\s*,\s*""[A-Za-z0-9_]+""\s*:\s*""([A-Z]{2})""");
+                        if (m2.Success && string.Equals(m2.Groups[1].Value, m2.Groups[2].Value, StringComparison.OrdinalIgnoreCase))
+                            return (HttpOk: true, Country: m2.Groups[1].Value.ToUpperInvariant());
+
+                        return (HttpOk: true, Country: "");
+                    }
+                }
+                catch { }
+                return (HttpOk: false, Country: "");
+            }, cts.Token);
+
+            await Task.WhenAll(aliveTask, googleTask);
+            var (httpOk, cc) = await googleTask;
+            bool alive = (await aliveTask) || httpOk;
+            if (!alive)
+                return (false, false, "");
+
+            bool googleClean = !string.IsNullOrEmpty(cc) &&
+                               !cc.Equals("SORRY", StringComparison.OrdinalIgnoreCase) &&
+                               !BlockedGoogleRegions.Contains(cc);
+            return (true, googleClean, cc);
+        }
+        catch
+        {
+            return (false, false, "");
+        }
     }
 
     /// <summary>

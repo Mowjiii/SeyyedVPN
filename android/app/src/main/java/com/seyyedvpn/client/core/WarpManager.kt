@@ -27,11 +27,28 @@ object WarpManager {
     private val CURVE_A24: BigInteger = BigInteger.valueOf(121665L)
     private val workingEndpointCache = ConcurrentHashMap<String, Pair<String, Int>>()
 
+    private val blockedGoogleRegions = setOf("IR", "RU", "CN", "HK", "MO", "KP", "SY", "CU", "BY")
+    private val googleMgUcDbPattern = java.util.regex.Pattern.compile("\"MgUcDb\"\\s*:\\s*\"([A-Za-z]{2})\"")
+    private val googleLocalePairPattern = java.util.regex.Pattern.compile("\"[a-z]{2}_([A-Z]{2})\"\\s*,\\s*\"[A-Za-z0-9_]+\"\\s*:\\s*\"([A-Z]{2})\"")
+
+    data class WarpGoogleProbeResult(
+        val alive: Boolean,
+        val googleClean: Boolean,
+        val googleCountry: String
+    )
+
     fun rememberWorkingEndpoint(profile: ServerProfile, host: String, port: Int) {
         val key = "${profile.address.trim()}:${profile.port}".lowercase()
         val cleanH = host.trim().trim('[', ']')
         if (key.isNotBlank() && cleanH.isNotBlank() && port > 0) {
             workingEndpointCache[key] = cleanH to port
+        }
+    }
+
+    fun clearRememberedEndpoint(profile: ServerProfile) {
+        val key = "${profile.address.trim()}:${profile.port}".lowercase()
+        if (key.isNotBlank()) {
+            workingEndpointCache.remove(key)
         }
     }
 
@@ -47,7 +64,7 @@ object WarpManager {
         profile: ServerProfile,
         preResolvedIp: String?
     ): List<Pair<String, Int>> {
-        val list = ArrayList<Pair<String, Int>>(5)
+        val list = ArrayList<Pair<String, Int>>(6)
         val seen = HashSet<String>()
 
         fun add(h: String, p: Int) {
@@ -71,16 +88,106 @@ object WarpManager {
             // IPv6-only VPSes (e.g. Hetzner Cloud IPv6) have NO outbound IPv4 interface; use official Cloudflare WARP IPv6 endpoints first!
             add("2606:4700:d0::a29f:c001", 2408)
             add("2606:4700:d0::a29f:c002", 500)
+            add("2606:4700:d0::a29f:c101", 1701)
             add(accHost, accPort)
         } else {
+            // Distinct Cloudflare Anycast ECMP worker slices so Clean-Geo Hunter locks onto a slice verified non-IR in Google MgUcDb!
             add(accHost, accPort)
-            add("188.114.98.224", 2408)
+            add("188.114.96.192", 1701)
+            add("188.114.97.224", 854)
+            add("162.159.195.1", 2408)
             // Fallback in case an IPv4 front relay exits on an IPv6-only upstream foreign VPS!
             add("2606:4700:d0::a29f:c001", 2408)
         }
 
-        return list.take(3)
+        return list.take(5)
     }
+
+    /**
+     * Verifies BOTH WARP WireGuard tunnel liveness AND Google internal GeoDB (MgUcDb) cleanliness
+     * so Gemini never hits an Anycast ECMP slice flagged as "IR" in Google's proprietary GeoDB!
+     */
+    suspend fun probeWarpGoogleClean(localHttpProxyPort: Int = 10809, timeoutMs: Int = 4600): WarpGoogleProbeResult =
+        withContext(Dispatchers.IO) {
+            if (localHttpProxyPort <= 0) return@withContext WarpGoogleProbeResult(false, false, "")
+            val proxy = java.net.Proxy(
+                java.net.Proxy.Type.HTTP,
+                java.net.InetSocketAddress("127.0.0.1", localHttpProxyPort)
+            )
+
+            fun checkGoogleGeo(): Pair<Boolean, String> {
+                var c: HttpURLConnection? = null
+                return try {
+                    c = (java.net.URL("https://www.google.com/webhp?hl=en").openConnection(proxy) as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = timeoutMs
+                        readTimeout = timeoutMs
+                        instanceFollowRedirects = false
+                        setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                        )
+                        setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                        setRequestProperty("Accept-Encoding", "gzip")
+                    }
+                    val code = c.responseCode
+                    val loc = c.getHeaderField("Location").orEmpty()
+                    if (loc.contains("/sorry", ignoreCase = true)) {
+                        return true to "SORRY"
+                    }
+                    if (code in 200..299) {
+                        val enc = c.contentEncoding.orEmpty()
+                        val rawStream = c.inputStream
+                        val decoded = if (enc.contains("gzip", ignoreCase = true)) {
+                            try { java.util.zip.GZIPInputStream(rawStream) } catch (_: Exception) { rawStream }
+                        } else rawStream
+                        val maxChars = 360_000
+                        val html = decoded.bufferedReader().use { reader ->
+                            val sb = StringBuilder(32768)
+                            val buf = CharArray(4096)
+                            while (sb.length < maxChars) {
+                                val toRead = minOf(buf.size, maxChars - sb.length)
+                                val n = reader.read(buf, 0, toRead)
+                                if (n <= 0) break
+                                sb.append(buf, 0, n)
+                            }
+                            sb.toString()
+                        }
+                        val m1 = googleMgUcDbPattern.matcher(html)
+                        if (m1.find()) {
+                            return true to (m1.group(1)?.uppercase() ?: "")
+                        }
+                        val m2 = googleLocalePairPattern.matcher(html)
+                        if (m2.find()) {
+                            val c1 = m2.group(1)?.uppercase() ?: ""
+                            val c2 = m2.group(2)?.uppercase() ?: ""
+                            if (c1.isNotEmpty() && c1 == c2) return true to c1
+                        }
+                        return true to ""
+                    }
+                    false to ""
+                } catch (_: Exception) {
+                    false to ""
+                } finally {
+                    try { c?.disconnect() } catch (_: Exception) {}
+                }
+            }
+
+            coroutineScope {
+                val aliveJob = async { probeWarpTunnel(localHttpProxyPort, minOf(timeoutMs, 3500)) }
+                val geoJob = async { checkGoogleGeo() }
+                val (httpOk, cc) = geoJob.await()
+                val alive = aliveJob.await() || httpOk
+                if (!alive) {
+                    WarpGoogleProbeResult(false, false, "")
+                } else {
+                    val clean = cc.isNotEmpty() &&
+                        !cc.equals("SORRY", ignoreCase = true) &&
+                        !blockedGoogleRegions.contains(cc.uppercase())
+                    WarpGoogleProbeResult(true, clean, cc)
+                }
+            }
+        }
 
     /**
      * Verifies live end-to-end WARP WireGuard-over-VLESS reachability via local HTTP proxy 127.0.0.1:10809.

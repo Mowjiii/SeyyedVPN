@@ -269,6 +269,8 @@ public partial class CoreProcessService : IDisposable
 
         var candidates = WarpService.BuildCandidateEndpoints(warpAccount, profile, preResolvedIp);
         string lastErr = "";
+        (string Host, int Port)? firstAliveFallback = null;
+        bool lastAttemptWasAlive = false;
 
         for (int idx = 0; idx < candidates.Count; idx++)
         {
@@ -276,7 +278,9 @@ public partial class CoreProcessService : IDisposable
             var (epHost, epPort) = candidates[idx];
             if (idx > 0)
             {
-                statusCallback?.Invoke($"WARP FAILOVER ({idx + 1}/{candidates.Count})...");
+                statusCallback?.Invoke(settings.Language == "fa"
+                    ? $"☁ بهینه‌سازی مسیر وارپ ({idx + 1}/{candidates.Count})..."
+                    : $"WARP SLICE ({idx + 1}/{candidates.Count})...");
                 EmitLog($"[WARP] Switching endpoint to {epHost}:{epPort} for '{profile.Name}'...");
             }
 
@@ -286,21 +290,53 @@ public partial class CoreProcessService : IDisposable
 
             if (!started)
             {
+                lastAttemptWasAlive = false;
                 lastErr = err;
                 continue;
             }
 
-            int probeMs = idx == 0 ? 3100 : 2500;
-            bool warpOk = await WarpService.ProbeWarpTunnelAsync(settings.MixedPort, probeMs, ct);
-            if (warpOk)
+            int probeMs = idx == 0 ? 4800 : 4200;
+            var (warpOk, googleClean, googleCc) = await WarpService.ProbeWarpGoogleCleanAsync(settings.MixedPort, probeMs, ct);
+            if (warpOk && googleClean)
             {
                 WarpService.RememberWorkingEndpoint(profile, epHost, epPort);
                 ActiveWarpEndpoint = $"{epHost}:{epPort}";
-                EmitLog($"[WARP] Tunnel verified OK via {epHost}:{epPort}");
+                EmitLog($"[WARP] Clean dual-stack WARP verified via {epHost}:{epPort} (Google Geo: {googleCc})");
                 return (true, "");
             }
 
+            if (warpOk)
+            {
+                firstAliveFallback ??= (epHost, epPort);
+                lastAttemptWasAlive = true;
+                WarpService.ClearRememberedEndpoint(profile);
+                EmitLog($"[WARP] Endpoint {epHost}:{epPort} responded (Google Geo={googleCc}); rotating to clean slice for Gemini...");
+                continue;
+            }
+
+            lastAttemptWasAlive = false;
             EmitLog($"[WARN] WARP handshake timed out on {epHost}:{epPort} via '{profile.Name}'.");
+        }
+
+        if (firstAliveFallback != null)
+        {
+            if (!lastAttemptWasAlive)
+            {
+                ct.ThrowIfCancellationRequested();
+                var (fbStarted, _) = await LaunchCoreOnceAsync(
+                    profile, settings, physNic, physDns, preResolvedIp, tunExcludeCidrs,
+                    warpAccount, firstAliveFallback.Value.Host, firstAliveFallback.Value.Port, ct);
+                if (fbStarted)
+                {
+                    ActiveWarpEndpoint = $"{firstAliveFallback.Value.Host}:{firstAliveFallback.Value.Port}";
+                    return (true, "");
+                }
+            }
+            else
+            {
+                ActiveWarpEndpoint = $"{firstAliveFallback.Value.Host}:{firstAliveFallback.Value.Port}";
+                return (true, "");
+            }
         }
 
         // All WireGuard UDP endpoints failed handshake. Check if the outer VLESS/VMess server itself is alive directly:
@@ -343,8 +379,36 @@ public partial class CoreProcessService : IDisposable
         await StopAsync();
 
         int xrayBridgePort = 0;
+        int xrayWarpPort = 0;
         string ephemeralXrayCfg = "";
-        if (XrayWinConfigBuilder.NeedsXrayBridge(profile) && File.Exists(XrayExePath))
+        bool useXrayDualWarp = warpAccount is { IsValid: true } &&
+                               settings.WarpMode != WarpRoutingMode.Off &&
+                               XrayWinConfigBuilder.IsXrayProtocol(profile) &&
+                               File.Exists(XrayExePath);
+
+        if (useXrayDualWarp)
+        {
+            xrayBridgePort = FindFreeLocalPort(16100, exclude: settings.MixedPort);
+            if (xrayBridgePort == settings.ClashApiPort)
+                xrayBridgePort = FindFreeLocalPort(16200, exclude: settings.ClashApiPort);
+
+            xrayWarpPort = FindFreeLocalPort(xrayBridgePort + 1, exclude: settings.MixedPort);
+            if (xrayWarpPort == settings.ClashApiPort || xrayWarpPort == xrayBridgePort)
+                xrayWarpPort = FindFreeLocalPort(16350, exclude: xrayBridgePort);
+
+            string xrayJson = XrayWinConfigBuilder.BuildDualBridgeWithWarpConfig(
+                profile,
+                xrayBridgePort,
+                xrayWarpPort,
+                warpAccount!,
+                outboundInterfaceName: settings.Mode == ConnectionMode.Tun ? physNic : null,
+                preResolvedServerIp: preResolvedIp,
+                overrideWarpHost: overrideWarpHost,
+                overrideWarpPort: overrideWarpPort);
+            ephemeralXrayCfg = Path.Combine(Path.GetTempPath(), $"~svpn_xr_{Guid.NewGuid():N}.json");
+            await File.WriteAllTextAsync(ephemeralXrayCfg, xrayJson, Utf8NoBom, ct);
+        }
+        else if (XrayWinConfigBuilder.NeedsXrayBridge(profile) && File.Exists(XrayExePath))
         {
             xrayBridgePort = FindFreeLocalPort(16100, exclude: settings.MixedPort);
             if (xrayBridgePort == settings.ClashApiPort)
@@ -369,7 +433,8 @@ public partial class CoreProcessService : IDisposable
             physDns,
             warpAccount,
             overrideWarpHost,
-            overrideWarpPort);
+            overrideWarpPort,
+            xrayWarpSocksPort: xrayWarpPort);
         string ephemeralCfg = Path.Combine(Path.GetTempPath(), $"~svpn_{Guid.NewGuid():N}.tmp");
         await File.WriteAllTextAsync(ephemeralCfg, configJson, Utf8NoBom, ct);
 
