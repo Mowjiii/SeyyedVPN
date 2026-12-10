@@ -199,6 +199,7 @@ public partial class MainWindow : Window
 
         ServersListBox.ItemsSource = _visibleProfiles;
         SubsListBox.ItemsSource = _externalSubs;
+        TunAppsItemsControl.ItemsSource = _visibleTunProcesses;
 
         foreach (var es in _vault.ExternalSubscriptions)
             _externalSubs.Add(es);
@@ -502,12 +503,14 @@ public partial class MainWindow : Window
         ApplyUsageAnalyticsLocalization();
         ApplySubUsersLocalization();
         MenuSubUsersLbl.Text = CleanNavTitle(T("MenuSubUsers"));
+        MenuTunAppsLbl.Text = CleanNavTitle(T("MenuTunApps"));
         MenuLogsLbl.Text = CleanNavTitle(T("MenuLogs"));
         MenuSpeedTestLbl.Text = CleanNavTitle(T("MenuSpeedTest"));
         MenuSettingsLbl.Text = CleanNavTitle(T("MenuSettings"));
         MenuTutorialLbl.Text = CleanNavTitle(T("MenuTutorial"));
         MenuCheckUpdateLbl.Text = isFa ? "بررسی آپدیت" : "Check Update";
         MenuLogoutLbl.Text = CleanNavTitle(T("MenuLogout"));
+        ApplyTunAppsLocalization();
         if (!_isConnected)
         {
             DownSpeedText.Text = UiDigitLocalizer.Digits("0.0 KB/s");
@@ -3269,6 +3272,8 @@ public partial class MainWindow : Window
             ModeTunText.Foreground = Brushes.White;
             ModeProxyPill.Background = Brushes.Transparent;
             ModeProxyText.Foreground = secText;
+            if (TunAppsQuickHomePill != null)
+                TunAppsQuickHomePill.Visibility = Visibility.Visible;
         }
         else
         {
@@ -3276,7 +3281,12 @@ public partial class MainWindow : Window
             ModeProxyText.Foreground = Brushes.White;
             ModeTunPill.Background = Brushes.Transparent;
             ModeTunText.Foreground = secText;
+            if (TunAppsQuickHomePill != null)
+                TunAppsQuickHomePill.Visibility = Visibility.Collapsed;
         }
+        UpdateTunAppsQuickBadgeUi();
+        if (TunAppsModeBanner != null)
+            TunAppsModeBanner.Visibility = _settings.Mode == ConnectionMode.Tun ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateBypassIranUi()
@@ -3495,7 +3505,8 @@ public partial class MainWindow : Window
         "Usage" => 3,
         "SubUsers" => 4,
         "Subs" => 5,
-        "Logs" => 6,
+        "TunApps" => 6,
+        "Logs" => 7,
         _ => 0
     };
 
@@ -3506,6 +3517,7 @@ public partial class MainWindow : Window
         "Usage" => UsageAnalyticsPanel,
         "SubUsers" => SubUsersPanel,
         "Subs" => SubscriptionsPanel,
+        "TunApps" => TunAppsPanel,
         "Logs" => LogsPanel,
         _ => HomeViewGrid
     };
@@ -3585,6 +3597,7 @@ public partial class MainWindow : Window
         SetNavRow(MenuUsageAnalyticsBtn, MenuUsageActiveBar, MenuUsageLbl, tab == "Usage");
         SetNavRow(MenuSubUsersBtn, MenuSubUsersActiveBar, MenuSubUsersLbl, tab == "SubUsers");
         SetNavRow(MenuExtSubsBtn, MenuExtSubsActiveBar, MenuExtSubsLbl, tab == "Subs");
+        SetNavRow(MenuTunAppsBtn, MenuTunAppsActiveBar, MenuTunAppsLbl, tab == "TunApps");
         SetNavRow(MenuLogsBtn, MenuLogsActiveBar, MenuLogsLbl, tab == "Logs");
     }
 
@@ -3599,6 +3612,7 @@ public partial class MainWindow : Window
         ResetStageElement(UsageAnalyticsPanel);
         ResetStageElement(SubUsersPanel);
         ResetStageElement(SubscriptionsPanel);
+        ResetStageElement(TunAppsPanel);
         ResetStageElement(LogsPanel);
 
         HomeViewGrid.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
@@ -3607,7 +3621,10 @@ public partial class MainWindow : Window
         UsageAnalyticsPanel.Visibility = tab == "Usage" ? Visibility.Visible : Visibility.Collapsed;
         SubUsersPanel.Visibility = tab == "SubUsers" ? Visibility.Visible : Visibility.Collapsed;
         SubscriptionsPanel.Visibility = tab == "Subs" ? Visibility.Visible : Visibility.Collapsed;
+        TunAppsPanel.Visibility = tab == "TunApps" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = tab == "Logs" ? Visibility.Visible : Visibility.Collapsed;
+
+        SetTunAppsLivePollingActive(tab == "TunApps");
 
         if (LocationsPanel.Visibility == Visibility.Visible)
         {
@@ -3634,6 +3651,10 @@ public partial class MainWindow : Window
         else if (tab == "SubUsers")
         {
             _ = LoadSubUsersOverviewAsync();
+        }
+        else if (tab == "TunApps")
+        {
+            _ = RefreshTunAppsSnapshotAsync(fullRebuild: true);
         }
 
         if (tab == "Logs")
@@ -3678,7 +3699,7 @@ public partial class MainWindow : Window
 
         UpdateTabButtonsStyle(targetTab);
 
-        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubUsersPanel, SubscriptionsPanel, LogsPanel })
+        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubUsersPanel, SubscriptionsPanel, TunAppsPanel, LogsPanel })
         {
             if (!ReferenceEquals(p, outPanel) && !ReferenceEquals(p, inPanel))
             {
@@ -3686,6 +3707,8 @@ public partial class MainWindow : Window
                 ResetStageElement(p);
             }
         }
+
+        SetTunAppsLivePollingActive(nextGroup == "TunApps");
 
         if (nextGroup == "Servers")
         {
@@ -3704,6 +3727,10 @@ public partial class MainWindow : Window
         else if (nextGroup == "SubUsers")
         {
             _ = LoadSubUsersOverviewAsync();
+        }
+        else if (nextGroup == "TunApps")
+        {
+            _ = RefreshTunAppsSnapshotAsync(fullRebuild: true);
         }
         else if (nextGroup == "Logs")
         {
@@ -8047,6 +8074,308 @@ public partial class MainWindow : Window
             MyDevices = myDevs,
             SubUsersUsage = isSubUser ? [] : BuildDemoSubUsersOverviewForPreview().SubUsers
         };
+    }
+
+    #endregion
+
+    #region Live TUN Process Routing Studio
+
+    private readonly System.Collections.ObjectModel.ObservableCollection<TunProcessEntry> _visibleTunProcesses = [];
+    private List<TunProcessEntry> _cachedTunProcessSnapshot = [];
+    private DispatcherTimer? _tunAppsLiveTimer;
+    private bool _tunAppsLiveFilterOnly = true;
+    private bool _tunAppsPendingHotReload;
+    private bool _tunAppsRefreshBusy;
+
+    private void ApplyTunAppsLocalization()
+    {
+        bool isFa = _settings.Language == "fa";
+        if (TunAppsQuickHomeLabel != null)
+            TunAppsQuickHomeLabel.Text = isFa ? "برنامه‌ها" : "Apps";
+        if (TunAppsPageTitleText != null)
+            TunAppsPageTitleText.Text = T("TunAppsTitle");
+        if (TunAppsPageSubText != null)
+            TunAppsPageSubText.Text = T("TunAppsSub");
+        if (TunAppsEnableTunHintText != null)
+            TunAppsEnableTunHintText.Text = T("TunAppsEnableTunHint");
+        if (TunAppsEnableTunNowBtn != null)
+            TunAppsEnableTunNowBtn.Content = T("TunAppsEnableTunBtn");
+        if (TunAppsApplyBtnText != null)
+            TunAppsApplyBtnText.Text = T("TunAppsApplyBtn");
+        if (TunAppsSearchPlaceholder != null)
+            TunAppsSearchPlaceholder.Text = T("TunAppsSearchHint");
+        if (TunAppsFilterLiveText != null)
+            TunAppsFilterLiveText.Text = T("TunAppsTabLive");
+        if (TunAppsFilterAllText != null)
+            TunAppsFilterAllText.Text = T("TunAppsTabAll");
+        if (SetManageTunAppsBtn != null)
+            SetManageTunAppsBtn.Content = isFa ? "🧩 مدیریت برنامه‌های فعال در حالت TUN" : "🧩 Manage Live Apps in TUN Mode";
+        if (TunAppsEmptyText != null)
+            TunAppsEmptyText.Text = isFa ? "برنامه فعالی یافت نشد" : "No active apps found";
+
+        UpdateTunAppsFilterPillsUi();
+        UpdateTunAppsQuickBadgeUi();
+        foreach (var item in _visibleTunProcesses)
+            item.RefreshDigitFormatting();
+    }
+
+    private void UpdateTunAppsQuickBadgeUi()
+    {
+        if (TunAppsQuickCountText == null || DrawerTunAppsPillText == null) return;
+        int bypassedCount = TunProcessMonitorService.ParseBypassSet(_settings.TunBypassProcesses).Count;
+        bool isFa = _settings.Language == "fa";
+        if (bypassedCount > 0)
+        {
+            string cnt = UiDigitLocalizer.Digits(bypassedCount.ToString());
+            TunAppsQuickCountText.Text = isFa ? $"{cnt} مستقیم" : $"{cnt} Direct";
+            DrawerTunAppsPillText.Text = cnt;
+        }
+        else
+        {
+            TunAppsQuickCountText.Text = "TUN";
+            DrawerTunAppsPillText.Text = "TUN";
+        }
+    }
+
+    private void UpdateTunAppsFilterPillsUi()
+    {
+        if (TunAppsFilterLivePill == null || TunAppsFilterAllPill == null) return;
+        var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        var secText = (SolidColorBrush)FindResource("ThemeTextSecondary");
+
+        if (_tunAppsLiveFilterOnly)
+        {
+            TunAppsFilterLivePill.Background = accentGrad;
+            TunAppsFilterLiveText.Foreground = Brushes.White;
+            TunAppsFilterAllPill.Background = Brushes.Transparent;
+            TunAppsFilterAllText.Foreground = secText;
+        }
+        else
+        {
+            TunAppsFilterAllPill.Background = accentGrad;
+            TunAppsFilterAllText.Foreground = Brushes.White;
+            TunAppsFilterLivePill.Background = Brushes.Transparent;
+            TunAppsFilterLiveText.Foreground = secText;
+        }
+    }
+
+    private void SetTunAppsLivePollingActive(bool active)
+    {
+        if (active)
+        {
+            if (_tunAppsLiveTimer == null)
+            {
+                _tunAppsLiveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
+                _tunAppsLiveTimer.Tick += async (_, _) => await RefreshTunAppsSnapshotAsync(fullRebuild: false);
+            }
+            _tunAppsLiveTimer.Start();
+        }
+        else
+        {
+            _tunAppsLiveTimer?.Stop();
+        }
+    }
+
+    private async Task RefreshTunAppsSnapshotAsync(bool fullRebuild)
+    {
+        if (_tunAppsRefreshBusy) return;
+        _tunAppsRefreshBusy = true;
+        try
+        {
+            if (TunAppsModeBanner != null)
+                TunAppsModeBanner.Visibility = _settings.Mode == ConnectionMode.Tun ? Visibility.Collapsed : Visibility.Visible;
+            if (TunAppsApplyBanner != null)
+                TunAppsApplyBanner.Visibility = (_tunAppsPendingHotReload && _isConnected && _settings.Mode == ConnectionMode.Tun)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+
+            if (_isConnected && _settings.ClashApiPort > 0)
+            {
+                await TunProcessMonitorService.PollClashConnectionsAsync(_settings.ClashApiPort);
+            }
+
+            bool liveOnly = _tunAppsLiveFilterOnly;
+            var fresh = await Task.Run(() => TunProcessMonitorService.BuildProcessSnapshot(_settings, liveOnly));
+            _cachedTunProcessSnapshot = fresh;
+            ApplyTunAppsFilterInPlace(fullRebuild);
+        }
+        finally
+        {
+            _tunAppsRefreshBusy = false;
+        }
+    }
+
+    private void ApplyTunAppsFilterInPlace(bool forceResetOrder)
+    {
+        string q = (TunAppsSearchBox?.Text ?? "").Trim();
+        if (TunAppsSearchPlaceholder != null)
+            TunAppsSearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
+
+        var filtered = string.IsNullOrEmpty(q)
+            ? _cachedTunProcessSnapshot
+            : _cachedTunProcessSnapshot
+                .Where(p => p.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                            p.ExeName.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+        if (forceResetOrder || _visibleTunProcesses.Count == 0)
+        {
+            _visibleTunProcesses.Clear();
+            foreach (var item in filtered)
+                _visibleTunProcesses.Add(item);
+        }
+        else
+        {
+            var freshByKey = filtered.ToDictionary(x => x.ExeKey, StringComparer.OrdinalIgnoreCase);
+
+            for (int i = _visibleTunProcesses.Count - 1; i >= 0; i--)
+            {
+                var cur = _visibleTunProcesses[i];
+                if (!freshByKey.TryGetValue(cur.ExeKey, out var updated))
+                {
+                    _visibleTunProcesses.RemoveAt(i);
+                }
+                else
+                {
+                    cur.SessionBytes = updated.SessionBytes;
+                    cur.HasActiveSocket = updated.HasActiveSocket;
+                    cur.IsRunningNow = updated.IsRunningNow;
+                    cur.IsTunneled = updated.IsTunneled;
+                }
+            }
+
+            var existingKeys = _visibleTunProcesses.Select(x => x.ExeKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in filtered)
+            {
+                if (!existingKeys.Contains(item.ExeKey))
+                    _visibleTunProcesses.Add(item);
+            }
+        }
+
+        if (TunAppsEmptyText != null)
+            TunAppsEmptyText.Visibility = _visibleTunProcesses.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OpenTunAppsQuick_Click(object sender, MouseButtonEventArgs e)
+    {
+        NavigateToTabAnimated("TunApps");
+    }
+
+    private void MenuTunApps_Click(object sender, RoutedEventArgs e)
+    {
+        DismissHamburgerDrawerImmediate();
+        NavigateToTabAnimated("TunApps");
+    }
+
+    private void OpenTunAppsFromSettings_Click(object sender, RoutedEventArgs e)
+    {
+        HideModalOverlayAnimated(SettingsOverlay);
+        NavigateToTabAnimated("TunApps");
+    }
+
+    private async void BackFromTunApps_Click(object sender, RoutedEventArgs e)
+    {
+        bool shouldReload = _tunAppsPendingHotReload && _isConnected && _settings.Mode == ConnectionMode.Tun;
+        _tunAppsPendingHotReload = false;
+        if (TunAppsApplyBanner != null)
+            TunAppsApplyBanner.Visibility = Visibility.Collapsed;
+
+        NavigateToTabAnimated("Home");
+
+        if (shouldReload)
+        {
+            var target = _connectedProfile ?? _selectedProfile;
+            if (target != null)
+                await ConnectAsync(target);
+        }
+    }
+
+    private async void RefreshTunApps_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshTunAppsSnapshotAsync(fullRebuild: true);
+    }
+
+    private async void TunAppsFilterLive_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_tunAppsLiveFilterOnly) return;
+        _tunAppsLiveFilterOnly = true;
+        UpdateTunAppsFilterPillsUi();
+        await RefreshTunAppsSnapshotAsync(fullRebuild: true);
+    }
+
+    private async void TunAppsFilterAll_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (!_tunAppsLiveFilterOnly) return;
+        _tunAppsLiveFilterOnly = false;
+        UpdateTunAppsFilterPillsUi();
+        await RefreshTunAppsSnapshotAsync(fullRebuild: true);
+    }
+
+    private void TunAppsSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        ApplyTunAppsFilterInPlace(forceResetOrder: true);
+    }
+
+    private void TunAppRow_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not TunProcessEntry entry)
+            return;
+
+        entry.IsTunneled = !entry.IsTunneled;
+
+        var bypassSet = TunProcessMonitorService.ParseBypassSet(_settings.TunBypassProcesses);
+        if (entry.IsTunneled)
+            bypassSet.Remove(entry.ExeName);
+        else
+            bypassSet.Add(entry.ExeName);
+
+        _settings.TunBypassProcesses = TunProcessMonitorService.SerializeBypassSet(bypassSet);
+        _storage.SaveSettings(_settings);
+        UpdateTunAppsQuickBadgeUi();
+
+        if (_isConnected && _settings.Mode == ConnectionMode.Tun)
+        {
+            _tunAppsPendingHotReload = true;
+            if (TunAppsApplyBanner != null)
+                TunAppsApplyBanner.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async void ApplyTunAppsNow_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (!_tunAppsPendingHotReload) return;
+        _tunAppsPendingHotReload = false;
+        if (TunAppsApplyBanner != null)
+            TunAppsApplyBanner.Visibility = Visibility.Collapsed;
+
+        if (_isConnected && _settings.Mode == ConnectionMode.Tun)
+        {
+            bool isFa = _settings.Language == "fa";
+            ShowToast(isFa ? "در حال بروزرسانی مسیریابی برنامه‌ها در TUN..." : "Updating TUN process routing...");
+            var target = _connectedProfile ?? _selectedProfile;
+            if (target != null)
+                await ConnectAsync(target);
+        }
+    }
+
+    private async void EnableTunFromAppsPage_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settings.Mode == ConnectionMode.Tun) return;
+        if (!AdminHelper.IsAdministrator())
+        {
+            PromptElevationForFeature(ConnectionMode.Tun, _settings.KillSwitchEnabled, reconnectAfter: _isConnected);
+            return;
+        }
+
+        _settings.Mode = ConnectionMode.Tun;
+        _storage.SaveSettings(_settings);
+        UpdateModePillsUi();
+        _tunAppsPendingHotReload = false;
+        if (TunAppsApplyBanner != null)
+            TunAppsApplyBanner.Visibility = Visibility.Collapsed;
+
+        if (_isConnected && (_connectedProfile ?? _selectedProfile) is { } target)
+            await ConnectAsync(target);
     }
 
     #endregion

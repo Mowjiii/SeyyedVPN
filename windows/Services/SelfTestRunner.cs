@@ -146,7 +146,13 @@ public static class SelfTestRunner
                 {
                     foreach (var warpMode in new[] { WarpRoutingMode.Off, WarpRoutingMode.Smart, WarpRoutingMode.Full })
                     {
-                        var settings = new AppSettings { Mode = mode, WarpMode = warpMode, CustomWarpDomains = "custom.example.org" };
+                        var settings = new AppSettings
+                        {
+                            Mode = mode,
+                            WarpMode = warpMode,
+                            CustomWarpDomains = "custom.example.org",
+                            TunBypassProcesses = mode == ConnectionMode.Tun ? "Spotify.exe,AnyDesk.exe" : ""
+                        };
                         bool useXrayDual = warpMode != WarpRoutingMode.Off && XrayWinConfigBuilder.IsXrayProtocol(p);
                         int bridgePort = (needsBridge || useXrayDual) ? 19080 : 0;
                         int warpSocksPort = useXrayDual ? 19081 : 0;

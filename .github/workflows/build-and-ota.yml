@@ -14,6 +14,11 @@ on:
         required: false
         default: false
         type: boolean
+      is_prerelease:
+        description: 'Publish as GitHub Pre-Release ONLY (skip live OTA push)?'
+        required: false
+        default: false
+        type: boolean
       changelog_fa:
         description: 'Persian Changelog shown inside Windows & Android apps'
         required: false
@@ -32,11 +37,14 @@ jobs:
   prepare-version:
     name: Compute Version & Changelog
     runs-on: ubuntu-latest
-    if: "!contains(github.event.head_commit.message, '[skip-ota]')"
+    if: "github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip-ota]')"
     outputs:
       version_code: ${{ steps.ver.outputs.version_code }}
       version_name: ${{ steps.ver.outputs.version_name }}
       is_force: ${{ steps.ver.outputs.is_force }}
+      is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+      release_title: ${{ steps.ver.outputs.release_title }}
       changelog_fa: ${{ steps.ver.outputs.changelog_fa }}
       changelog_en: ${{ steps.ver.outputs.changelog_en }}
     steps:
@@ -47,6 +55,7 @@ jobs:
         env:
           OTA_API_URL: ${{ secrets.OTA_API_URL }}
           INPUT_FORCE: ${{ inputs.is_force }}
+          INPUT_PRERELEASE: ${{ inputs.is_prerelease }}
           INPUT_FA: ${{ inputs.changelog_fa }}
           INPUT_EN: ${{ inputs.changelog_en }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
@@ -87,11 +96,24 @@ jobs:
               final_name = f"{major}.{minor}.{patch}"
 
           commit_first = (os.environ.get("COMMIT_MSG") or "").strip().splitlines()[0] if os.environ.get("COMMIT_MSG") else ""
+          raw_msg_lower = (os.environ.get("COMMIT_MSG") or "").lower()
           is_force = (
               os.environ.get("INPUT_FORCE", "").lower() == "true"
-              or "[force]" in (os.environ.get("COMMIT_MSG") or "").lower()
+              or "[force]" in raw_msg_lower
           )
-          clean_msg = re.sub(r"\[force\]", "", commit_first, flags=re.IGNORECASE).strip()
+          is_prerelease = (
+              os.environ.get("INPUT_PRERELEASE", "").lower() == "true"
+              or "[pre-release]" in raw_msg_lower
+              or "[prerelease]" in raw_msg_lower
+          )
+          clean_msg = re.sub(r"\[(force|pre-release|prerelease)\]", "", commit_first, flags=re.IGNORECASE).strip()
+
+          release_tag = f"v{final_name}-pre" if is_prerelease else f"v{final_name}"
+          release_title = (
+              f"SeyyedVPN v{final_name} Pre-Release (Build {final_code})"
+              if is_prerelease
+              else f"SeyyedVPN v{final_name} (Build {final_code})"
+          )
 
           cl_fa = (os.environ.get("INPUT_FA") or "").strip() or clean_msg or f"بروزرسانی خودکار نسخه {final_name} (بهبود عملکرد و پایداری)"
           cl_en = (os.environ.get("INPUT_EN") or "").strip() or clean_msg or f"Automated release v{final_name} (performance & stability improvements)"
@@ -101,9 +123,12 @@ jobs:
               f.write(f"version_code={final_code}\n")
               f.write(f"version_name={final_name}\n")
               f.write(f"is_force={'true' if is_force else 'false'}\n")
+              f.write(f"is_prerelease={'true' if is_prerelease else 'false'}\n")
+              f.write(f"release_tag={release_tag}\n")
+              f.write(f"release_title={release_title}\n")
               f.write(f"changelog_fa={cl_fa}\n")
               f.write(f"changelog_en={cl_en}\n")
-          print(f"Prepared Release: v{final_name} (code {final_code}), force={is_force}")
+          print(f"Prepared Release: {release_tag} (code {final_code}), force={is_force}, prerelease={is_prerelease}")
           EOF
 
   build-windows:
@@ -316,8 +341,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ needs.prepare-version.outputs.version_name }}
-          name: SeyyedVPN v${{ needs.prepare-version.outputs.version_name }} (Build ${{ needs.prepare-version.outputs.version_code }})
+          tag_name: ${{ needs.prepare-version.outputs.release_tag }}
+          name: ${{ needs.prepare-version.outputs.release_title }}
+          prerelease: ${{ needs.prepare-version.outputs.is_prerelease == 'true' }}
           body: |
             ### 🇮🇷 تغییرات نسخه ${{ needs.prepare-version.outputs.version_name }} (کد `${{ needs.prepare-version.outputs.version_code }}`)
             ${{ needs.prepare-version.outputs.changelog_fa }}
@@ -327,6 +353,7 @@ jobs:
           files: release-assets/*
 
       - name: Push Direct In-App OTA Update to Windows & Android Clients
+        if: ${{ needs.prepare-version.outputs.is_prerelease != 'true' }}
         env:
           OTA_API_URL: ${{ secrets.OTA_API_URL }}
           OTA_DEPLOY_TOKEN: ${{ secrets.OTA_DEPLOY_TOKEN }}

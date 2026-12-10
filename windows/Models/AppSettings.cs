@@ -21,8 +21,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 356;
-    public const string CurrentVersionName = "3.5.6";
+    public const int CurrentVersionCode = 357;
+    public const string CurrentVersionName = "3.5.7";
 
     private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static readonly Lazy<string> CachedMachineGuid = new(ReadWindowsMachineGuid);
@@ -142,6 +142,7 @@ public class AppSettings
     public bool SmartAutoBestEnabled { get; set; } = false;
     public WarpRoutingMode WarpMode { get; set; } = WarpRoutingMode.Off;
     public string CustomWarpDomains { get; set; } = "";
+    public string TunBypassProcesses { get; set; } = "";
 
     public bool SystemProxyWasDirty { get; set; } = false;
     public bool KillSwitchWasArmed { get; set; } = false;

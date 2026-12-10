@@ -853,6 +853,16 @@ public partial class CoreProcessService : IDisposable
     {
         _trafficCts = new CancellationTokenSource();
         var ct = _trafficCts.Token;
+        TunProcessMonitorService.OnCoreRestartedKeepSessionTotals();
+
+        _ = Task.Run(async () =>
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await TunProcessMonitorService.PollClashConnectionsAsync(clashPort, ct);
+                try { await Task.Delay(1800, ct); } catch { break; }
+            }
+        }, ct);
 
         _ = Task.Run(async () =>
         {

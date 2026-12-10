@@ -404,6 +404,23 @@ public static class SingBoxConfigBuilder
             }
         }
 
+        if (settings.Mode == ConnectionMode.Tun)
+        {
+            var bypassedProcs = TunProcessMonitorService.ParseBypassSet(settings.TunBypassProcesses);
+            if (bypassedProcs.Count > 0)
+            {
+                var procDnsArr = new JsonArray();
+                foreach (var exe in bypassedProcs)
+                    procDnsArr.Add(exe);
+
+                rules.Add(new JsonObject
+                {
+                    ["process_name"] = procDnsArr,
+                    ["server"] = settings.BypassIran ? "dns-iran" : "dns-direct"
+                });
+            }
+        }
+
         if (enableWarp && settings.WarpMode == WarpRoutingMode.Smart)
         {
             var warpDnsDomains = new JsonArray();
@@ -759,6 +776,23 @@ public static class SingBoxConfigBuilder
                 ["action"] = "hijack-dns"
             }
         };
+
+        if (settings.Mode == ConnectionMode.Tun)
+        {
+            var bypassedProcs = TunProcessMonitorService.ParseBypassSet(settings.TunBypassProcesses);
+            if (bypassedProcs.Count > 0)
+            {
+                var procRouteArr = new JsonArray();
+                foreach (var exe in bypassedProcs)
+                    procRouteArr.Add(exe);
+
+                rules.Add(new JsonObject
+                {
+                    ["process_name"] = procRouteArr,
+                    ["outbound"] = "direct"
+                });
+            }
+        }
 
         List<string>? smartDomainsList = (enableWarp && settings.WarpMode == WarpRoutingMode.Smart)
             ? WarpService.BuildSmartDomainList(settings.CustomWarpDomains)

@@ -181,7 +181,7 @@ object IranAppBypassDetector {
     )
 
     // Direct exact package probes in case an OTP/banking helper package has no Launcher activity
-    private val KNOWN_EXACT_IRAN_BANK_PACKAGES = listOf(
+    internal val KNOWN_EXACT_IRAN_BANK_PACKAGES = listOf(
         "com.bmelat.mobile",
         "com.isc.bsinew",
         "app.sepino",

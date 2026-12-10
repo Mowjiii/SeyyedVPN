@@ -287,6 +287,23 @@ class MainActivity : Activity() {
     private lateinit var logsTextView: TextView
     private lateinit var logsScrollView: ScrollView
 
+    // Live TUN Process / App Routing & Usage Views
+    private lateinit var tunAppsContainer: LinearLayout
+    private lateinit var tunAppsPermBanner: LinearLayout
+    private lateinit var tunAppsApplyBanner: TextView
+    private lateinit var tunAppsSearchIn: EditText
+    private lateinit var tunAppsLiveFilterBtn: TextView
+    private lateinit var tunAppsAllFilterBtn: TextView
+    private lateinit var tunAppsListView: ListView
+    private lateinit var tunAppsEmptyText: TextView
+    private lateinit var tunAppsAdapter: TunAppsListAdapter
+    private lateinit var homeTunAppsChip: TextView
+    private val visibleTunApps = mutableListOf<com.seyyedvpn.client.core.TunAppEntry>()
+    private var cachedTunAppsSnapshot = listOf<com.seyyedvpn.client.core.TunAppEntry>()
+    private var tunAppsLiveOnly = true
+    private var tunAppsPendingHotReload = false
+    private var tunAppsPollJob: Job? = null
+
     // Screen 5: AI Compatibility & IP-Rejection Radar
     private data class AiCardUiRefs(
         val card: LinearLayout,
@@ -512,6 +529,9 @@ class MainActivity : Activity() {
                 launchApkPackageInstaller(apk)
             }
         }
+        if (currentScreen == "TunApps" && ::tunAppsContainer.isInitialized) {
+            refreshTunAppsSnapshotAsync(fullRebuild = true)
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -536,6 +556,8 @@ class MainActivity : Activity() {
         if (vault.sessionToken.isNotBlank() && currentScreen != "Home") {
             if (currentScreen == "AiRadar") {
                 navigateToScreenAnimated(aiReturnScreen.ifBlank { "Home" })
+            } else if (currentScreen == "TunApps") {
+                exitTunAppsAndApplyIfNeeded()
             } else {
                 navigateToScreenAnimated("Home")
             }
@@ -776,6 +798,7 @@ class MainActivity : Activity() {
         updateDownloadJob?.cancel()
         speedTestJob?.cancel()
         aiScanJob?.cancel()
+        tunAppsPollJob?.cancel()
         clockJob?.cancel()
         uiScope.cancel()
         super.onDestroy()
@@ -827,6 +850,7 @@ class MainActivity : Activity() {
         usageAnalyticsContainer = buildUsageAnalyticsScreen()
         subUsersContainer = buildSubUsersScreen()
         subsContainer = buildSubsScreen()
+        tunAppsContainer = buildTunAppsScreen()
         logsContainer = buildLogsScreen()
 
         mainContentStack.addView(homeContainer)
@@ -835,6 +859,7 @@ class MainActivity : Activity() {
         mainContentStack.addView(usageAnalyticsContainer)
         mainContentStack.addView(subUsersContainer)
         mainContentStack.addView(subsContainer)
+        mainContentStack.addView(tunAppsContainer)
         mainContentStack.addView(logsContainer)
 
         drawerOverlay = buildSideDrawerOverlay()
@@ -1258,6 +1283,20 @@ class MainActivity : Activity() {
         bypassIrSwitchBg.addView(bypassIrSwitchKnob)
         splitPill.addView(bypassIrSwitchBg)
         quickRow.addView(splitPill)
+
+        homeTunAppsChip = makeChip(
+            T("TunAppsShort"),
+            if (settings.isLightTheme) "#1410B981" else "#1A10B981",
+            "#4810B981",
+            if (settings.isLightTheme) "#059669" else "#34D399"
+        ).apply {
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(6f)
+            }
+            setOnClickListener { navigateToScreenAnimated("TunApps") }
+        }
+        quickRow.addView(homeTunAppsChip)
 
         quickRow.addView(makeChip(T("KillSwitch"), bgCard, borderCol, txtPrimary).apply {
             setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
@@ -5411,6 +5450,13 @@ class MainActivity : Activity() {
                     canvas.drawLine(12f * sx, 14.5f * sy, 16.8f * sx, 8.8f * sy, strokePaint)
                     canvas.drawCircle(12f * sx, 14.5f * sy, 1.8f * minOf(sx, sy), fillPaint)
                 }
+                "tunapps" -> {
+                    val rad = dp(1.6f).toFloat()
+                    canvas.drawRoundRect(RectF(3.6f * sx, 3.6f * sy, 10.4f * sx, 10.4f * sy), rad, rad, fillPaint)
+                    canvas.drawRoundRect(RectF(13.6f * sx, 3.6f * sy, 20.4f * sx, 10.4f * sy), rad, rad, fillPaint)
+                    canvas.drawRoundRect(RectF(3.6f * sx, 13.6f * sy, 10.4f * sx, 20.4f * sy), rad, rad, fillPaint)
+                    canvas.drawRoundRect(RectF(13.6f * sx, 13.6f * sy, 20.4f * sx, 20.4f * sy), rad, rad, fillPaint)
+                }
                 "logs" -> {
                     path.reset()
                     path.moveTo(2.5f * sx, 12f * sy)
@@ -5969,6 +6015,23 @@ class MainActivity : Activity() {
         val sec2 = makeSecHeader(if (isFa) "ابزارها و سامانه" else "TOOLS & SYSTEM", topDp = 0f)
         navCol.addView(sec2)
         cascadeViews.add(sec2)
+
+        val directAppsCnt = com.seyyedvpn.client.core.TunProcessMonitor.countBypassedApps(this, settings)
+        val tunAppsBadge = if (directAppsCnt > 0) {
+            com.seyyedvpn.client.model.UiDigitLocalizer.digits(directAppsCnt.toString())
+        } else "TUN"
+        addNavRow(
+            iconKind = "tunapps",
+            orbBgHex = "#2010B981",
+            orbBorderHex = "#4810B981",
+            iconColorHex = "#10B981",
+            title = cleanNavTitleText(T("MenuTunApps")),
+            active = (currentScreen == "TunApps"),
+            badgeText = tunAppsBadge,
+            badgeBgHex = "#1E10B981",
+            badgeBorderHex = "#4410B981",
+            badgeFgHex = if (currentScreen == "TunApps") "#FFFFFF" else (if (light) "#059669" else "#34D399")
+        ) { navigateToScreenAnimated("TunApps") }
 
         addNavRow(
             iconKind = "speed",
@@ -6630,6 +6693,10 @@ class MainActivity : Activity() {
                 }
             }
             .create()
+        perAppBypassBtn.setOnClickListener {
+            setDlg.dismiss()
+            navigateToScreenAnimated("TunApps")
+        }
         setDlg.show()
         animateDialogCardEntrance(box)
     }
@@ -7478,6 +7545,7 @@ class MainActivity : Activity() {
         "Usage" -> usageAnalyticsContainer
         "SubUsers" -> subUsersContainer
         "Subs" -> subsContainer
+        "TunApps" -> tunAppsContainer
         "Logs" -> logsContainer
         else -> homeContainer
     }
@@ -7489,7 +7557,8 @@ class MainActivity : Activity() {
         "Usage" -> 3
         "SubUsers" -> 4
         "Subs" -> 5
-        "Logs" -> 6
+        "TunApps" -> 6
+        "Logs" -> 7
         else -> 0
     }
 
@@ -7520,6 +7589,7 @@ class MainActivity : Activity() {
         resetPageTransforms(usageAnalyticsContainer)
         resetPageTransforms(subUsersContainer)
         resetPageTransforms(subsContainer)
+        resetPageTransforms(tunAppsContainer)
         resetPageTransforms(logsContainer)
 
         homeContainer.visibility = if (screen == "Home") View.VISIBLE else View.GONE
@@ -7528,7 +7598,10 @@ class MainActivity : Activity() {
         usageAnalyticsContainer.visibility = if (screen == "Usage") View.VISIBLE else View.GONE
         subUsersContainer.visibility = if (screen == "SubUsers") View.VISIBLE else View.GONE
         subsContainer.visibility = if (screen == "Subs") View.VISIBLE else View.GONE
+        tunAppsContainer.visibility = if (screen == "TunApps") View.VISIBLE else View.GONE
         logsContainer.visibility = if (screen == "Logs") View.VISIBLE else View.GONE
+
+        setTunAppsLivePolling(screen == "TunApps")
 
         if (screen == "Home") {
             startDockIdleFloat()
@@ -7552,6 +7625,8 @@ class MainActivity : Activity() {
             refreshCloudUsageOverviewAsync()
         } else if (screen == "SubUsers") {
             loadSubUsersOverviewAsync()
+        } else if (screen == "TunApps") {
+            refreshTunAppsSnapshotAsync(fullRebuild = true)
         }
         if (screen == "Subs") subsAdapter.notifyDataSetChanged()
     }
@@ -7580,12 +7655,14 @@ class MainActivity : Activity() {
         isSheetTransitioning = false
         currentScreen = target
 
-        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, logsContainer)) {
+        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, tunAppsContainer, logsContainer)) {
             if (v !== outView && v !== inView) {
                 v.visibility = View.GONE
                 resetPageTransforms(v)
             }
         }
+
+        setTunAppsLivePolling(target == "TunApps")
 
         if (target != "Home") {
             dockFloatAnimator?.cancel()
@@ -7609,6 +7686,8 @@ class MainActivity : Activity() {
             loadSubUsersOverviewAsync()
         } else if (target == "Subs") {
             subsAdapter.notifyDataSetChanged()
+        } else if (target == "TunApps") {
+            refreshTunAppsSnapshotAsync(fullRebuild = true)
         }
 
         val outSlideX = -dirSign * (if (forward) 1f else -1f) * dpF(38f)
@@ -10479,5 +10558,471 @@ class MainActivity : Activity() {
             }
             .setNegativeButton(if (isFa) "انصراف" else "Cancel", null)
             .show()
+    }
+
+    // ==================== LIVE TUN PROCESS / APP ROUTING & USAGE STUDIO ====================
+
+    private inner class TunCheckboxView(context: Context) : View(context) {
+        var isCheckedState: Boolean = true
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
+
+        private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
+        private val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.WHITE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        private val checkPath = Path()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+
+            val inset = dpF(1.2f)
+            val rad = dpF(6.5f)
+            val rect = RectF(inset, inset, w - inset, h - inset)
+
+            if (isCheckedState) {
+                boxPaint.color = Color.parseColor("#10B981")
+                canvas.drawRoundRect(rect, rad, rad, boxPaint)
+                borderPaint.color = Color.parseColor("#34D399")
+                borderPaint.strokeWidth = dpF(1.6f)
+                canvas.drawRoundRect(rect, rad, rad, borderPaint)
+
+                checkPaint.strokeWidth = dpF(2.2f)
+                checkPath.reset()
+                checkPath.moveTo(w * 0.24f, h * 0.52f)
+                checkPath.lineTo(w * 0.43f, h * 0.71f)
+                checkPath.lineTo(w * 0.77f, h * 0.31f)
+                canvas.drawPath(checkPath, checkPaint)
+            } else {
+                borderPaint.color = Color.parseColor(if (settings.isLightTheme) "#94A3B8" else "#64748B")
+                borderPaint.strokeWidth = dpF(1.7f)
+                canvas.drawRoundRect(rect, rad, rad, borderPaint)
+            }
+        }
+    }
+
+    private inner class TunAppsListAdapter : BaseAdapter() {
+        override fun getCount(): Int = visibleTunApps.size
+        override fun getItem(position: Int): com.seyyedvpn.client.core.TunAppEntry = visibleTunApps[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        private inner class Holder(
+            val row: LinearLayout,
+            val iconView: ImageView,
+            val titleView: TextView,
+            val liveDotView: View,
+            val usageView: TextView,
+            val checkView: TunCheckboxView
+        )
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val item = getItem(position)
+            val holder: Holder
+            val view: View
+
+            if (convertView == null || convertView.tag !is Holder) {
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+                }
+
+                val iconBox = FrameLayout(this@MainActivity).apply {
+                    background = makeRoundedBox(bgInput, borderCol, 10f)
+                    layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f)).apply {
+                        marginEnd = dp(10f)
+                    }
+                }
+                val iconImg = ImageView(this@MainActivity).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = FrameLayout.LayoutParams(dp(25f), dp(25f), Gravity.CENTER)
+                }
+                iconBox.addView(iconImg)
+                row.addView(iconBox)
+
+                val nameTv = makeLabel("", 12.4f, txtPrimary, bold = true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(8f)
+                    }
+                }
+                row.addView(nameTv)
+
+                val usagePill = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    background = makeRoundedBox(bgInput, borderCol, 8f)
+                    setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(10f)
+                    }
+                }
+                val dot = View(this@MainActivity).apply {
+                    background = makeCircle("#10B981")
+                    layoutParams = LinearLayout.LayoutParams(dp(5.5f), dp(5.5f)).apply {
+                        marginEnd = dp(5f)
+                    }
+                }
+                val usageTv = makeLabel("", 10.8f, txtSecondary, bold = true).apply {
+                    typeface = metricTypeface()
+                }
+                usagePill.addView(dot)
+                usagePill.addView(usageTv)
+                row.addView(usagePill)
+
+                val chk = TunCheckboxView(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(22f), dp(22f))
+                }
+                row.addView(chk)
+
+                holder = Holder(row, iconImg, nameTv, dot, usageTv, chk)
+                row.tag = holder
+                view = row
+            } else {
+                view = convertView
+                holder = convertView.tag as Holder
+            }
+
+            val rowBorder = if (item.isTunneled) "#33818CF8" else borderCol
+            holder.row.background = makeRoundedBox(bgCard, rowBorder, 13f)
+            holder.titleView.text = item.displayName
+            holder.usageView.text = item.usageText
+            holder.liveDotView.visibility = if (item.isLiveActive && item.usageBytes > 0L) View.VISIBLE else View.GONE
+            holder.checkView.isCheckedState = item.isTunneled
+            holder.iconView.setImageDrawable(
+                com.seyyedvpn.client.core.TunProcessMonitor.loadCachedAppIcon(this@MainActivity, item.packageName)
+            )
+
+            holder.row.setOnClickListener {
+                toggleTunAppSelection(item)
+            }
+            return view
+        }
+    }
+
+    private fun buildTunAppsScreen(): LinearLayout {
+        val isFa = settings.language == "fa"
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        // Top Chrome Header
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(16f), dp(13f), dp(16f), dp(6f))
+        }
+        hdr.addView(makeChip("←", bgCardElevated, borderCol, txtPrimary).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f))
+            setOnClickListener { exitTunAppsAndApplyIfNeeded() }
+        })
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8f)
+                marginEnd = dp(8f)
+            }
+        }
+        titleCol.addView(makeLabel(T("TunAppsTitle"), 14.5f, txtPrimary, bold = true).apply {
+            gravity = Gravity.CENTER
+        })
+        titleCol.addView(makeLabel(T("TunAppsSub"), 10.1f, txtMuted).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        hdr.addView(titleCol)
+        hdr.addView(makeChip("↻", bgCardElevated, borderCol, txtPrimary).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f))
+            setOnClickListener { refreshTunAppsSnapshotAsync(fullRebuild = true) }
+        })
+        root.addView(hdr)
+
+        // Optional 1-Tap Usage Telemetry Permission Banner
+        tunAppsPermBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox("#1C38BDF8", "#4838BDF8", 12f)
+            setPadding(dp(12f), dp(7f), dp(10f), dp(7f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16f), dp(2f), dp(16f), dp(6f))
+            }
+        }
+        tunAppsPermBanner.addView(makeLabel("📊 ${T("TunAppsUsagePermHint")}", 11f, txtPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8f)
+            }
+        })
+        tunAppsPermBanner.addView(makeChip(T("TunAppsUsagePermBtn"), "#38BDF8", "#38BDF8", "#08101D").apply {
+            setPadding(dp(11f), dp(5f), dp(11f), dp(5f))
+            setOnClickListener { openAndroidUsageAccessSettings() }
+        })
+        root.addView(tunAppsPermBanner)
+
+        // Apply Pending Changes Banner (visible only while VPN is actively connected)
+        tunAppsApplyBanner = makeLabel(T("TunAppsApplyBtn"), 11.5f, "#34D399", bold = true).apply {
+            gravity = Gravity.CENTER
+            background = makeRoundedBox("#1E10B981", "#5810B981", 12f)
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16f), dp(2f), dp(16f), dp(6f))
+            }
+            setOnClickListener { applyTunAppsHotReloadNow() }
+        }
+        root.addView(tunAppsApplyBanner)
+
+        // Search Box
+        tunAppsSearchIn = makeEdit("🔍 ${T("TunAppsSearchHint")}", ltr = false).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16f), dp(2f), dp(16f), dp(7f))
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    applyTunAppsFilterToVisibleList()
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        root.addView(tunAppsSearchIn)
+
+        // Segmented Filter Pills: Live Apps | All Apps
+        val segWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = makeRoundedBox(bgCard, borderCol, 11f)
+            setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16f), 0, dp(16f), dp(8f))
+            }
+        }
+        tunAppsLiveFilterBtn = makeChip(T("TunAppsTabLive"), bgCard, bgCard, "#FFFFFF").apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (!tunAppsLiveOnly) {
+                    tunAppsLiveOnly = true
+                    updateTunAppsFilterPillsUi()
+                    refreshTunAppsSnapshotAsync(fullRebuild = true)
+                }
+            }
+        }
+        tunAppsAllFilterBtn = makeChip(T("TunAppsTabAll"), bgCard, bgCard, txtSecondary).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (tunAppsLiveOnly) {
+                    tunAppsLiveOnly = false
+                    updateTunAppsFilterPillsUi()
+                    refreshTunAppsSnapshotAsync(fullRebuild = true)
+                }
+            }
+        }
+        segWrap.addView(tunAppsLiveFilterBtn)
+        segWrap.addView(tunAppsAllFilterBtn)
+        root.addView(segWrap)
+
+        // Smooth Recycled ListView
+        val listFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        tunAppsAdapter = TunAppsListAdapter()
+        tunAppsListView = ListView(this).apply {
+            divider = null
+            dividerHeight = dp(6f)
+            setPadding(dp(16f), dp(2f), dp(16f), dp(16f))
+            clipToPadding = false
+            adapter = tunAppsAdapter
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        tunAppsEmptyText = makeLabel(
+            if (isFa) "برنامه‌ای یافت نشد" else "No apps found",
+            12f,
+            txtMuted
+        ).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        }
+        listFrame.addView(tunAppsListView)
+        listFrame.addView(tunAppsEmptyText)
+        root.addView(listFrame)
+
+        updateTunAppsFilterPillsUi()
+        return root
+    }
+
+    private fun updateTunAppsFilterPillsUi() {
+        if (!::tunAppsLiveFilterBtn.isInitialized || !::tunAppsAllFilterBtn.isInitialized) return
+        if (tunAppsLiveOnly) {
+            tunAppsLiveFilterBtn.background = makeAccentGradient(8f)
+            tunAppsLiveFilterBtn.setTextColor(Color.WHITE)
+            tunAppsAllFilterBtn.background = makeRoundedBox("#00000000", "#00000000", 8f)
+            tunAppsAllFilterBtn.setTextColor(Color.parseColor(txtSecondary))
+        } else {
+            tunAppsAllFilterBtn.background = makeAccentGradient(8f)
+            tunAppsAllFilterBtn.setTextColor(Color.WHITE)
+            tunAppsLiveFilterBtn.background = makeRoundedBox("#00000000", "#00000000", 8f)
+            tunAppsLiveFilterBtn.setTextColor(Color.parseColor(txtSecondary))
+        }
+    }
+
+    private fun setTunAppsLivePolling(active: Boolean) {
+        tunAppsPollJob?.cancel()
+        tunAppsPollJob = null
+        if (active) {
+            tunAppsPollJob = uiScope.launch {
+                while (isActive && currentScreen == "TunApps") {
+                    delay(3000L)
+                    if (currentScreen == "TunApps") {
+                        refreshTunAppsSnapshotAsync(fullRebuild = false)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshTunAppsSnapshotAsync(fullRebuild: Boolean) {
+        if (!::tunAppsContainer.isInitialized) return
+        val hasPerm = com.seyyedvpn.client.core.TunProcessMonitor.hasUsageAccessPermission(this)
+        tunAppsPermBanner.visibility = if (hasPerm) View.GONE else View.VISIBLE
+        tunAppsApplyBanner.visibility =
+            if (tunAppsPendingHotReload && latestSnapshot.state == TunnelState.CONNECTED) View.VISIBLE else View.GONE
+
+        val liveFlag = tunAppsLiveOnly
+        uiScope.launch {
+            val snap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.seyyedvpn.client.core.TunProcessMonitor.buildAppsSnapshot(this@MainActivity, settings, liveFlag)
+            }
+            cachedTunAppsSnapshot = snap
+            if (fullRebuild || visibleTunApps.isEmpty()) {
+                applyTunAppsFilterToVisibleList()
+            } else {
+                val map = snap.associateBy { it.packageName }
+                var structureChanged = false
+                for (cur in visibleTunApps) {
+                    val upd = map[cur.packageName]
+                    if (upd != null) {
+                        cur.usageBytes = upd.usageBytes
+                        cur.isLiveActive = upd.isLiveActive
+                        cur.isTunneled = upd.isTunneled
+                    } else {
+                        structureChanged = true
+                    }
+                }
+                if (structureChanged) {
+                    applyTunAppsFilterToVisibleList()
+                } else {
+                    tunAppsAdapter.notifyDataSetChanged()
+                }
+            }
+        }
+    }
+
+    private fun applyTunAppsFilterToVisibleList() {
+        val q = tunAppsSearchIn.text?.toString()?.trim()?.lowercase().orEmpty()
+        val filtered = if (q.isEmpty()) {
+            cachedTunAppsSnapshot
+        } else {
+            cachedTunAppsSnapshot.filter {
+                it.displayName.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+            }
+        }
+        visibleTunApps.clear()
+        visibleTunApps.addAll(filtered)
+        tunAppsAdapter.notifyDataSetChanged()
+        tunAppsEmptyText.visibility = if (visibleTunApps.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun toggleTunAppSelection(item: com.seyyedvpn.client.core.TunAppEntry) {
+        item.isTunneled = !item.isTunneled
+        val customSet = com.seyyedvpn.client.core.IranAppBypassDetector.parseCsvSet(settings.customBypassPackages)
+        val excludedAutoSet = com.seyyedvpn.client.core.IranAppBypassDetector.parseCsvSet(settings.excludedAutoBypassPackages)
+
+        if (item.isTunneled) {
+            // Checked = Route through TUN
+            customSet.remove(item.packageName)
+            if (item.isAutoIranOrBank) {
+                excludedAutoSet.add(item.packageName)
+            }
+        } else {
+            // Unchecked = Do NOT route through TUN (Direct)
+            excludedAutoSet.remove(item.packageName)
+            if (!item.isAutoIranOrBank || !settings.bypassIran) {
+                customSet.add(item.packageName)
+            }
+        }
+
+        settings.customBypassPackages = com.seyyedvpn.client.core.IranAppBypassDetector.toCsv(customSet)
+        settings.excludedAutoBypassPackages = com.seyyedvpn.client.core.IranAppBypassDetector.toCsv(excludedAutoSet)
+        storage.saveSettings(settings)
+        tunAppsAdapter.notifyDataSetChanged()
+
+        if (latestSnapshot.state == TunnelState.CONNECTED) {
+            tunAppsPendingHotReload = true
+            tunAppsApplyBanner.visibility = View.VISIBLE
+        }
+    }
+
+    private fun applyTunAppsHotReloadNow() {
+        if (!tunAppsPendingHotReload) return
+        tunAppsPendingHotReload = false
+        tunAppsApplyBanner.visibility = View.GONE
+        if (latestSnapshot.state == TunnelState.CONNECTED) {
+            val isFa = settings.language == "fa"
+            toast(if (isFa) "در حال بروزرسانی مسیریابی برنامه‌ها در TUN..." else "Updating TUN app routing...")
+            val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
+            if (activeId.isNotBlank()) launchVpnService(activeId)
+        }
+    }
+
+    private fun exitTunAppsAndApplyIfNeeded() {
+        val shouldReload = tunAppsPendingHotReload && latestSnapshot.state == TunnelState.CONNECTED
+        tunAppsPendingHotReload = false
+        if (::tunAppsApplyBanner.isInitialized) {
+            tunAppsApplyBanner.visibility = View.GONE
+        }
+        navigateToScreenAnimated("Home")
+        if (shouldReload) {
+            val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
+            if (activeId.isNotBlank()) launchVpnService(activeId)
+        }
+    }
+
+    private fun openAndroidUsageAccessSettings() {
+        try {
+            val directIntent = Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                data = android.net.Uri.parse("package:$packageName")
+            }
+            startActivity(directIntent)
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            } catch (_: Exception) {
+            }
+        }
     }
 }
