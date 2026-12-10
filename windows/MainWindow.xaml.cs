@@ -5648,6 +5648,20 @@ public partial class MainWindow : Window
             HighlightActiveTab("Home");
             OpenHamburgerMenu_Click(this, new RoutedEventArgs());
         }
+        else if (viewMode.StartsWith("miniwidget", StringComparison.OrdinalIgnoreCase))
+        {
+            if (viewMode.Contains("light", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.IsLightTheme = true;
+                ApplyThemePalette();
+            }
+            _isConnected = !viewMode.Contains("idle", StringComparison.OrdinalIgnoreCase);
+            _connectedProfile = _allProfiles.FirstOrDefault();
+            _selectedProfile = _connectedProfile;
+            TimerText.Text = UiDigitLocalizer.Digits("00:06:32");
+            DownSpeedText.Text = UiDigitLocalizer.Digits("18.4 MB/s");
+            UpSpeedText.Text = UiDigitLocalizer.Digits("3.2 MB/s");
+        }
         else if (viewMode.StartsWith("lanshare", StringComparison.OrdinalIgnoreCase))
         {
             if (viewMode.Contains("light", StringComparison.OrdinalIgnoreCase))
@@ -5656,8 +5670,7 @@ public partial class MainWindow : Window
                 ApplyThemePalette();
             }
             _settings.LanShareEnabled = true;
-            _lanShareTelegramQrMode = viewMode.Contains("tg", StringComparison.OrdinalIgnoreCase);
-            _lanShareGuideDeviceIdx = _lanShareTelegramQrMode ? 3 : 0;
+            _lanShareGuideDeviceIdx = viewMode.Contains("tg", StringComparison.OrdinalIgnoreCase) ? 3 : 1;
             HighlightActiveTab("Home");
             _suppressAnimations = false;
             NavigateToTabAnimated("LanShare");
@@ -5680,10 +5693,10 @@ public partial class MainWindow : Window
             UpdateLayout();
             bool panelMapped = ReferenceEquals(GetPanelForTab("LanShare"), LanSharePanel);
             bool panelVisible = LanSharePanel.Visibility == Visibility.Visible;
-            bool qrReady = LanShareQrImage.Source != null;
-            bool guideReady = !string.IsNullOrWhiteSpace(LanShareGuideStepsText.Text);
-            detail = $"LAN Share Animated Navigation VERIFIED: mapped={panelMapped}, visible={panelVisible}, qr={qrReady}, guide={guideReady}";
-            return panelMapped && panelVisible && qrReady && guideReady;
+            bool ipReady = !string.IsNullOrWhiteSpace(LanShareIpValueText.Text);
+            bool stepsReady = LanShareStepsListHost.Children.Count >= 3;
+            detail = $"LAN Share Animated Navigation VERIFIED: mapped={panelMapped}, visible={panelVisible}, ip={ipReady}, steps={stepsReady}";
+            return panelMapped && panelVisible && ipReady && stepsReady;
         }
         finally
         {
@@ -8509,7 +8522,6 @@ public partial class MainWindow : Window
 
     private string _selectedLanShareIp = "";
     private int _lanShareGuideDeviceIdx = 0; // 0 = Console, 1 = iPhone/Phone, 2 = Smart TV, 3 = Telegram SOCKS5
-    private bool _lanShareTelegramQrMode;
     private bool _lanShareToggleBusy;
 
     private void MenuLanShare_Click(object sender, RoutedEventArgs e)
@@ -8527,7 +8539,7 @@ public partial class MainWindow : Window
     {
         _selectedLanShareIp = "";
         RefreshLanShareUi();
-        ShowToast(_settings.Language == "fa" ? "آی‌پی شبکه محلی بروزرسانی شد ✓" : "Local network IP refreshed ✓");
+        ShowToast(_settings.Language == "fa" ? "آی‌پی شبکه محلی بروزرسانی شد" : "Local network IP refreshed");
     }
 
     private void ApplyLanShareLocalization()
@@ -8536,25 +8548,30 @@ public partial class MainWindow : Window
         LanSharePageTitleText.Text = T("LanShareTitle");
         LanSharePageSubText.Text = T("LanShareSub");
         LanShareMasterTitle.Text = fa
-            ? "📡 اشتراک‌گذاری VPN در وای‌فای و هات‌اسپات"
-            : "📡 Share Unfiltered VPN on Wi-Fi & Hotspot";
+            ? "اشتراک‌گذاری اتصال در شبکه محلی"
+            : "Local Network VPN Gateway";
         LanShareMasterDesc.Text = fa
-            ? "امکان اتصال مستقیم PS5، Xbox، آیفون و تلویزیون هوشمند به اینترنت بدون فیلتر این سیستم"
-            : "Allow PS5, Xbox, iPhone & Smart TV on the same Wi-Fi/Hotspot to route through SeyyedVPN";
+            ? "هدایت ترافیک کنسول، موبایل و تلویزیون از طریق تونل این سیستم"
+            : "Route PS5, Xbox, iPhone & Smart TV traffic through this PC's VPN tunnel";
         LanShareFirewallHintText.Text = fa
-            ? "برای اتصال دستگاه‌های دیگر روی شبکه وای‌فای، مجوز پورت فایروال ویندوز را یک‌بار تایید کنید."
-            : "Allow local Wi-Fi devices through Windows Firewall once if they cannot connect.";
-        LanShareGrantFwBtn.Content = fa ? "🔓 مجوز فایروال" : "🔓 Allow Firewall";
-        LanShareIpLabel.Text = fa ? "آی‌پی شبکه:" : "Server IP:";
-        LanQrModeWifiText.Text = fa ? "🌐 پراکسی وای‌فای / کنسول" : "🌐 Wi-Fi / Console QR";
-        LanQrModeTelegramText.Text = fa ? "✈️ اتصال ۱ کلیکی تلگرام" : "✈️ 1-Tap Telegram QR";
+            ? "برای ارتباط دستگاه‌های شبکه، دسترسی پورت فایروال ویندوز را یک‌بار تایید کنید."
+            : "Allow local LAN devices through Windows Firewall once if blocked.";
+        LanShareGrantFwBtn.Content = fa ? "تایید فایروال" : "Allow Firewall";
+        LanShareEndpointSectionTitle.Text = fa ? "مشخصات پراکسی شبکه محلی" : "Local Proxy Endpoint";
+        LanShareIpLabel.Text = fa ? "آدرس سرور (Server IP)" : "Server / Host IP";
+        LanSharePortLabel.Text = fa ? "پورت (Port)" : "Port";
         LanShareGuideHeaderText.Text = fa
-            ? "⚡ راهنمای اتصال ۳۰ ثانیه‌ای دستگاه‌ها و تلگرام"
-            : "⚡ 30-Second Device & Telegram Setup Guide";
-        LanTabConsoleText.Text = "🎮 PS5 / Xbox";
-        LanTabIphoneText.Text = fa ? "📱 آیفون / گوشی" : "📱 iPhone / iOS";
-        LanTabTelegramText.Text = fa ? "✈️ تلگرام (SOCKS5)" : "✈️ Telegram Proxy";
-        LanTabTvText.Text = fa ? "📺 تلویزیون هوشمند" : "📺 Smart TV";
+            ? "راهنمای تنظیم دستگاه مقصد"
+            : "Target Device Configuration";
+        LanTabConsoleText.Text = fa ? "کنسول بازی" : "PS5 / Xbox";
+        LanTabIphoneText.Text = fa ? "آیفون و موبایل" : "iPhone / Mobile";
+        LanTabTelegramText.Text = fa ? "تلگرام (SOCKS5)" : "Telegram";
+        LanTabTvText.Text = fa ? "تلویزیون هوشمند" : "Smart TV";
+        LanShareTgCardTitle.Text = fa ? "اتصال خودکار تلگرام بدون تایپ" : "1-Scan Telegram SOCKS5 Setup";
+        LanShareTgCardDesc.Text = fa
+            ? "اسکن بارکد روبرو با دوربین گوشی، پراکسی SOCKS5 شبکه خانه را مستقیماً داخل تلگرام باز و فعال می‌کند."
+            : "Scanning this QR with your phone camera opens Telegram and configures the local SOCKS5 proxy automatically.";
+        LanShareCopyTgLinkBtn.Content = fa ? "کپی لینک اتصال تلگرام" : "Copy Telegram Proxy Link";
 
         UpdateDrawerLanShareBadge();
         if (LanSharePanel.Visibility == Visibility.Visible)
@@ -8567,7 +8584,7 @@ public partial class MainWindow : Window
         bool fa = _settings.Language == "fa";
         if (_settings.LanShareEnabled)
         {
-            DrawerLanSharePillText.Text = fa ? "● فعال" : "● ON";
+            DrawerLanSharePillText.Text = fa ? "فعال" : "ON";
             DrawerLanSharePillText.Foreground = BrushHex("#6EE7B7");
             DrawerLanShareBadgeBorder.Background = BrushHex("#2010B981");
             DrawerLanShareBadgeBorder.BorderBrush = BrushHex("#4D10B981");
@@ -8591,82 +8608,92 @@ public partial class MainWindow : Window
 
         int port = _settings.MixedPort;
         LanShareIpValueText.Text = _selectedLanShareIp;
-        LanSharePortLabel.Text = _lanShareTelegramQrMode
-            ? (fa ? "پورت SOCKS5:" : "SOCKS5 Port:")
-            : (fa ? "پورت پراکسی:" : "Proxy Port:");
         LanSharePortValueText.Text = port.ToString();
-        LanShareCopyBtn.Content = _lanShareTelegramQrMode
-            ? (fa ? "✈️ کپی لینک مستقیم تلگرام" : "✈️ Copy Telegram Link")
-            : (fa ? "📋 کپی آی‌پی و پورت" : "📋 Copy IP & Port");
-        LanShareQrCaptionText.Text = _lanShareTelegramQrMode
-            ? (fa
-                ? "✈️ دوربین گوشی را روی بارکد بالا بگیرید تا تلگرام بدون تایپ عدد مستقیماً پراکسی را وصل کند"
-                : "✈️ Scan QR with phone camera to open Telegram and connect SOCKS5 proxy in 1 tap")
-            : (fa
-                ? "📱 بارکد بالا آدرس پراکسی وای‌فای را برای اسکن سریع با دوربین گوشی نمایش می‌دهد"
-                : "📱 Scan QR code with phone camera to view or copy the local Wi-Fi proxy endpoint");
 
-        var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
-        var inactiveBg = (SolidColorBrush)FindResource("ThemeBgInput");
-        var inactiveBd = (SolidColorBrush)FindResource("ThemeBorder");
-        var inactiveFg = (SolidColorBrush)FindResource("ThemeTextSecondary");
-
-        LanQrModeWifiPill.Background = !_lanShareTelegramQrMode ? accentGrad : inactiveBg;
-        LanQrModeWifiPill.BorderBrush = !_lanShareTelegramQrMode ? BrushHex("#818CF8") : inactiveBd;
-        LanQrModeWifiPill.BorderThickness = new Thickness(1);
-        LanQrModeWifiText.Foreground = !_lanShareTelegramQrMode ? Brushes.White : inactiveFg;
-
-        LanQrModeTelegramPill.Background = _lanShareTelegramQrMode ? BrushHex("#2838BDF8") : inactiveBg;
-        LanQrModeTelegramPill.BorderBrush = _lanShareTelegramQrMode ? BrushHex("#8838BDF8") : inactiveBd;
-        LanQrModeTelegramPill.BorderThickness = new Thickness(1);
-        LanQrModeTelegramText.Foreground = _lanShareTelegramQrMode
-            ? BrushHex(light ? "#0369A1" : "#7DD3FC")
-            : inactiveFg;
-
-        // Update toggle pill visual state
+        // Update tactile sliding switch & hero icon orb
         if (_settings.LanShareEnabled)
         {
-            LanShareTogglePill.Background = BrushHex("#2410B981");
-            LanShareTogglePill.BorderBrush = BrushHex("#6610B981");
-            LanShareToggleText.Text = fa ? "● فعال در شبکه" : "● Active on LAN";
-            LanShareToggleText.Foreground = BrushHex(light ? "#047857" : "#34D399");
-            LanShareMasterCard.BorderBrush = BrushHex("#5510B981");
+            LanShareToggleTrack.Background = new LinearGradientBrush(
+                System.Windows.Media.Color.FromRgb(16, 185, 129),
+                System.Windows.Media.Color.FromRgb(5, 150, 105),
+                0);
+            LanShareToggleTrack.BorderBrush = BrushHex("#6EE7B7");
+            LanShareToggleThumb.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+            LanShareToggleThumb.Fill = Brushes.White;
+            LanShareHeroIconOrb.Background = BrushHex("#2010B981");
+            LanShareHeroIconOrb.BorderBrush = BrushHex("#4D10B981");
+            LanShareHeroIconPath.Stroke = BrushHex("#34D399");
+            LanShareMasterCard.BorderBrush = BrushHex("#4D10B981");
             LanShareFirewallBanner.Visibility = LanShareQrService.IsRunningAsAdmin() ? Visibility.Collapsed : Visibility.Visible;
         }
         else
         {
-            LanShareTogglePill.Background = BrushHex("#2264748B");
-            LanShareTogglePill.BorderBrush = BrushHex("#4464748B");
-            LanShareToggleText.Text = fa ? "○ خاموش (فعال‌سازی)" : "○ Off (Tap to Enable)";
-            LanShareToggleText.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
+            LanShareToggleTrack.Background = BrushHex(light ? "#CBD5E1" : "#3364748B");
+            LanShareToggleTrack.BorderBrush = BrushHex(light ? "#94A3B8" : "#5564748B");
+            LanShareToggleThumb.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+            LanShareToggleThumb.Fill = BrushHex(light ? "#FFFFFF" : "#CBD5E1");
+            LanShareHeroIconOrb.Background = BrushHex("#1A38BDF8");
+            LanShareHeroIconOrb.BorderBrush = BrushHex("#4038BDF8");
+            LanShareHeroIconPath.Stroke = BrushHex("#38BDF8");
             LanShareMasterCard.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
             LanShareFirewallBanner.Visibility = Visibility.Collapsed;
         }
         UpdateDrawerLanShareBadge();
 
-        // Render adapter selector chips
+        // Render clean vector-dot adapter selector chips (zero emojis!)
         LanShareAdaptersWrap.Children.Clear();
         foreach (var cand in candidates)
         {
             bool active = cand.Ip == _selectedLanShareIp;
+            var row = new StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            row.Children.Add(new System.Windows.Shapes.Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                Fill = active ? BrushHex("#38BDF8") : BrushHex("#64748B"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            var chipFg = active
+                ? BrushHex(light ? "#0369A1" : "#7DD3FC")
+                : (SolidColorBrush)FindResource("ThemeTextSecondary");
+            row.Children.Add(new TextBlock
+            {
+                Text = cand.Label,
+                FontSize = 9.5,
+                FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold,
+                Foreground = chipFg
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = "•",
+                FontSize = 9.5,
+                Margin = new Thickness(6, 0, 6, 0),
+                Foreground = BrushHex("#64748B")
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = cand.Ip,
+                FlowDirection = System.Windows.FlowDirection.LeftToRight,
+                FontSize = 9.5,
+                FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold,
+                Foreground = chipFg
+            });
+
             var chip = new Border
             {
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(8, 3.5, 8, 3.5),
+                Padding = new Thickness(9, 4, 9, 4),
                 Margin = new Thickness(0, 0, 6, 4),
                 Cursor = Cursors.Hand,
-                Background = active ? BrushHex("#2638BDF8") : (SolidColorBrush)FindResource("ThemeBgInput"),
-                BorderBrush = active ? BrushHex("#7738BDF8") : (SolidColorBrush)FindResource("ThemeBorder"),
+                Background = active ? BrushHex("#1F38BDF8") : (SolidColorBrush)FindResource("ThemeBgInput"),
+                BorderBrush = active ? BrushHex("#6638BDF8") : (SolidColorBrush)FindResource("ThemeBorder"),
                 BorderThickness = new Thickness(1),
-                Child = new TextBlock
-                {
-                    Text = $"📶 {cand.Label} ({cand.Ip})",
-                    FontSize = 9.6,
-                    FontWeight = active ? FontWeights.Bold : FontWeights.Normal,
-                    Foreground = active
-                        ? BrushHex(light ? "#0369A1" : "#7DD3FC")
-                        : (SolidColorBrush)FindResource("ThemeTextSecondary")
-                }
+                Child = row
             };
             string capturedIp = cand.Ip;
             chip.MouseLeftButtonUp += (_, _) =>
@@ -8676,12 +8703,6 @@ public partial class MainWindow : Window
             };
             LanShareAdaptersWrap.Children.Add(chip);
         }
-
-        // Render crisp offline QR Code (Wi-Fi HTTP Proxy OR 1-Tap Telegram SOCKS5 Universal Link)
-        string qrPayload = _lanShareTelegramQrMode
-            ? $"https://t.me/socks?server={_selectedLanShareIp}&port={port}"
-            : $"http://{_selectedLanShareIp}:{port}";
-        LanShareQrImage.Source = LanShareQrService.CreateQrBitmapSource(qrPayload, 220);
 
         UpdateLanShareGuideTabsUi();
     }
@@ -8694,95 +8715,159 @@ public partial class MainWindow : Window
         var inactiveBd = (SolidColorBrush)FindResource("ThemeBorder");
         var inactiveFg = (SolidColorBrush)FindResource("ThemeTextSecondary");
 
-        void StylePill(Border b, TextBlock t, bool active)
+        void StylePill(Border b, TextBlock t, System.Windows.Shapes.Path icon, bool active)
         {
             b.Background = active ? accentGrad : inactiveBg;
             b.BorderBrush = active ? BrushHex("#818CF8") : inactiveBd;
             b.BorderThickness = new Thickness(1);
             t.Foreground = active ? Brushes.White : inactiveFg;
+            icon.Stroke = active ? Brushes.White : inactiveFg;
         }
 
-        StylePill(LanTabConsolePill, LanTabConsoleText, _lanShareGuideDeviceIdx == 0);
-        StylePill(LanTabIphonePill, LanTabIphoneText, _lanShareGuideDeviceIdx == 1);
-        StylePill(LanTabTvPill, LanTabTvText, _lanShareGuideDeviceIdx == 2);
-        StylePill(LanTabTelegramPill, LanTabTelegramText, _lanShareGuideDeviceIdx == 3);
+        StylePill(LanTabConsolePill, LanTabConsoleText, LanTabConsoleIcon, _lanShareGuideDeviceIdx == 0);
+        StylePill(LanTabIphonePill, LanTabIphoneText, LanTabIphoneIcon, _lanShareGuideDeviceIdx == 1);
+        StylePill(LanTabTvPill, LanTabTvText, LanTabTvIcon, _lanShareGuideDeviceIdx == 2);
+        StylePill(LanTabTelegramPill, LanTabTelegramText, LanTabTelegramIcon, _lanShareGuideDeviceIdx == 3);
 
         string ip = _selectedLanShareIp;
         int port = _settings.MixedPort;
 
-        LanShareGuideStepsText.Text = _lanShareGuideDeviceIdx switch
+        // Functional Telegram QR is shown ONLY when Telegram tab is selected (never a useless Wi-Fi HTTP QR!)
+        if (_lanShareGuideDeviceIdx == 3)
+        {
+            LanShareTelegramActionCard.Visibility = Visibility.Visible;
+            LanShareTelegramQrImage.Source = LanShareQrService.CreateQrBitmapSource(
+                $"https://t.me/socks?server={ip}&port={port}", 180);
+        }
+        else
+        {
+            LanShareTelegramActionCard.Visibility = Visibility.Collapsed;
+        }
+
+        string[] steps = _lanShareGuideDeviceIdx switch
         {
             0 => fa
-                ? $"۱) کنسول PS5 یا Xbox را به همان وای‌فای (یا هات‌اسپات ویندوز) متصل کنید و کلید اشتراک بالا را روشن بگذارید.\n" +
-                  $"۲) در کنسول به Settings ❯ Network ❯ Set Up Internet Connection بروید و روی شبکه وای‌فای دکمه Options (Advanced Settings) را بزنید.\n" +
-                  $"۳) گزینه Proxy Server را روی Use قرار دهید، در بخش Address عدد \u200E{ip}\u200E و در بخش Port عدد \u200E{port}\u200E را وارد و تایید کنید!"
-                : $"1) Connect your PS5 or Xbox to the same Wi-Fi (or Windows Mobile Hotspot) and enable LAN Share above.\n" +
-                  $"2) Go to Settings ❯ Network ❯ Set Up Internet Connection ❯ Advanced Settings on your console.\n" +
-                  $"3) Set Proxy Server to 'Use', enter Address {ip} and Port {port}, then Save!",
+                ? [
+                    "کنسول PS5 یا Xbox را به همان مودم/وای‌فای شبکه متصل کنید و کلید اشتراک بالا را روشن بگذارید.",
+                    "در تنظیمات کنسول وارد Network ❯ Set Up Internet Connection شوید و روی شبکه دکمه Options (Advanced Settings) را بزنید.",
+                    $"گزینه Proxy Server را روی Use قرار داده، آدرس \u200E{ip}\u200E و پورت \u200E{port}\u200E را وارد و ذخیره کنید."
+                  ]
+                : [
+                    "Connect your PS5 or Xbox to the same network router/Wi-Fi and enable the switch above.",
+                    "Open Console Settings ❯ Network ❯ Set Up Internet Connection ❯ Advanced Settings.",
+                    $"Set Proxy Server to 'Use', enter Address {ip} and Port {port}, then confirm."
+                  ],
             1 => fa
-                ? $"۱) آیفون، آیپد یا گوشی دیگر را به همان مودم وای‌فای (یا هات‌اسپات این سیستم) وصل کنید.\n" +
-                  $"۲) در آیفون وارد Settings ❯ Wi-Fi شوید، روی علامت ⓘ کنار نام وای‌فای بزنید و پایین صفحه Configure Proxy ❯ Manual را انتخاب کنید.\n" +
-                  $"۳) در قسمت Server آدرس \u200E{ip}\u200E و در قسمت Port عدد \u200E{port}\u200E را بدون رمز وارد و Save کنید (برای تلگرام هم تب «✈️ تلگرام» را بزنید)!"
-                : $"1) Connect your iPhone or iPad to the same Wi-Fi network (or this PC's Hotspot).\n" +
-                  $"2) Open iOS Settings ❯ Wi-Fi ❯ tap ⓘ next to your Wi-Fi ❯ scroll down to Configure Proxy ❯ Manual.\n" +
-                  $"3) Enter Server {ip} and Port {port} and tap Save (for Telegram app, tap the '✈️ Telegram' tab)!",
+                ? [
+                    "آیفون یا موبایل دیگر را به همان وای‌فای مودم (یا هات‌اسپات این سیستم) متصل کنید.",
+                    "در تنظیمات Wi-Fi روی علامت (i) کنار نام شبکه بزنید و بخش Configure Proxy را روی Manual بگذارید.",
+                    $"در کادر Server آدرس \u200E{ip}\u200E و در کادر Port عدد \u200E{port}\u200E را بدون رمز وارد و ذخیره کنید."
+                  ]
+                : [
+                    "Connect your iPhone or phone to the same Wi-Fi network (or this PC's Hotspot).",
+                    "Open Wi-Fi Settings ❯ tap (i) next to the network ❯ Configure Proxy ❯ Manual.",
+                    $"Enter Server {ip} and Port {port} (Authentication Off) and tap Save."
+                  ],
             3 => fa
-                ? $"💡 تلگرام از پراکسی تنظیمات Wi-Fi سیستم‌عامل استفاده نمی‌کند و باید یک‌بار به صورت SOCKS5 داخل خود تلگرام ست شود:\n" +
-                  $"۱) روش ۱ ثانیه‌ای: بارکد «✈️ اتصال ۱ کلیکی تلگرام» بالا را با دوربین گوشی اسکن کنید و روی Connect Proxy بزنید!\n" +
-                  $"۲) روش دستی: داخل تلگرام به Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5 بروید، Server را \u200E{ip}\u200E و Port را \u200E{port}\u200E وارد کنید."
-                : $"💡 Telegram ignores OS Wi-Fi HTTP proxy and uses its own built-in SOCKS5 proxy setting:\n" +
-                  $"1) 1-Second QR Method: Scan the '✈️ 1-Tap Telegram QR' above with your phone camera and tap Connect Proxy!\n" +
-                  $"2) Manual Method: In Telegram open Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5, enter Server {ip} and Port {port}.",
+                ? [
+                    "تلگرام از پراکسی وای‌فای سیستم‌عامل استفاده نمی‌کند و پراکسی داخلی SOCKS5 دارد.",
+                    "کافی است بارکد بالا را با دوربین گوشی اسکن کنید تا پنجره Connect Proxy مستقیماً در تلگرام باز شود.",
+                    $"یا به صورت دستی در تلگرام: Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5 ➔ سرور \u200E{ip}\u200E و پورت \u200E{port}\u200E."
+                  ]
+                : [
+                    "Telegram bypasses OS Wi-Fi HTTP proxy and uses its own built-in SOCKS5 proxy setting.",
+                    "Scan the QR code above with your phone camera to open Telegram's Connect Proxy sheet immediately.",
+                    $"Or manually in Telegram: Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5 ➔ Server {ip}, Port {port}."
+                  ],
             _ => fa
-                ? $"۱) تلویزیون هوشمند (Android TV، ال‌جی، سامسونگ یا Apple TV) را به همان وای‌فای خانه متصل کنید.\n" +
-                  $"۲) وارد تنظیمات شبکه وای‌فای تلویزیون (Network ❯ Wi-Fi ❯ Advanced / Proxy Settings) شوید و حالت Manual را انتخاب کنید.\n" +
-                  $"۳) آدرس هاست پراکسی را \u200E{ip}\u200E و پورت را \u200E{port}\u200E ثبت کنید تا یوتیوب و تمام سرویس‌ها بدون فیلتر باز شوند!"
-                : $"1) Connect your Smart TV (Android TV, Samsung, LG, or Apple TV) to the same home Wi-Fi.\n" +
-                  $"2) Open TV Network Settings ❯ Wi-Fi Details ❯ Proxy Settings ❯ Manual.\n" +
-                  $"3) Enter Proxy Hostname {ip} and Port {port} to stream YouTube & apps unfiltered!"
+                ? [
+                    "تلویزیون هوشمند (Android TV، سامسونگ، ال‌جی یا Apple TV) را به همان وای‌فای خانه وصل کنید.",
+                    "وارد بخش Network ❯ Wi-Fi Settings ❯ Advanced / Proxy Settings شوید و حالت Manual را انتخاب کنید.",
+                    $"آدرس هاست را \u200E{ip}\u200E و پورت را \u200E{port}\u200E ثبت کنید تا یوتیوب و برنامه‌ها بدون محدودیت باز شوند."
+                  ]
+                : [
+                    "Connect your Smart TV (Android TV, Samsung, LG, or Apple TV) to the same home Wi-Fi.",
+                    "Open TV Network Settings ❯ Wi-Fi Details ❯ Proxy Settings ❯ Manual.",
+                    $"Enter Proxy Hostname {ip} and Port {port} to stream YouTube & apps unfiltered."
+                  ]
         };
-    }
 
-    private void LanQrModeWifi_Click(object sender, MouseButtonEventArgs e)
-    {
-        _lanShareTelegramQrMode = false;
-        if (_lanShareGuideDeviceIdx == 3)
-            _lanShareGuideDeviceIdx = 1;
-        RefreshLanShareUi();
-    }
+        LanShareStepsListHost.Children.Clear();
+        for (int i = 0; i < steps.Length; i++)
+        {
+            var stepGrid = new Grid();
+            stepGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            stepGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-    private void LanQrModeTelegram_Click(object sender, MouseButtonEventArgs e)
-    {
-        _lanShareTelegramQrMode = true;
-        _lanShareGuideDeviceIdx = 3;
-        RefreshLanShareUi();
+            var numBadge = new Border
+            {
+                Width = 21,
+                Height = 21,
+                CornerRadius = new CornerRadius(10.5),
+                Background = BrushHex("#22818CF8"),
+                BorderBrush = BrushHex("#4D818CF8"),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 1, 9, 0),
+                Child = new TextBlock
+                {
+                    Text = UiDigitLocalizer.Digits((i + 1).ToString()),
+                    FontSize = 9.6,
+                    FontWeight = FontWeights.ExtraBold,
+                    Foreground = BrushHex("#C4B5FD"),
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            Grid.SetColumn(numBadge, 0);
+            stepGrid.Children.Add(numBadge);
+
+            var txt = new TextBlock
+            {
+                Text = steps[i],
+                FontSize = 10.2,
+                LineHeight = 17.5,
+                Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary"),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(txt, 1);
+            stepGrid.Children.Add(txt);
+
+            LanShareStepsListHost.Children.Add(new Border
+            {
+                Background = (SolidColorBrush)FindResource("ThemeBgInput"),
+                BorderBrush = (SolidColorBrush)FindResource("ThemeBorder"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 7.5, 10, 7.5),
+                Margin = new Thickness(0, 0, 0, i < steps.Length - 1 ? 6 : 0),
+                Child = stepGrid
+            });
+        }
     }
 
     private void LanTabConsole_Click(object sender, MouseButtonEventArgs e)
     {
         _lanShareGuideDeviceIdx = 0;
-        if (_lanShareTelegramQrMode) { _lanShareTelegramQrMode = false; RefreshLanShareUi(); return; }
         UpdateLanShareGuideTabsUi();
     }
 
     private void LanTabIphone_Click(object sender, MouseButtonEventArgs e)
     {
         _lanShareGuideDeviceIdx = 1;
-        if (_lanShareTelegramQrMode) { _lanShareTelegramQrMode = false; RefreshLanShareUi(); return; }
         UpdateLanShareGuideTabsUi();
     }
 
     private void LanTabTelegram_Click(object sender, MouseButtonEventArgs e)
     {
         _lanShareGuideDeviceIdx = 3;
-        if (!_lanShareTelegramQrMode) { _lanShareTelegramQrMode = true; RefreshLanShareUi(); return; }
         UpdateLanShareGuideTabsUi();
     }
 
     private void LanTabTv_Click(object sender, MouseButtonEventArgs e)
     {
         _lanShareGuideDeviceIdx = 2;
-        if (_lanShareTelegramQrMode) { _lanShareTelegramQrMode = false; RefreshLanShareUi(); return; }
         UpdateLanShareGuideTabsUi();
     }
 
@@ -8801,15 +8886,15 @@ public partial class MainWindow : Window
             if (_isConnected && (_connectedProfile ?? _selectedProfile) is { } activeSrv)
             {
                 ShowToast(fa
-                    ? (_settings.LanShareEnabled ? "در حال باز کردن پورت اشتراک‌گذاری روی شبکه..." : "در حال بستن اشتراک‌گذاری شبکه...")
-                    : (_settings.LanShareEnabled ? "Activating LAN VPN sharing on local network..." : "Closing LAN VPN sharing..."));
+                    ? (_settings.LanShareEnabled ? "در حال فعال‌سازی اشتراک‌گذاری شبکه..." : "در حال غیرفعال‌سازی اشتراک‌گذاری شبکه...")
+                    : (_settings.LanShareEnabled ? "Activating LAN VPN gateway..." : "Disabling LAN VPN gateway..."));
                 await ConnectAsync(activeSrv);
             }
             else
             {
                 ShowToast(fa
-                    ? (_settings.LanShareEnabled ? "اشتراک‌گذاری شبکه فعال شد (پس از اتصال VPN آماده استفاده است) ✓" : "اشتراک‌گذاری شبکه خاموش شد")
-                    : (_settings.LanShareEnabled ? "LAN Share enabled (ready once VPN connects) ✓" : "LAN Share turned off"));
+                    ? (_settings.LanShareEnabled ? "اشتراک‌گذاری شبکه فعال شد" : "اشتراک‌گذاری شبکه غیرفعال شد")
+                    : (_settings.LanShareEnabled ? "LAN Share enabled" : "LAN Share disabled"));
             }
         }
         finally
@@ -8825,7 +8910,7 @@ public partial class MainWindow : Window
         if (ok)
         {
             LanShareFirewallBanner.Visibility = Visibility.Collapsed;
-            ShowToast(fa ? "✓ پورت اشتراک‌گذاری در فایروال ویندوز باز شد" : "✓ Local LAN Share port allowed in Windows Firewall");
+            ShowToast(fa ? "پورت اشتراک‌گذاری در فایروال ویندوز مجاز شد" : "Local LAN Share port allowed in Windows Firewall");
         }
         else
         {
@@ -8833,24 +8918,39 @@ public partial class MainWindow : Window
         }
     }
 
-    private void CopyLanShareEndpoint_Click(object sender, RoutedEventArgs e)
+    private void CopyLanHostOnly_Click(object sender, MouseButtonEventArgs e)
+    {
+        bool fa = _settings.Language == "fa";
+        string ip = string.IsNullOrWhiteSpace(_selectedLanShareIp) ? "192.168.1.100" : _selectedLanShareIp;
+        try
+        {
+            System.Windows.Clipboard.SetText(ip);
+            ShowToast(fa ? $"آدرس سرور ({ip}) کپی شد" : $"Copied Server IP ({ip})");
+        }
+        catch { }
+    }
+
+    private void CopyLanPortOnly_Click(object sender, MouseButtonEventArgs e)
+    {
+        bool fa = _settings.Language == "fa";
+        string portStr = _settings.MixedPort.ToString();
+        try
+        {
+            System.Windows.Clipboard.SetText(portStr);
+            ShowToast(fa ? $"پورت ({portStr}) کپی شد" : $"Copied Port ({portStr})");
+        }
+        catch { }
+    }
+
+    private void CopyTelegramProxyLink_Click(object sender, RoutedEventArgs e)
     {
         bool fa = _settings.Language == "fa";
         string ip = string.IsNullOrWhiteSpace(_selectedLanShareIp) ? "192.168.1.100" : _selectedLanShareIp;
         int port = _settings.MixedPort;
         try
         {
-            if (_lanShareTelegramQrMode)
-            {
-                string tgLink = $"https://t.me/socks?server={ip}&port={port}";
-                System.Windows.Clipboard.SetText(tgLink);
-                ShowToast(fa ? "لینک اتصال ۱ کلیکی تلگرام کپی شد ✈️" : "Copied 1-tap Telegram proxy link ✈️");
-            }
-            else
-            {
-                System.Windows.Clipboard.SetText($"{ip}:{port}");
-                ShowToast(fa ? $"آدرس {ip}:{port} کپی شد 📋" : $"Copied {ip}:{port} 📋");
-            }
+            System.Windows.Clipboard.SetText($"https://t.me/socks?server={ip}&port={port}");
+            ShowToast(fa ? "لینک اتصال مستقیم تلگرام کپی شد" : "Copied direct Telegram SOCKS5 link");
         }
         catch { }
     }

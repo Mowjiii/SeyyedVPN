@@ -1,9 +1,11 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using WindRay.Controls;
@@ -12,9 +14,11 @@ using Application = System.Windows.Application;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Button = System.Windows.Controls.Button;
+using Color = System.Windows.Media.Color;
 using Cursors = System.Windows.Input.Cursors;
 using FontFamily = System.Windows.Media.FontFamily;
 using HorizontalAlignment = System.Windows.HorizontalAlignment;
+using Path = System.Windows.Shapes.Path;
 
 namespace WindRay;
 
@@ -25,29 +29,43 @@ public sealed class TrayMiniWidgetWindow : Window
 
     private readonly Border _outerGlassCard;
     private readonly TranslateTransform _slideTransform;
+
+    private readonly Border _statusPillBorder;
     private readonly Ellipse _statusDot;
     private readonly TextBlock _statusLabel;
     private readonly TextBlock _timerText;
     private readonly Button _openMainBtn;
 
+    private readonly Border _powerHeroCard;
+    private readonly CountryFlagBadge _activeFlag;
+    private readonly TextBlock _activeCountryName;
+    private readonly TextBlock _activeMetaSubText;
+    private readonly Border _powerOrbBorder;
+    private readonly Path _powerOrbIcon;
+
+    private readonly Border _countryListHost;
+    private readonly StackPanel _countryListStack;
+
+    private readonly Border _speedStripCard;
+    private readonly TextBlock _downTitleLbl;
+    private readonly TextBlock _upTitleLbl;
     private readonly TextBlock _downSpeedVal;
     private readonly TextBlock _upSpeedVal;
 
+    private readonly Border _quotaCard;
     private readonly TextBlock _quotaUserText;
     private readonly Border _daysBadgeBorder;
     private readonly TextBlock _daysBadgeText;
     private readonly TextBlock _quotaNumsText;
+    private readonly TextBlock _quotaPctText;
     private readonly Border _quotaTrackBorder;
     private readonly Border _quotaFillBorder;
 
-    private readonly CountryFlagBadge _activeFlag;
-    private readonly TextBlock _activeCountryName;
-    private readonly TextBlock _activePingText;
-    private readonly Border _countryListHost;
-    private readonly StackPanel _countryListStack;
-
-    private readonly Border _connectActionPill;
-    private readonly TextBlock _connectActionText;
+    private readonly Border _prevCountryBtn;
+    private readonly Border _nextCountryBtn;
+    private readonly Path _prevCountryIcon;
+    private readonly Path _nextCountryIcon;
+    private readonly Path _expandBtnIcon;
 
     private bool _countryPopupOpen;
     public DateTime LastDeactivatedUtc { get; private set; } = DateTime.MinValue;
@@ -56,7 +74,7 @@ public sealed class TrayMiniWidgetWindow : Window
     {
         _ownerMain = ownerMain;
         Title = "SeyyedVPN Mini";
-        Width = 324;
+        Width = 328;
         SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -64,6 +82,8 @@ public sealed class TrayMiniWidgetWindow : Window
         Topmost = true;
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
 
         if (Application.Current.TryFindResource("VazirFont") is FontFamily vazir)
             FontFamily = vazir;
@@ -73,72 +93,114 @@ public sealed class TrayMiniWidgetWindow : Window
         _outerGlassCard = new Border
         {
             Margin = new Thickness(10),
-            CornerRadius = new CornerRadius(20),
-            BorderThickness = new Thickness(1.2),
-            Padding = new Thickness(14, 12, 14, 13),
+            CornerRadius = new CornerRadius(22),
+            BorderThickness = new Thickness(1.15),
+            Padding = new Thickness(14, 13, 14, 14),
             RenderTransform = _slideTransform,
             Effect = new DropShadowEffect
             {
                 Color = Colors.Black,
-                BlurRadius = 22,
-                ShadowDepth = 4,
-                Opacity = 0.55
+                BlurRadius = 26,
+                ShadowDepth = 6,
+                Opacity = 0.58
             }
         };
 
         var rootStack = new StackPanel();
 
-        // 1. Top Header: Status Dot + Brand/State + Timer + Open Main Window
-        var headerGrid = new Grid { Margin = new Thickness(0, 0, 0, 10), FlowDirection = System.Windows.FlowDirection.LeftToRight };
+        // =========================================================================
+        // 1. TOP BAR: Brand Title + Clean Status Pill + Tabular Timer + Expand Icon
+        // =========================================================================
+        var headerGrid = new Grid
+        {
+            Margin = new Thickness(0, 0, 0, 11),
+            FlowDirection = System.Windows.FlowDirection.LeftToRight
+        };
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _statusDot = new Ellipse
+        var brandRow = new StackPanel
         {
-            Width = 9,
-            Height = 9,
-            Fill = BrushHex("#64748B"),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 7, 0)
-        };
-        Grid.SetColumn(_statusDot, 0);
-        headerGrid.Children.Add(_statusDot);
-
-        _statusLabel = new TextBlock
-        {
-            Text = "SEYYEDVPN",
-            FontSize = 11.5,
-            FontWeight = FontWeights.ExtraBold,
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(_statusLabel, 1);
-        headerGrid.Children.Add(_statusLabel);
+        brandRow.Children.Add(new TextBlock
+        {
+            Text = "SEYYED",
+            FontSize = 11.4,
+            FontWeight = FontWeights.ExtraBold,
+            Foreground = BrushHex("#F8FAFC")
+        });
+        brandRow.Children.Add(new TextBlock
+        {
+            Text = "VPN",
+            FontSize = 11.4,
+            FontWeight = FontWeights.ExtraBold,
+            Foreground = BrushHex("#818CF8")
+        });
+        Grid.SetColumn(brandRow, 0);
+        headerGrid.Children.Add(brandRow);
+
+        _statusDot = new Ellipse
+        {
+            Width = 6.5,
+            Height = 6.5,
+            Fill = BrushHex("#64748B"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 5, 0)
+        };
+        _statusLabel = new TextBlock
+        {
+            Text = "آماده",
+            FontSize = 9.6,
+            FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var statusInner = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        statusInner.Children.Add(_statusDot);
+        statusInner.Children.Add(_statusLabel);
+
+        _statusPillBorder = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(7, 2, 8, 2),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = statusInner
+        };
+        Grid.SetColumn(_statusPillBorder, 1);
+        headerGrid.Children.Add(_statusPillBorder);
 
         _timerText = new TextBlock
         {
             Text = "00:00:00",
-            FontFamily = new FontFamily("Consolas"),
             FontSize = 11.2,
             FontWeight = FontWeights.Bold,
             Foreground = BrushHex("#94A3B8"),
             VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(6, 0, 8, 0)
         };
-        Grid.SetColumn(_timerText, 2);
+        Grid.SetColumn(_timerText, 3);
         headerGrid.Children.Add(_timerText);
 
+        _expandBtnIcon = CreateStrokePath("M 8,16 L 16,8 M 10,8 L 16,8 L 16,14", "#CBD5E1", 1.8, 13, 13);
         _openMainBtn = new Button
         {
-            Content = "↗",
-            Width = 26,
-            Height = 26,
+            Width = 27,
+            Height = 27,
             Padding = new Thickness(0),
             Cursor = Cursors.Hand,
-            FontWeight = FontWeights.ExtraBold,
-            FontSize = 12,
-            BorderThickness = new Thickness(1)
+            BorderThickness = new Thickness(1),
+            Content = _expandBtnIcon
         };
         if (Application.Current.TryFindResource("FlatActionButton") is Style flatStyle)
             _openMainBtn.Style = flatStyle;
@@ -147,38 +209,229 @@ public sealed class TrayMiniWidgetWindow : Window
             Hide();
             _ownerMain.RestoreFromTray();
         };
-        Grid.SetColumn(_openMainBtn, 3);
+        Grid.SetColumn(_openMainBtn, 4);
         headerGrid.Children.Add(_openMainBtn);
         rootStack.Children.Add(headerGrid);
 
-        // 2. Live Dual Speed Tiles (Download / Upload)
-        var speedGrid = new Grid { Margin = new Thickness(0, 0, 0, 9), FlowDirection = System.Windows.FlowDirection.LeftToRight };
-        speedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        speedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-        speedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var (downCard, downVal) = BuildSpeedTile("↓ DOWNLOAD", "#34D399");
-        _downSpeedVal = downVal;
-        Grid.SetColumn(downCard, 0);
-        speedGrid.Children.Add(downCard);
-
-        var (upCard, upVal) = BuildSpeedTile("↑ UPLOAD", "#60A5FA");
-        _upSpeedVal = upVal;
-        Grid.SetColumn(upCard, 2);
-        speedGrid.Children.Add(upCard);
-        rootStack.Children.Add(speedGrid);
-
-        // 3. Account Quota & Days Remaining Card
-        var quotaCard = new Border
+        // =========================================================================
+        // 2. HERO CONNECTION & COUNTRY DECK: [Flag + Country + Ping + < >] | [Power]
+        // =========================================================================
+        _powerHeroCard = new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(16),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 8, 10, 9),
+            Padding = new Thickness(11, 10, 11, 10),
+            Margin = new Thickness(0, 0, 0, 9)
+        };
+
+        var heroGrid = new Grid { FlowDirection = System.Windows.FlowDirection.LeftToRight };
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        heroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        // Flag + Country Selector Trigger
+        var countryClickZone = new Border
+        {
+            Background = Brushes.Transparent,
+            Cursor = Cursors.Hand,
+            Padding = new Thickness(2, 2, 6, 2)
+        };
+        var countryRow = new Grid();
+        countryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        countryRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        _activeFlag = new CountryFlagBadge
+        {
+            CountryCode = "GL",
+            IsCircular = false,
+            Width = 36,
+            Height = 24,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0)
+        };
+        Grid.SetColumn(_activeFlag, 0);
+        countryRow.Children.Add(_activeFlag);
+
+        var countryTextStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var countryTitleLine = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _activeCountryName = new TextBlock
+        {
+            Text = "—",
+            FontSize = 12.2,
+            FontWeight = FontWeights.ExtraBold,
+            MaxWidth = 118,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        countryTitleLine.Children.Add(_activeCountryName);
+        countryTitleLine.Children.Add(CreateStrokePath("M 7,10 L 12,15 L 17,10", "#94A3B8", 1.8, 11, 11, new Thickness(5, 1, 0, 0)));
+        countryTextStack.Children.Add(countryTitleLine);
+
+        _activeMetaSubText = new TextBlock
+        {
+            Text = "VLESS • Ready",
+            FontSize = 9.6,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = BrushHex("#94A3B8"),
+            Margin = new Thickness(0, 1, 0, 0)
+        };
+        countryTextStack.Children.Add(_activeMetaSubText);
+
+        Grid.SetColumn(countryTextStack, 1);
+        countryRow.Children.Add(countryTextStack);
+        countryClickZone.Child = countryRow;
+        countryClickZone.MouseLeftButtonUp += (_, _) => ToggleQuickCountryDropdown();
+        Grid.SetColumn(countryClickZone, 1);
+        heroGrid.Children.Add(countryClickZone);
+
+        // Minimalist Vector Stepper (< | >)
+        var stepperStack = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 10, 0)
+        };
+        _prevCountryIcon = CreateStrokePath("M 14,7 L 9,12 L 14,17", "#CBD5E1", 1.8, 12, 12);
+        _prevCountryBtn = new Border
+        {
+            Width = 26,
+            Height = 28,
+            CornerRadius = new CornerRadius(8, 0, 0, 8),
+            BorderThickness = new Thickness(1, 1, 0.5, 1),
+            Cursor = Cursors.Hand,
+            Child = _prevCountryIcon
+        };
+        _prevCountryBtn.MouseLeftButtonUp += (_, _) => CycleCountry(-1);
+
+        _nextCountryIcon = CreateStrokePath("M 10,7 L 15,12 L 10,17", "#CBD5E1", 1.8, 12, 12);
+        _nextCountryBtn = new Border
+        {
+            Width = 26,
+            Height = 28,
+            CornerRadius = new CornerRadius(0, 8, 8, 0),
+            BorderThickness = new Thickness(0.5, 1, 1, 1),
+            Cursor = Cursors.Hand,
+            Child = _nextCountryIcon
+        };
+        _nextCountryBtn.MouseLeftButtonUp += (_, _) => CycleCountry(+1);
+
+        stepperStack.Children.Add(_prevCountryBtn);
+        stepperStack.Children.Add(_nextCountryBtn);
+        Grid.SetColumn(stepperStack, 2);
+        heroGrid.Children.Add(stepperStack);
+
+        // Glowing Vector Power Orb Button
+        _powerOrbIcon = CreateStrokePath("M 7.2,6.8 A 6.8,6.8 0 1 0 16.8,6.8 M 12,3.4 L 12,11.6", "#FFFFFF", 2.2, 19, 19);
+        _powerOrbBorder = new Border
+        {
+            Width = 44,
+            Height = 44,
+            CornerRadius = new CornerRadius(22),
+            BorderThickness = new Thickness(1.5),
+            Cursor = Cursors.Hand,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _powerOrbIcon,
+            Effect = new DropShadowEffect
+            {
+                Color = Color.FromRgb(99, 102, 241),
+                BlurRadius = 16,
+                ShadowDepth = 0,
+                Opacity = 0.45
+            }
+        };
+        _powerOrbBorder.MouseLeftButtonUp += (_, _) => _ownerMain.ToggleConnectFromMiniWidget();
+        Grid.SetColumn(_powerOrbBorder, 3);
+        heroGrid.Children.Add(_powerOrbBorder);
+
+        _powerHeroCard.Child = heroGrid;
+        rootStack.Children.Add(_powerHeroCard);
+
+        // Expandable Country List Dropdown
+        _countryListStack = new StackPanel();
+        _countryListHost = new Border
+        {
+            Visibility = Visibility.Collapsed,
+            MaxHeight = 152,
+            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(5),
             Margin = new Thickness(0, 0, 0, 9),
-            Tag = "InsetCard"
+            Child = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = _countryListStack
+            }
+        };
+        rootStack.Children.Add(_countryListHost);
+
+        // =========================================================================
+        // 3. UNIFIED DUAL TELEMETRY STRIP (Vector Orbs + Vazirmatn Tabular Speeds)
+        // =========================================================================
+        _speedStripCard = new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(11, 8, 11, 8),
+            Margin = new Thickness(0, 0, 0, 9),
+            FlowDirection = System.Windows.FlowDirection.LeftToRight
+        };
+        var speedGrid = new Grid();
+        speedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        speedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+        speedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var (downPane, downLbl, downVal) = BuildTelemetryHalf(
+            isDown: true,
+            orbBg: "#1A10B981",
+            orbBorder: "#3D10B981",
+            accentHex: "#34D399");
+        _downTitleLbl = downLbl;
+        _downSpeedVal = downVal;
+        Grid.SetColumn(downPane, 0);
+        speedGrid.Children.Add(downPane);
+
+        var divider = new Border
+        {
+            Width = 1,
+            Margin = new Thickness(6, 2, 10, 2),
+            Background = BrushHex("#2A64748B")
+        };
+        Grid.SetColumn(divider, 1);
+        speedGrid.Children.Add(divider);
+
+        var (upPane, upLbl, upVal) = BuildTelemetryHalf(
+            isDown: false,
+            orbBg: "#1A38BDF8",
+            orbBorder: "#3D38BDF8",
+            accentHex: "#60A5FA");
+        _upTitleLbl = upLbl;
+        _upSpeedVal = upVal;
+        Grid.SetColumn(upPane, 2);
+        speedGrid.Children.Add(upPane);
+
+        _speedStripCard.Child = speedGrid;
+        rootStack.Children.Add(_speedStripCard);
+
+        // =========================================================================
+        // 4. COMPACT ACCOUNT QUOTA & EXPIRY BAR
+        // =========================================================================
+        _quotaCard = new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(11, 8, 11, 9)
         };
         var quotaStack = new StackPanel();
-        var quotaTopRow = new Grid { Margin = new Thickness(0, 0, 0, 4), FlowDirection = System.Windows.FlowDirection.LeftToRight };
+        var quotaTopRow = new Grid
+        {
+            Margin = new Thickness(0, 0, 0, 5),
+            FlowDirection = System.Windows.FlowDirection.LeftToRight
+        };
         quotaTopRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         quotaTopRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -201,157 +454,62 @@ public sealed class TrayMiniWidgetWindow : Window
         };
         _daysBadgeBorder = new Border
         {
-            CornerRadius = new CornerRadius(6),
-            Background = BrushHex("#1E2ACC8A"),
-            BorderBrush = BrushHex("#4D2ACC8A"),
+            CornerRadius = new CornerRadius(7),
+            Background = BrushHex("#1A10B981"),
+            BorderBrush = BrushHex("#4410B981"),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(6, 1.5, 6, 1.5),
+            Padding = new Thickness(7, 1.5, 7, 1.5),
             Child = _daysBadgeText
         };
         Grid.SetColumn(_daysBadgeBorder, 1);
         quotaTopRow.Children.Add(_daysBadgeBorder);
         quotaStack.Children.Add(quotaTopRow);
 
-        _quotaNumsText = new TextBlock
-        {
-            Text = "0.00 GB / ∞",
-            FlowDirection = System.Windows.FlowDirection.LeftToRight,
-            FontFamily = new FontFamily("Consolas"),
-            FontSize = 10.2,
-            FontWeight = FontWeights.Bold,
-            Margin = new Thickness(0, 0, 0, 5)
-        };
-        quotaStack.Children.Add(_quotaNumsText);
-
         _quotaFillBorder = new Border
         {
-            CornerRadius = new CornerRadius(3),
+            CornerRadius = new CornerRadius(2.5),
             HorizontalAlignment = HorizontalAlignment.Left,
-            Width = 24,
-            Background = BrushHex("#4CD08A")
+            Width = 28,
+            Background = BrushHex("#34D399")
         };
         _quotaTrackBorder = new Border
         {
-            Height = 5.5,
-            CornerRadius = new CornerRadius(3),
-            Background = BrushHex("#3364748B"),
+            Height = 4.8,
+            CornerRadius = new CornerRadius(2.5),
+            Background = BrushHex("#2E64748B"),
+            Margin = new Thickness(0, 0, 0, 5),
             Child = _quotaFillBorder
         };
         quotaStack.Children.Add(_quotaTrackBorder);
-        quotaCard.Child = quotaStack;
-        rootStack.Children.Add(quotaCard);
 
-        // 4. 1-Click Quick Country Switcher Bar (◀  [Flag + Country + Ping ▾]  ▶)
-        var switcherGrid = new Grid { Margin = new Thickness(0, 0, 0, 8), FlowDirection = System.Windows.FlowDirection.LeftToRight };
-        switcherGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        switcherGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        switcherGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var quotaBottomRow = new Grid { FlowDirection = System.Windows.FlowDirection.LeftToRight };
+        quotaBottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        quotaBottomRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var prevBtn = BuildArrowChip("◀");
-        prevBtn.Margin = new Thickness(0, 0, 6, 0);
-        prevBtn.MouseLeftButtonUp += (_, _) => CycleCountry(-1);
-        Grid.SetColumn(prevBtn, 0);
-        switcherGrid.Children.Add(prevBtn);
-
-        var centerCountryCard = new Border
+        _quotaNumsText = new TextBlock
         {
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(9, 6, 9, 6),
-            Cursor = Cursors.Hand,
-            Tag = "InsetCard"
-        };
-        var centerCountryGrid = new Grid();
-        centerCountryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        centerCountryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        centerCountryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        _activeFlag = new CountryFlagBadge
-        {
-            CountryCode = "GL",
-            IsCircular = false,
-            Width = 30,
-            Height = 20,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0)
-        };
-        Grid.SetColumn(_activeFlag, 0);
-        centerCountryGrid.Children.Add(_activeFlag);
-
-        _activeCountryName = new TextBlock
-        {
-            Text = "—",
-            FontSize = 11.2,
-            FontWeight = FontWeights.Bold,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        Grid.SetColumn(_activeCountryName, 1);
-        centerCountryGrid.Children.Add(_activeCountryName);
-
-        _activePingText = new TextBlock
-        {
-            Text = "▾",
+            Text = "0.00 GB / ∞",
             FontSize = 9.8,
-            FontWeight = FontWeights.Bold,
-            Foreground = BrushHex("#34D399"),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(6, 0, 0, 0)
-        };
-        Grid.SetColumn(_activePingText, 2);
-        centerCountryGrid.Children.Add(_activePingText);
-
-        centerCountryCard.Child = centerCountryGrid;
-        centerCountryCard.MouseLeftButtonUp += (_, _) => ToggleQuickCountryDropdown();
-        Grid.SetColumn(centerCountryCard, 1);
-        switcherGrid.Children.Add(centerCountryCard);
-
-        var nextBtn = BuildArrowChip("▶");
-        nextBtn.Margin = new Thickness(6, 0, 0, 0);
-        nextBtn.MouseLeftButtonUp += (_, _) => CycleCountry(+1);
-        Grid.SetColumn(nextBtn, 2);
-        switcherGrid.Children.Add(nextBtn);
-        rootStack.Children.Add(switcherGrid);
-
-        // Expandable Quick Country List (1-click country jump!)
-        _countryListStack = new StackPanel();
-        _countryListHost = new Border
-        {
-            Visibility = Visibility.Collapsed,
-            MaxHeight = 148,
-            CornerRadius = new CornerRadius(12),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(5),
-            Margin = new Thickness(0, 0, 0, 9),
-            Tag = "InsetCard",
-            Child = new ScrollViewer
-            {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Content = _countryListStack
-            }
-        };
-        rootStack.Children.Add(_countryListHost);
-
-        // 5. Instant Connect / Disconnect Action Pill
-        _connectActionText = new TextBlock
-        {
-            Text = "⚡ اتصال سریع",
-            Foreground = Brushes.White,
-            FontSize = 11.8,
-            FontWeight = FontWeights.ExtraBold,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _connectActionPill = new Border
+        Grid.SetColumn(_quotaNumsText, 0);
+        quotaBottomRow.Children.Add(_quotaNumsText);
+
+        _quotaPctText = new TextBlock
         {
-            Height = 38,
-            CornerRadius = new CornerRadius(13),
-            Cursor = Cursors.Hand,
-            BorderThickness = new Thickness(1),
-            Child = _connectActionText
+            Text = "",
+            FontSize = 9.6,
+            FontWeight = FontWeights.Bold,
+            Foreground = BrushHex("#94A3B8"),
+            VerticalAlignment = VerticalAlignment.Center
         };
-        _connectActionPill.MouseLeftButtonUp += (_, _) => _ownerMain.ToggleConnectFromMiniWidget();
-        rootStack.Children.Add(_connectActionPill);
+        Grid.SetColumn(_quotaPctText, 1);
+        quotaBottomRow.Children.Add(_quotaPctText);
+        quotaStack.Children.Add(quotaBottomRow);
+
+        _quotaCard.Child = quotaStack;
+        rootStack.Children.Add(_quotaCard);
 
         _outerGlassCard.Child = rootStack;
         Content = _outerGlassCard;
@@ -383,6 +541,84 @@ public sealed class TrayMiniWidgetWindow : Window
         Closed += (_, _) => _liveTimer.Stop();
     }
 
+    private static (Grid Root, TextBlock TitleLbl, TextBlock SpeedVal) BuildTelemetryHalf(
+        bool isDown,
+        string orbBg,
+        string orbBorder,
+        string accentHex)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        string arrowGeo = isDown
+            ? "M 12,6 L 12,17.2 M 7.8,13.2 L 12,17.5 L 16.2,13.2"
+            : "M 12,18 L 12,6.8 M 7.8,10.8 L 12,6.5 L 16.2,10.8";
+
+        var orb = new Border
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(8),
+            Background = BrushHex(orbBg),
+            BorderBrush = BrushHex(orbBorder),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+            Child = CreateStrokePath(arrowGeo, accentHex, 1.9, 12, 12)
+        };
+        Grid.SetColumn(orb, 0);
+        g.Children.Add(orb);
+
+        var st = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var titleTxt = new TextBlock
+        {
+            Text = isDown ? "Download" : "Upload",
+            FontSize = 8.9,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = BrushHex("#94A3B8")
+        };
+        var speedTxt = new TextBlock
+        {
+            Text = "0.0 KB/s",
+            FontSize = 11.4,
+            FontWeight = FontWeights.ExtraBold,
+            Foreground = BrushHex(accentHex),
+            Margin = new Thickness(0, 1, 0, 0)
+        };
+        st.Children.Add(titleTxt);
+        st.Children.Add(speedTxt);
+        Grid.SetColumn(st, 1);
+        g.Children.Add(st);
+
+        return (g, titleTxt, speedTxt);
+    }
+
+    private static Path CreateStrokePath(
+        string data,
+        string strokeHex,
+        double thickness,
+        double width,
+        double height,
+        Thickness? margin = null)
+    {
+        return new Path
+        {
+            Data = Geometry.Parse(data),
+            Stroke = BrushHex(strokeHex),
+            StrokeThickness = thickness,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            Stretch = Stretch.Uniform,
+            Width = width,
+            Height = height,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = margin ?? new Thickness(0)
+        };
+    }
+
     public void ShowAndRefreshNearClock()
     {
         _countryPopupOpen = false;
@@ -394,6 +630,30 @@ public sealed class TrayMiniWidgetWindow : Window
         Activate();
         PlayEntranceAnimation();
         _liveTimer.Start();
+    }
+
+    internal void SavePreviewPng(string outputPath)
+    {
+        RefreshFromMainState();
+        Show();
+        UpdateLayout();
+        _outerGlassCard.BeginAnimation(OpacityProperty, null);
+        _outerGlassCard.Opacity = 1.0;
+        _slideTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        _slideTransform.Y = 0;
+        RefreshFromMainState();
+        UpdateLayout();
+
+        int w = Math.Max(1, (int)Math.Ceiling(ActualWidth));
+        int h = Math.Max(1, (int)Math.Ceiling(ActualHeight));
+        var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(this);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(rtb));
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(outputPath)!);
+        using var fs = File.Create(outputPath);
+        enc.Save(fs);
+        Close();
     }
 
     private void PlayEntranceAnimation()
@@ -415,62 +675,10 @@ public sealed class TrayMiniWidgetWindow : Window
     private void PositionNearSystemTrayClock()
     {
         var workArea = SystemParameters.WorkArea;
-        double h = ActualHeight > 40 ? ActualHeight : 310;
+        double h = ActualHeight > 40 ? ActualHeight : 285;
         double w = ActualWidth > 40 ? ActualWidth : Width;
         Left = Math.Max(workArea.Left + 8, workArea.Right - w - 8);
         Top = Math.Max(workArea.Top + 8, workArea.Bottom - h - 8);
-    }
-
-    private (Border Card, TextBlock ValText) BuildSpeedTile(string title, string valHex)
-    {
-        var valTxt = new TextBlock
-        {
-            Text = "0.0 KB/s",
-            FontFamily = new FontFamily("Consolas"),
-            FontSize = 12.0,
-            FontWeight = FontWeights.ExtraBold,
-            Foreground = BrushHex(valHex),
-            Margin = new Thickness(0, 2, 0, 0)
-        };
-        var st = new StackPanel();
-        st.Children.Add(new TextBlock
-        {
-            Text = title,
-            FontSize = 8.8,
-            FontWeight = FontWeights.Bold,
-            Foreground = BrushHex("#94A3B8")
-        });
-        st.Children.Add(valTxt);
-        var card = new Border
-        {
-            CornerRadius = new CornerRadius(11),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 6, 10, 7),
-            Tag = "InsetCard",
-            Child = st
-        };
-        return (card, valTxt);
-    }
-
-    private Border BuildArrowChip(string symbol)
-    {
-        return new Border
-        {
-            Width = 32,
-            Height = 34,
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Cursor = Cursors.Hand,
-            Tag = "InsetCard",
-            Child = new TextBlock
-            {
-                Text = symbol,
-                FontSize = 10.5,
-                FontWeight = FontWeights.ExtraBold,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            }
-        };
     }
 
     private void CycleCountry(int delta)
@@ -518,10 +726,10 @@ public sealed class TrayMiniWidgetWindow : Window
             {
                 CountryCode = srv.CountryCode,
                 IsCircular = false,
-                Width = 24,
-                Height = 16,
+                Width = 25,
+                Height = 17,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 0)
+                Margin = new Thickness(0, 0, 9, 0)
             };
             Grid.SetColumn(flag, 0);
             rowGrid.Children.Add(flag);
@@ -529,7 +737,7 @@ public sealed class TrayMiniWidgetWindow : Window
             var nameTxt = new TextBlock
             {
                 Text = srv.Name,
-                FontSize = 10.4,
+                FontSize = 10.6,
                 FontWeight = isCur ? FontWeights.ExtraBold : FontWeights.SemiBold,
                 Foreground = isCur
                     ? BrushHex(snap.IsLight ? "#4338CA" : "#C4B5FD")
@@ -542,9 +750,8 @@ public sealed class TrayMiniWidgetWindow : Window
 
             var pingTxt = new TextBlock
             {
-                Text = srv.LatencyMs > 0 ? $"{srv.LatencyMs} ms" : srv.ProtocolBadge,
-                FontFamily = new FontFamily("Consolas"),
-                FontSize = 9.4,
+                Text = srv.LatencyMs > 0 ? UiDigitLocalizer.Digits($"{srv.LatencyMs} ms") : srv.ProtocolBadge,
+                FontSize = 9.6,
                 FontWeight = FontWeights.Bold,
                 Foreground = srv.LatencyMs > 0 ? BrushHex("#34D399") : BrushHex("#94A3B8"),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -555,12 +762,12 @@ public sealed class TrayMiniWidgetWindow : Window
 
             var rowBorder = new Border
             {
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(7, 5, 7, 5),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 5.5, 8, 5.5),
                 Margin = new Thickness(0, 0, 0, 2),
                 Cursor = Cursors.Hand,
-                Background = isCur ? BrushHex("#28818CF8") : Brushes.Transparent,
-                BorderBrush = isCur ? BrushHex("#66818CF8") : Brushes.Transparent,
+                Background = isCur ? BrushHex("#24818CF8") : Brushes.Transparent,
+                BorderBrush = isCur ? BrushHex("#55818CF8") : Brushes.Transparent,
                 BorderThickness = new Thickness(1),
                 Child = rowGrid
             };
@@ -582,119 +789,151 @@ public sealed class TrayMiniWidgetWindow : Window
     {
         var snap = _ownerMain.GetTrayWidgetSnapshot();
 
-        // Theme glass palette
-        string glassBg = snap.IsLight ? "#F5F8FAFC" : "#F00D1426";
-        string glassBd = snap.IsConnected
-            ? "#662ACC8A"
-            : (snap.IsConnecting ? "#66FBBF24" : (snap.HasError ? "#66FB7185" : "#55818CF8"));
-        string insetBg = snap.IsLight ? "#EEF1F5F9" : "#CC141E34";
-        string insetBd = snap.IsLight ? "#CBD5E1" : "#2D3A58";
-        string fgPrimary = snap.IsLight ? "#0F172A" : "#F8FAFC";
-        string fgSecondary = snap.IsLight ? "#334155" : "#CBD5E1";
+        Brush outerBg = snap.IsLight
+            ? new LinearGradientBrush(Color.FromRgb(248, 250, 252), Color.FromRgb(241, 245, 249), 65)
+            : new LinearGradientBrush(Color.FromRgb(11, 16, 30), Color.FromRgb(18, 25, 46), 65);
+        string outerBd = snap.IsConnected
+            ? "#5510B981"
+            : (snap.IsConnecting ? "#55F59E0B" : (snap.HasError ? "#55FB7185" : (snap.IsLight ? "#CBD5E1" : "#36466B")));
 
-        _outerGlassCard.Background = BrushHex(glassBg);
-        _outerGlassCard.BorderBrush = BrushHex(glassBd);
+        var insetBg = BrushHex(snap.IsLight ? "#F2FFFFFF" : "#B8141E35");
+        var insetBd = BrushHex(snap.IsLight ? "#E2E8F0" : "#283552");
+        var fgPrimary = BrushHex(snap.IsLight ? "#0F172A" : "#F8FAFC");
+        var fgSecondary = BrushHex(snap.IsLight ? "#475569" : "#94A3B8");
 
-        ApplyInsetTheme(_outerGlassCard, BrushHex(insetBg), BrushHex(insetBd), BrushHex(fgPrimary));
+        _outerGlassCard.Background = outerBg;
+        _outerGlassCard.BorderBrush = BrushHex(outerBd);
 
-        _openMainBtn.ToolTip = snap.IsFa ? "باز کردن پنجره اصلی برنامه" : "Open full SeyyedVPN window";
+        _powerHeroCard.Background = insetBg;
+        _powerHeroCard.BorderBrush = snap.IsConnected ? BrushHex("#4410B981") : insetBd;
+        _countryListHost.Background = insetBg;
+        _countryListHost.BorderBrush = insetBd;
+        _speedStripCard.Background = insetBg;
+        _speedStripCard.BorderBrush = insetBd;
+        _quotaCard.Background = insetBg;
+        _quotaCard.BorderBrush = insetBd;
 
+        var stepBg = BrushHex(snap.IsLight ? "#E2E8F0" : "#1C2844");
+        _prevCountryBtn.Background = stepBg;
+        _prevCountryBtn.BorderBrush = insetBd;
+        _nextCountryBtn.Background = stepBg;
+        _nextCountryBtn.BorderBrush = insetBd;
+        _prevCountryIcon.Stroke = fgPrimary;
+        _nextCountryIcon.Stroke = fgPrimary;
+        _expandBtnIcon.Stroke = fgPrimary;
+
+        _openMainBtn.ToolTip = snap.IsFa ? "باز کردن پنجره اصلی" : "Open main window";
+        _downTitleLbl.Text = snap.IsFa ? "دانلود" : "Download";
+        _upTitleLbl.Text = snap.IsFa ? "آپلود" : "Upload";
+
+        // Status Pill (single clean glowing dot + text — NEVER double dots!)
         if (snap.IsConnecting)
         {
             _statusDot.Fill = BrushHex("#FBBF24");
-            _statusLabel.Text = snap.IsFa ? "در حال اتصال..." : "CONNECTING...";
-            _statusLabel.Foreground = BrushHex("#FBBF24");
+            _statusLabel.Text = snap.IsFa ? "اتصال..." : "Connecting";
+            _statusLabel.Foreground = BrushHex(snap.IsLight ? "#B45309" : "#FDE68A");
+            _statusPillBorder.Background = BrushHex("#1FF59E0B");
+            _statusPillBorder.BorderBrush = BrushHex("#4DF59E0B");
         }
         else if (snap.IsConnected)
         {
-            _statusDot.Fill = BrushHex("#2ACC8A");
-            _statusLabel.Text = snap.IsFa ? "● متصل و ایمن" : "● CONNECTED";
-            _statusLabel.Foreground = BrushHex(snap.IsLight ? "#059669" : "#34D399");
+            _statusDot.Fill = BrushHex("#10B981");
+            _statusLabel.Text = snap.IsFa ? "متصل" : "Protected";
+            _statusLabel.Foreground = BrushHex(snap.IsLight ? "#047857" : "#6EE7B7");
+            _statusPillBorder.Background = BrushHex("#1F10B981");
+            _statusPillBorder.BorderBrush = BrushHex("#4D10B981");
         }
         else if (snap.HasError)
         {
             _statusDot.Fill = BrushHex("#FB7185");
-            _statusLabel.Text = snap.IsFa ? "✕ خطا / قطع ارتباط" : "✕ DROPPED";
+            _statusLabel.Text = snap.IsFa ? "قطع شد" : "Dropped";
             _statusLabel.Foreground = BrushHex("#FB7185");
+            _statusPillBorder.Background = BrushHex("#1FFB7185");
+            _statusPillBorder.BorderBrush = BrushHex("#4DFB7185");
         }
         else
         {
             _statusDot.Fill = BrushHex("#64748B");
-            _statusLabel.Text = "SEYYEDVPN";
-            _statusLabel.Foreground = BrushHex(fgPrimary);
+            _statusLabel.Text = snap.IsFa ? "آماده" : "Standby";
+            _statusLabel.Foreground = fgSecondary;
+            _statusPillBorder.Background = BrushHex(snap.IsLight ? "#E2E8F0" : "#1E293B");
+            _statusPillBorder.BorderBrush = insetBd;
         }
 
         _timerText.Text = snap.TimerStr;
+        _timerText.Foreground = snap.IsConnected ? BrushHex(snap.IsLight ? "#059669" : "#6EE7B7") : fgSecondary;
+
         _downSpeedVal.Text = snap.DownStr;
         _upSpeedVal.Text = snap.UpStr;
 
+        // Quota & Days (Explicit FlowDirection prevents RTL BiDi reversal like "روز ۳۰"!)
         _quotaUserText.Text = snap.Username;
-        _quotaUserText.Foreground = BrushHex(fgPrimary);
+        _quotaUserText.Foreground = fgPrimary;
+        _daysBadgeText.FlowDirection = snap.IsFa
+            ? System.Windows.FlowDirection.RightToLeft
+            : System.Windows.FlowDirection.LeftToRight;
         _daysBadgeText.Text = snap.DaysBadge;
-        _quotaNumsText.Text = snap.QuotaLine;
-        _quotaNumsText.Foreground = BrushHex(fgSecondary);
 
-        double trackW = _quotaTrackBorder.ActualWidth > 20 ? _quotaTrackBorder.ActualWidth : 260;
+        _quotaNumsText.Text = snap.QuotaLine;
+        _quotaNumsText.Foreground = fgSecondary;
+        int pctInt = (int)Math.Round(Math.Clamp(snap.QuotaRatio, 0.0, 1.0) * 100.0);
+        _quotaPctText.Text = UiDigitLocalizer.Digits($"{pctInt}%");
+
+        double trackW = _quotaTrackBorder.ActualWidth > 20 ? _quotaTrackBorder.ActualWidth : 268;
         _quotaFillBorder.Width = Math.Max(6, trackW * Math.Clamp(snap.QuotaRatio, 0.02, 1.0));
         _quotaFillBorder.Background = BrushHex(snap.QuotaColorHex);
 
+        // Active Country & Protocol/Ping Metadata
         if (snap.CurrentServer != null)
         {
             _activeFlag.CountryCode = snap.CurrentServer.CountryCode;
             _activeCountryName.Text = snap.CurrentServer.Name;
-            _activeCountryName.Foreground = BrushHex(fgPrimary);
-            _activePingText.Text = snap.CurrentServer.LatencyMs > 0
-                ? $"{UiDigitLocalizer.Digits($"{snap.CurrentServer.LatencyMs} ms")} ▾"
-                : "▾";
+            _activeCountryName.Foreground = fgPrimary;
+
+            if (snap.CurrentServer.LatencyMs > 0)
+            {
+                string msStr = UiDigitLocalizer.Digits($"{snap.CurrentServer.LatencyMs} ms");
+                _activeMetaSubText.Text = $"{snap.CurrentServer.ProtocolBadge}  •  {msStr}";
+                _activeMetaSubText.Foreground = BrushHex(snap.IsLight ? "#059669" : "#34D399");
+            }
+            else
+            {
+                _activeMetaSubText.Text = $"{snap.CurrentServer.ProtocolBadge}  •  {(snap.IsFa ? "آماده" : "Ready")}";
+                _activeMetaSubText.Foreground = fgSecondary;
+            }
         }
         else
         {
             _activeFlag.CountryCode = "GL";
             _activeCountryName.Text = snap.IsFa ? "انتخاب سرور" : "Select Server";
-            _activeCountryName.Foreground = BrushHex(fgSecondary);
-            _activePingText.Text = "▾";
+            _activeCountryName.Foreground = fgSecondary;
+            _activeMetaSubText.Text = "—";
         }
 
+        // Signature Glowing Power Orb State
         if (snap.IsConnecting)
         {
-            _connectActionPill.Background = BrushHex("#2EF59E0B");
-            _connectActionPill.BorderBrush = BrushHex("#77F59E0B");
-            _connectActionText.Text = snap.IsFa ? "✕ لغو اتصال" : "✕ Cancel Connecting";
-            _connectActionText.Foreground = BrushHex(snap.IsLight ? "#B45309" : "#FDE68A");
+            _powerOrbBorder.Background = new LinearGradientBrush(Color.FromRgb(245, 158, 11), Color.FromRgb(217, 119, 6), 45);
+            _powerOrbBorder.BorderBrush = BrushHex("#FDE68A");
+            _powerOrbIcon.Stroke = Brushes.White;
+            if (_powerOrbBorder.Effect is DropShadowEffect dse) dse.Color = Color.FromRgb(245, 158, 11);
         }
         else if (snap.IsConnected)
         {
-            _connectActionPill.Background = BrushHex("#2EFB7185");
-            _connectActionPill.BorderBrush = BrushHex("#77FB7185");
-            _connectActionText.Text = snap.IsFa ? "⏹ قطع اتصال" : "⏹ Disconnect VPN";
-            _connectActionText.Foreground = BrushHex(snap.IsLight ? "#BE123C" : "#FECDD3");
+            _powerOrbBorder.Background = new LinearGradientBrush(Color.FromRgb(16, 185, 129), Color.FromRgb(5, 150, 105), 45);
+            _powerOrbBorder.BorderBrush = BrushHex("#A7F3D0");
+            _powerOrbIcon.Stroke = Brushes.White;
+            if (_powerOrbBorder.Effect is DropShadowEffect dse) dse.Color = Color.FromRgb(16, 185, 129);
         }
         else
         {
             if (Application.Current.TryFindResource("BrandAccentGradient") is Brush grad)
-                _connectActionPill.Background = grad;
+                _powerOrbBorder.Background = grad;
             else
-                _connectActionPill.Background = BrushHex("#6366F1");
-            _connectActionPill.BorderBrush = BrushHex("#88818CF8");
-            _connectActionText.Text = snap.IsFa ? "⚡ اتصال سریع" : "⚡ Quick Connect";
-            _connectActionText.Foreground = Brushes.White;
-        }
-    }
-
-    private static void ApplyInsetTheme(DependencyObject parent, SolidColorBrush bg, SolidColorBrush bd, SolidColorBrush fg)
-    {
-        int count = VisualTreeHelper.GetChildrenCount(parent);
-        for (int i = 0; i < count; i++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, i);
-            if (child is Border b && Equals(b.Tag, "InsetCard"))
-            {
-                b.Background = bg;
-                b.BorderBrush = bd;
-                if (b.Child is TextBlock arrowTxt)
-                    arrowTxt.Foreground = fg;
-            }
-            ApplyInsetTheme(child, bg, bd, fg);
+                _powerOrbBorder.Background = new LinearGradientBrush(Color.FromRgb(124, 92, 252), Color.FromRgb(79, 134, 247), 45);
+            _powerOrbBorder.BorderBrush = BrushHex("#A5B4FC");
+            _powerOrbIcon.Stroke = Brushes.White;
+            if (_powerOrbBorder.Effect is DropShadowEffect dse) dse.Color = Color.FromRgb(124, 92, 252);
         }
     }
 

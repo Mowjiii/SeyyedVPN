@@ -307,21 +307,38 @@ class MainActivity : Activity() {
     // Console, Smart TV & iPhone Hotspot / LAN VPN Share Views
     private lateinit var lanShareContainer: LinearLayout
     private lateinit var lanShareMasterCard: LinearLayout
-    private lateinit var lanShareToggleBtn: TextView
+    private lateinit var lanShareHeroIconOrb: FrameLayout
+    private lateinit var lanShareHeroIconView: com.seyyedvpn.client.ui.LanShareVectorIconView
+    private lateinit var lanShareSwitchTrack: FrameLayout
+    private lateinit var lanShareSwitchThumb: View
     private lateinit var lanShareAdaptersRow: LinearLayout
     private lateinit var lanShareQrView: com.seyyedvpn.client.ui.LanShareQrView
     private lateinit var lanShareIpValueTxt: TextView
     private lateinit var lanShareHttpPortTxt: TextView
     private lateinit var lanShareSocksPortTxt: TextView
-    private lateinit var lanShareCopyBtn: TextView
+    private lateinit var lanShareCopyBtnBox: LinearLayout
+    private lateinit var lanShareCopyBtnTxt: TextView
+    private lateinit var lanShareCopyBtnIcon: com.seyyedvpn.client.ui.LanShareVectorIconView
     private lateinit var lanShareQrCaptionTxt: TextView
-    private lateinit var lanQrModeWifiBtn: TextView
-    private lateinit var lanQrModeTelegramBtn: TextView
-    private lateinit var lanShareGuideStepsTxt: TextView
-    private lateinit var lanTabConsoleBtn: TextView
-    private lateinit var lanTabIphoneBtn: TextView
-    private lateinit var lanTabTelegramBtn: TextView
-    private lateinit var lanTabTvBtn: TextView
+    private lateinit var lanQrModeWifiBox: LinearLayout
+    private lateinit var lanQrModeWifiTxt: TextView
+    private lateinit var lanQrModeWifiIcon: com.seyyedvpn.client.ui.LanShareVectorIconView
+    private lateinit var lanQrModeTelegramBox: LinearLayout
+    private lateinit var lanQrModeTelegramTxt: TextView
+    private lateinit var lanQrModeTelegramIcon: com.seyyedvpn.client.ui.LanShareVectorIconView
+    private lateinit var lanShareStepsListHost: LinearLayout
+    private lateinit var lanTabConsoleBox: LinearLayout
+    private lateinit var lanTabConsoleTxt: TextView
+    private lateinit var lanTabConsoleIcon: com.seyyedvpn.client.ui.LanShareVectorIconView
+    private lateinit var lanTabIphoneBox: LinearLayout
+    private lateinit var lanTabIphoneTxt: TextView
+    private lateinit var lanTabIphoneIcon: com.seyyedvpn.client.ui.LanShareVectorIconView
+    private lateinit var lanTabTelegramBox: LinearLayout
+    private lateinit var lanTabTelegramTxt: TextView
+    private lateinit var lanTabTelegramIcon: com.seyyedvpn.client.ui.LanShareVectorIconView
+    private lateinit var lanTabTvBox: LinearLayout
+    private lateinit var lanTabTvTxt: TextView
+    private lateinit var lanTabTvIcon: com.seyyedvpn.client.ui.LanShareVectorIconView
     private var selectedLanShareIp: String = ""
     private var lanShareGuideDeviceIdx: Int = 0
     private var lanShareTelegramQrMode: Boolean = false
@@ -6079,7 +6096,7 @@ class MainActivity : Activity() {
             badgeFgHex = if (currentScreen == "TunApps") "#FFFFFF" else (if (light) "#059669" else "#34D399")
         ) { navigateToScreenAnimated("TunApps") }
 
-        val lanBadgeTxt = if (settings.lanShareEnabled) (if (isFa) "● فعال" else "● ON") else "LAN"
+        val lanBadgeTxt = if (settings.lanShareEnabled) (if (isFa) "فعال" else "ON") else "LAN"
         addNavRow(
             iconKind = "lanshare",
             orbBgHex = "#2038BDF8",
@@ -11249,7 +11266,7 @@ class MainActivity : Activity() {
             setPadding(dp(15f), dp(4f), dp(15f), dp(22f))
         }
 
-        // 1. Master Toggle Card
+        // 1. Master Toggle Card (Clean Vector Wireless Icon + Tactile Sliding Switch)
         lanShareMasterCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -11258,7 +11275,25 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10f)
             }
+            setOnClickListener { toggleLanShareMode() }
         }
+
+        lanShareHeroIconOrb = FrameLayout(this).apply {
+            background = makeRoundedBox("#1A38BDF8", "#4038BDF8", 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f)).apply {
+                marginEnd = dp(11f)
+            }
+        }
+        lanShareHeroIconView = com.seyyedvpn.client.ui.LanShareVectorIconView(
+            this,
+            "wifi",
+            Color.parseColor("#38BDF8")
+        ).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(19f), dp(19f), Gravity.CENTER)
+        }
+        lanShareHeroIconOrb.addView(lanShareHeroIconView)
+        lanShareMasterCard.addView(lanShareHeroIconOrb)
+
         val masterTextCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -11267,38 +11302,39 @@ class MainActivity : Activity() {
         }
         masterTextCol.addView(
             makeLabel(
-                if (isFa) "📡 اشتراک‌گذاری VPN روی وای‌فای / هات‌اسپات"
-                else "📡 Share Unfiltered VPN on Wi-Fi / Hotspot",
-                12.0f,
+                if (isFa) "اشتراک‌گذاری اتصال در شبکه محلی"
+                else "Local Network & Hotspot Gateway",
+                11.8f,
                 txtPrimary,
                 bold = true
             )
         )
         masterTextCol.addView(
             makeLabel(
-                if (isFa) "باز کردن پورت پراکسی گوشی برای اتصال مستقیم کنسول، آیفون و تلویزیون"
-                else "Expose local VPN proxy on LAN/Hotspot for consoles, iOS & Smart TVs",
-                9.7f,
+                if (isFa) "هدایت ترافیک کنسول، آیفون و تلویزیون از طریق وای‌فای یا هات‌اسپات گوشی"
+                else "Route PS5, Xbox, iOS & Smart TV traffic through this phone's VPN",
+                9.5f,
                 txtMuted
-            ).apply { setPadding(0, dp(3f), 0, 0) }
+            ).apply { setPadding(0, dp(2.5f), 0, 0) }
         )
         lanShareMasterCard.addView(masterTextCol)
 
-        lanShareToggleBtn = makeChip(
-            if (isFa) "○ خاموش" else "○ Off",
-            "#2264748B",
-            "#4464748B",
-            txtSecondary
-        ).apply {
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f)
-            setPadding(dp(13f), dp(7f), dp(13f), dp(7f))
+        lanShareSwitchTrack = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox("#3364748B", "#5564748B", 13f)
+            setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+            layoutParams = LinearLayout.LayoutParams(dp(46f), dp(25f))
             setOnClickListener { toggleLanShareMode() }
         }
-        lanShareMasterCard.addView(lanShareToggleBtn)
+        lanShareSwitchThumb = View(this).apply {
+            background = makeRoundedBox("#CBD5E1", "#00000000", 10f)
+            layoutParams = FrameLayout.LayoutParams(dp(19f), dp(19f), Gravity.START or Gravity.CENTER_VERTICAL)
+        }
+        lanShareSwitchTrack.addView(lanShareSwitchThumb)
+        lanShareMasterCard.addView(lanShareSwitchTrack)
         body.addView(lanShareMasterCard)
 
-        // 2. QR Code + Live IP & HTTP/SOCKS5 Ports Card
+        // 2. QR Code (Kept on Android as requested) + Live IP & HTTP/SOCKS5 Copyable Endpoints Card
         val qrCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = makeRoundedBox(bgCard, borderCol, 16f)
@@ -11321,55 +11357,75 @@ class MainActivity : Activity() {
         adaptersScroll.addView(lanShareAdaptersRow)
         qrCard.addView(adaptersScroll)
 
-        // 2-Mode QR Selector: Wi-Fi HTTP Proxy vs 1-Tap Telegram SOCKS5
+        fun buildVectorTabPill(
+            iconKind: String,
+            label: String,
+            isFirstCol: Boolean,
+            onClick: () -> Unit
+        ): Triple<LinearLayout, TextView, com.seyyedvpn.client.ui.LanShareVectorIconView> {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                background = makeRoundedBox(bgInput, borderCol, 10f)
+                setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (isFirstCol) marginEnd = dp(4f) else marginStart = dp(4f)
+                }
+                setOnClickListener { onClick() }
+            }
+            val ic = com.seyyedvpn.client.ui.LanShareVectorIconView(
+                this,
+                iconKind,
+                Color.parseColor(txtSecondary)
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(14f), dp(14f)).apply {
+                    marginEnd = dp(6f)
+                }
+            }
+            val tv = makeLabel(label, 9.6f, txtSecondary, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            box.addView(ic)
+            box.addView(tv)
+            return Triple(box, tv, ic)
+        }
+
+        // 2-Mode QR Selector: Wi-Fi HTTP Proxy vs Direct Telegram SOCKS5
         val qrModeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10f)
             }
         }
-        lanQrModeWifiBtn = makeChip(
-            if (isFa) "🌐 پراکسی وای‌فای / کنسول" else "🌐 Wi-Fi / Console QR",
-            bgInput,
-            borderCol,
-            txtSecondary
-        ).apply {
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f)
-            setPadding(dp(6f), dp(6.5f), dp(6f), dp(6.5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(4f)
-            }
-            setOnClickListener {
-                lanShareTelegramQrMode = false
-                if (lanShareGuideDeviceIdx == 3) lanShareGuideDeviceIdx = 1
-                refreshLanShareUi()
-            }
+        val (wifiQrBox, wifiQrTxt, wifiQrIc) = buildVectorTabPill(
+            "wifi",
+            if (isFa) "بارکد شبکه و کنسول" else "Network / Console QR",
+            isFirstCol = true
+        ) {
+            lanShareTelegramQrMode = false
+            if (lanShareGuideDeviceIdx == 3) lanShareGuideDeviceIdx = 1
+            refreshLanShareUi()
         }
-        lanQrModeTelegramBtn = makeChip(
-            if (isFa) "✈️ اتصال ۱ کلیکی تلگرام" else "✈️ 1-Tap Telegram QR",
-            bgInput,
-            borderCol,
-            txtSecondary
-        ).apply {
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f)
-            setPadding(dp(6f), dp(6.5f), dp(6f), dp(6.5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(4f)
-            }
-            setOnClickListener {
-                lanShareTelegramQrMode = true
-                lanShareGuideDeviceIdx = 3
-                refreshLanShareUi()
-            }
+        lanQrModeWifiBox = wifiQrBox
+        lanQrModeWifiTxt = wifiQrTxt
+        lanQrModeWifiIcon = wifiQrIc
+
+        val (tgQrBox, tgQrTxt, tgQrIc) = buildVectorTabPill(
+            "telegram",
+            if (isFa) "اتصال مستقیم تلگرام" else "Direct Telegram QR",
+            isFirstCol = false
+        ) {
+            lanShareTelegramQrMode = true
+            lanShareGuideDeviceIdx = 3
+            refreshLanShareUi()
         }
-        qrModeRow.addView(lanQrModeWifiBtn)
-        qrModeRow.addView(lanQrModeTelegramBtn)
+        lanQrModeTelegramBox = tgQrBox
+        lanQrModeTelegramTxt = tgQrTxt
+        lanQrModeTelegramIcon = tgQrIc
+
+        qrModeRow.addView(lanQrModeWifiBox)
+        qrModeRow.addView(lanQrModeTelegramBox)
         qrCard.addView(qrModeRow)
 
         val qrMidRow = LinearLayout(this).apply {
@@ -11381,7 +11437,7 @@ class MainActivity : Activity() {
         val qrBox = FrameLayout(this).apply {
             background = makeRoundedBox("#FFFFFF", "#44818CF8", 14f)
             setPadding(dp(5f), dp(5f), dp(5f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(dp(112f), dp(112f)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(114f), dp(114f)).apply {
                 marginEnd = dp(10f)
             }
         }
@@ -11396,73 +11452,110 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        fun makeEndpointTile(title: String, valColor: String): Pair<LinearLayout, TextView> {
+        fun makeEndpointTile(title: String, valColor: String, onCopyClick: () -> Unit): Pair<LinearLayout, TextView> {
             val tile = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = makeRoundedBox(bgInput, borderCol, 9f)
-                setPadding(dp(8f), dp(5.5f), dp(8f), dp(5.5f))
+                background = makeRoundedBox(bgInput, borderCol, 9.5f)
+                setPadding(dp(8.5f), dp(5.5f), dp(8.5f), dp(5.5f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = dp(5f)
                 }
+                setOnClickListener { onCopyClick() }
             }
-            tile.addView(makeLabel(title, 9.2f, txtMuted, bold = true).apply {
+            tile.addView(makeLabel(title, 9.0f, txtMuted, bold = true).apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            val vTxt = makeLabel("", 10.8f, valColor, bold = true).apply {
-                typeface = android.graphics.Typeface.MONOSPACE
+            val vTxt = makeLabel("", 10.6f, valColor, bold = true).apply {
+                typeface = AppFonts.bold(this@MainActivity)
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
                 maxLines = 1
             }
             tile.addView(vTxt)
+            val copyIc = com.seyyedvpn.client.ui.LanShareVectorIconView(
+                this,
+                "copy",
+                Color.parseColor(valColor)
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(12.5f), dp(12.5f)).apply {
+                    marginStart = dp(6f)
+                }
+            }
+            tile.addView(copyIc)
             return tile to vTxt
         }
 
-        val (ipTile, ipVal) = makeEndpointTile(if (isFa) "آی‌پی (IP):" else "Server IP:", "#38BDF8")
+        fun copyClipText(label: String, value: String, toastMsg: String) {
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+                toast(toastMsg)
+            } catch (_: Exception) {
+            }
+        }
+
+        val (ipTile, ipVal) = makeEndpointTile(if (isFa) "آدرس سرور (IP)" else "Server IP", "#38BDF8") {
+            val ip = selectedLanShareIp.ifBlank { "192.168.43.1" }
+            copyClipText("SeyyedVPN IP", ip, if (isFa) "آدرس سرور ($ip) کپی شد" else "Copied Server IP ($ip)")
+        }
         lanShareIpValueTxt = ipVal
         endpointsCol.addView(ipTile)
 
-        val (httpTile, httpVal) = makeEndpointTile(if (isFa) "پورت HTTP:" else "HTTP Port:", "#34D399")
+        val (httpTile, httpVal) = makeEndpointTile(if (isFa) "پورت HTTP" else "HTTP Port", "#34D399") {
+            copyClipText("SeyyedVPN HTTP Port", "10809", if (isFa) "پورت HTTP (10809) کپی شد" else "Copied HTTP Port (10809)")
+        }
         lanShareHttpPortTxt = httpVal
         endpointsCol.addView(httpTile)
 
-        val (socksTile, socksVal) = makeEndpointTile("SOCKS5:", "#A78BFA")
+        val (socksTile, socksVal) = makeEndpointTile(if (isFa) "پورت SOCKS5" else "SOCKS5 Port", "#A78BFA") {
+            copyClipText("SeyyedVPN SOCKS5 Port", "10808", if (isFa) "پورت SOCKS5 (10808) کپی شد" else "Copied SOCKS5 Port (10808)")
+        }
         lanShareSocksPortTxt = socksVal
         endpointsCol.addView(socksTile)
 
-        lanShareCopyBtn = TextView(this).apply {
-            text = if (isFa) "📋 کپی آی‌پی و پورت" else "📋 Copy IP & Port"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+        lanShareCopyBtnBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = makeAccentGradient(10f)
             setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setOnClickListener {
                 val ip = selectedLanShareIp.ifBlank { "192.168.43.1" }
-                try {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    if (lanShareTelegramQrMode) {
-                        val tgUrl = "https://t.me/socks?server=$ip&port=10808"
-                        cm?.setPrimaryClip(ClipData.newPlainText("SeyyedVPN Telegram Proxy", tgUrl))
-                        toast(if (isFa) "لینک اتصال ۱ کلیکی تلگرام کپی شد ✈️" else "Copied 1-tap Telegram proxy link ✈️")
-                    } else {
-                        val ep = "$ip:10809"
-                        cm?.setPrimaryClip(ClipData.newPlainText("SeyyedVPN LAN Proxy", ep))
-                        toast(if (isFa) "آدرس $ep کپی شد 📋" else "Copied $ep 📋")
-                    }
-                } catch (_: Exception) {
+                if (lanShareTelegramQrMode) {
+                    val tgUrl = "https://t.me/socks?server=$ip&port=10808"
+                    copyClipText("SeyyedVPN Telegram Proxy", tgUrl, if (isFa) "لینک اتصال مستقیم تلگرام کپی شد" else "Copied direct Telegram proxy link")
+                } else {
+                    val ep = "$ip:10809"
+                    copyClipText("SeyyedVPN LAN Proxy", ep, if (isFa) "آدرس پراکسی ($ep) کپی شد" else "Copied proxy endpoint ($ep)")
                 }
             }
         }
-        endpointsCol.addView(lanShareCopyBtn)
+        lanShareCopyBtnIcon = com.seyyedvpn.client.ui.LanShareVectorIconView(
+            this,
+            "copy",
+            Color.WHITE
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(13.5f), dp(13.5f)).apply {
+                marginEnd = dp(6f)
+            }
+        }
+        lanShareCopyBtnTxt = makeLabel(
+            if (isFa) "کپی آی‌پی و پورت" else "Copy IP & Port",
+            10.0f,
+            "#FFFFFF",
+            bold = true
+        )
+        lanShareCopyBtnBox.addView(lanShareCopyBtnIcon)
+        lanShareCopyBtnBox.addView(lanShareCopyBtnTxt)
+        endpointsCol.addView(lanShareCopyBtnBox)
+
         qrMidRow.addView(endpointsCol)
         qrCard.addView(qrMidRow)
 
         lanShareQrCaptionTxt = makeLabel(
-            if (isFa) "📱 اسکن سریع با دوربین گوشی دیگر • پورت HTTP برای کنسول/آیفون/تلویزیون: 10809"
-            else "📱 Scan QR with another phone • Use HTTP Port 10809 for PS5/Xbox/iOS/TV",
-            9.2f,
+            if (isFa) "اسکن با دوربین گوشی دیگر • برای کنسول، آیفون و تلویزیون از پورت 10809 استفاده کنید"
+            else "Scan QR with another phone • Use HTTP Port 10809 for PS5, Xbox, iOS & Smart TV",
+            9.0f,
             txtMuted
         ).apply {
             gravity = Gravity.CENTER
@@ -11472,7 +11565,7 @@ class MainActivity : Activity() {
         qrCard.addView(lanShareQrCaptionTxt)
         body.addView(qrCard)
 
-        // 3. 30-Second Interactive Device & Telegram Guide Card
+        // 3. Clean Vector-Tab & Numbered-Step Device Setup Guide Card
         val guideCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = makeRoundedBox(bgCard, borderCol, 16f)
@@ -11480,35 +11573,24 @@ class MainActivity : Activity() {
         }
         guideCard.addView(
             makeLabel(
-                if (isFa) "⚡ راهنمای اتصال ۳۰ ثانیه‌ای دستگاه‌ها و تلگرام" else "⚡ 30-Second Device & Telegram Guide",
+                if (isFa) "راهنمای تنظیم دستگاه مقصد" else "Target Device Configuration",
                 11.4f,
                 txtPrimary,
                 bold = true
             ).apply { setPadding(0, 0, 0, dp(8f)) }
         )
 
-        fun makeGuideTab(title: String, idx: Int, isFirstCol: Boolean): TextView {
-            return makeChip(title, bgInput, borderCol, txtSecondary).apply {
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
-                setPadding(dp(6f), dp(7f), dp(6f), dp(7f))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (isFirstCol) marginEnd = dp(4f) else marginStart = dp(4f)
-                }
-                setOnClickListener {
-                    lanShareGuideDeviceIdx = idx
-                    val wantTg = (idx == 3)
-                    if (lanShareTelegramQrMode != wantTg) {
-                        lanShareTelegramQrMode = wantTg
-                        refreshLanShareUi()
-                    } else {
-                        updateLanShareGuideTabsUi()
-                    }
-                }
+        fun selectGuideDevice(idx: Int) {
+            lanShareGuideDeviceIdx = idx
+            val wantTg = (idx == 3)
+            if (lanShareTelegramQrMode != wantTg) {
+                lanShareTelegramQrMode = wantTg
+                refreshLanShareUi()
+            } else {
+                updateLanShareGuideTabsUi()
             }
         }
+
         val tabsRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -11521,27 +11603,31 @@ class MainActivity : Activity() {
                 bottomMargin = dp(9f)
             }
         }
-        lanTabConsoleBtn = makeGuideTab("🎮 PS5 / Xbox", 0, isFirstCol = true)
-        lanTabIphoneBtn = makeGuideTab(if (isFa) "📱 آیفون / گوشی" else "📱 iPhone / iOS", 1, isFirstCol = false)
-        lanTabTelegramBtn = makeGuideTab(if (isFa) "✈️ تلگرام (SOCKS5)" else "✈️ Telegram Proxy", 3, isFirstCol = true)
-        lanTabTvBtn = makeGuideTab(if (isFa) "📺 تلویزیون هوشمند" else "📺 Smart TV", 2, isFirstCol = false)
-        tabsRow1.addView(lanTabConsoleBtn)
-        tabsRow1.addView(lanTabIphoneBtn)
-        tabsRow2.addView(lanTabTelegramBtn)
-        tabsRow2.addView(lanTabTvBtn)
+
+        val (cBox, cTxt, cIc) = buildVectorTabPill("console", if (isFa) "کنسول بازی" else "PS5 / Xbox", isFirstCol = true) { selectGuideDevice(0) }
+        lanTabConsoleBox = cBox; lanTabConsoleTxt = cTxt; lanTabConsoleIcon = cIc
+
+        val (pBox, pTxt, pIc) = buildVectorTabPill("phone", if (isFa) "آیفون و موبایل" else "iPhone / iOS", isFirstCol = false) { selectGuideDevice(1) }
+        lanTabIphoneBox = pBox; lanTabIphoneTxt = pTxt; lanTabIphoneIcon = pIc
+
+        val (tBox, tTxt, tIc) = buildVectorTabPill("telegram", if (isFa) "تلگرام (SOCKS5)" else "Telegram Proxy", isFirstCol = true) { selectGuideDevice(3) }
+        lanTabTelegramBox = tBox; lanTabTelegramTxt = tTxt; lanTabTelegramIcon = tIc
+
+        val (vBox, vTxt, vIc) = buildVectorTabPill("tv", if (isFa) "تلویزیون هوشمند" else "Smart TV", isFirstCol = false) { selectGuideDevice(2) }
+        lanTabTvBox = vBox; lanTabTvTxt = vTxt; lanTabTvIcon = vIc
+
+        tabsRow1.addView(lanTabConsoleBox)
+        tabsRow1.addView(lanTabIphoneBox)
+        tabsRow2.addView(lanTabTelegramBox)
+        tabsRow2.addView(lanTabTvBox)
         guideCard.addView(tabsRow1)
         guideCard.addView(tabsRow2)
 
-        val stepsBox = LinearLayout(this).apply {
+        lanShareStepsListHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = makeRoundedBox(bgInput, borderCol, 12f)
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        lanShareGuideStepsTxt = makeLabel("", 10.4f, txtSecondary).apply {
-            setLineSpacing(dpF(3.5f), 1f)
-        }
-        stepsBox.addView(lanShareGuideStepsTxt)
-        guideCard.addView(stepsBox)
+        guideCard.addView(lanShareStepsListHost)
         body.addView(guideCard)
 
         scroll.addView(body)
@@ -11563,29 +11649,40 @@ class MainActivity : Activity() {
         lanShareHttpPortTxt.text = "10809"
         lanShareSocksPortTxt.text = "10808"
 
+        // Update Tactile Sliding Switch & Hero Wireless Orb
+        val thumbLp = lanShareSwitchThumb.layoutParams as FrameLayout.LayoutParams
         if (settings.lanShareEnabled) {
-            lanShareToggleBtn.text = if (isFa) "● فعال در شبکه" else "● Active"
-            lanShareToggleBtn.background = makeRoundedBox("#2410B981", "#6610B981", 12f)
-            lanShareToggleBtn.setTextColor(Color.parseColor(if (light) "#047857" else "#34D399"))
-            lanShareMasterCard.background = makeRoundedBox(bgCard, "#5510B981", 16f)
+            lanShareSwitchTrack.background = makeRoundedBox("#10B981", "#6EE7B7", 13f)
+            thumbLp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            lanShareSwitchThumb.layoutParams = thumbLp
+            lanShareSwitchThumb.background = makeRoundedBox("#FFFFFF", "#00000000", 10f)
+            lanShareHeroIconOrb.background = makeRoundedBox("#2010B981", "#4D10B981", 12f)
+            lanShareHeroIconView.setTint(Color.parseColor("#34D399"))
+            lanShareMasterCard.background = makeRoundedBox(bgCard, "#4D10B981", 16f)
         } else {
-            lanShareToggleBtn.text = if (isFa) "○ خاموش (فعال‌سازی)" else "○ Off (Enable)"
-            lanShareToggleBtn.background = makeRoundedBox("#2264748B", "#4464748B", 12f)
-            lanShareToggleBtn.setTextColor(Color.parseColor(txtSecondary))
+            lanShareSwitchTrack.background = makeRoundedBox(if (light) "#CBD5E1" else "#3364748B", if (light) "#94A3B8" else "#5564748B", 13f)
+            thumbLp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            lanShareSwitchThumb.layoutParams = thumbLp
+            lanShareSwitchThumb.background = makeRoundedBox(if (light) "#FFFFFF" else "#CBD5E1", "#00000000", 10f)
+            lanShareHeroIconOrb.background = makeRoundedBox("#1A38BDF8", "#4038BDF8", 12f)
+            lanShareHeroIconView.setTint(Color.parseColor("#38BDF8"))
             lanShareMasterCard.background = makeRoundedBox(bgCard, borderCol, 16f)
         }
 
+        // Clean vector-dot adapter chips (zero emojis, BiDi-safe IP span)
         lanShareAdaptersRow.removeAllViews()
         for (cand in candidates) {
             val active = cand.ip == selectedLanShareIp
-            val chip = makeChip(
-                "📶 ${cand.label} (${cand.ip})",
-                if (active) "#2438BDF8" else bgInput,
-                if (active) "#7738BDF8" else borderCol,
-                if (active) (if (light) "#0369A1" else "#7DD3FC") else txtSecondary
-            ).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.4f)
-                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+            val fgHex = if (active) (if (light) "#0369A1" else "#7DD3FC") else txtSecondary
+            val chipRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBox(
+                    if (active) "#1F38BDF8" else bgInput,
+                    if (active) "#6638BDF8" else borderCol,
+                    8.5f
+                )
+                setPadding(dp(9f), dp(4.5f), dp(9f), dp(4.5f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(6f)
                 }
@@ -11594,32 +11691,54 @@ class MainActivity : Activity() {
                     refreshLanShareUi()
                 }
             }
-            lanShareAdaptersRow.addView(chip)
+            val dotView = View(this).apply {
+                background = makeRoundedBox(if (active) "#38BDF8" else "#64748B", "#00000000", 4f)
+                layoutParams = LinearLayout.LayoutParams(dp(6f), dp(6f)).apply {
+                    marginEnd = dp(6f)
+                }
+            }
+            chipRow.addView(dotView)
+            chipRow.addView(makeLabel(cand.label, 9.2f, fgHex, bold = active))
+            chipRow.addView(makeLabel("•", 9.2f, "#64748B").apply {
+                setPadding(dp(5f), 0, dp(5f), 0)
+            })
+            chipRow.addView(makeLabel(cand.ip, 9.2f, fgHex, bold = active).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            })
+            lanShareAdaptersRow.addView(chipRow)
         }
 
+        val secCol = Color.parseColor(txtSecondary)
         if (!lanShareTelegramQrMode) {
-            lanQrModeWifiBtn.background = makeAccentGradient(10f)
-            lanQrModeWifiBtn.setTextColor(Color.WHITE)
-            lanQrModeTelegramBtn.background = makeRoundedBox(bgInput, borderCol, 10f)
-            lanQrModeTelegramBtn.setTextColor(Color.parseColor(txtSecondary))
+            lanQrModeWifiBox.background = makeAccentGradient(10f)
+            lanQrModeWifiTxt.setTextColor(Color.WHITE)
+            lanQrModeWifiIcon.setTint(Color.WHITE)
+
+            lanQrModeTelegramBox.background = makeRoundedBox(bgInput, borderCol, 10f)
+            lanQrModeTelegramTxt.setTextColor(secCol)
+            lanQrModeTelegramIcon.setTint(secCol)
         } else {
-            lanQrModeWifiBtn.background = makeRoundedBox(bgInput, borderCol, 10f)
-            lanQrModeWifiBtn.setTextColor(Color.parseColor(txtSecondary))
-            lanQrModeTelegramBtn.background = makeRoundedBox("#2838BDF8", "#8838BDF8", 10f)
-            lanQrModeTelegramBtn.setTextColor(Color.parseColor(if (light) "#0369A1" else "#7DD3FC"))
+            lanQrModeWifiBox.background = makeRoundedBox(bgInput, borderCol, 10f)
+            lanQrModeWifiTxt.setTextColor(secCol)
+            lanQrModeWifiIcon.setTint(secCol)
+
+            val tgCol = Color.parseColor(if (light) "#0369A1" else "#7DD3FC")
+            lanQrModeTelegramBox.background = makeRoundedBox("#2438BDF8", "#7738BDF8", 10f)
+            lanQrModeTelegramTxt.setTextColor(tgCol)
+            lanQrModeTelegramIcon.setTint(tgCol)
         }
 
-        lanShareCopyBtn.text = if (lanShareTelegramQrMode) {
-            if (isFa) "✈️ کپی لینک تلگرام" else "✈️ Copy Telegram Link"
+        lanShareCopyBtnTxt.text = if (lanShareTelegramQrMode) {
+            if (isFa) "کپی لینک اتصال تلگرام" else "Copy Telegram Proxy Link"
         } else {
-            if (isFa) "📋 کپی آی‌پی و پورت" else "📋 Copy IP & Port"
+            if (isFa) "کپی آی‌پی و پورت" else "Copy IP & Port"
         }
         lanShareQrCaptionTxt.text = if (lanShareTelegramQrMode) {
-            if (isFa) "✈️ اسکن با دوربین گوشی دیگر برای اتصال ۱ کلیکی تلگرام (SOCKS5 پورت 10808)"
-            else "✈️ Scan with another phone's camera to connect Telegram SOCKS5 (Port 10808) in 1 tap"
+            if (isFa) "بارکد بالا پراکسی SOCKS5 تلگرام (پورت 10808) را مستقیماً با دوربین گوشی فعال می‌کند"
+            else "Scan with another phone's camera to activate Telegram SOCKS5 (Port 10808) directly"
         } else {
-            if (isFa) "📱 اسکن با دوربین گوشی • پورت HTTP کنسول/آیفون/تلویزیون: 10809"
-            else "📱 Scan QR with phone • Use HTTP Port 10809 for PS5/Xbox/iOS/TV"
+            if (isFa) "اسکن با دوربین گوشی • برای کنسول، آیفون و تلویزیون از پورت HTTP 10809 استفاده کنید"
+            else "Scan QR with phone • Use HTTP Port 10809 for PS5, Xbox, iOS & Smart TV"
         }
 
         val qrPayload = if (lanShareTelegramQrMode) {
@@ -11632,60 +11751,113 @@ class MainActivity : Activity() {
     }
 
     private fun updateLanShareGuideTabsUi() {
-        if (!::lanShareGuideStepsTxt.isInitialized) return
+        if (!::lanShareStepsListHost.isInitialized) return
         val isFa = settings.language == "fa"
-        fun styleTab(btn: TextView, active: Boolean) {
+        val secCol = Color.parseColor(txtSecondary)
+
+        fun styleTab(box: LinearLayout, txt: TextView, ic: com.seyyedvpn.client.ui.LanShareVectorIconView, active: Boolean) {
             if (active) {
-                btn.background = makeAccentGradient(10f)
-                btn.setTextColor(Color.WHITE)
+                box.background = makeAccentGradient(10f)
+                txt.setTextColor(Color.WHITE)
+                ic.setTint(Color.WHITE)
             } else {
-                btn.background = makeRoundedBox(bgInput, borderCol, 10f)
-                btn.setTextColor(Color.parseColor(txtSecondary))
+                box.background = makeRoundedBox(bgInput, borderCol, 10f)
+                txt.setTextColor(secCol)
+                ic.setTint(secCol)
             }
         }
-        styleTab(lanTabConsoleBtn, lanShareGuideDeviceIdx == 0)
-        styleTab(lanTabIphoneBtn, lanShareGuideDeviceIdx == 1)
-        styleTab(lanTabTvBtn, lanShareGuideDeviceIdx == 2)
-        styleTab(lanTabTelegramBtn, lanShareGuideDeviceIdx == 3)
+        styleTab(lanTabConsoleBox, lanTabConsoleTxt, lanTabConsoleIcon, lanShareGuideDeviceIdx == 0)
+        styleTab(lanTabIphoneBox, lanTabIphoneTxt, lanTabIphoneIcon, lanShareGuideDeviceIdx == 1)
+        styleTab(lanTabTvBox, lanTabTvTxt, lanTabTvIcon, lanShareGuideDeviceIdx == 2)
+        styleTab(lanTabTelegramBox, lanTabTelegramTxt, lanTabTelegramIcon, lanShareGuideDeviceIdx == 3)
 
         val ip = selectedLanShareIp.ifBlank { "192.168.43.1" }
-        lanShareGuideStepsTxt.text = when (lanShareGuideDeviceIdx) {
+        val steps = when (lanShareGuideDeviceIdx) {
             0 -> if (isFa) {
-                "۱) کنسول PS5 یا Xbox را به همان وای‌فای خانه یا هات‌اسپات این گوشی وصل کنید و کلید بالا را روشن کنید.\n" +
-                    "۲) در کنسول به Settings ❯ Network ❯ Set Up Internet Connection بروید و روی وای‌فای دکمه Options (Advanced Settings) را بزنید.\n" +
-                    "۳) گزینه Proxy Server را روی Use گذاشته، در Address آدرس \u200E$ip\u200E و در Port عدد \u200E10809\u200E را وارد کنید!"
+                listOf(
+                    "کنسول PS5 یا Xbox را به همان وای‌فای خانه یا هات‌اسپات این گوشی متصل کنید و کلید بالا را روشن بگذارید.",
+                    "در تنظیمات کنسول وارد Network ❯ Set Up Internet Connection شوید و روی شبکه دکمه Options (Advanced Settings) را بزنید.",
+                    "گزینه Proxy Server را روی Use گذاشته، در Address آدرس \u200E$ip\u200E و در Port عدد \u200E10809\u200E را ذخیره کنید."
+                )
             } else {
-                "1) Connect your PS5 or Xbox to the same Wi-Fi (or this phone's Hotspot) and enable LAN Share above.\n" +
-                    "2) Open Console Settings ❯ Network ❯ Set Up Internet Connection ❯ Advanced Settings.\n" +
-                    "3) Set Proxy Server to 'Use', enter Address $ip and Port 10809, then Save!"
+                listOf(
+                    "Connect your PS5 or Xbox to the same Wi-Fi (or this phone's Hotspot) and enable the switch above.",
+                    "Open Console Settings ❯ Network ❯ Set Up Internet Connection ❯ Advanced Settings.",
+                    "Set Proxy Server to 'Use', enter Address $ip and Port 10809, then confirm."
+                )
             }
             1 -> if (isFa) {
-                "۱) آیفون، آیپد یا گوشی دیگر را به همان وای‌فای یا هات‌اسپات این گوشی متصل کنید.\n" +
-                    "۲) در آیفون وارد Settings ❯ Wi-Fi شوید، روی علامت ⓘ کنار وای‌فای بزنید و پایین صفحه Configure Proxy ❯ Manual را انتخاب کنید.\n" +
-                    "۳) در بخش Server آدرس \u200E$ip\u200E و در بخش Port عدد \u200E10809\u200E را بدون رمز وارد و Save کنید (برای تلگرام هم تب «✈️ تلگرام» را بزنید)!"
+                listOf(
+                    "آیفون، آیپد یا گوشی دیگر را به همان وای‌فای یا هات‌اسپات این گوشی متصل کنید.",
+                    "در آیفون وارد Settings ❯ Wi-Fi شوید، روی علامت (i) کنار نام شبکه بزنید و Configure Proxy را روی Manual بگذارید.",
+                    "در کادر Server آدرس \u200E$ip\u200E و در کادر Port عدد \u200E10809\u200E را بدون رمز وارد و Save کنید."
+                )
             } else {
-                "1) Connect your iPhone or iPad to the same Wi-Fi (or this phone's Hotspot).\n" +
-                    "2) Open iOS Settings ❯ Wi-Fi ❯ tap ⓘ next to Wi-Fi ❯ Configure Proxy ❯ Manual.\n" +
-                    "3) Enter Server $ip and Port 10809 and tap Save (for Telegram app, tap the '✈️ Telegram' tab)!"
+                listOf(
+                    "Connect your iPhone or phone to the same Wi-Fi (or this phone's Hotspot).",
+                    "Open iOS Settings ❯ Wi-Fi ❯ tap (i) next to Wi-Fi ❯ Configure Proxy ❯ Manual.",
+                    "Enter Server $ip and Port 10809 (Authentication Off) and tap Save."
+                )
             }
             3 -> if (isFa) {
-                "💡 تلگرام از پراکسی تنظیمات Wi-Fi استفاده نمی‌کند و باید روی پورت SOCKS5 (عدد 10808) داخل تلگرام ست شود:\n" +
-                    "۱) روش ۱ ثانیه‌ای: بارکد «✈️ اتصال ۱ کلیکی تلگرام» بالا را با دوربین گوشی دیگر اسکن کنید و Connect Proxy را بزنید!\n" +
-                    "۲) روش دستی: در تلگرام به Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5 بروید، Server را \u200E$ip\u200E و Port را \u200E10808\u200E وارد کنید."
+                listOf(
+                    "تلگرام از پراکسی وای‌فای سیستم‌عامل استفاده نمی‌کند و باید روی پراکسی داخلی SOCKS5 (پورت 10808) تنظیم شود.",
+                    "بارکد «اتصال مستقیم تلگرام» بالا را با دوربین گوشی دیگر اسکن کنید تا پنجره Connect Proxy مستقیماً در تلگرام باز شود.",
+                    "یا به صورت دستی در تلگرام: Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5 ➔ سرور \u200E$ip\u200E و پورت \u200E10808\u200E."
+                )
             } else {
-                "💡 Telegram ignores OS Wi-Fi HTTP proxy and uses SOCKS5 (Port 10808) inside Telegram:\n" +
-                    "1) 1-Second QR Method: Scan the '✈️ 1-Tap Telegram QR' above with the other phone's camera and tap Connect Proxy!\n" +
-                    "2) Manual Method: In Telegram open Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5, enter Server $ip and Port 10808."
+                listOf(
+                    "Telegram bypasses OS Wi-Fi HTTP proxy and uses its built-in SOCKS5 proxy (Port 10808).",
+                    "Scan the 'Direct Telegram QR' above with the other phone's camera to open Connect Proxy in Telegram.",
+                    "Or manually in Telegram: Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5 ➔ Server $ip, Port 10808."
+                )
             }
             else -> if (isFa) {
-                "۱) تلویزیون هوشمند (Android TV، سامسونگ، ال‌جی یا Apple TV) را به همان وای‌فای یا هات‌اسپات گوشی وصل کنید.\n" +
-                    "۲) وارد تنظیمات شبکه وای‌فای تلویزیون (Network ❯ Wi-Fi ❯ Proxy Settings) شوید و حالت Manual را انتخاب کنید.\n" +
-                    "۳) آدرس هاست پراکسی را \u200E$ip\u200E و پورت را \u200E10809\u200E وارد کنید تا یوتیوب و تمام سرویس‌ها بدون فیلتر باز شوند!"
+                listOf(
+                    "تلویزیون هوشمند (Android TV، سامسونگ، ال‌جی یا Apple TV) را به همان وای‌فای یا هات‌اسپات گوشی وصل کنید.",
+                    "وارد تنظیمات شبکه تلویزیون (Network ❯ Wi-Fi Settings ❯ Proxy Settings) شوید و حالت Manual را انتخاب کنید.",
+                    "آدرس هاست پراکسی را \u200E$ip\u200E و پورت را \u200E10809\u200E ثبت کنید تا یوتیوب و برنامه‌ها بدون محدودیت باز شوند."
+                )
             } else {
-                "1) Connect your Smart TV (Android TV, Samsung, LG, or Apple TV) to the same Wi-Fi or Hotspot.\n" +
-                    "2) Open TV Network Settings ❯ Wi-Fi Details ❯ Proxy Settings ❯ Manual.\n" +
-                    "3) Enter Proxy Hostname $ip and Port 10809 to stream YouTube & apps unfiltered!"
+                listOf(
+                    "Connect your Smart TV (Android TV, Samsung, LG, or Apple TV) to the same Wi-Fi or Hotspot.",
+                    "Open TV Network Settings ❯ Wi-Fi Details ❯ Proxy Settings ❯ Manual.",
+                    "Enter Proxy Hostname $ip and Port 10809 to stream YouTube & apps unfiltered."
+                )
             }
+        }
+
+        lanShareStepsListHost.removeAllViews()
+        for (i in steps.indices) {
+            val rowCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+                background = makeRoundedBox(bgInput, borderCol, 10f)
+                setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (i < steps.size - 1) bottomMargin = dp(6f)
+                }
+            }
+            val badgeTxt = makeLabel(
+                com.seyyedvpn.client.model.UiDigitLocalizer.digits((i + 1).toString()),
+                9.4f,
+                if (settings.isLightTheme) "#4338CA" else "#C4B5FD",
+                bold = true
+            ).apply {
+                gravity = Gravity.CENTER
+                background = makeRoundedBox("#22818CF8", "#4D818CF8", 11f)
+                layoutParams = LinearLayout.LayoutParams(dp(21f), dp(21f)).apply {
+                    topMargin = dp(1f)
+                    marginEnd = dp(9f)
+                }
+            }
+            val stepBody = makeLabel(steps[i], 10.0f, txtSecondary).apply {
+                setLineSpacing(dpF(3.0f), 1f)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            rowCard.addView(badgeTxt)
+            rowCard.addView(stepBody)
+            lanShareStepsListHost.addView(rowCard)
         }
     }
 

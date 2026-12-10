@@ -359,6 +359,14 @@ public static class SelfTestRunner
             // Pump dispatcher briefly so layout and bindings settle
             win.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
 
+            if (viewMode.StartsWith("miniwidget", StringComparison.OrdinalIgnoreCase))
+            {
+                var mini = new TrayMiniWidgetWindow(win);
+                mini.SavePreviewPng(outputPngPath);
+                win.ForceCleanDisposeForTest();
+                return 0;
+            }
+
             int w = (int)Math.Ceiling(win.ActualWidth > 0 ? win.ActualWidth : win.Width);
             int h = (int)Math.Ceiling(win.ActualHeight > 0 ? win.ActualHeight : win.Height);
 

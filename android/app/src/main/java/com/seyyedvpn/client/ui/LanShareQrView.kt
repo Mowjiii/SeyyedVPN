@@ -409,3 +409,100 @@ class LanShareQrView(context: Context) : View(context) {
         }
     }
 }
+
+class LanShareVectorIconView(
+    context: Context,
+    private val kind: String,
+    initialColor: Int
+) : View(context) {
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = initialColor
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = initialColor
+    }
+    private val workPath = android.graphics.Path()
+    private val workRect = RectF()
+
+    fun setTint(newColor: Int) {
+        if (strokePaint.color != newColor) {
+            strokePaint.color = newColor
+            fillPaint.color = newColor
+            invalidate()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 2f || h <= 2f) return
+        val s = min(w, h)
+        val ox = (w - s) * 0.5f
+        val oy = (h - s) * 0.5f
+        fun px(v: Float) = ox + (v / 24f) * s
+        fun py(v: Float) = oy + (v / 24f) * s
+
+        strokePaint.strokeWidth = max(1.6f, s * 0.105f)
+        workPath.reset()
+
+        when (kind) {
+            "wifi" -> {
+                workRect.set(px(2.2f), py(5.2f), px(21.8f), py(24.8f))
+                canvas.drawArc(workRect, -135f, 90f, false, strokePaint)
+                workRect.set(px(5.6f), py(9.2f), px(18.4f), py(22.0f))
+                canvas.drawArc(workRect, -135f, 90f, false, strokePaint)
+                workRect.set(px(9.0f), py(13.2f), px(15.0f), py(19.2f))
+                canvas.drawArc(workRect, -135f, 90f, false, strokePaint)
+                canvas.drawCircle(px(12f), py(18.5f), s * 0.068f, fillPaint)
+            }
+            "copy" -> {
+                workRect.set(px(8.5f), py(8.5f), px(20f), py(20f))
+                canvas.drawRoundRect(workRect, s * 0.10f, s * 0.10f, strokePaint)
+                workPath.moveTo(px(5.5f), py(15.2f))
+                workPath.lineTo(px(4.5f), py(15.2f))
+                workPath.quadTo(px(3.5f), py(15.2f), px(3.5f), py(14.0f))
+                workPath.lineTo(px(3.5f), py(5.0f))
+                workPath.quadTo(px(3.5f), py(3.8f), px(4.7f), py(3.8f))
+                workPath.lineTo(px(13.8f), py(3.8f))
+                workPath.quadTo(px(15.0f), py(3.8f), px(15.0f), py(5.0f))
+                workPath.lineTo(px(15.0f), py(5.8f))
+                canvas.drawPath(workPath, strokePaint)
+            }
+            "console" -> {
+                workRect.set(px(2.5f), py(6.5f), px(21.5f), py(17.5f))
+                canvas.drawRoundRect(workRect, s * 0.22f, s * 0.22f, strokePaint)
+                canvas.drawLine(px(6.5f), py(12f), px(10.1f), py(12f), strokePaint)
+                canvas.drawLine(px(8.3f), py(10.2f), px(8.3f), py(13.8f), strokePaint)
+                canvas.drawCircle(px(15.2f), py(13.2f), s * 0.055f, fillPaint)
+                canvas.drawCircle(px(17.7f), py(10.8f), s * 0.055f, fillPaint)
+            }
+            "phone" -> {
+                workRect.set(px(6.2f), py(2.8f), px(17.8f), py(21.2f))
+                canvas.drawRoundRect(workRect, s * 0.11f, s * 0.11f, strokePaint)
+                canvas.drawLine(px(10.4f), py(17.8f), px(13.6f), py(17.8f), strokePaint)
+            }
+            "telegram" -> {
+                workPath.moveTo(px(21f), py(3.5f))
+                workPath.lineTo(px(3f), py(10.8f))
+                workPath.lineTo(px(10.2f), py(13.6f))
+                workPath.lineTo(px(13.2f), py(20.6f))
+                workPath.close()
+                canvas.drawPath(workPath, strokePaint)
+                canvas.drawLine(px(21f), py(3.5f), px(10.2f), py(13.6f), strokePaint)
+            }
+            else -> {
+                // "tv"
+                workRect.set(px(2.8f), py(4.2f), px(21.2f), py(16.6f))
+                canvas.drawRoundRect(workRect, s * 0.09f, s * 0.09f, strokePaint)
+                canvas.drawLine(px(8f), py(20f), px(16f), py(20f), strokePaint)
+                canvas.drawLine(px(12f), py(16.6f), px(12f), py(20f), strokePaint)
+            }
+        }
+    }
+}
