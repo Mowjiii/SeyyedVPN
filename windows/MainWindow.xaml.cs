@@ -5656,6 +5656,8 @@ public partial class MainWindow : Window
                 ApplyThemePalette();
             }
             _settings.LanShareEnabled = true;
+            _lanShareTelegramQrMode = viewMode.Contains("tg", StringComparison.OrdinalIgnoreCase);
+            _lanShareGuideDeviceIdx = _lanShareTelegramQrMode ? 3 : 0;
             HighlightActiveTab("Home");
             _suppressAnimations = false;
             NavigateToTabAnimated("LanShare");
@@ -8506,7 +8508,8 @@ public partial class MainWindow : Window
     #region Console, Smart TV & iPhone Hotspot / LAN VPN Share
 
     private string _selectedLanShareIp = "";
-    private int _lanShareGuideDeviceIdx = 0; // 0 = Console, 1 = iPhone/iPad, 2 = Smart TV
+    private int _lanShareGuideDeviceIdx = 0; // 0 = Console, 1 = iPhone/Phone, 2 = Smart TV, 3 = Telegram SOCKS5
+    private bool _lanShareTelegramQrMode;
     private bool _lanShareToggleBusy;
 
     private void MenuLanShare_Click(object sender, RoutedEventArgs e)
@@ -8543,16 +8546,14 @@ public partial class MainWindow : Window
             : "Allow local Wi-Fi devices through Windows Firewall once if they cannot connect.";
         LanShareGrantFwBtn.Content = fa ? "🔓 مجوز فایروال" : "🔓 Allow Firewall";
         LanShareIpLabel.Text = fa ? "آی‌پی شبکه:" : "Server IP:";
-        LanSharePortLabel.Text = fa ? "پورت پراکسی:" : "Proxy Port:";
-        LanShareCopyBtn.Content = fa ? "📋 کپی آی‌پی و پورت" : "📋 Copy IP & Port";
-        LanShareQrCaptionText.Text = fa
-            ? "📱 بارکد بالا آدرس پراکسی شبکه را برای اسکن سریع با دوربین گوشی نمایش می‌دهد"
-            : "📱 Scan QR code with phone camera to view or copy the local proxy endpoint";
+        LanQrModeWifiText.Text = fa ? "🌐 پراکسی وای‌فای / کنسول" : "🌐 Wi-Fi / Console QR";
+        LanQrModeTelegramText.Text = fa ? "✈️ اتصال ۱ کلیکی تلگرام" : "✈️ 1-Tap Telegram QR";
         LanShareGuideHeaderText.Text = fa
-            ? "⚡ راهنمای اتصال ۳۰ ثانیه‌ای دستگاه‌ها"
-            : "⚡ 30-Second Device Setup Guide";
+            ? "⚡ راهنمای اتصال ۳۰ ثانیه‌ای دستگاه‌ها و تلگرام"
+            : "⚡ 30-Second Device & Telegram Setup Guide";
         LanTabConsoleText.Text = "🎮 PS5 / Xbox";
         LanTabIphoneText.Text = fa ? "📱 آیفون / گوشی" : "📱 iPhone / iOS";
+        LanTabTelegramText.Text = fa ? "✈️ تلگرام (SOCKS5)" : "✈️ Telegram Proxy";
         LanTabTvText.Text = fa ? "📺 تلویزیون هوشمند" : "📺 Smart TV";
 
         UpdateDrawerLanShareBadge();
@@ -8590,7 +8591,37 @@ public partial class MainWindow : Window
 
         int port = _settings.MixedPort;
         LanShareIpValueText.Text = _selectedLanShareIp;
+        LanSharePortLabel.Text = _lanShareTelegramQrMode
+            ? (fa ? "پورت SOCKS5:" : "SOCKS5 Port:")
+            : (fa ? "پورت پراکسی:" : "Proxy Port:");
         LanSharePortValueText.Text = port.ToString();
+        LanShareCopyBtn.Content = _lanShareTelegramQrMode
+            ? (fa ? "✈️ کپی لینک مستقیم تلگرام" : "✈️ Copy Telegram Link")
+            : (fa ? "📋 کپی آی‌پی و پورت" : "📋 Copy IP & Port");
+        LanShareQrCaptionText.Text = _lanShareTelegramQrMode
+            ? (fa
+                ? "✈️ دوربین گوشی را روی بارکد بالا بگیرید تا تلگرام بدون تایپ عدد مستقیماً پراکسی را وصل کند"
+                : "✈️ Scan QR with phone camera to open Telegram and connect SOCKS5 proxy in 1 tap")
+            : (fa
+                ? "📱 بارکد بالا آدرس پراکسی وای‌فای را برای اسکن سریع با دوربین گوشی نمایش می‌دهد"
+                : "📱 Scan QR code with phone camera to view or copy the local Wi-Fi proxy endpoint");
+
+        var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        var inactiveBg = (SolidColorBrush)FindResource("ThemeBgInput");
+        var inactiveBd = (SolidColorBrush)FindResource("ThemeBorder");
+        var inactiveFg = (SolidColorBrush)FindResource("ThemeTextSecondary");
+
+        LanQrModeWifiPill.Background = !_lanShareTelegramQrMode ? accentGrad : inactiveBg;
+        LanQrModeWifiPill.BorderBrush = !_lanShareTelegramQrMode ? BrushHex("#818CF8") : inactiveBd;
+        LanQrModeWifiPill.BorderThickness = new Thickness(1);
+        LanQrModeWifiText.Foreground = !_lanShareTelegramQrMode ? Brushes.White : inactiveFg;
+
+        LanQrModeTelegramPill.Background = _lanShareTelegramQrMode ? BrushHex("#2838BDF8") : inactiveBg;
+        LanQrModeTelegramPill.BorderBrush = _lanShareTelegramQrMode ? BrushHex("#8838BDF8") : inactiveBd;
+        LanQrModeTelegramPill.BorderThickness = new Thickness(1);
+        LanQrModeTelegramText.Foreground = _lanShareTelegramQrMode
+            ? BrushHex(light ? "#0369A1" : "#7DD3FC")
+            : inactiveFg;
 
         // Update toggle pill visual state
         if (_settings.LanShareEnabled)
@@ -8646,9 +8677,11 @@ public partial class MainWindow : Window
             LanShareAdaptersWrap.Children.Add(chip);
         }
 
-        // Render crisp offline QR Code
-        string proxyUrl = $"http://{_selectedLanShareIp}:{port}";
-        LanShareQrImage.Source = LanShareQrService.CreateQrBitmapSource(proxyUrl, 220);
+        // Render crisp offline QR Code (Wi-Fi HTTP Proxy OR 1-Tap Telegram SOCKS5 Universal Link)
+        string qrPayload = _lanShareTelegramQrMode
+            ? $"https://t.me/socks?server={_selectedLanShareIp}&port={port}"
+            : $"http://{_selectedLanShareIp}:{port}";
+        LanShareQrImage.Source = LanShareQrService.CreateQrBitmapSource(qrPayload, 220);
 
         UpdateLanShareGuideTabsUi();
     }
@@ -8672,6 +8705,7 @@ public partial class MainWindow : Window
         StylePill(LanTabConsolePill, LanTabConsoleText, _lanShareGuideDeviceIdx == 0);
         StylePill(LanTabIphonePill, LanTabIphoneText, _lanShareGuideDeviceIdx == 1);
         StylePill(LanTabTvPill, LanTabTvText, _lanShareGuideDeviceIdx == 2);
+        StylePill(LanTabTelegramPill, LanTabTelegramText, _lanShareGuideDeviceIdx == 3);
 
         string ip = _selectedLanShareIp;
         int port = _settings.MixedPort;
@@ -8688,10 +8722,17 @@ public partial class MainWindow : Window
             1 => fa
                 ? $"۱) آیفون، آیپد یا گوشی دیگر را به همان مودم وای‌فای (یا هات‌اسپات این سیستم) وصل کنید.\n" +
                   $"۲) در آیفون وارد Settings ❯ Wi-Fi شوید، روی علامت ⓘ کنار نام وای‌فای بزنید و پایین صفحه Configure Proxy ❯ Manual را انتخاب کنید.\n" +
-                  $"۳) در قسمت Server آدرس \u200E{ip}\u200E و در قسمت Port عدد \u200E{port}\u200E را بدون رمز وارد کرده و Save را بزنید!"
+                  $"۳) در قسمت Server آدرس \u200E{ip}\u200E و در قسمت Port عدد \u200E{port}\u200E را بدون رمز وارد و Save کنید (برای تلگرام هم تب «✈️ تلگرام» را بزنید)!"
                 : $"1) Connect your iPhone or iPad to the same Wi-Fi network (or this PC's Hotspot).\n" +
                   $"2) Open iOS Settings ❯ Wi-Fi ❯ tap ⓘ next to your Wi-Fi ❯ scroll down to Configure Proxy ❯ Manual.\n" +
-                  $"3) Enter Server {ip} and Port {port} (Authentication Off) and tap Save!",
+                  $"3) Enter Server {ip} and Port {port} and tap Save (for Telegram app, tap the '✈️ Telegram' tab)!",
+            3 => fa
+                ? $"💡 تلگرام از پراکسی تنظیمات Wi-Fi سیستم‌عامل استفاده نمی‌کند و باید یک‌بار به صورت SOCKS5 داخل خود تلگرام ست شود:\n" +
+                  $"۱) روش ۱ ثانیه‌ای: بارکد «✈️ اتصال ۱ کلیکی تلگرام» بالا را با دوربین گوشی اسکن کنید و روی Connect Proxy بزنید!\n" +
+                  $"۲) روش دستی: داخل تلگرام به Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5 بروید، Server را \u200E{ip}\u200E و Port را \u200E{port}\u200E وارد کنید."
+                : $"💡 Telegram ignores OS Wi-Fi HTTP proxy and uses its own built-in SOCKS5 proxy setting:\n" +
+                  $"1) 1-Second QR Method: Scan the '✈️ 1-Tap Telegram QR' above with your phone camera and tap Connect Proxy!\n" +
+                  $"2) Manual Method: In Telegram open Settings ❯ Data and Storage ❯ Proxy ❯ Add Proxy ❯ SOCKS5, enter Server {ip} and Port {port}.",
             _ => fa
                 ? $"۱) تلویزیون هوشمند (Android TV، ال‌جی، سامسونگ یا Apple TV) را به همان وای‌فای خانه متصل کنید.\n" +
                   $"۲) وارد تنظیمات شبکه وای‌فای تلویزیون (Network ❯ Wi-Fi ❯ Advanced / Proxy Settings) شوید و حالت Manual را انتخاب کنید.\n" +
@@ -8702,21 +8743,46 @@ public partial class MainWindow : Window
         };
     }
 
+    private void LanQrModeWifi_Click(object sender, MouseButtonEventArgs e)
+    {
+        _lanShareTelegramQrMode = false;
+        if (_lanShareGuideDeviceIdx == 3)
+            _lanShareGuideDeviceIdx = 1;
+        RefreshLanShareUi();
+    }
+
+    private void LanQrModeTelegram_Click(object sender, MouseButtonEventArgs e)
+    {
+        _lanShareTelegramQrMode = true;
+        _lanShareGuideDeviceIdx = 3;
+        RefreshLanShareUi();
+    }
+
     private void LanTabConsole_Click(object sender, MouseButtonEventArgs e)
     {
         _lanShareGuideDeviceIdx = 0;
+        if (_lanShareTelegramQrMode) { _lanShareTelegramQrMode = false; RefreshLanShareUi(); return; }
         UpdateLanShareGuideTabsUi();
     }
 
     private void LanTabIphone_Click(object sender, MouseButtonEventArgs e)
     {
         _lanShareGuideDeviceIdx = 1;
+        if (_lanShareTelegramQrMode) { _lanShareTelegramQrMode = false; RefreshLanShareUi(); return; }
+        UpdateLanShareGuideTabsUi();
+    }
+
+    private void LanTabTelegram_Click(object sender, MouseButtonEventArgs e)
+    {
+        _lanShareGuideDeviceIdx = 3;
+        if (!_lanShareTelegramQrMode) { _lanShareTelegramQrMode = true; RefreshLanShareUi(); return; }
         UpdateLanShareGuideTabsUi();
     }
 
     private void LanTabTv_Click(object sender, MouseButtonEventArgs e)
     {
         _lanShareGuideDeviceIdx = 2;
+        if (_lanShareTelegramQrMode) { _lanShareTelegramQrMode = false; RefreshLanShareUi(); return; }
         UpdateLanShareGuideTabsUi();
     }
 
@@ -8774,8 +8840,17 @@ public partial class MainWindow : Window
         int port = _settings.MixedPort;
         try
         {
-            System.Windows.Clipboard.SetText($"{ip}:{port}");
-            ShowToast(fa ? $"آدرس {ip}:{port} کپی شد 📋" : $"Copied {ip}:{port} 📋");
+            if (_lanShareTelegramQrMode)
+            {
+                string tgLink = $"https://t.me/socks?server={ip}&port={port}";
+                System.Windows.Clipboard.SetText(tgLink);
+                ShowToast(fa ? "لینک اتصال ۱ کلیکی تلگرام کپی شد ✈️" : "Copied 1-tap Telegram proxy link ✈️");
+            }
+            else
+            {
+                System.Windows.Clipboard.SetText($"{ip}:{port}");
+                ShowToast(fa ? $"آدرس {ip}:{port} کپی شد 📋" : $"Copied {ip}:{port} 📋");
+            }
         }
         catch { }
     }

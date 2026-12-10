@@ -1983,7 +1983,35 @@
                                         Margin="0,0,0,10">
                                     <StackPanel>
                                         <!-- Adapter selector pills when multiple NICs exist -->
-                                        <WrapPanel x:Name="LanShareAdaptersWrap" Margin="0,0,0,8"/>
+                                        <WrapPanel x:Name="LanShareAdaptersWrap" Margin="0,0,0,7"/>
+
+                                        <!-- 2-Mode QR Selector: Wi-Fi HTTP Proxy vs 1-Tap Telegram SOCKS5 -->
+                                        <UniformGrid Columns="2" Margin="0,0,0,10">
+                                            <Border x:Name="LanQrModeWifiPill"
+                                                    CornerRadius="10"
+                                                    Padding="8,6"
+                                                    Margin="0,0,3,0"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonUp="LanQrModeWifi_Click">
+                                                <TextBlock x:Name="LanQrModeWifiText"
+                                                           Text="🌐 پراکسی وای‌فای / کنسول"
+                                                           FontSize="10.0"
+                                                           FontWeight="ExtraBold"
+                                                           HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <Border x:Name="LanQrModeTelegramPill"
+                                                    CornerRadius="10"
+                                                    Padding="8,6"
+                                                    Margin="3,0,0,0"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonUp="LanQrModeTelegram_Click">
+                                                <TextBlock x:Name="LanQrModeTelegramText"
+                                                           Text="✈️ اتصال ۱ کلیکی تلگرام"
+                                                           FontSize="10.0"
+                                                           FontWeight="ExtraBold"
+                                                           HorizontalAlignment="Center"/>
+                                            </Border>
+                                        </UniformGrid>
 
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -2106,12 +2134,12 @@
                                                    FontWeight="ExtraBold"
                                                    Margin="0,0,0,8"/>
 
-                                        <!-- 3 Device Selector Tabs -->
-                                        <UniformGrid Columns="3" Margin="0,0,0,10">
+                                        <!-- 4 Device Selector Tabs (Clean 2x2 Grid — Zero Truncation!) -->
+                                        <UniformGrid Columns="2" Margin="0,0,0,10">
                                             <Border x:Name="LanTabConsolePill"
                                                     CornerRadius="10"
-                                                    Padding="6,6"
-                                                    Margin="0,0,3,0"
+                                                    Padding="8,6.5"
+                                                    Margin="0,0,3,5"
                                                     Cursor="Hand"
                                                     MouseLeftButtonUp="LanTabConsole_Click">
                                                 <TextBlock x:Name="LanTabConsoleText"
@@ -2122,24 +2150,36 @@
                                             </Border>
                                             <Border x:Name="LanTabIphonePill"
                                                     CornerRadius="10"
-                                                    Padding="6,6"
-                                                    Margin="3,0,3,0"
+                                                    Padding="8,6.5"
+                                                    Margin="3,0,0,5"
                                                     Cursor="Hand"
                                                     MouseLeftButtonUp="LanTabIphone_Click">
                                                 <TextBlock x:Name="LanTabIphoneText"
-                                                           Text="📱 آیفون / آیپد"
+                                                           Text="📱 آیفون / گوشی"
+                                                           FontSize="10.2"
+                                                           FontWeight="Bold"
+                                                           HorizontalAlignment="Center"/>
+                                            </Border>
+                                            <Border x:Name="LanTabTelegramPill"
+                                                    CornerRadius="10"
+                                                    Padding="8,6.5"
+                                                    Margin="0,0,3,0"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonUp="LanTabTelegram_Click">
+                                                <TextBlock x:Name="LanTabTelegramText"
+                                                           Text="✈️ تلگرام (SOCKS5)"
                                                            FontSize="10.2"
                                                            FontWeight="Bold"
                                                            HorizontalAlignment="Center"/>
                                             </Border>
                                             <Border x:Name="LanTabTvPill"
                                                     CornerRadius="10"
-                                                    Padding="6,6"
+                                                    Padding="8,6.5"
                                                     Margin="3,0,0,0"
                                                     Cursor="Hand"
                                                     MouseLeftButtonUp="LanTabTv_Click">
                                                 <TextBlock x:Name="LanTabTvText"
-                                                           Text="📺 تلویزیون"
+                                                           Text="📺 تلویزیون هوشمند"
                                                            FontSize="10.2"
                                                            FontWeight="Bold"
                                                            HorizontalAlignment="Center"/>
