@@ -64,6 +64,7 @@ import com.seyyedvpn.client.core.ServerAiScanSummary
 import com.seyyedvpn.client.core.StorageManager
 import com.seyyedvpn.client.core.SubscriptionFetcher
 import com.seyyedvpn.client.core.SyncPayloadResult
+import com.seyyedvpn.client.core.UsageAnalyticsManager
 import com.seyyedvpn.client.core.VaultData
 import com.seyyedvpn.client.core.WarpManager
 import com.seyyedvpn.client.model.AnnouncementItem
@@ -86,6 +87,12 @@ import com.seyyedvpn.client.ui.ServerDockShimmerView
 import com.seyyedvpn.client.ui.SignalBarsView
 import com.seyyedvpn.client.ui.SlideToDisconnectView
 import com.seyyedvpn.client.ui.SpeedGaugeView
+import com.seyyedvpn.client.ui.VibeCartesianMode
+import com.seyyedvpn.client.ui.VibeFarsiCartesianChartView
+import com.seyyedvpn.client.ui.VibeFarsiDonutChartView
+import com.seyyedvpn.client.ui.VibeFarsiHorizontalBarView
+import com.seyyedvpn.client.ui.VibeFarsiRadialGaugeView
+import com.seyyedvpn.client.ui.VibeFarsiSparklineView
 import com.seyyedvpn.client.ui.dp
 import com.seyyedvpn.client.ui.dpF
 import kotlin.math.abs
@@ -302,6 +309,41 @@ class MainActivity : Activity() {
     private var aiRecommendUseWarp = false
     private var aiReturnScreen = "Home"
     private var aiScanJob: Job? = null
+
+    // VibeFarsi Usage & Per-Link Consumption Analytics Views
+    private lateinit var usageAnalyticsContainer: LinearLayout
+    private lateinit var usageKpiTotalVal: TextView
+    private lateinit var usageKpiTotalSub: TextView
+    private lateinit var usageHeroSparkline: VibeFarsiSparklineView
+    private lateinit var usageKpiTodayVal: TextView
+    private lateinit var usageKpiTodaySub: TextView
+    private lateinit var usageKpiTopFlag: CountryFlagView
+    private lateinit var usageKpiTopVal: TextView
+    private lateinit var usageKpiTopSub: TextView
+    private lateinit var usageKpiTimeVal: TextView
+    private lateinit var usageKpiTimeSub: TextView
+    private lateinit var usageRange24hPill: TextView
+    private lateinit var usageRange7dPill: TextView
+    private lateinit var usageRange30dPill: TextView
+    private lateinit var usageModeAreaPill: TextView
+    private lateinit var usageModeGroupedPill: TextView
+    private lateinit var usageModeStackedPill: TextView
+    private lateinit var usageLegendDownWrap: LinearLayout
+    private lateinit var usageLegendDownTxt: TextView
+    private lateinit var usageLegendUpWrap: LinearLayout
+    private lateinit var usageLegendUpTxt: TextView
+    private lateinit var usageCartesianChart: VibeFarsiCartesianChartView
+    private lateinit var usageDonutChart: VibeFarsiDonutChartView
+    private lateinit var usageRadialGauge: VibeFarsiRadialGaugeView
+    private lateinit var usageQuotaForecastTxt: TextView
+    private lateinit var usageEmptyHintTxt: TextView
+    private lateinit var usageRankingListBox: LinearLayout
+    private var usageRangeKey = "7d"
+    private var usageChartMode = VibeCartesianMode.AREA
+    private var usageShowDown = true
+    private var usageShowUp = true
+    private var usageSelectedLinkKey: String? = null
+    private var usageLiveTick = 0
 
     // Login / 2-Step Sign-Up Views
     private lateinit var loginSubtitleText: TextView
@@ -713,12 +755,14 @@ class MainActivity : Activity() {
         homeContainer = buildHomeScreen()
         locationsContainer = buildLocationsScreen()
         aiRadarContainer = buildAiRadarScreen()
+        usageAnalyticsContainer = buildUsageAnalyticsScreen()
         subsContainer = buildSubsScreen()
         logsContainer = buildLogsScreen()
 
         mainContentStack.addView(homeContainer)
         mainContentStack.addView(locationsContainer)
         mainContentStack.addView(aiRadarContainer)
+        mainContentStack.addView(usageAnalyticsContainer)
         mainContentStack.addView(subsContainer)
         mainContentStack.addView(logsContainer)
 
@@ -3963,6 +4007,12 @@ class MainActivity : Activity() {
                 }
 
                 applySnapshotToHero(snap)
+                if (currentScreen == "Usage" && snap.state == TunnelState.CONNECTED) {
+                    usageLiveTick++
+                    if (usageLiveTick % 2 == 0) {
+                        refreshUsageAnalyticsUi()
+                    }
+                }
 
                 if (snap.smartSwitchNotice.isNotBlank()) {
                     val notice = snap.smartSwitchNotice
@@ -4847,6 +4897,7 @@ class MainActivity : Activity() {
             val activeSrv = allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: selectedProfile ?: allProfiles.firstOrNull()
             openAiRadarForProfile(activeSrv, autoStart = false, returnScreen = "Home")
         }
+        addMenuBtn(T("MenuUsage"), active = (currentScreen == "Usage")) { navigateToScreenAnimated("Usage") }
         addMenuBtn(T("MenuExtSubs"), active = (currentScreen == "Subs")) { navigateToScreenAnimated("Subs") }
         addMenuBtn(T("MenuLogs"), active = (currentScreen == "Logs")) { navigateToScreenAnimated("Logs") }
         addMenuBtn(T("MenuSpeed")) { showSpeedTestDialog() }
@@ -5957,6 +6008,7 @@ class MainActivity : Activity() {
     private fun getScreenContainer(screen: String): View = when (screen) {
         "Servers" -> locationsContainer
         "AiRadar" -> aiRadarContainer
+        "Usage" -> usageAnalyticsContainer
         "Subs" -> subsContainer
         "Logs" -> logsContainer
         else -> homeContainer
@@ -5966,8 +6018,9 @@ class MainActivity : Activity() {
         "Home" -> 0
         "Servers" -> 1
         "AiRadar" -> 2
-        "Subs" -> 3
-        "Logs" -> 4
+        "Usage" -> 3
+        "Subs" -> 4
+        "Logs" -> 5
         else -> 0
     }
 
@@ -5995,12 +6048,14 @@ class MainActivity : Activity() {
         resetPageTransforms(homeContainer)
         resetPageTransforms(locationsContainer)
         resetPageTransforms(aiRadarContainer)
+        resetPageTransforms(usageAnalyticsContainer)
         resetPageTransforms(subsContainer)
         resetPageTransforms(logsContainer)
 
         homeContainer.visibility = if (screen == "Home") View.VISIBLE else View.GONE
         locationsContainer.visibility = if (screen == "Servers") View.VISIBLE else View.GONE
         aiRadarContainer.visibility = if (screen == "AiRadar") View.VISIBLE else View.GONE
+        usageAnalyticsContainer.visibility = if (screen == "Usage") View.VISIBLE else View.GONE
         subsContainer.visibility = if (screen == "Subs") View.VISIBLE else View.GONE
         logsContainer.visibility = if (screen == "Logs") View.VISIBLE else View.GONE
 
@@ -6021,6 +6076,8 @@ class MainActivity : Activity() {
             refreshVisibleServers()
         } else if (screen == "AiRadar") {
             ensureAiRadarReadyUi()
+        } else if (screen == "Usage") {
+            refreshUsageAnalyticsUi()
         }
         if (screen == "Subs") subsAdapter.notifyDataSetChanged()
     }
@@ -6048,7 +6105,7 @@ class MainActivity : Activity() {
         isSheetTransitioning = false
         currentScreen = target
 
-        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, subsContainer, logsContainer)) {
+        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subsContainer, logsContainer)) {
             if (v !== outView && v !== inView) {
                 v.visibility = View.GONE
                 resetPageTransforms(v)
@@ -6070,6 +6127,8 @@ class MainActivity : Activity() {
             refreshVisibleServers()
         } else if (target == "AiRadar") {
             ensureAiRadarReadyUi()
+        } else if (target == "Usage") {
+            refreshUsageAnalyticsUi()
         } else if (target == "Subs") {
             subsAdapter.notifyDataSetChanged()
         }
@@ -6146,6 +6205,7 @@ class MainActivity : Activity() {
             tourServerSelector.scaleY = 1f
         }
         aiRadarContainer.visibility = View.GONE
+        usageAnalyticsContainer.visibility = View.GONE
         subsContainer.visibility = View.GONE
         logsContainer.visibility = View.GONE
         updateFavFilterButtonUi()
@@ -6661,5 +6721,586 @@ class MainActivity : Activity() {
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    // ==================== SCREEN 6: VIBEFARSI USAGE & PER-LINK ANALYTICS ====================
+
+    private fun buildUsageAnalyticsScreen(): LinearLayout {
+        val isFa = settings.language == "fa"
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        // Top Chrome Header
+        val header = FrameLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(14f), dp(10f), dp(14f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val backBtn = makeChip("←", bgCard, borderCol, txtPrimary).apply {
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(dp(36f), dp(36f), Gravity.START or Gravity.CENTER_VERTICAL)
+            setOnClickListener { navigateToScreenAnimated("Home") }
+        }
+        header.addView(backBtn)
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        }
+        titleCol.addView(makeLabel(if (isFa) "آمار و نمودار جامع مصرف" else "Traffic & Link Analytics", 14.5f, txtPrimary, bold = true).apply {
+            gravity = Gravity.CENTER
+        })
+        titleCol.addView(makeLabel(if (isFa) "پایش لحظه‌ای ترافیک کلی و پرمصرف‌ترین لینک‌ها" else "Overall timeline & per-link breakdown", 9.6f, txtMuted).apply {
+            gravity = Gravity.CENTER
+        })
+        header.addView(titleCol)
+
+        val resetBtn = makeChip(if (isFa) "↺ بازنشانی" else "↺ Reset", bgCard, borderCol, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL)
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(if (isFa) "بازنشانی آمار مصرف" else "Reset Usage History")
+                    .setMessage(if (isFa) "آیا مطمئن هستید که تمام تاریخچه و نمودارهای مصرف ثبت‌شده در برنامه صفر شود؟" else "Reset all locally recorded traffic and per-link usage history?")
+                    .setPositiveButton(if (isFa) "بله، صفر شود" else "Reset") { _, _ ->
+                        UsageAnalyticsManager.resetAll(this@MainActivity)
+                        usageSelectedLinkKey = null
+                        refreshUsageAnalyticsUi()
+                        toast(if (isFa) "آمار مصرف بازنشانی شد" else "Usage history reset")
+                    }
+                    .setNegativeButton(if (isFa) "انصراف" else "Cancel", null)
+                    .show()
+            }
+        }
+        header.addView(resetBtn)
+        root.addView(header)
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14f), dp(4f), dp(14f), dp(22f))
+        }
+
+        // 1. Top 2x2 VibeFarsi Summary KPI Grid
+        val kpiRow1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        val kpiCard1 = FrameLayout(this).apply {
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
+        }
+        val kpi1Col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        kpi1Col.addView(makeLabel(if (isFa) "کل مصرف ثبت‌شده" else "Total Recorded", 10.0f, txtMuted, bold = true))
+        usageKpiTotalVal = makeLabel("0 MB", 14.8f, "#FFA640", bold = true).apply { setPadding(0, dp(2f), 0, dp(1f)) }
+        kpi1Col.addView(usageKpiTotalVal)
+        usageKpiTotalSub = makeLabel("↓ 0 MB • ↑ 0 MB", 9.4f, txtSecondary).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        kpi1Col.addView(usageKpiTotalSub)
+        kpiCard1.addView(kpi1Col)
+        usageHeroSparkline = VibeFarsiSparklineView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(62f), dp(24f), Gravity.END or Gravity.TOP)
+        }
+        kpiCard1.addView(usageHeroSparkline)
+
+        val kpiCard2 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
+        }
+        kpiCard2.addView(makeLabel(if (isFa) "مصرف امروز" else "Today's Usage", 10.0f, txtMuted, bold = true))
+        usageKpiTodayVal = makeLabel("0 MB", 14.8f, "#2ACC8A", bold = true).apply { setPadding(0, dp(2f), 0, dp(1f)) }
+        kpiCard2.addView(usageKpiTodayVal)
+        usageKpiTodaySub = makeLabel("", 9.4f, txtSecondary).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        kpiCard2.addView(usageKpiTodaySub)
+        kpiRow1.addView(kpiCard1)
+        kpiRow1.addView(kpiCard2)
+        content.addView(kpiRow1)
+
+        val kpiRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val kpiCard3 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4f) }
+        }
+        kpiCard3.addView(makeLabel(if (isFa) "پرمصرف‌ترین لینک" else "Most Used Link", 10.0f, txtMuted, bold = true))
+        val topLinkRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3f), 0, dp(2f))
+        }
+        usageKpiTopFlag = CountryFlagView(this).apply {
+            countryCode = "GL"
+            isCircular = false
+            layoutParams = LinearLayout.LayoutParams(dp(22f), dp(15f)).apply { marginEnd = dp(6f) }
+        }
+        usageKpiTopVal = makeLabel("—", 13.0f, txtPrimary, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        topLinkRow.addView(usageKpiTopFlag)
+        topLinkRow.addView(usageKpiTopVal)
+        kpiCard3.addView(topLinkRow)
+        usageKpiTopSub = makeLabel("", 9.4f, "#4895EF", bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        kpiCard3.addView(usageKpiTopSub)
+
+        val kpiCard4 = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(4f) }
+        }
+        kpiCard4.addView(makeLabel(if (isFa) "زمان اتصال و رکورد سرعت" else "Active Time & Peak", 10.0f, txtMuted, bold = true))
+        usageKpiTimeVal = makeLabel("0m", 13.2f, "#A855F7", bold = true).apply {
+            setPadding(0, dp(2f), 0, dp(1f))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        kpiCard4.addView(usageKpiTimeVal)
+        usageKpiTimeSub = makeLabel("", 9.4f, txtSecondary).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        kpiCard4.addView(usageKpiTimeSub)
+        kpiRow2.addView(kpiCard3)
+        kpiRow2.addView(kpiCard4)
+        content.addView(kpiRow2)
+
+        // 2. VibeFarsi Overall Traffic Timeline Card (Area | Grouped | Stacked + 24h | 7d | 30d + Interactive Legend)
+        val timelineCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val tlHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        val tlTitleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        tlTitleCol.addView(makeLabel(if (isFa) "نمودار مصرف کلی ترافیک" else "Overall Traffic Timeline", 12.8f, txtPrimary, bold = true))
+        tlTitleCol.addView(makeLabel(if (isFa) "برای مشاهده جزئیات روی نمودار بکشید" else "Touch or drag across chart to inspect", 9.6f, txtMuted))
+        tlHeader.addView(tlTitleCol)
+
+        fun makeVibeSegmentChip(label: String, onClick: () -> Unit): TextView {
+            return TextView(this).apply {
+                text = label
+                typeface = AppFonts.bold(this@MainActivity)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f)
+                setPadding(dp(7.5f), dp(4f), dp(7.5f), dp(4f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(3f)
+                }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        val rangeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        usageRange24hPill = makeVibeSegmentChip(if (isFa) "۲۴ ساعت" else "24h") { usageRangeKey = "24h"; refreshUsageAnalyticsUi() }
+        usageRange7dPill = makeVibeSegmentChip(if (isFa) "۷ روز" else "7d") { usageRangeKey = "7d"; refreshUsageAnalyticsUi() }
+        usageRange30dPill = makeVibeSegmentChip(if (isFa) "۳۰ روز" else "30d") { usageRangeKey = "30d"; refreshUsageAnalyticsUi() }
+        rangeRow.addView(usageRange24hPill)
+        rangeRow.addView(usageRange7dPill)
+        rangeRow.addView(usageRange30dPill)
+        tlHeader.addView(rangeRow)
+        timelineCard.addView(tlHeader)
+
+        val modeAndLegendRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        usageModeAreaPill = makeVibeSegmentChip(if (isFa) "ناحیه‌ای" else "Area") { usageChartMode = VibeCartesianMode.AREA; refreshUsageAnalyticsUi() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = 0
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(4f)
+        }
+        usageModeGroupedPill = makeVibeSegmentChip(if (isFa) "ستونی گروهی" else "Grouped") { usageChartMode = VibeCartesianMode.GROUPED_BAR; refreshUsageAnalyticsUi() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = 0
+            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(4f)
+        }
+        usageModeStackedPill = makeVibeSegmentChip(if (isFa) "انباشته" else "Stacked") { usageChartMode = VibeCartesianMode.STACKED_BAR; refreshUsageAnalyticsUi() }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = 0
+        }
+        modeRow.addView(usageModeAreaPill)
+        modeRow.addView(usageModeGroupedPill)
+        modeRow.addView(usageModeStackedPill)
+        modeAndLegendRow.addView(modeRow)
+
+        val legendRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun makeSwatchItem(hex: String, label: String, onToggle: () -> Unit): Pair<LinearLayout, TextView> {
+            val wrap = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
+                setOnClickListener { onToggle() }
+            }
+            val dot = View(this).apply {
+                background = makeRoundedBox(hex, hex, 3f)
+                layoutParams = LinearLayout.LayoutParams(dp(9.5f), dp(9.5f)).apply { marginEnd = dp(4f) }
+            }
+            val tv = makeLabel(label, 9.8f, txtPrimary, bold = true)
+            wrap.addView(dot)
+            wrap.addView(tv)
+            return wrap to tv
+        }
+        val (dWrap, dTv) = makeSwatchItem("#FFA640", if (isFa) "دانلود" else "Download") {
+            if (usageShowDown && !usageShowUp) return@makeSwatchItem
+            usageShowDown = !usageShowDown
+            refreshUsageAnalyticsUi()
+        }
+        usageLegendDownWrap = dWrap
+        usageLegendDownTxt = dTv
+        val (uWrap, uTv) = makeSwatchItem("#4895EF", if (isFa) "آپلود" else "Upload") {
+            if (usageShowUp && !usageShowDown) return@makeSwatchItem
+            usageShowUp = !usageShowUp
+            refreshUsageAnalyticsUi()
+        }
+        usageLegendUpWrap = uWrap
+        usageLegendUpTxt = uTv
+        legendRow.addView(usageLegendDownWrap)
+        legendRow.addView(usageLegendUpWrap)
+        modeAndLegendRow.addView(legendRow)
+        timelineCard.addView(modeAndLegendRow)
+
+        usageCartesianChart = VibeFarsiCartesianChartView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(196f))
+        }
+        timelineCard.addView(usageCartesianChart)
+        content.addView(timelineCard)
+
+        // 3. Dual VibeFarsi Donut Share Chart + Account Quota Radial Gauge
+        val midRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val donutCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(11f), dp(10f), dp(11f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.12f).apply { marginEnd = dp(4f) }
+        }
+        donutCard.addView(makeLabel(if (isFa) "سهم مصرف هر لینک" else "Per-Link Share", 11.8f, txtPrimary, bold = true))
+        donutCard.addView(makeLabel(if (isFa) "نسبت کشورها (لمس کنید)" else "Tap slice to inspect", 9.3f, txtMuted))
+        usageDonutChart = VibeFarsiDonutChartView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(152f)).apply { topMargin = dp(4f) }
+            onSliceSelected = { selKey ->
+                usageSelectedLinkKey = selKey
+                refreshUsageAnalyticsUi()
+            }
+        }
+        donutCard.addView(usageDonutChart)
+
+        val gaugeCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(11f), dp(10f), dp(11f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.88f).apply { marginStart = dp(4f) }
+        }
+        gaugeCard.addView(makeLabel(if (isFa) "وضعیت بسته اشتراک" else "Plan Quota Gauge", 11.8f, txtPrimary, bold = true))
+        gaugeCard.addView(makeLabel(if (isFa) "مصرف کل اکانت در پنل" else "Account subscription quota", 9.3f, txtMuted))
+        usageRadialGauge = VibeFarsiRadialGaugeView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120f)).apply { topMargin = dp(4f) }
+        }
+        gaugeCard.addView(usageRadialGauge)
+        usageQuotaForecastTxt = makeLabel("", 9.3f, txtSecondary, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2f), 0, 0)
+        }
+        gaugeCard.addView(usageQuotaForecastTxt)
+        midRow.addView(donutCard)
+        midRow.addView(gaugeCard)
+        content.addView(midRow)
+
+        // 4. VibeFarsi Horizontal Ranking Bar Chart & Per-Link Detailed Breakdown
+        val rankCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        rankCard.addView(makeLabel(if (isFa) "رتبه‌بندی مصرف به تفکیک هر لینک" else "Per-Link Consumption Ranking", 12.8f, txtPrimary, bold = true))
+        rankCard.addView(makeLabel(
+            if (isFa) "از پرمصرف‌ترین سرور تا کم‌مصرف‌ترین به همراه دانلود، آپلود، زمان اتصال و سقف سرعت"
+            else "Ranked highest to lowest with download, upload, duration & peak speed",
+            9.5f,
+            txtMuted
+        ).apply { setPadding(0, dp(1f), 0, dp(8f)) })
+
+        usageEmptyHintTxt = makeLabel(
+            if (isFa) "هنوز مصرفی ثبت نشده است؛ به محض اتصال به هر لینک، نمودار مصرف آن سرور در اینجا تفکیک می‌شود."
+            else "No link traffic recorded yet. Connect to any server to track real-time per-link consumption.",
+            10.5f,
+            txtMuted
+        ).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8f), dp(14f), dp(8f), dp(14f))
+            visibility = View.GONE
+        }
+        rankCard.addView(usageEmptyHintTxt)
+
+        usageRankingListBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        rankCard.addView(usageRankingListBox)
+        content.addView(rankCard)
+
+        scroll.addView(content)
+        root.addView(scroll)
+        return root
+    }
+
+    private fun styleVibeSegmentChipUi(tv: TextView, active: Boolean) {
+        val light = settings.isLightTheme
+        if (active) {
+            tv.background = makeRoundedBox(if (light) "#EFECE6" else "#222534", if (light) "#551A1512" else "#66FFA640", 6f)
+            tv.setTextColor(Color.parseColor(if (light) "#1A1512" else "#F7F7F7"))
+        } else {
+            tv.background = makeRoundedBox("#00000000", if (light) "#201A1512" else "#1CFFFFFF", 6f)
+            tv.setTextColor(Color.parseColor(if (light) "#615953" else "#89898B"))
+        }
+    }
+
+    private fun refreshUsageAnalyticsUi() {
+        if (!::usageAnalyticsContainer.isInitialized) return
+        val lang = settings.language
+        val isFa = lang == "fa"
+        val light = settings.isLightTheme
+
+        UsageAnalyticsManager.syncProfilesMetadata(this, allProfiles)
+
+        styleVibeSegmentChipUi(usageRange24hPill, usageRangeKey == "24h")
+        styleVibeSegmentChipUi(usageRange7dPill, usageRangeKey == "7d")
+        styleVibeSegmentChipUi(usageRange30dPill, usageRangeKey == "30d")
+
+        styleVibeSegmentChipUi(usageModeAreaPill, usageChartMode == VibeCartesianMode.AREA)
+        styleVibeSegmentChipUi(usageModeGroupedPill, usageChartMode == VibeCartesianMode.GROUPED_BAR)
+        styleVibeSegmentChipUi(usageModeStackedPill, usageChartMode == VibeCartesianMode.STACKED_BAR)
+
+        usageLegendDownWrap.alpha = if (usageShowDown) 1f else 0.42f
+        usageLegendDownTxt.paintFlags = if (usageShowDown) {
+            usageLegendDownTxt.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
+        } else {
+            usageLegendDownTxt.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+        }
+        usageLegendUpWrap.alpha = if (usageShowUp) 1f else 0.42f
+        usageLegendUpTxt.paintFlags = if (usageShowUp) {
+            usageLegendUpTxt.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
+        } else {
+            usageLegendUpTxt.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+        }
+
+        val snap = UsageAnalyticsManager.getSummarySnapshot(this)
+        val totalAll = snap.totalDown + snap.totalUp
+        val todayAll = snap.todayDown + snap.todayUp
+
+        usageKpiTotalVal.text = UsageAnalyticsManager.formatBytesLocalized(totalAll, lang)
+        usageKpiTotalSub.text = "↓ ${UsageAnalyticsManager.formatBytesLocalized(snap.totalDown, lang, true)}  •  ↑ ${UsageAnalyticsManager.formatBytesLocalized(snap.totalUp, lang, true)}"
+        usageHeroSparkline.setData(snap.liveSparkline, light, "#2ACC8A")
+
+        usageKpiTodayVal.text = UsageAnalyticsManager.formatBytesLocalized(todayAll, lang)
+        usageKpiTodaySub.text = if (isFa) {
+            "میانگین روزانه: ${UsageAnalyticsManager.formatBytesLocalized(snap.avgDailyBytes, lang, true)}"
+        } else {
+            "Daily avg: ${UsageAnalyticsManager.formatBytesLocalized(snap.avgDailyBytes, lang, true)}"
+        }
+
+        usageKpiTimeVal.text = UsageAnalyticsManager.formatDurationLocalized(snap.totalSeconds, lang)
+        val sessStr = if (isFa) "${UsageAnalyticsManager.toFaDigits(snap.totalSessions.toString())} اتصال" else "${snap.totalSessions} sessions"
+        val pkStr = "${UsageAnalyticsManager.formatBytesLocalized(snap.peakDownBps, lang, true)}/s"
+        usageKpiTimeSub.text = if (isFa) "$sessStr • سقف: $pkStr" else "$sessStr • Peak: $pkStr"
+
+        val ranked = UsageAnalyticsManager.getRankedLinks(this, lang, allProfiles)
+        if (ranked.isNotEmpty()) {
+            val top = ranked[0]
+            usageKpiTopFlag.countryCode = top.countryCode
+            usageKpiTopVal.text = top.name
+            val pctTop = UsageAnalyticsManager.formatPercentLocalized(top.sharePercent, lang)
+            usageKpiTopSub.text = if (isFa) {
+                "$pctTop از کل (${UsageAnalyticsManager.formatBytesLocalized(top.totalBytes, lang, true)})"
+            } else {
+                "$pctTop share (${UsageAnalyticsManager.formatBytesLocalized(top.totalBytes, lang, true)})"
+            }
+        } else {
+            val fallbackSrv = allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: selectedProfile
+            usageKpiTopFlag.countryCode = fallbackSrv?.countryCode ?: "GL"
+            usageKpiTopVal.text = fallbackSrv?.name ?: (if (isFa) "بدون داده" else "No Data")
+            usageKpiTopSub.text = if (isFa) "سهم از کل مصرف: ۰٪" else "Share of total: 0%"
+        }
+
+        val pts = UsageAnalyticsManager.getTimeSeriesPoints(this, usageRangeKey, lang)
+        usageCartesianChart.setState(pts, usageChartMode, usageShowDown, usageShowUp, light, lang)
+
+        usageDonutChart.setExternalHighlight(usageSelectedLinkKey)
+        usageDonutChart.setData(ranked, light, lang)
+
+        val acc = vault.account
+        if (acc != null && acc.totalBytes > 0L) {
+            val pctUsed = (acc.usedBytes.toDouble() * 100.0 / acc.totalBytes.toDouble()).coerceIn(0.0, 100.0)
+            val remBytes = (acc.totalBytes - acc.usedBytes).coerceAtLeast(0L)
+            val pctStr = UsageAnalyticsManager.formatPercentLocalized(pctUsed, lang)
+            val usedCompact = UsageAnalyticsManager.formatBytesLocalized(acc.usedBytes, lang, true)
+            usageRadialGauge.setQuota(pctUsed, pctStr, usedCompact, light)
+
+            val remStr = UsageAnalyticsManager.formatBytesLocalized(remBytes, lang, true)
+            if (snap.avgDailyBytes > 10L * 1024L * 1024L && remBytes > 0L) {
+                val estDays = (remBytes / snap.avgDailyBytes).toInt().coerceIn(1, 999)
+                val estStr = if (isFa) UsageAnalyticsManager.toFaDigits(estDays.toString()) else estDays.toString()
+                usageQuotaForecastTxt.text = if (isFa) {
+                    "مانده: $remStr (حدود $estStr روز با مصرف فعلی)"
+                } else {
+                    "Left: $remStr (~${estStr}d at current pace)"
+                }
+            } else {
+                usageQuotaForecastTxt.text = if (isFa) "حجم باقیمانده بسته: $remStr" else "Remaining plan quota: $remStr"
+            }
+        } else {
+            val usedSub = acc?.usedBytes ?: totalAll
+            val usedCompact = UsageAnalyticsManager.formatBytesLocalized(usedSub, lang, true)
+            usageRadialGauge.setQuota(100.0, "∞", usedCompact, light)
+            usageQuotaForecastTxt.text = if (isFa) "بسته اشتراک: حجم نامحدود" else "Subscription Plan: Unlimited Traffic"
+        }
+
+        usageRankingListBox.removeAllViews()
+        if (ranked.isEmpty()) {
+            usageEmptyHintTxt.visibility = View.VISIBLE
+        } else {
+            usageEmptyHintTxt.visibility = View.GONE
+            val maxLinkBytes = ranked[0].totalBytes.coerceAtLeast(1L)
+            for (it in ranked) {
+                val isHighlighted = (usageSelectedLinkKey != null && usageSelectedLinkKey == it.linkKey)
+                val isDimmed = (usageSelectedLinkKey != null && usageSelectedLinkKey != it.linkKey)
+                val strokeHex = if (isHighlighted) it.colorHex else borderCol
+
+                val rowCard = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeRoundedBox(bgInput, strokeHex, 10f)
+                    setPadding(dp(10f), dp(8.5f), dp(10f), dp(8.5f))
+                    alpha = if (isDimmed) 0.55f else 1f
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(7f)
+                    }
+                    setOnClickListener { _ ->
+                        usageSelectedLinkKey = if (usageSelectedLinkKey == it.linkKey) null else it.linkKey
+                        refreshUsageAnalyticsUi()
+                    }
+                }
+
+                val topLine = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(6f)
+                    }
+                }
+                val rankBgHex = "#26" + it.colorHex.removePrefix("#")
+                val rankPill = makeLabel("#${it.rank}", 9.8f, it.colorHex, bold = true).apply {
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    background = makeRoundedBox(rankBgHex, "#00000000", 6f)
+                    setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(7f)
+                    }
+                }
+                val flag = CountryFlagView(this).apply {
+                    countryCode = it.countryCode
+                    isCircular = false
+                    layoutParams = LinearLayout.LayoutParams(dp(28f), dp(19f)).apply { marginEnd = dp(8f) }
+                }
+                val nameTv = makeLabel(it.name, 12.0f, txtPrimary, bold = true).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val totalTv = makeLabel(UsageAnalyticsManager.formatBytesLocalized(it.totalBytes, lang, true), 11.4f, txtPrimary, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(6f)
+                    }
+                }
+                val sharePill = makeLabel(UsageAnalyticsManager.formatPercentLocalized(it.sharePercent, lang), 9.6f, it.colorHex, bold = true).apply {
+                    background = makeRoundedBox(rankBgHex, "#00000000", 5f)
+                    setPadding(dp(5f), dp(1.5f), dp(5f), dp(1.5f))
+                }
+                topLine.addView(rankPill)
+                topLine.addView(flag)
+                topLine.addView(nameTv)
+                topLine.addView(totalTv)
+                topLine.addView(sharePill)
+                rowCard.addView(topLine)
+
+                val fillRatio = (it.totalBytes.toFloat() / maxLinkBytes.toFloat()).coerceIn(0.03f, 1f)
+                val downShare = if (it.totalBytes > 0L) (it.downloadBytes.toFloat() / it.totalBytes.toFloat()).coerceIn(0.05f, 1f) else 0.85f
+                val hBar = VibeFarsiHorizontalBarView(this).apply {
+                    configure(fillRatio, downShare, it.colorHex, isDimmed, light, isFa)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8.5f)).apply {
+                        bottomMargin = dp(6f)
+                    }
+                }
+                rowCard.addView(hBar)
+
+                val dStr = UsageAnalyticsManager.formatBytesLocalized(it.downloadBytes, lang, true)
+                val uStr = UsageAnalyticsManager.formatBytesLocalized(it.uploadBytes, lang, true)
+                val durStr = UsageAnalyticsManager.formatDurationLocalized(it.connectedSeconds, lang)
+                val pkLinkStr = if (it.peakDownBps > 0L) "${UsageAnalyticsManager.formatBytesLocalized(it.peakDownBps, lang, true)}/s" else "—"
+                val sCntStr = if (isFa) "${UsageAnalyticsManager.toFaDigits(it.sessionCount.toString())} بار" else "${it.sessionCount}x"
+
+                rowCard.addView(makeLabel("↓ $dStr   •   ↑ $uStr   •   ${it.protocolBadge}", 9.8f, txtSecondary).apply {
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                })
+                rowCard.addView(makeLabel(
+                    if (isFa) "⏱ $durStr ($sCntStr) • سقف $pkLinkStr" else "⏱ $durStr ($sCntStr) • Peak $pkLinkStr",
+                    9.4f,
+                    txtMuted
+                ).apply { setPadding(0, dp(2f), 0, 0) })
+
+                usageRankingListBox.addView(rowCard)
+            }
+        }
     }
 }

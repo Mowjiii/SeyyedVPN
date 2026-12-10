@@ -172,7 +172,8 @@ object I18n {
         "UpdateTitle" to ("🚀 نسخه جدید SeyyedVPN منتشر شد!" to "🚀 New SeyyedVPN Update Available!"),
         "ForceUpdate" to ("این بروزرسانی اجباری است؛ برای ادامه استفاده لطفاً نصب کنید." to "This update is mandatory to continue using SeyyedVPN."),
         "UpdateNow" to ("دریافت و نصب بروزرسانی" to "Download & Install Update"),
-        "UpdateLater" to ("فعلاً نه" to "Later")
+        "UpdateLater" to ("فعلاً نه" to "Later"),
+        "MenuUsage" to ("📊 آمار و نمودار مصرف" to "📊 Usage & Analytics")
     )
 
     fun t(key: String, lang: String): String {

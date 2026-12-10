@@ -18,8 +18,10 @@ import com.seyyedvpn.client.core.CountryDetector
 import com.seyyedvpn.client.core.NetworkTester
 import com.seyyedvpn.client.core.ResilientDnsHttps
 import com.seyyedvpn.client.core.StorageManager
+import com.seyyedvpn.client.core.UsageAnalyticsManager
 import com.seyyedvpn.client.core.WarpManager
 import com.seyyedvpn.client.core.XrayConfigBuilder
+import com.seyyedvpn.client.model.ServerProfile
 import com.seyyedvpn.client.model.SubscriptionItem
 import com.seyyedvpn.client.model.WarpAccount
 import go.Seq
@@ -617,7 +619,8 @@ class SeyyedVpnService : VpnService() {
                 "↓ 0.0 KB/s   ↑ 0.0 KB/s"
             )
 
-            startTrafficStatsLoop(profile.name, controller)
+            UsageAnalyticsManager.recordSessionConnected(this@SeyyedVpnService, profile)
+            startTrafficStatsLoop(profile, settings.warpMode != 0, controller)
             // Always run live tunnel health monitor while connected (for Red drop detection in Manual mode + Smart Auto-Best!)
             if (!userDisconnectedExplicitly) {
                 ensureSmartWatchdogRunning()
@@ -651,7 +654,8 @@ class SeyyedVpnService : VpnService() {
         }
     }
 
-    private fun startTrafficStatsLoop(serverName: String, controller: CoreController) {
+    private fun startTrafficStatsLoop(profile: ServerProfile, warpActive: Boolean, controller: CoreController) {
+        val serverName = profile.name
         statsJob?.cancel()
         statsJob = serviceScope.launch {
             var notifTick = 0
@@ -681,6 +685,7 @@ class SeyyedVpnService : VpnService() {
                 if (downDelta > 2048L) {
                     lastTrafficActiveAtMs = System.currentTimeMillis()
                 }
+                UsageAnalyticsManager.recordTrafficTick(this@SeyyedVpnService, profile, upDelta, downDelta, warpActive)
 
                 VpnStateBus.update { cur ->
                     val nextHistory = (cur.sparkline.drop(1) + downDelta)
@@ -987,6 +992,7 @@ class SeyyedVpnService : VpnService() {
     private fun stopCoreAndInterfaceOnly() {
         statsJob?.cancel()
         statsJob = null
+        try { UsageAnalyticsManager.flushNow(this) } catch (_: Exception) {}
 
         val ctrl = coreController
         coreController = null

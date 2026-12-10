@@ -2016,6 +2016,475 @@
                     </Grid>
 
                     <!-- ===================================================================== -->
+                    <!-- SCREEN 6: VIBEFARSI USAGE & PER-LINK CONSUMPTION ANALYTICS            -->
+                    <!-- ===================================================================== -->
+                    <Grid x:Name="UsageAnalyticsPanel" Visibility="Collapsed" Background="{DynamicResource ThemeBgCanvas}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Top Header Bar -->
+                        <Grid Grid.Row="0" FlowDirection="LeftToRight" Margin="18,13,18,8" Background="Transparent" MouseLeftButtonDown="HeroHeader_MouseLeftButtonDown">
+                            <Button Style="{StaticResource FlatActionButton}"
+                                    Padding="0"
+                                    Width="36" Height="36"
+                                    HorizontalAlignment="Left"
+                                    ToolTip="بازگشت / Back"
+                                    Click="BackFromUsageAnalytics_Click">
+                                <TextBlock Text="←" FontSize="15" FontWeight="Bold"/>
+                            </Button>
+
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock x:Name="UsagePageTitleText"
+                                           Text="آمار و نمودار جامع مصرف"
+                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                           FontSize="14.5"
+                                           FontWeight="ExtraBold"
+                                           HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="UsagePageSubText"
+                                           Text="پایش لحظه‌ای ترافیک کلی و تفکیک پرمصرف‌ترین لینک‌ها"
+                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                           FontSize="10"
+                                           HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <Button x:Name="ResetUsageStatsBtn"
+                                    HorizontalAlignment="Right"
+                                    Content="↺ بازنشانی"
+                                    Style="{StaticResource FlatActionButton}"
+                                    Padding="9,5"
+                                    FontSize="10.4"
+                                    ToolTip="بازنشانی آمار محلی / Reset local usage history"
+                                    Click="ResetUsageStats_Click"/>
+                        </Grid>
+
+                        <!-- Main Scrollable VibeFarsi Analytics Bento Dashboard -->
+                        <ScrollViewer x:Name="UsageScrollViewer"
+                                      Grid.Row="1"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Padding="14,2,14,18">
+                            <StackPanel>
+                                <!-- 1. Top 2x2 VibeFarsi Summary KPI Cards -->
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="8"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- KPI 1: Total Traffic + Live VibeFarsi Sparkline -->
+                                    <Border Grid.Row="0" Grid.Column="0"
+                                            CornerRadius="12"
+                                            Background="{DynamicResource ThemeBgCard}"
+                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                            BorderThickness="1"
+                                            Padding="11,9">
+                                        <Grid>
+                                            <StackPanel>
+                                                <TextBlock x:Name="UsageKpiTotalLbl"
+                                                           Text="کل مصرف ثبت‌شده"
+                                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                                           FontSize="10.2"
+                                                           FontWeight="SemiBold"/>
+                                                <TextBlock x:Name="UsageKpiTotalVal"
+                                                           Text="۰ مگابایت"
+                                                           Foreground="#FFA640"
+                                                           FontSize="15.2"
+                                                           FontWeight="ExtraBold"
+                                                           Margin="0,3,0,2"/>
+                                                <TextBlock x:Name="UsageKpiTotalSub"
+                                                           Text="↓ ۰ MB  •  ↑ ۰ MB"
+                                                           Foreground="{DynamicResource ThemeTextSecondary}"
+                                                           FontSize="9.8"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                            <controls:VibeFarsiSparkline x:Name="UsageHeroSparkline"
+                                                                         Width="68" Height="26"
+                                                                         HorizontalAlignment="Right"
+                                                                         VerticalAlignment="Top"/>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- KPI 2: Today's Consumption & Daily Average -->
+                                    <Border Grid.Row="0" Grid.Column="2"
+                                            CornerRadius="12"
+                                            Background="{DynamicResource ThemeBgCard}"
+                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                            BorderThickness="1"
+                                            Padding="11,9">
+                                        <StackPanel>
+                                            <TextBlock x:Name="UsageKpiTodayLbl"
+                                                       Text="مصرف امروز"
+                                                       Foreground="{DynamicResource ThemeTextMuted}"
+                                                       FontSize="10.2"
+                                                       FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="UsageKpiTodayVal"
+                                                       Text="۰ مگابایت"
+                                                       Foreground="#2ACC8A"
+                                                       FontSize="15.2"
+                                                       FontWeight="ExtraBold"
+                                                       Margin="0,3,0,2"/>
+                                            <TextBlock x:Name="UsageKpiTodaySub"
+                                                       Text="میانگین روزانه: ۰ MB"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}"
+                                                       FontSize="9.8"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- KPI 3: Most Used Server Link -->
+                                    <Border Grid.Row="2" Grid.Column="0"
+                                            CornerRadius="12"
+                                            Background="{DynamicResource ThemeBgCard}"
+                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                            BorderThickness="1"
+                                            Padding="11,9">
+                                        <StackPanel>
+                                            <TextBlock x:Name="UsageKpiTopLinkLbl"
+                                                       Text="پرمصرف‌ترین لینک"
+                                                       Foreground="{DynamicResource ThemeTextMuted}"
+                                                       FontSize="10.2"
+                                                       FontWeight="SemiBold"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,3,0,2">
+                                                <controls:CountryFlagBadge x:Name="UsageKpiTopLinkFlag"
+                                                                           CountryCode="GL"
+                                                                           IsCircular="False"
+                                                                           Width="22" Height="15"
+                                                                           VerticalAlignment="Center"
+                                                                           Margin="0,0,6,0"/>
+                                                <TextBlock x:Name="UsageKpiTopLinkVal"
+                                                           Text="—"
+                                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                                           FontSize="13.5"
+                                                           FontWeight="ExtraBold"
+                                                           VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           MaxWidth="128"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="UsageKpiTopLinkSub"
+                                                       Text="سهم از کل مصرف: ۰٪"
+                                                       Foreground="#4895EF"
+                                                       FontSize="9.8"
+                                                       FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- KPI 4: Active Time, Sessions & Peak Speed -->
+                                    <Border Grid.Row="2" Grid.Column="2"
+                                            CornerRadius="12"
+                                            Background="{DynamicResource ThemeBgCard}"
+                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                            BorderThickness="1"
+                                            Padding="11,9">
+                                        <StackPanel>
+                                            <TextBlock x:Name="UsageKpiTimeLbl"
+                                                       Text="زمان اتصال و رکورد سرعت"
+                                                       Foreground="{DynamicResource ThemeTextMuted}"
+                                                       FontSize="10.2"
+                                                       FontWeight="SemiBold"/>
+                                            <TextBlock x:Name="UsageKpiTimeVal"
+                                                       Text="۰ دقیقه"
+                                                       Foreground="#A855F7"
+                                                       FontSize="13.8"
+                                                       FontWeight="ExtraBold"
+                                                       Margin="0,3,0,2"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock x:Name="UsageKpiTimeSub"
+                                                       Text="۰ اتصال • سقف: ۰ MB/s"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}"
+                                                       FontSize="9.8"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <!-- 2. VibeFarsi Overall Consumption Timeline Card (Area / Grouped Bar / Stacked Bar) -->
+                                <Border CornerRadius="12"
+                                        Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        Padding="13,12"
+                                        Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock x:Name="UsageTimelineTitle"
+                                                           Text="نمودار مصرف کلی ترافیک"
+                                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                                           FontSize="13"
+                                                           FontWeight="ExtraBold"/>
+                                                <TextBlock x:Name="UsageTimelineSubtitle"
+                                                           Text="مقایسه حجم دانلود و آپلود در طول زمان"
+                                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                                           FontSize="10"/>
+                                            </StackPanel>
+
+                                            <!-- VibeFarsi Range RadioGroup Pills (24h | 7d | 30d) -->
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                                <Border x:Name="UsageRange24hPill" CornerRadius="6" BorderThickness="1" Padding="7,3.5" Margin="0,0,4,0" Cursor="Hand" MouseLeftButtonUp="UsageRange24h_Click">
+                                                    <TextBlock x:Name="UsageRange24hTxt" Text="۲۴ ساعت" FontSize="10" FontWeight="SemiBold"/>
+                                                </Border>
+                                                <Border x:Name="UsageRange7dPill" CornerRadius="6" BorderThickness="1" Padding="7,3.5" Margin="0,0,4,0" Cursor="Hand" MouseLeftButtonUp="UsageRange7d_Click">
+                                                    <TextBlock x:Name="UsageRange7dTxt" Text="۷ روز" FontSize="10" FontWeight="SemiBold"/>
+                                                </Border>
+                                                <Border x:Name="UsageRange30dPill" CornerRadius="6" BorderThickness="1" Padding="7,3.5" Cursor="Hand" MouseLeftButtonUp="UsageRange30d_Click">
+                                                    <TextBlock x:Name="UsageRange30dTxt" Text="۳۰ روز" FontSize="10" FontWeight="SemiBold"/>
+                                                </Border>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <!-- VibeFarsi Chart Mode Switcher + Clickable Series Legend -->
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- Mode Switcher: Area | Grouped Bar | Stacked Bar -->
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                                <Border x:Name="UsageModeAreaPill" CornerRadius="6" BorderThickness="1" Padding="7,3" Margin="0,0,4,0" Cursor="Hand" MouseLeftButtonUp="UsageModeArea_Click">
+                                                    <TextBlock x:Name="UsageModeAreaTxt" Text="ناحیه‌ای" FontSize="9.8" FontWeight="SemiBold"/>
+                                                </Border>
+                                                <Border x:Name="UsageModeGroupedPill" CornerRadius="6" BorderThickness="1" Padding="7,3" Margin="0,0,4,0" Cursor="Hand" MouseLeftButtonUp="UsageModeGrouped_Click">
+                                                    <TextBlock x:Name="UsageModeGroupedTxt" Text="ستونی گروهی" FontSize="9.8" FontWeight="SemiBold"/>
+                                                </Border>
+                                                <Border x:Name="UsageModeStackedPill" CornerRadius="6" BorderThickness="1" Padding="7,3" Cursor="Hand" MouseLeftButtonUp="UsageModeStacked_Click">
+                                                    <TextBlock x:Name="UsageModeStackedTxt" Text="انباشته" FontSize="9.8" FontWeight="SemiBold"/>
+                                                </Border>
+                                            </StackPanel>
+
+                                            <!-- Interactive VibeFarsi Series Swatch Legend (Click to toggle Download / Upload) -->
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <StackPanel x:Name="UsageLegendDownBtn" Orientation="Horizontal" Margin="0,0,10,0" Cursor="Hand" MouseLeftButtonUp="UsageToggleDownSeries_Click">
+                                                    <Border Width="10" Height="10" CornerRadius="3" Background="#FFA640" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                    <TextBlock x:Name="UsageLegendDownTxt" Text="دانلود" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="10.2" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <StackPanel x:Name="UsageLegendUpBtn" Orientation="Horizontal" Cursor="Hand" MouseLeftButtonUp="UsageToggleUpSeries_Click">
+                                                    <Border Width="10" Height="10" CornerRadius="3" Background="#4895EF" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                                    <TextBlock x:Name="UsageLegendUpTxt" Text="آپلود" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="10.2" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <!-- Interactive VibeFarsi Cartesian Plot Canvas -->
+                                        <controls:VibeFarsiCartesianChart x:Name="UsageMainCartesianChart"
+                                                                          Height="196"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 3. Dual VibeFarsi Donut Share Chart + Account Quota Radial Gauge -->
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.12*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="0.88*"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Left: VibeFarsi Donut Chart (Per-Link Consumption Share) -->
+                                    <Border Grid.Column="0"
+                                            CornerRadius="12"
+                                            Background="{DynamicResource ThemeBgCard}"
+                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                            BorderThickness="1"
+                                            Padding="11,10">
+                                        <StackPanel>
+                                            <TextBlock x:Name="UsageDonutTitle"
+                                                       Text="سهم مصرف هر لینک"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                       FontSize="12"
+                                                       FontWeight="ExtraBold"/>
+                                            <TextBlock x:Name="UsageDonutSub"
+                                                       Text="نسبت ترافیک کشورها (هاور کنید)"
+                                                       Foreground="{DynamicResource ThemeTextMuted}"
+                                                       FontSize="9.6"
+                                                       Margin="0,1,0,4"/>
+                                            <controls:VibeFarsiDonutChart x:Name="UsageLinksDonutChart"
+                                                                          Height="152"/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Right: VibeFarsi Radial Gauge (Account Subscription Plan Quota & Burn Forecast) -->
+                                    <Border Grid.Column="2"
+                                            CornerRadius="12"
+                                            Background="{DynamicResource ThemeBgCard}"
+                                            BorderBrush="{DynamicResource ThemeBorder}"
+                                            BorderThickness="1"
+                                            Padding="11,10">
+                                        <StackPanel>
+                                            <TextBlock x:Name="UsageQuotaGaugeTitle"
+                                                       Text="وضعیت بسته اشتراک"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                       FontSize="12"
+                                                       FontWeight="ExtraBold"/>
+                                            <TextBlock x:Name="UsageQuotaGaugeSub"
+                                                       Text="مصرف کل اکانت در پنل"
+                                                       Foreground="{DynamicResource ThemeTextMuted}"
+                                                       FontSize="9.6"
+                                                       Margin="0,1,0,4"/>
+                                            <controls:VibeFarsiRadialGauge x:Name="UsageAccountRadialGauge"
+                                                                           Height="122"/>
+                                            <TextBlock x:Name="UsageQuotaForecastText"
+                                                       Text="باقیمانده: نامحدود"
+                                                       Foreground="{DynamicResource ThemeTextSecondary}"
+                                                       FontSize="9.6"
+                                                       FontWeight="SemiBold"
+                                                       TextAlignment="Center"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <!-- 4. VibeFarsi Horizontal Ranking Bar Chart & Detailed Per-Link Breakdown -->
+                                <Border CornerRadius="12"
+                                        Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        Padding="13,12">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,8">
+                                            <StackPanel>
+                                                <TextBlock x:Name="UsageRankingTitle"
+                                                           Text="رتبه‌بندی مصرف به تفکیک هر لینک"
+                                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                                           FontSize="13"
+                                                           FontWeight="ExtraBold"/>
+                                                <TextBlock x:Name="UsageRankingSub"
+                                                           Text="از پرمصرف‌ترین سرور تا کم‌مصرف‌ترین به همراه دانلود، آپلود، زمان و سقف سرعت"
+                                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                                           FontSize="9.8"
+                                                           TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <TextBlock x:Name="UsageEmptyLinksHint"
+                                                   Text="هنوز مصرفی ثبت نشده است؛ به محض اتصال به هر لینک، نمودار مصرف آن سرور در اینجا تفکیک می‌شود."
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontSize="10.8"
+                                                   TextAlignment="Center"
+                                                   TextWrapping="Wrap"
+                                                   Margin="8,14,8,14"
+                                                   Visibility="Collapsed"/>
+
+                                        <ItemsControl x:Name="UsageLinksRankingItems">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="{DynamicResource ThemeBgInput}"
+                                                            BorderBrush="{Binding CardBorderBrush}"
+                                                            BorderThickness="1.1"
+                                                            CornerRadius="10"
+                                                            Padding="10,8.5"
+                                                            Margin="0,0,0,7"
+                                                            Opacity="{Binding RowOpacity}"
+                                                            Tag="{Binding LinkKey}"
+                                                            MouseEnter="UsageLinkRow_MouseEnter"
+                                                            MouseLeave="UsageLinkRow_MouseLeave">
+                                                        <StackPanel>
+                                                            <Grid Margin="0,0,0,6">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+
+                                                                <!-- Rank Pill -->
+                                                                <Border Grid.Column="0"
+                                                                        Background="{Binding RankBgBrush}"
+                                                                        CornerRadius="6"
+                                                                        Padding="6,2"
+                                                                        VerticalAlignment="Center"
+                                                                        Margin="0,0,7,0">
+                                                                    <TextBlock Text="{Binding RankBadge}"
+                                                                               FlowDirection="LeftToRight"
+                                                                               Foreground="{Binding AccentBrush}"
+                                                                               FontSize="10.2"
+                                                                               FontWeight="ExtraBold"/>
+                                                                </Border>
+
+                                                                <!-- Real 3:2 Country Flag -->
+                                                                <controls:CountryFlagBadge Grid.Column="1"
+                                                                                           CountryCode="{Binding CountryCode}"
+                                                                                           IsCircular="False"
+                                                                                           Width="30" Height="20"
+                                                                                           VerticalAlignment="Center"
+                                                                                           Margin="0,0,8,0"/>
+
+                                                                <!-- Server Link Name -->
+                                                                <TextBlock Grid.Column="2"
+                                                                           Text="{Binding Name}"
+                                                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                                                           FontSize="12.2"
+                                                                           FontWeight="Bold"
+                                                                           VerticalAlignment="Center"
+                                                                           TextTrimming="CharacterEllipsis"/>
+
+                                                                <!-- Total Consumed + Share % -->
+                                                                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding TotalText}"
+                                                                               Foreground="{DynamicResource ThemeTextPrimary}"
+                                                                               FontSize="11.6"
+                                                                               FontWeight="ExtraBold"
+                                                                               VerticalAlignment="Center"
+                                                                               Margin="0,0,6,0"/>
+                                                                    <Border Background="{Binding RankBgBrush}"
+                                                                            CornerRadius="5"
+                                                                            Padding="5,1.5"
+                                                                            VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding ShareText}"
+                                                                                   Foreground="{Binding AccentBrush}"
+                                                                                   FontSize="9.8"
+                                                                                   FontWeight="ExtraBold"/>
+                                                                    </Border>
+                                                                </StackPanel>
+                                                            </Grid>
+
+                                                            <!-- VibeFarsi Horizontal Ranking Bar (rx=4 outer tip) -->
+                                                            <controls:VibeFarsiHorizontalBar Height="9"
+                                                                                             FillRatio="{Binding FillRatio}"
+                                                                                             DownShare="{Binding DownShare}"
+                                                                                             BarColorHex="{Binding ColorHex}"
+                                                                                             IsDimmed="{Binding IsDimmed}"
+                                                                                             IsLightMode="{Binding IsLightMode}"
+                                                                                             Margin="0,0,0,6"/>
+
+                                                            <!-- Comprehensive Per-Link Metadata Rows (2 clean lines, zero truncation) -->
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding DetailLine1}"
+                                                                           FlowDirection="LeftToRight"
+                                                                           HorizontalAlignment="Left"
+                                                                           Foreground="{DynamicResource ThemeTextSecondary}"
+                                                                           FontSize="10"/>
+                                                                <TextBlock Text="{Binding DetailLine2}"
+                                                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                                                           FontSize="9.6"
+                                                                           Margin="0,2,0,0"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <!-- ===================================================================== -->
                     <!-- MODAL: ADD EXTERNAL SUBSCRIPTION                                      -->
                     <!-- ===================================================================== -->
                     <Grid x:Name="ExtSubModalOverlay"
@@ -2460,6 +2929,15 @@
                                         Padding="12,9"
                                         Margin="0,0,0,6"
                                         Click="MenuAiRadar_Click"/>
+
+                                <Button x:Name="MenuUsageAnalyticsBtn"
+                                        Content="📊 آمار و نمودار مصرف"
+                                        Style="{StaticResource FlatActionButton}"
+                                        HorizontalContentAlignment="Left"
+                                        BorderBrush="#66FFA640"
+                                        Padding="12,9"
+                                        Margin="0,0,0,6"
+                                        Click="MenuUsageAnalytics_Click"/>
 
                                 <Button x:Name="MenuExtSubsBtn"
                                         Content="📡 ساب دیگران"

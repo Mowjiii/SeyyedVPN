@@ -152,7 +152,9 @@ public static class LocalizationService
         ["SmartAutoBadge"] = ("⚡ هوشمند", "⚡ AUTO"),
         ["SmartAutoActivePill"] = ("فعال ✓", "ACTIVE ✓"),
         ["SmartAutoOffPill"] = ("انتخاب", "SELECT"),
-        ["SmartAutoScanning"] = ("⚡ یافتن بهترین لینک (پینگ + سرعت)...", "⚡ Finding best link (Ping + Speed)...")
+        ["SmartAutoScanning"] = ("⚡ یافتن بهترین لینک (پینگ + سرعت)...", "⚡ Finding best link (Ping + Speed)..."),
+        ["MenuUsageAnalytics"] = ("📊 آمار و نمودار مصرف", "📊 Usage & Analytics"),
+        ["UsageTitle"] = ("آمار و نمودار جامع مصرف", "Traffic & Link Analytics")
     };
 
     public static string Get(string key, string lang)

@@ -28,6 +28,14 @@ public partial class MainWindow : Window
     private readonly SubscriptionService _subService;
     private readonly CoreProcessService _coreService;
     private readonly BackendApiClient _apiClient;
+    private readonly UsageAnalyticsService _usageService;
+
+    private string _usageRangeKey = "7d";
+    private WindRay.Controls.VibeCartesianMode _usageChartMode = WindRay.Controls.VibeCartesianMode.Area;
+    private bool _usageShowDown = true;
+    private bool _usageShowUp = true;
+    private readonly ObservableCollection<WindRay.Controls.UsageLinkRowViewModel> _usageLinkRows = [];
+    private int _usageLiveRefreshTick;
 
     private AppSettings _settings;
     private EncryptedVaultData _vault;
@@ -140,9 +148,13 @@ public partial class MainWindow : Window
         _subService = new SubscriptionService();
         _coreService = new CoreProcessService(_storage.BaseDataDir);
         _apiClient = new BackendApiClient();
+        _usageService = new UsageAnalyticsService(_storage.BaseDataDir);
 
         _settings = _storage.LoadSettings();
         _vault = _storage.LoadVault();
+
+        UsageLinksRankingItems.ItemsSource = _usageLinkRows;
+        UsageLinksDonutChart.HoveredLinkChanged += OnDonutHoveredLinkChanged;
 
         _aiMatrixCards = AiRadarService.CreateDefaultMatrix(_settings.Language, _settings.IsLightTheme);
         AiMatrixItemsControl.ItemsSource = _aiMatrixCards;
@@ -440,7 +452,9 @@ public partial class MainWindow : Window
         MenuHomeBtn.Content = isFa ? "🏠 صفحه اصلی اتصال" : "🏠 Home Connection";
         MenuServersBtn.Content = T("MenuServers");
         MenuAiRadarBtn.Content = T("MenuAiRadar");
+        MenuUsageAnalyticsBtn.Content = T("MenuUsageAnalytics");
         MenuExtSubsBtn.Content = T("MenuExtSubs");
+        ApplyUsageAnalyticsLocalization();
         MenuLogsBtn.Content = T("MenuLogs");
         MenuSpeedTestBtn.Content = T("MenuSpeedTest");
         MenuSettingsBtn.Content = T("MenuSettings");
@@ -2178,6 +2192,7 @@ public partial class MainWindow : Window
             _lastInboundTrafficUtc = DateTime.UtcNow;
             _connectedSince = DateTime.Now;
             _sessionTotalBytes = 0;
+            _usageService.RecordSessionConnected(profile);
             _uiClockTimer.Start();
 
             UpdateHeroConnectionStateUi();
@@ -2231,6 +2246,7 @@ public partial class MainWindow : Window
         _isConnecting = false;
         _isConnected = false;
         _connectedProfile = null;
+        _usageService.FlushNow();
 
         SystemProxyManager.DisableSystemProxy();
         _settings.SystemProxyWasDirty = false;
@@ -2901,6 +2917,14 @@ public partial class MainWindow : Window
         if (downBps > 2048)
             _lastInboundTrafficUtc = DateTime.UtcNow;
         _sessionTotalBytes += (upBps + downBps);
+        if (_isConnected)
+        {
+            _usageService.RecordTrafficTick(
+                _connectedProfile,
+                upBps,
+                downBps,
+                _settings.WarpMode != WarpRoutingMode.Off);
+        }
         Dispatcher.BeginInvoke(() =>
         {
             if (!_isConnected) return;
@@ -2913,6 +2937,13 @@ public partial class MainWindow : Window
             _speedHistory.Enqueue(downBps);
             while (_speedHistory.Count > MaxSparklinePoints) _speedHistory.Dequeue();
             RenderSparkline();
+
+            if (UsageAnalyticsPanel.Visibility == Visibility.Visible)
+            {
+                _usageLiveRefreshTick++;
+                if (_usageLiveRefreshTick % 2 == 0)
+                    RefreshUsageAnalyticsUi();
+            }
         });
     }
 
@@ -3022,8 +3053,9 @@ public partial class MainWindow : Window
         "Home" => 0,
         "Servers" => 1,
         "AiRadar" => 2,
-        "Subs" => 3,
-        "Logs" => 4,
+        "Usage" => 3,
+        "Subs" => 4,
+        "Logs" => 5,
         _ => 0
     };
 
@@ -3031,6 +3063,7 @@ public partial class MainWindow : Window
     {
         "Servers" => LocationsPanel,
         "AiRadar" => AiRadarPanel,
+        "Usage" => UsageAnalyticsPanel,
         "Subs" => SubscriptionsPanel,
         "Logs" => LogsPanel,
         _ => HomeViewGrid
@@ -3051,6 +3084,7 @@ public partial class MainWindow : Window
         SetBtn(MenuHomeBtn, tab == "Home");
         SetBtn(MenuServersBtn, tab is "All" or "Fav" or "Servers");
         SetBtn(MenuAiRadarBtn, tab == "AiRadar");
+        SetBtn(MenuUsageAnalyticsBtn, tab == "Usage");
         SetBtn(MenuExtSubsBtn, tab == "Subs");
         SetBtn(MenuLogsBtn, tab == "Logs");
     }
@@ -3063,12 +3097,14 @@ public partial class MainWindow : Window
         ResetStageElement(HomeViewGrid);
         ResetStageElement(LocationsPanel);
         ResetStageElement(AiRadarPanel);
+        ResetStageElement(UsageAnalyticsPanel);
         ResetStageElement(SubscriptionsPanel);
         ResetStageElement(LogsPanel);
 
         HomeViewGrid.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
         LocationsPanel.Visibility = tab is "All" or "Fav" or "Servers" ? Visibility.Visible : Visibility.Collapsed;
         AiRadarPanel.Visibility = tab == "AiRadar" ? Visibility.Visible : Visibility.Collapsed;
+        UsageAnalyticsPanel.Visibility = tab == "Usage" ? Visibility.Visible : Visibility.Collapsed;
         SubscriptionsPanel.Visibility = tab == "Subs" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = tab == "Logs" ? Visibility.Visible : Visibility.Collapsed;
 
@@ -3088,6 +3124,10 @@ public partial class MainWindow : Window
         else if (tab == "AiRadar")
         {
             EnsureAiRadarReadyUi();
+        }
+        else if (tab == "Usage")
+        {
+            RefreshUsageAnalyticsUi();
         }
 
         if (tab == "Logs")
@@ -3132,7 +3172,7 @@ public partial class MainWindow : Window
 
         UpdateTabButtonsStyle(targetTab);
 
-        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, SubscriptionsPanel, LogsPanel })
+        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubscriptionsPanel, LogsPanel })
         {
             if (!ReferenceEquals(p, outPanel) && !ReferenceEquals(p, inPanel))
             {
@@ -3149,6 +3189,10 @@ public partial class MainWindow : Window
         else if (nextGroup == "AiRadar")
         {
             EnsureAiRadarReadyUi();
+        }
+        else if (nextGroup == "Usage")
+        {
+            RefreshUsageAnalyticsUi();
         }
         else if (nextGroup == "Logs")
         {
@@ -3828,6 +3872,14 @@ public partial class MainWindow : Window
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
         ResetStageElement(HamburgerDrawerCard);
         OpenAiRadarForProfile(_connectedProfile ?? _selectedProfile ?? _allProfiles.FirstOrDefault(), autoStart: false, returnTab: "Home");
+    }
+
+    private void MenuUsageAnalytics_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        ResetStageElement(HamburgerDrawerCard);
+        RefreshUsageAnalyticsUi();
+        NavigateToTabAnimated("Usage");
     }
 
     private void MenuExtSubs_Click(object sender, RoutedEventArgs e)
@@ -4797,6 +4849,32 @@ public partial class MainWindow : Window
             UpdateHeroConnectionStateUi();
             UpdateActiveServerHeroUi();
             HighlightActiveTab("Home");
+        }
+        else if (viewMode.StartsWith("usage", StringComparison.OrdinalIgnoreCase))
+        {
+            if (viewMode.Contains("light", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.IsLightTheme = true;
+                ApplyThemePalette();
+            }
+            _usageRangeKey = viewMode.Contains("24h", StringComparison.OrdinalIgnoreCase) ? "24h" : "7d";
+            _usageChartMode = viewMode.Contains("bar", StringComparison.OrdinalIgnoreCase)
+                ? WindRay.Controls.VibeCartesianMode.GroupedBar
+                : WindRay.Controls.VibeCartesianMode.Area;
+            _usageService.LoadDemoSampleDataForPreview(_allProfiles);
+            HighlightActiveTab("Usage");
+            RefreshUsageAnalyticsUi();
+            if (viewMode.Contains("bar", StringComparison.OrdinalIgnoreCase))
+            {
+                UsageMainCartesianChart.SetPreviewHoverIndex(4);
+            }
+            if (viewMode.Contains("links", StringComparison.OrdinalIgnoreCase))
+            {
+                UpdateLayout();
+                UsageScrollViewer.ScrollToBottom();
+                UsageLinksDonutChart.SetExternalHighlight(_usageLinkRows.FirstOrDefault()?.LinkKey);
+                OnDonutHoveredLinkChanged(_usageLinkRows.FirstOrDefault()?.LinkKey);
+            }
         }
         else if (viewMode.StartsWith("tour", StringComparison.OrdinalIgnoreCase))
         {
@@ -5904,6 +5982,276 @@ public partial class MainWindow : Window
 
         NavigateToTabAnimated("Home");
         await ConnectAsync(target, allowInterruptConnecting: true);
+    }
+
+    #endregion
+
+    #region VibeFarsi Usage & Per-Link Consumption Analytics
+
+    private void ApplyUsageAnalyticsLocalization()
+    {
+        bool fa = _settings.Language == "fa";
+        UsagePageTitleText.Text = fa ? "آمار و نمودار جامع مصرف" : "Traffic & Link Analytics";
+        UsagePageSubText.Text = fa ? "پایش لحظه‌ای ترافیک کلی و تفکیک پرمصرف‌ترین لینک‌ها" : "Overall traffic timeline & per-link consumption breakdown";
+        ResetUsageStatsBtn.Content = fa ? "↺ بازنشانی" : "↺ Reset";
+
+        UsageKpiTotalLbl.Text = fa ? "کل مصرف ثبت‌شده" : "Total Recorded";
+        UsageKpiTodayLbl.Text = fa ? "مصرف امروز" : "Today's Usage";
+        UsageKpiTopLinkLbl.Text = fa ? "پرمصرف‌ترین لینک" : "Most Used Link";
+        UsageKpiTimeLbl.Text = fa ? "زمان اتصال و رکورد سرعت" : "Active Time & Peak";
+
+        UsageTimelineTitle.Text = fa ? "نمودار مصرف کلی ترافیک" : "Overall Traffic Timeline";
+        UsageTimelineSubtitle.Text = fa ? "مقایسه حجم دانلود و آپلود در بازه انتخابی" : "Download vs Upload volume across selected timeframe";
+        UsageRange24hTxt.Text = fa ? "۲۴ ساعت" : "24h";
+        UsageRange7dTxt.Text = fa ? "۷ روز" : "7d";
+        UsageRange30dTxt.Text = fa ? "۳۰ روز" : "30d";
+
+        UsageModeAreaTxt.Text = fa ? "ناحیه‌ای" : "Area";
+        UsageModeGroupedTxt.Text = fa ? "ستونی گروهی" : "Grouped";
+        UsageModeStackedTxt.Text = fa ? "انباشته" : "Stacked";
+        UsageLegendDownTxt.Text = fa ? "دانلود" : "Download";
+        UsageLegendUpTxt.Text = fa ? "آپلود" : "Upload";
+
+        UsageDonutTitle.Text = fa ? "سهم مصرف هر لینک" : "Per-Link Share";
+        UsageDonutSub.Text = fa ? "نسبت مصرف کشورها (هاور کنید)" : "Traffic share by link (hover slices)";
+        UsageQuotaGaugeTitle.Text = fa ? "وضعیت بسته اشتراک" : "Plan Quota Gauge";
+        UsageQuotaGaugeSub.Text = fa ? "مصرف کل اکانت در پنل" : "Account subscription quota";
+
+        UsageRankingTitle.Text = fa ? "رتبه‌بندی مصرف به تفکیک هر لینک" : "Per-Link Consumption Ranking";
+        UsageRankingSub.Text = fa
+            ? "از پرمصرف‌ترین سرور تا کم‌مصرف‌ترین به همراه دانلود، آپلود، زمان اتصال و سقف سرعت"
+            : "Ranked from highest to lowest usage with download, upload, duration & peak speed";
+        UsageEmptyLinksHint.Text = fa
+            ? "هنوز مصرفی ثبت نشده است؛ به محض اتصال به هر لینک، نمودار مصرف آن سرور در اینجا تفکیک می‌شود."
+            : "No link traffic recorded yet. Connect to any server to track real-time per-link consumption.";
+
+        if (UsageAnalyticsPanel.Visibility == Visibility.Visible)
+            RefreshUsageAnalyticsUi();
+    }
+
+    private void StyleVibeSegmentPill(Border pill, TextBlock txt, bool active)
+    {
+        bool light = _settings.IsLightTheme;
+        if (active)
+        {
+            pill.Background = BrushHex(light ? "#EFECE6" : "#222534");
+            pill.BorderBrush = BrushHex(light ? "#551A1512" : "#55FFA640");
+            txt.Foreground = BrushHex(light ? "#1A1512" : "#F7F7F7");
+        }
+        else
+        {
+            pill.Background = Brushes.Transparent;
+            pill.BorderBrush = BrushHex(light ? "#201A1512" : "#1CFFFFFF");
+            txt.Foreground = BrushHex(light ? "#615953" : "#89898B");
+        }
+    }
+
+    private void RefreshUsageAnalyticsUi()
+    {
+        bool fa = _settings.Language == "fa";
+        bool light = _settings.IsLightTheme;
+        string lang = _settings.Language;
+
+        _usageService.SyncProfilesMetadata(_allProfiles);
+
+        // 1. Style VibeFarsi RadioGroup switcher pills & clickable Legend
+        StyleVibeSegmentPill(UsageRange24hPill, UsageRange24hTxt, _usageRangeKey == "24h");
+        StyleVibeSegmentPill(UsageRange7dPill, UsageRange7dTxt, _usageRangeKey == "7d");
+        StyleVibeSegmentPill(UsageRange30dPill, UsageRange30dTxt, _usageRangeKey == "30d");
+
+        StyleVibeSegmentPill(UsageModeAreaPill, UsageModeAreaTxt, _usageChartMode == WindRay.Controls.VibeCartesianMode.Area);
+        StyleVibeSegmentPill(UsageModeGroupedPill, UsageModeGroupedTxt, _usageChartMode == WindRay.Controls.VibeCartesianMode.GroupedBar);
+        StyleVibeSegmentPill(UsageModeStackedPill, UsageModeStackedTxt, _usageChartMode == WindRay.Controls.VibeCartesianMode.StackedBar);
+
+        UsageLegendDownBtn.Opacity = _usageShowDown ? 1.0 : 0.42;
+        UsageLegendDownTxt.TextDecorations = _usageShowDown ? null : System.Windows.TextDecorations.Strikethrough;
+        UsageLegendUpBtn.Opacity = _usageShowUp ? 1.0 : 0.42;
+        UsageLegendUpTxt.TextDecorations = _usageShowUp ? null : System.Windows.TextDecorations.Strikethrough;
+
+        // 2. Summary KPIs
+        var snap = _usageService.GetSummarySnapshot();
+        long totalAll = snap.TotalDown + snap.TotalUp;
+        long todayAll = snap.TodayDown + snap.TodayUp;
+
+        UsageKpiTotalVal.Text = UsageAnalyticsService.FormatBytesLocalized(totalAll, lang);
+        UsageKpiTotalSub.Text = $"↓ {UsageAnalyticsService.FormatBytesLocalized(snap.TotalDown, lang, true)}  •  ↑ {UsageAnalyticsService.FormatBytesLocalized(snap.TotalUp, lang, true)}";
+        UsageHeroSparkline.SetData(snap.LiveSparkline, light, "#2ACC8A");
+
+        UsageKpiTodayVal.Text = UsageAnalyticsService.FormatBytesLocalized(todayAll, lang);
+        UsageKpiTodaySub.Text = fa
+            ? $"میانگین روزانه: {UsageAnalyticsService.FormatBytesLocalized(snap.AvgDailyBytes, lang, true)}"
+            : $"Daily avg: {UsageAnalyticsService.FormatBytesLocalized(snap.AvgDailyBytes, lang, true)}";
+
+        UsageKpiTimeVal.Text = UsageAnalyticsService.FormatDurationLocalized(snap.TotalSeconds, lang);
+        string sessTxt = fa
+            ? $"{UsageAnalyticsService.ToFaDigits(snap.TotalSessions.ToString())} اتصال"
+            : $"{snap.TotalSessions} sessions";
+        string peakTxt = $"{UsageAnalyticsService.FormatBytesLocalized(snap.PeakDownBps, lang, true)}/s";
+        UsageKpiTimeSub.Text = fa ? $"{sessTxt} • سقف: {peakTxt}" : $"{sessTxt} • Peak: {peakTxt}";
+
+        // 3. Per-Link Ranked Data -> Top Link KPI + Donut Chart + Horizontal Ranking List
+        var ranked = _usageService.GetRankedLinks(lang, _allProfiles);
+        if (ranked.Count > 0)
+        {
+            var top = ranked[0];
+            UsageKpiTopLinkFlag.CountryCode = top.CountryCode;
+            UsageKpiTopLinkVal.Text = top.Name;
+            string pctTop = UsageAnalyticsService.FormatPercentLocalized(top.SharePercent, lang);
+            UsageKpiTopLinkSub.Text = fa
+                ? $"{pctTop} از کل ({UsageAnalyticsService.FormatBytesLocalized(top.TotalBytes, lang, true)})"
+                : $"{pctTop} share ({UsageAnalyticsService.FormatBytesLocalized(top.TotalBytes, lang, true)})";
+        }
+        else
+        {
+            UsageKpiTopLinkFlag.CountryCode = _connectedProfile?.CountryCode ?? _selectedProfile?.CountryCode ?? "GL";
+            UsageKpiTopLinkVal.Text = _connectedProfile?.Name ?? (fa ? "بدون داده" : "No Data");
+            UsageKpiTopLinkSub.Text = fa ? "سهم از کل مصرف: ۰٪" : "Share of total: 0%";
+        }
+
+        // 4. Overall Timeline Cartesian Chart
+        var seriesPts = _usageService.GetTimeSeriesPoints(_usageRangeKey, lang);
+        UsageMainCartesianChart.SetState(seriesPts, _usageChartMode, _usageShowDown, _usageShowUp, light, lang);
+
+        // 5. Donut Chart
+        UsageLinksDonutChart.SetData(ranked, light, lang);
+
+        // 6. Account Subscription Radial Gauge + Burn Rate Forecast
+        var acc = _vault.Account;
+        if (acc != null && acc.TotalBytes > 0)
+        {
+            double pctUsed = Math.Clamp(acc.UsedBytes * 100.0 / acc.TotalBytes, 0.0, 100.0);
+            long remBytes = Math.Max(0, acc.TotalBytes - acc.UsedBytes);
+            string pctStr = UsageAnalyticsService.FormatPercentLocalized(pctUsed, lang);
+            string usedCompact = UsageAnalyticsService.FormatBytesLocalized(acc.UsedBytes, lang, true);
+            UsageAccountRadialGauge.SetQuota(pctUsed, pctStr, usedCompact, light, lang);
+
+            string remStr = UsageAnalyticsService.FormatBytesLocalized(remBytes, lang, true);
+            if (snap.AvgDailyBytes > 10 * 1024 * 1024 && remBytes > 0)
+            {
+                int estDays = (int)Math.Clamp(remBytes / snap.AvgDailyBytes, 1, 999);
+                string estStr = fa ? UsageAnalyticsService.ToFaDigits(estDays.ToString()) : estDays.ToString();
+                UsageQuotaForecastText.Text = fa
+                    ? $"مانده: {remStr} (حدود {estStr} روز با مصرف فعلی)"
+                    : $"Left: {remStr} (~{estStr}d at current pace)";
+            }
+            else
+            {
+                UsageQuotaForecastText.Text = fa ? $"حجم باقیمانده بسته: {remStr}" : $"Remaining plan quota: {remStr}";
+            }
+        }
+        else
+        {
+            long usedSub = acc?.UsedBytes ?? totalAll;
+            string usedCompact = UsageAnalyticsService.FormatBytesLocalized(usedSub, lang, true);
+            UsageAccountRadialGauge.SetQuota(100.0, fa ? "∞" : "∞", usedCompact, light, lang);
+            UsageQuotaForecastText.Text = fa ? "بسته اشتراک: حجم نامحدود" : "Subscription Plan: Unlimited Traffic";
+        }
+
+        // 7. Horizontal Per-Link Ranking Cards
+        _usageLinkRows.Clear();
+        if (ranked.Count == 0)
+        {
+            UsageEmptyLinksHint.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            UsageEmptyLinksHint.Visibility = Visibility.Collapsed;
+            long maxLinkBytes = Math.Max(1, ranked[0].TotalBytes);
+
+            foreach (var it in ranked)
+            {
+                double fillRatio = Math.Clamp(it.TotalBytes / (double)maxLinkBytes, 0.03, 1.0);
+                double downShare = it.TotalBytes > 0 ? Math.Clamp(it.DownloadBytes / (double)it.TotalBytes, 0.05, 1.0) : 0.85;
+                string rankTxt = $"#{it.Rank}";
+                string dStr = UsageAnalyticsService.FormatBytesLocalized(it.DownloadBytes, lang, true);
+                string uStr = UsageAnalyticsService.FormatBytesLocalized(it.UploadBytes, lang, true);
+                string durStr = UsageAnalyticsService.FormatDurationLocalized(it.ConnectedSeconds, lang);
+                string pkStr = it.PeakDownBps > 0 ? $"{UsageAnalyticsService.FormatBytesLocalized(it.PeakDownBps, lang, true)}/s" : "—";
+                string sCntStr = fa ? $"{UsageAnalyticsService.ToFaDigits(it.SessionCount.ToString())} بار" : $"{it.SessionCount}x";
+
+                _usageLinkRows.Add(new WindRay.Controls.UsageLinkRowViewModel
+                {
+                    LinkKey = it.LinkKey,
+                    RankBadge = rankTxt,
+                    Name = it.Name,
+                    CountryCode = it.CountryCode,
+                    TotalText = UsageAnalyticsService.FormatBytesLocalized(it.TotalBytes, lang, true),
+                    ShareText = UsageAnalyticsService.FormatPercentLocalized(it.SharePercent, lang),
+                    DetailLine1 = $"↓ {dStr}   •   ↑ {uStr}   •   {it.ProtocolBadge}",
+                    DetailLine2 = fa ? $"⏱ {durStr} ({sCntStr}) • سقف {pkStr}" : $"⏱ {durStr} ({sCntStr}) • Peak {pkStr}",
+                    ColorHex = it.ColorHex,
+                    FillRatio = fillRatio,
+                    DownShare = downShare,
+                    IsLightMode = light
+                });
+            }
+        }
+    }
+
+    private void OnDonutHoveredLinkChanged(string? hoveredKey)
+    {
+        foreach (var row in _usageLinkRows)
+        {
+            row.IsHighlighted = hoveredKey != null && string.Equals(row.LinkKey, hoveredKey, StringComparison.Ordinal);
+            row.IsDimmed = hoveredKey != null && !string.Equals(row.LinkKey, hoveredKey, StringComparison.Ordinal);
+        }
+    }
+
+    private void UsageLinkRow_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is string key && !string.IsNullOrEmpty(key))
+        {
+            UsageLinksDonutChart.SetExternalHighlight(key);
+            OnDonutHoveredLinkChanged(key);
+        }
+    }
+
+    private void UsageLinkRow_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        UsageLinksDonutChart.SetExternalHighlight(null);
+        OnDonutHoveredLinkChanged(null);
+    }
+
+    private void BackFromUsageAnalytics_Click(object sender, RoutedEventArgs e) =>
+        NavigateToTabAnimated("Home");
+
+    private void ResetUsageStats_Click(object sender, RoutedEventArgs e)
+    {
+        bool fa = _settings.Language == "fa";
+        var ans = MessageBox.Show(
+            this,
+            fa ? "آیا مطمئن هستید که تمام تاریخچه و نمودارهای مصرف ثبت‌شده در برنامه صفر شود؟" : "Reset all locally recorded traffic and per-link usage history?",
+            fa ? "بازنشانی آمار مصرف" : "Reset Usage Analytics",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (ans == MessageBoxResult.Yes)
+        {
+            _usageService.ResetAll();
+            RefreshUsageAnalyticsUi();
+            ShowToast(fa ? "آمار مصرف بازنشانی شد" : "Usage history reset");
+        }
+    }
+
+    private void UsageRange24h_Click(object sender, MouseButtonEventArgs e) { _usageRangeKey = "24h"; RefreshUsageAnalyticsUi(); }
+    private void UsageRange7d_Click(object sender, MouseButtonEventArgs e) { _usageRangeKey = "7d"; RefreshUsageAnalyticsUi(); }
+    private void UsageRange30d_Click(object sender, MouseButtonEventArgs e) { _usageRangeKey = "30d"; RefreshUsageAnalyticsUi(); }
+
+    private void UsageModeArea_Click(object sender, MouseButtonEventArgs e) { _usageChartMode = WindRay.Controls.VibeCartesianMode.Area; RefreshUsageAnalyticsUi(); }
+    private void UsageModeGrouped_Click(object sender, MouseButtonEventArgs e) { _usageChartMode = WindRay.Controls.VibeCartesianMode.GroupedBar; RefreshUsageAnalyticsUi(); }
+    private void UsageModeStacked_Click(object sender, MouseButtonEventArgs e) { _usageChartMode = WindRay.Controls.VibeCartesianMode.StackedBar; RefreshUsageAnalyticsUi(); }
+
+    private void UsageToggleDownSeries_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_usageShowDown && !_usageShowUp) return; // VibeFarsi rule: never hide the last visible series
+        _usageShowDown = !_usageShowDown;
+        RefreshUsageAnalyticsUi();
+    }
+
+    private void UsageToggleUpSeries_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_usageShowUp && !_usageShowDown) return;
+        _usageShowUp = !_usageShowUp;
+        RefreshUsageAnalyticsUi();
     }
 
     #endregion
