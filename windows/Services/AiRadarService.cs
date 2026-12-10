@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows.Media;
 using WindRay.Models;
 using Brush = System.Windows.Media.Brush;
@@ -261,7 +262,10 @@ public static class AiRadarService
     private static readonly UTF8Encoding Utf8NoBom = new(false);
 
     private static readonly HashSet<string> OpenAiBlockedRegions = new(StringComparer.OrdinalIgnoreCase)
-        { "IR", "RU", "CN", "KP", "SY", "CU", "BY" };
+        { "IR", "RU", "CN", "HK", "MO", "KP", "SY", "CU", "BY", "VE" };
+
+    private static readonly HashSet<string> GeminiBlockedRegions = new(StringComparer.OrdinalIgnoreCase)
+        { "IR", "RU", "CN", "HK", "MO", "KP", "SY", "CU", "BY" };
 
     private static readonly HashSet<string> AnthropicBlockedRegions = new(StringComparer.OrdinalIgnoreCase)
         { "IR", "RU", "CN", "HK", "MO", "KP", "SY", "CU", "BY" };
@@ -607,44 +611,101 @@ public static class AiRadarService
         }
     }
 
+    private static string ExtractGoogleInternalGeoCountry(string html)
+    {
+        if (string.IsNullOrEmpty(html)) return "";
+        var m1 = Regex.Match(html, @"""MgUcDb""\s*:\s*""([A-Za-z]{2})""");
+        if (m1.Success)
+            return m1.Groups[1].Value.ToUpperInvariant();
+
+        var m2 = Regex.Match(html, @"""[a-z]{2}_([A-Z]{2})""\s*,\s*""[A-Za-z0-9_]+""\s*:\s*""([A-Z]{2})""");
+        if (m2.Success && string.Equals(m2.Groups[1].Value, m2.Groups[2].Value, StringComparison.OrdinalIgnoreCase))
+            return m2.Groups[1].Value.ToUpperInvariant();
+
+        return "";
+    }
+
     private static async Task<(AiAccessState State, int Ms, string Fa, string En)> ProbeGeminiAsync(
         int proxyPort,
         CancellationToken ct)
     {
-        using var client = CreateProxyClient(proxyPort, allowRedirect: false, timeoutMs: 5800);
+        using var client = CreateProxyClient(proxyPort, allowRedirect: false, timeoutMs: 7200);
         try
         {
             var sw = Stopwatch.StartNew();
-            var apiTask = client.GetAsync(
-                "https://generativelanguage.googleapis.com/v1beta/models?key=AIzaSyDummy000000000000000000000000000", ct);
-            var webTask = client.GetAsync("https://gemini.google.com/app", ct);
-            await Task.WhenAll(apiTask, webTask);
+            // 1) Query Google's own WIZ_global_data (MgUcDb) to detect IPs that MaxMind/Cloudflare call "US"
+            //    while Google's proprietary GeoDB has flagged them as "IR" (Iran)!
+            var googleGeoTask = client.GetAsync("https://www.google.com/webhp?hl=en", ct);
+            var webTask = client.GetAsync("https://gemini.google.com/app?hl=en", ct);
+            await Task.WhenAll(googleGeoTask, webTask);
             sw.Stop();
             int ms = Math.Max(1, (int)sw.ElapsedMilliseconds);
 
-            using var apiResp = await apiTask;
+            using var geoResp = await googleGeoTask;
             using var webResp = await webTask;
-            string apiBody = await ReadSnippetAsync(apiResp, ct);
+
+            string geoLocHeader = geoResp.Headers.Location?.ToString() ?? "";
+            int geoCode = (int)geoResp.StatusCode;
+            string geoHtml = "";
+            if (geoCode is >= 200 and < 300)
+            {
+                string fullGeo = await geoResp.Content.ReadAsStringAsync(ct);
+                geoHtml = fullGeo.Length > 380_000 ? fullGeo[..380_000] : fullGeo;
+            }
+            string googleCountry = ExtractGoogleInternalGeoCountry(geoHtml);
+
             string webLoc = webResp.Headers.Location?.ToString() ?? "";
             int webCode = (int)webResp.StatusCode;
+            string webSnippet = webCode is >= 200 and < 300 ? await ReadSnippetAsync(webResp, ct) : "";
 
-            if (apiBody.Contains("User location is not supported", StringComparison.OrdinalIgnoreCase) ||
-                webLoc.Contains("unsupported_country", StringComparison.OrdinalIgnoreCase) ||
+            if (string.Equals(googleCountry, "IR", StringComparison.OrdinalIgnoreCase))
+            {
+                return (
+                    AiAccessState.Rejected,
+                    ms,
+                    "آی‌پی در دیتابیس گوگل ایران (IR) ثبت شده!",
+                    "IP flagged as Iran (IR) in Google GeoDB!");
+            }
+
+            if (!string.IsNullOrEmpty(googleCountry) && GeminiBlockedRegions.Contains(googleCountry))
+            {
+                return (
+                    AiAccessState.Rejected,
+                    ms,
+                    $"تحریم ریجن ({googleCountry}) در دیتابیس گوگل",
+                    $"Blocked region ({googleCountry}) in Google GeoDB");
+            }
+
+            if (webLoc.Contains("unsupported_country", StringComparison.OrdinalIgnoreCase) ||
                 webLoc.Contains("/faq", StringComparison.OrdinalIgnoreCase) ||
+                webSnippet.Contains("currently supported in your country", StringComparison.OrdinalIgnoreCase) ||
+                webSnippet.Contains("در کشورتان پشتیبانی نمی‌شود", StringComparison.OrdinalIgnoreCase) ||
                 webCode == 451)
             {
-                return (AiAccessState.Rejected, ms, "ریجکت منطقه توسط گوگل (نیاز به وارپ)", "Google region rejected (Use WARP)");
+                return (AiAccessState.Rejected, ms, "ریجکت منطقه توسط گوگل جمینای", "Gemini region unsupported");
             }
 
-            if (webLoc.Contains("google.com/sorry", StringComparison.OrdinalIgnoreCase) || webCode == 429)
+            if (webLoc.Contains("google.com/sorry", StringComparison.OrdinalIgnoreCase) ||
+                geoLocHeader.Contains("google.com/sorry", StringComparison.OrdinalIgnoreCase) ||
+                webCode == 429 ||
+                geoCode == 429)
             {
-                return (AiAccessState.Challenge, ms, "کپچای گوگل روی آی‌پی دیتاسنتر", "Google IP Captcha");
+                string gTag = string.IsNullOrEmpty(googleCountry) ? "" : $" ({googleCountry})";
+                return (AiAccessState.Challenge, ms, $"کپچای گوگل روی آی‌پی دیتاسنتر{gTag}", $"Google IP Captcha{gTag}");
             }
 
-            if (apiBody.Contains("API key not valid", StringComparison.OrdinalIgnoreCase) ||
-                webCode is 200 or 302)
+            if ((webCode is 200 or 302) && !string.IsNullOrEmpty(googleCountry))
             {
-                return (AiAccessState.Open, ms, "آزاد • بدون ارور منطقه", "Open • Region Supported");
+                return (
+                    AiAccessState.Open,
+                    ms,
+                    $"آزاد • ریجن گوگل: {googleCountry}",
+                    $"Open • Google Geo: {googleCountry}");
+            }
+
+            if (webCode is 200 or 302)
+            {
+                return (AiAccessState.Challenge, ms, "عدم تایید ریجن در دیتابیس گوگل", "Google GeoDB unverified");
             }
 
             return (AiAccessState.Rejected, ms, $"ریجکت آی‌پی ({webCode})", $"Rejected ({webCode})");

@@ -5899,19 +5899,30 @@ class MainActivity : Activity() {
         } else if (!summary.usedWarp) {
             aiRecommendUseWarp = true
             aiRecommendationCard.background = makeRoundedBox(bgCardElevated, "#66F59E0B", 16f)
-            aiRecommendationText.text = if (isFa) {
-                "💡 ${summary.openCount} از ۶ سرویس با آی‌پی مستقیم باز شدند. برای رفع ریجکت/کپچای بقیه سرویس‌ها، با یک کلیک همراه با «وارپ هوشمند» متصل شوید."
+            val googleFlaggedIr = summary.snapshots["gemini"]?.let {
+                it.state == com.seyyedvpn.client.core.AiAccessState.REJECTED && it.detailFa.contains("گوگل")
+            } == true
+            aiRecommendationText.text = if (googleFlaggedIr) {
+                if (isFa) {
+                    "⚠ ${summary.openCount} از ۶ سرویس باز شدند؛ اما گوگل آی‌پی این سرور را در دیتابیس خود ایران (IR) ثبت کرده و جمینای باز نمی‌شود. «تست همراه با وارپ» را امتحان کنید یا با «اسکن همه لینک‌ها» یک سرور ۶/۶ (مثل اسپانیا، ترکیه یا آلمان) انتخاب کنید."
+                } else {
+                    "⚠ ${summary.openCount}/6 services open, but Google GeoDB flags this server IP as Iran (IR). Test with WARP or run 'Scan All Links' to pick a clean 6/6 server."
+                }
             } else {
-                "💡 ${summary.openCount}/6 services opened directly. Connect with Smart WARP to bypass datacenter IP blocks on the rest."
+                if (isFa) {
+                    "💡 ${summary.openCount} از ۶ سرویس با آی‌پی مستقیم باز شدند. برای رفع ریجکت/کپچای بقیه سرویس‌ها، با یک کلیک همراه با «وارپ هوشمند» متصل شوید."
+                } else {
+                    "💡 ${summary.openCount}/6 services opened directly. Connect with Smart WARP to bypass datacenter IP blocks on the rest."
+                }
             }
             aiConnectRecommendedBtn.text = T("AiBtnConnectWarp")
         } else {
             aiRecommendUseWarp = true
             aiRecommendationCard.background = makeRoundedBox(bgCardElevated, "#55818CF8", 16f)
             aiRecommendationText.text = if (isFa) {
-                "${summary.openCount} از ۶ سرویس هوش مصنوعی روی این لینک پاسخ دادند."
+                "⚠ حتی با وارپ روی این سرور، ${summary.openCount} از ۶ سرویس باز شدند (رنج آی‌پی وارپ این لوکیشن هم در گوگل حساس شده است). پیشنهاد می‌شود با «اسکن همه لینک‌ها» سرور ۶/۶ دیگری انتخاب کنید."
             } else {
-                "${summary.openCount} of 6 AI services responded on this link."
+                "⚠ With WARP on this location, ${summary.openCount}/6 AI services opened. Run 'Scan All Links' to switch to a 6/6 server."
             }
             aiConnectRecommendedBtn.text = T("AiBtnConnectWarp")
         }

@@ -21,6 +21,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.regex.Pattern
+import java.util.zip.GZIPInputStream
 import kotlin.math.roundToInt
 
 enum class AiAccessState {
@@ -67,10 +69,14 @@ object AiRadarTester {
     private val auditMutex = Mutex()
     private var isolatedController: CoreController? = null
 
-    private val openAiBlocked = setOf("IR", "RU", "CN", "KP", "SY", "CU", "BY")
+    private val openAiBlocked = setOf("IR", "RU", "CN", "HK", "MO", "KP", "SY", "CU", "BY", "VE")
+    private val geminiBlocked = setOf("IR", "RU", "CN", "HK", "MO", "KP", "SY", "CU", "BY")
     private val anthropicBlocked = setOf("IR", "RU", "CN", "HK", "MO", "KP", "SY", "CU", "BY")
-    private val grokBlocked = setOf("IR", "KP", "SY", "CU", "RU")
-    private val copilotBlocked = setOf("IR", "RU", "CN", "KP", "SY", "CU", "BY")
+    private val grokBlocked = setOf("IR", "KP", "SY", "CU", "RU", "BY")
+    private val copilotBlocked = setOf("IR", "RU", "CN", "HK", "MO", "KP", "SY", "CU", "BY")
+
+    private val googleMgUcDbPattern = Pattern.compile("\"MgUcDb\"\\s*:\\s*\"([A-Za-z]{2})\"")
+    private val googleLocalePairPattern = Pattern.compile("\"[a-z]{2}_([A-Z]{2})\"\\s*,\\s*\"[A-Za-z0-9_]+\"\\s*:\\s*\"([A-Z]{2})\"")
 
     private const val CHROME_UA =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -264,7 +270,8 @@ object AiRadarTester {
         proxyPort: Int,
         urlStr: String,
         followRedirects: Boolean,
-        timeoutMs: Int = 5500
+        timeoutMs: Int = 5500,
+        maxChars: Int = 1800
     ): HttpProbeResp? {
         val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", proxyPort))
         var conn: HttpURLConnection? = null
@@ -277,20 +284,33 @@ object AiRadarTester {
                 instanceFollowRedirects = followRedirects
                 setRequestProperty("User-Agent", CHROME_UA)
                 setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                setRequestProperty("Accept-Encoding", "gzip")
             }
             val code = conn.responseCode
             val ms = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
             val loc = conn.getHeaderField("Location").orEmpty()
             val cfMit = conn.getHeaderField("cf-mitigated").orEmpty()
-            val stream = try {
+            val enc = conn.contentEncoding.orEmpty()
+            val rawStream = try {
                 if (code in 200..399) conn.inputStream else conn.errorStream
             } catch (_: Exception) {
                 null
             }
-            val body = stream?.bufferedReader()?.use { reader ->
-                val buf = CharArray(1600)
-                val n = reader.read(buf)
-                if (n > 0) String(buf, 0, n) else ""
+            val decodedStream = if (rawStream != null && enc.contains("gzip", ignoreCase = true)) {
+                try { GZIPInputStream(rawStream) } catch (_: Exception) { rawStream }
+            } else {
+                rawStream
+            }
+            val body = decodedStream?.bufferedReader()?.use { reader ->
+                val sb = StringBuilder(minOf(maxChars, 16384))
+                val buf = CharArray(4096)
+                while (sb.length < maxChars) {
+                    val toRead = minOf(buf.size, maxChars - sb.length)
+                    val n = reader.read(buf, 0, toRead)
+                    if (n <= 0) break
+                    sb.append(buf, 0, n)
+                }
+                sb.toString()
             }.orEmpty()
 
             HttpProbeResp(
@@ -373,37 +393,103 @@ object AiRadarTester {
         return AiServiceItemSnapshot("chatgpt", AiAccessState.CHALLENGE, r.ms, "پاسخ ${r.code}", "HTTP ${r.code}")
     }
 
-    private fun probeGemini(proxyPort: Int): AiServiceItemSnapshot {
-        val api = executeHttp(
-            proxyPort,
-            "https://generativelanguage.googleapis.com/v1beta/models?key=AIzaSyDummy000000000000000000000000000",
-            followRedirects = false,
-            timeoutMs = 5800
-        )
-        val web = executeHttp(proxyPort, "https://gemini.google.com/app", followRedirects = false, timeoutMs = 5800)
-        if (api == null && web == null) {
-            return AiServiceItemSnapshot("gemini", AiAccessState.REJECTED, 0, "عدم پاسخ از گوگل", "Timeout / Blocked")
+    private fun extractGoogleInternalGeoCountry(html: String): String {
+        if (html.isEmpty()) return ""
+        val m1 = googleMgUcDbPattern.matcher(html)
+        if (m1.find()) {
+            return m1.group(1)?.uppercase().orEmpty()
+        }
+        val m2 = googleLocalePairPattern.matcher(html)
+        if (m2.find()) {
+            val g1 = m2.group(1).orEmpty()
+            val g2 = m2.group(2).orEmpty()
+            if (g1.isNotEmpty() && g1.equals(g2, ignoreCase = true)) {
+                return g1.uppercase()
+            }
+        }
+        return ""
+    }
+
+    private suspend fun probeGemini(proxyPort: Int): AiServiceItemSnapshot = coroutineScope {
+        val geoDeferred = async {
+            executeHttp(
+                proxyPort,
+                "https://www.google.com/webhp?hl=en",
+                followRedirects = false,
+                timeoutMs = 7500,
+                maxChars = 360_000
+            )
+        }
+        val webDeferred = async {
+            executeHttp(
+                proxyPort,
+                "https://gemini.google.com/app?hl=en",
+                followRedirects = false,
+                timeoutMs = 7000,
+                maxChars = 2400
+            )
+        }
+        val geo = geoDeferred.await()
+        val web = webDeferred.await()
+        if (geo == null && web == null) {
+            return@coroutineScope AiServiceItemSnapshot("gemini", AiAccessState.REJECTED, 0, "عدم پاسخ از گوگل", "Timeout / Blocked")
         }
 
-        val ms = listOfNotNull(api?.ms, web?.ms).minOrNull() ?: 0
-        val apiBody = api?.body.orEmpty()
+        val ms = listOfNotNull(web?.ms, geo?.ms).minOrNull() ?: 0
+        val googleCountry = extractGoogleInternalGeoCountry(geo?.body.orEmpty())
+        val geoLoc = geo?.location.orEmpty()
+        val geoCode = geo?.code ?: 0
         val webLoc = web?.location.orEmpty()
         val webCode = web?.code ?: 0
+        val webBody = web?.body.orEmpty()
 
-        if (apiBody.contains("User location is not supported", true) ||
-            webLoc.contains("unsupported_country", true) ||
+        if (googleCountry.equals("IR", ignoreCase = true)) {
+            return@coroutineScope AiServiceItemSnapshot(
+                "gemini",
+                AiAccessState.REJECTED,
+                ms,
+                "آی‌پی در دیتابیس گوگل ایران (IR) ثبت شده!",
+                "IP flagged as Iran (IR) in Google GeoDB!"
+            )
+        }
+        if (googleCountry.isNotEmpty() && googleCountry in geminiBlocked) {
+            return@coroutineScope AiServiceItemSnapshot(
+                "gemini",
+                AiAccessState.REJECTED,
+                ms,
+                "تحریم ریجن ($googleCountry) در دیتابیس گوگل",
+                "Blocked region ($googleCountry) in Google GeoDB"
+            )
+        }
+        if (webLoc.contains("unsupported_country", true) ||
             webLoc.contains("/faq", true) ||
+            webBody.contains("currently supported in your country", true) ||
+            webBody.contains("در کشورتان پشتیبانی نمی‌شود", true) ||
             webCode == 451
         ) {
-            return AiServiceItemSnapshot("gemini", AiAccessState.REJECTED, ms, "ریجکت منطقه توسط گوگل (نیاز به وارپ)", "Google region rejected (Use WARP)")
+            return@coroutineScope AiServiceItemSnapshot("gemini", AiAccessState.REJECTED, ms, "ریجکت منطقه توسط گوگل جمینای", "Gemini region unsupported")
         }
-        if (webLoc.contains("google.com/sorry", true) || webCode == 429) {
-            return AiServiceItemSnapshot("gemini", AiAccessState.CHALLENGE, ms, "کپچای گوگل روی آی‌پی دیتاسنتر", "Google IP Captcha")
+        if (webLoc.contains("google.com/sorry", true) ||
+            geoLoc.contains("google.com/sorry", true) ||
+            webCode == 429 ||
+            geoCode == 429
+        ) {
+            val gTag = if (googleCountry.isEmpty()) "" else " ($googleCountry)"
+            return@coroutineScope AiServiceItemSnapshot("gemini", AiAccessState.CHALLENGE, ms, "کپچای گوگل روی آی‌پی دیتاسنتر$gTag", "Google IP Captcha$gTag")
         }
-        if (apiBody.contains("API key not valid", true) || webCode == 200 || webCode == 302) {
-            return AiServiceItemSnapshot("gemini", AiAccessState.OPEN, ms, "آزاد • بدون ارور منطقه", "Open • Region Supported")
+        if ((webCode == 200 || webCode == 302) && googleCountry.isNotEmpty()) {
+            return@coroutineScope AiServiceItemSnapshot(
+                "gemini",
+                AiAccessState.OPEN,
+                ms,
+                "آزاد • ریجن گوگل: $googleCountry",
+                "Open • Google Geo: $googleCountry"
+            )
         }
-        return AiServiceItemSnapshot("gemini", AiAccessState.REJECTED, ms, "ریجکت آی‌پی ($webCode)", "Rejected ($webCode)")
+        if (webCode == 200 || webCode == 302) {
+            return@coroutineScope AiServiceItemSnapshot("gemini", AiAccessState.CHALLENGE, ms, "عدم تایید ریجن در دیتابیس گوگل", "Google GeoDB unverified")
+        }
+        AiServiceItemSnapshot("gemini", AiAccessState.REJECTED, ms, "ریجکت آی‌پی ($webCode)", "Rejected ($webCode)")
     }
 
     private fun probeClaude(proxyPort: Int): AiServiceItemSnapshot {
