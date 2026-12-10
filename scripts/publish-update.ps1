@@ -104,7 +104,7 @@ if (Test-Path "$BackSrc\app.py") {
 # 5. Build Windows Setup + Portable locally
 Write-Host ">>> Building Windows Setup & Single-File Portable v$VersionName..."
 New-Item -ItemType Directory -Force "$RelDir\Windows\Installer","$RelDir\Windows\Portable","$RelDir\Android" | Out-Null
-Remove-Item "$RelDir\Windows\Installer\*","$RelDir\Windows\Portable\*","$RelDir\Android\*" -Force -ErrorAction SilentlyContinue
+Remove-Item "$RelDir\Windows\Installer\*","$RelDir\Windows\Portable\*","$RelDir\Android\*" -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue
 
 $portStage = "$env:TEMP\svpn_pub_port"
 if (Test-Path $portStage) { Remove-Item $portStage -Recurse -Force }
@@ -114,6 +114,8 @@ dotnet publish "$WinSrc\WindRay.csproj" -c Release -r win-x64 --self-contained t
   -o $portStage -nologo
 $winPortExe = "$RelDir\Windows\Portable\SeyyedVPN-Portable-v$VersionName-code$VersionCode.exe"
 Copy-Item "$portStage\SeyyedVPN.exe" $winPortExe -Force
+$winPortZip = "$RelDir\Windows\Portable\SeyyedVPN-Portable-v$VersionName-code$VersionCode.zip"
+Compress-Archive -Path $winPortExe -DestinationPath $winPortZip -CompressionLevel Optimal -Force
 
 $instStage = "$env:TEMP\svpn_pub_inst"
 if (Test-Path $instStage) { Remove-Item $instStage -Recurse -Force }

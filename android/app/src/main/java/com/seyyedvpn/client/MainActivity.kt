@@ -54,9 +54,13 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.seyyedvpn.client.core.AiAccessState
+import com.seyyedvpn.client.core.AiRadarTester
+import com.seyyedvpn.client.core.AiServiceItemSnapshot
 import com.seyyedvpn.client.core.BackendApi
 import com.seyyedvpn.client.core.CountryDetector
 import com.seyyedvpn.client.core.NetworkTester
+import com.seyyedvpn.client.core.ServerAiScanSummary
 import com.seyyedvpn.client.core.StorageManager
 import com.seyyedvpn.client.core.SubscriptionFetcher
 import com.seyyedvpn.client.core.SyncPayloadResult
@@ -71,6 +75,7 @@ import com.seyyedvpn.client.service.TunnelState
 import com.seyyedvpn.client.service.VpnStateBus
 import com.seyyedvpn.client.service.VpnUiSnapshot
 import com.seyyedvpn.client.service.SeyyedVpnService
+import com.seyyedvpn.client.ui.AiBrandLogoView
 import com.seyyedvpn.client.ui.AnimatedPullUpOrbView
 import com.seyyedvpn.client.ui.AppFonts
 import com.seyyedvpn.client.ui.CountryFlagView
@@ -257,6 +262,39 @@ class MainActivity : Activity() {
     private lateinit var logsTextView: TextView
     private lateinit var logsScrollView: ScrollView
 
+    // Screen 5: AI Compatibility & IP-Rejection Radar
+    private data class AiCardUiRefs(
+        val card: LinearLayout,
+        val logo: AiBrandLogoView,
+        val statusPill: TextView,
+        val detailText: TextView
+    )
+    private lateinit var aiRadarContainer: LinearLayout
+    private lateinit var aiHeaderScorePill: TextView
+    private lateinit var aiTargetFlagView: CountryFlagView
+    private lateinit var aiTargetNameView: TextView
+    private lateinit var aiTargetProtoView: TextView
+    private lateinit var aiInlinePickerContainer: LinearLayout
+    private lateinit var aiInlinePickerScroll: ScrollView
+    private lateinit var aiDetectedIpView: TextView
+    private lateinit var aiWarpToggleChip: TextView
+    private lateinit var aiRunSingleBtn: TextView
+    private lateinit var aiRunAllBtn: TextView
+    private lateinit var aiScanStatusView: TextView
+    private lateinit var aiScanProgBar: ProgressBar
+    private lateinit var aiRecommendationCard: LinearLayout
+    private lateinit var aiRecommendationText: TextView
+    private lateinit var aiConnectRecommendedBtn: TextView
+    private lateinit var aiLeaderboardSection: LinearLayout
+    private lateinit var aiLeaderboardListBox: LinearLayout
+    private val aiCardViews = LinkedHashMap<String, AiCardUiRefs>()
+    private val aiTestedSummaries = mutableListOf<ServerAiScanSummary>()
+    private var aiTargetProfile: ServerProfile? = null
+    private var aiTestWithWarp = false
+    private var aiRecommendUseWarp = false
+    private var aiReturnScreen = "Home"
+    private var aiScanJob: Job? = null
+
     // Login / 2-Step Sign-Up Views
     private lateinit var loginSubtitleText: TextView
     private lateinit var loginTabSignIn: TextView
@@ -381,7 +419,11 @@ class MainActivity : Activity() {
             return
         }
         if (vault.sessionToken.isNotBlank() && currentScreen != "Home") {
-            navigateToScreenAnimated("Home")
+            if (currentScreen == "AiRadar") {
+                navigateToScreenAnimated(aiReturnScreen.ifBlank { "Home" })
+            } else {
+                navigateToScreenAnimated("Home")
+            }
             return
         }
         @Suppress("DEPRECATION")
@@ -617,6 +659,7 @@ class MainActivity : Activity() {
         releaseIntroPlayer()
         updateDownloadJob?.cancel()
         speedTestJob?.cancel()
+        aiScanJob?.cancel()
         clockJob?.cancel()
         uiScope.cancel()
         super.onDestroy()
@@ -660,11 +703,13 @@ class MainActivity : Activity() {
 
         homeContainer = buildHomeScreen()
         locationsContainer = buildLocationsScreen()
+        aiRadarContainer = buildAiRadarScreen()
         subsContainer = buildSubsScreen()
         logsContainer = buildLogsScreen()
 
         mainContentStack.addView(homeContainer)
         mainContentStack.addView(locationsContainer)
+        mainContentStack.addView(aiRadarContainer)
         mainContentStack.addView(subsContainer)
         mainContentStack.addView(logsContainer)
 
@@ -1522,19 +1567,33 @@ class MainActivity : Activity() {
             })
         }
         pingAllBtn = makeChip(T("PingShort"), bgCardElevated, borderCol, txtPrimary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(5f) }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
+            setPadding(dp(8.5f), dp(9f), dp(8.5f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4f) }
             setOnClickListener { pingAllAndSort() }
         }
         speedAllBtn = makeChip(T("SpeedShort"), bgCardElevated, "#666D4AFF", txtPrimary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
+            setPadding(dp(8.5f), dp(9f), dp(8.5f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4f) }
             setOnClickListener { showSpeedTestDialog() }
+        }
+        val aiRadarToolbarBtn = makeChip(
+            T("AiRadarShort"),
+            bgCardElevated,
+            "#6610A37F",
+            if (settings.isLightTheme) "#059669" else "#34D399"
+        ).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
+            setPadding(dp(8.5f), dp(9f), dp(8.5f), dp(9f))
+            setOnClickListener {
+                openAiRadarForProfile(selectedProfile ?: allProfiles.firstOrNull(), autoStart = false, returnScreen = "Servers")
+            }
         }
         searchRow.addView(searchBox)
         searchRow.addView(pingAllBtn)
         searchRow.addView(speedAllBtn)
+        searchRow.addView(aiRadarToolbarBtn)
         root.addView(searchRow)
 
         serverAdapter = ServerListAdapter()
@@ -1640,6 +1699,317 @@ class MainActivity : Activity() {
             addView(logsTextView)
         }
         root.addView(logsScrollView)
+        return root
+    }
+
+    // ==================== SCREEN 5: AI COMPATIBILITY & IP REJECTION RADAR ====================
+
+    private fun buildAiRadarScreen(): LinearLayout {
+        val isFa = settings.language == "fa"
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        // Top Chrome Header (LTR chrome consistency matching Windows v310_ai_radar)
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(16f), dp(12f), dp(16f), dp(8f))
+        }
+        hdr.addView(makeChip("←", bgCardElevated, borderCol, txtPrimary).apply {
+            setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+            setOnClickListener { navigateToScreenAnimated(aiReturnScreen.ifBlank { "Home" }) }
+        })
+        hdr.addView(makeLabel(T("AiRadarTitle"), 14.5f, txtPrimary, bold = true).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        aiHeaderScorePill = makeChip("AI RADAR", "#1F818CF8", "#55818CF8", "#A78BFA").apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+            setPadding(dp(9f), dp(4f), dp(9f), dp(4f))
+        }
+        hdr.addView(aiHeaderScorePill)
+        root.addView(hdr)
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15f), dp(2f), dp(15f), dp(18f))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        // 1. Target Link & Exit IP Control Card
+        val ctrlCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCardElevated, "#4D6D4AFF", 20f)
+            setPadding(dp(13f), dp(12f), dp(13f), dp(12f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+
+        val targetBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgInput, borderCol, 14f)
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            setOnClickListener { toggleAiInlineServerPicker() }
+        }
+        aiTargetFlagView = CountryFlagView(this).apply {
+            countryCode = "GL"
+            isCircular = false
+            layoutParams = LinearLayout.LayoutParams(dp(42f), dp(28f)).apply { marginEnd = dp(10f) }
+        }
+        val targetInfoCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
+        }
+        aiTargetNameView = makeLabel(T("NoLocation"), 13.2f, txtPrimary, bold = true).apply {
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        aiTargetProtoView = makeLabel("VLESS", 10.2f, txtMuted, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2f) }
+        }
+        targetInfoCol.addView(aiTargetNameView)
+        targetInfoCol.addView(aiTargetProtoView)
+
+        val pickChip = makeChip(T("AiPickServer"), "#1F818CF8", "#4D818CF8", "#A78BFA").apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+            isClickable = false
+        }
+        targetBox.addView(aiTargetFlagView)
+        targetBox.addView(targetInfoCol)
+        targetBox.addView(pickChip)
+        ctrlCard.addView(targetBox)
+
+        // Collapsible Inline Server Picker
+        aiInlinePickerContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+        }
+        aiInlinePickerScroll = ScrollView(this).apply {
+            background = makeRoundedBox(bgInput, "#66818CF8", 13f)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(168f)).apply { topMargin = dp(6f) }
+            addView(aiInlinePickerContainer)
+        }
+        ctrlCard.addView(aiInlinePickerScroll)
+
+        // Exit IP + Direct/WARP Test Mode Row
+        val ipModeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(9f)
+                bottomMargin = dp(9f)
+            }
+        }
+        val ipBox = FrameLayout(this).apply {
+            background = makeRoundedBox(bgInput, borderCol, 11f)
+            setPadding(dp(9f), dp(6.5f), dp(9f), dp(6.5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(7f) }
+        }
+        aiDetectedIpView = makeLabel("🌐 IP: ---.---.---.---", 10.8f, txtSecondary, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        ipBox.addView(aiDetectedIpView)
+
+        aiWarpToggleChip = makeChip(T("AiModeDirect"), bgInput, borderCol, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            setPadding(dp(10f), dp(6.5f), dp(10f), dp(6.5f))
+            setOnClickListener { toggleAiWarpTestMode() }
+        }
+        ipModeRow.addView(ipBox)
+        ipModeRow.addView(aiWarpToggleChip)
+        ctrlCard.addView(ipModeRow)
+
+        // Dual Action Buttons: Test This Link | Scan All Links
+        val btnsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        aiRunSingleBtn = TextView(this).apply {
+            text = T("AiBtnTestOne")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            gravity = Gravity.CENTER
+            background = makeEmeraldGradient(13f)
+            setPadding(dp(8f), dp(9.5f), dp(8f), dp(9.5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.12f).apply { marginEnd = dp(7f) }
+            setOnClickListener { onRunSingleAiAuditClicked() }
+        }
+        aiRunAllBtn = TextView(this).apply {
+            text = T("AiBtnScanAll")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(13f)
+            setPadding(dp(8f), dp(9.5f), dp(8f), dp(9.5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { onRunBatchAiAuditClicked() }
+        }
+        btnsRow.addView(aiRunSingleBtn)
+        btnsRow.addView(aiRunAllBtn)
+        ctrlCard.addView(btnsRow)
+
+        aiScanStatusView = makeLabel(T("AiRadarSub"), 10.8f, txtMuted).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(2f), dp(8f), dp(2f), dp(4f))
+        }
+        ctrlCard.addView(aiScanStatusView)
+
+        aiScanProgBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4.5f)).apply { topMargin = dp(2f) }
+        }
+        ctrlCard.addView(aiScanProgBar)
+        body.addView(ctrlCard)
+
+        // 2. 2x3 Official AI Brand Matrix (ChatGPT, Gemini, Claude, Grok, Perplexity, Copilot)
+        aiCardViews.clear()
+        val catalog = AiRadarTester.BRAND_CATALOG
+        for (rowIdx in 0 until 3) {
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7f)
+                }
+            }
+            for (colIdx in 0..1) {
+                val (bId, bName, bProv) = catalog[rowIdx * 2 + colIdx]
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeRoundedBox(bgCard, borderCol, 16f)
+                    setPadding(dp(11f), dp(10f), dp(11f), dp(10f))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (colIdx == 0) marginEnd = dp(3.5f) else marginStart = dp(3.5f)
+                    }
+                }
+                val topBrandRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    setPadding(0, 0, 0, dp(8f))
+                }
+                val logoView = AiBrandLogoView(this).apply {
+                    brandId = bId
+                    showBadgeFrame = true
+                    isLightMode = settings.isLightTheme
+                    layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f)).apply { marginEnd = dp(9f) }
+                }
+                val nameCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                nameCol.addView(makeLabel(bName, 13.2f, txtPrimary, bold = true).apply {
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                nameCol.addView(makeLabel(bProv, 9.8f, txtMuted, bold = true).apply {
+                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                })
+                topBrandRow.addView(logoView)
+                topBrandRow.addView(nameCol)
+                card.addView(topBrandRow)
+
+                val stPill = TextView(this).apply {
+                    text = if (isFa) "تست نشده" else "Untested"
+                    typeface = AppFonts.bold(this@MainActivity)
+                    setTextColor(Color.parseColor(txtMuted))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    background = makeRoundedBox("#1464748B", "#00000000", 9f)
+                    setPadding(dp(8f), dp(4.5f), dp(8f), dp(4.5f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(6f)
+                    }
+                }
+                card.addView(stPill)
+
+                val detText = makeLabel(if (isFa) "آماده بررسی آی‌پی" else "Ready to audit IP", 10f, txtSecondary).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                card.addView(detText)
+
+                aiCardViews[bId] = AiCardUiRefs(card, logoView, stPill, detText)
+                rowLayout.addView(card)
+            }
+            body.addView(rowLayout)
+        }
+
+        // 3. Smart Recommendation & 1-Click Connect Card
+        aiRecommendationCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCardElevated, "#5510B981", 16f)
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+                bottomMargin = dp(10f)
+            }
+        }
+        aiRecommendationText = makeLabel("", 11.2f, txtPrimary, bold = true).apply {
+            setLineSpacing(dpF(3f), 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        aiConnectRecommendedBtn = TextView(this).apply {
+            text = T("AiBtnConnectDirect")
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(12f)
+            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+            setOnClickListener { connectFromAiRecommendation() }
+        }
+        aiRecommendationCard.addView(aiRecommendationText)
+        aiRecommendationCard.addView(aiConnectRecommendedBtn)
+        body.addView(aiRecommendationCard)
+
+        // 4. Multi-Server Tested Leaderboard
+        aiLeaderboardSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+            }
+        }
+        aiLeaderboardSection.addView(makeLabel(T("AiLeaderboardTitle"), 12.2f, "#A78BFA", bold = true).apply {
+            setPadding(dp(2f), 0, dp(2f), dp(8f))
+        })
+        aiLeaderboardListBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        aiLeaderboardSection.addView(aiLeaderboardListBox)
+        body.addView(aiLeaderboardSection)
+
+        scroll.addView(body)
+        root.addView(scroll)
         return root
     }
 
@@ -2405,6 +2775,7 @@ class MainActivity : Activity() {
 
     private fun performLogout() {
         speedTestJob?.cancel()
+        aiScanJob?.cancel()
         isTutorialOpen = false
         if (::tutorialOverlay.isInitialized) tutorialOverlay.visibility = View.GONE
         stopVpnService()
@@ -4196,6 +4567,10 @@ class MainActivity : Activity() {
 
         addMenuBtn(T("MenuHome"), active = (currentScreen == "Home")) { navigateToScreenAnimated("Home") }
         addMenuBtn(T("MenuServers"), active = (currentScreen == "Servers")) { navigateToScreenAnimated("Servers") }
+        addMenuBtn(T("MenuAiRadar"), active = (currentScreen == "AiRadar")) {
+            val activeSrv = allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: selectedProfile ?: allProfiles.firstOrNull()
+            openAiRadarForProfile(activeSrv, autoStart = false, returnScreen = "Home")
+        }
         addMenuBtn(T("MenuExtSubs"), active = (currentScreen == "Subs")) { navigateToScreenAnimated("Subs") }
         addMenuBtn(T("MenuLogs"), active = (currentScreen == "Logs")) { navigateToScreenAnimated("Logs") }
         addMenuBtn(T("MenuSpeed")) { showSpeedTestDialog() }
@@ -4663,6 +5038,624 @@ class MainActivity : Activity() {
         animateDialogCardEntrance(box)
     }
 
+    // ==================== AI COMPATIBILITY & IP-REJECTION RADAR CONTROLLER ====================
+
+    private fun openAiRadarForProfile(
+        target: ServerProfile?,
+        autoStart: Boolean,
+        returnScreen: String = "Home"
+    ) {
+        aiReturnScreen = returnScreen
+        if (target != null) {
+            aiTargetProfile = target
+            if (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == target.id) {
+                aiTestWithWarp = (settings.warpMode != 0)
+            }
+        }
+        ensureAiRadarReadyUi()
+        navigateToScreenAnimated("AiRadar")
+
+        if (autoStart && aiTargetProfile != null) {
+            runSingleServerAiAudit(aiTargetProfile!!)
+        }
+    }
+
+    private fun ensureAiRadarReadyUi() {
+        if (!::aiRadarContainer.isInitialized) return
+        if (aiTargetProfile == null) {
+            aiTargetProfile = allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId }
+                ?: selectedProfile
+                ?: allProfiles.firstOrNull()
+        } else {
+            aiTargetProfile = allProfiles.firstOrNull { it.id == aiTargetProfile?.id } ?: aiTargetProfile
+        }
+
+        updateAiWarpToggleUi()
+        refreshAiTargetHeaderUi()
+        rebuildAiLeaderboardRows()
+
+        if (aiScanJob?.isActive != true) {
+            val target = aiTargetProfile
+            val existing = if (target != null) {
+                aiTestedSummaries.firstOrNull { it.profile.id == target.id && it.usedWarp == aiTestWithWarp }
+            } else null
+
+            if (existing != null) {
+                loadSummaryIntoAiMatrix(existing)
+            } else {
+                resetAiMatrixToIdle()
+            }
+        }
+    }
+
+    private fun refreshAiTargetHeaderUi() {
+        if (!::aiTargetFlagView.isInitialized) return
+        val p = aiTargetProfile
+        if (p == null) {
+            aiTargetFlagView.countryCode = "GL"
+            aiTargetNameView.text = T("NoLocation")
+            aiTargetProtoView.text = "—"
+            return
+        }
+        aiTargetFlagView.countryCode = p.countryCode
+        aiTargetNameView.text = p.name
+        aiTargetProtoView.text = "${p.protocolBadge} • ${p.latencyText}"
+    }
+
+    private fun toggleAiInlineServerPicker() {
+        if (aiScanJob?.isActive == true) return
+        if (aiInlinePickerScroll.visibility == View.VISIBLE) {
+            aiInlinePickerScroll.visibility = View.GONE
+        } else {
+            rebuildAiInlinePickerRows()
+            aiInlinePickerScroll.visibility = View.VISIBLE
+        }
+    }
+
+    private fun rebuildAiInlinePickerRows() {
+        aiInlinePickerContainer.removeAllViews()
+        for (srv in allProfiles) {
+            val isPicked = aiTargetProfile?.id == srv.id
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = if (isPicked) {
+                    makeRoundedBox(if (settings.isLightTheme) "#E7E4FF" else "#212844", "#818CF8", 11f)
+                } else {
+                    makeRoundedBox(bgCard, borderCol, 11f)
+                }
+                setPadding(dp(9f), dp(7f), dp(9f), dp(7f))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(4f) }
+                setOnClickListener {
+                    aiTargetProfile = srv
+                    aiInlinePickerScroll.visibility = View.GONE
+                    refreshAiTargetHeaderUi()
+                    val cached = aiTestedSummaries.firstOrNull { it.profile.id == srv.id && it.usedWarp == aiTestWithWarp }
+                    if (cached != null) loadSummaryIntoAiMatrix(cached) else resetAiMatrixToIdle()
+                }
+            }
+            row.addView(CountryFlagView(this).apply {
+                countryCode = srv.countryCode
+                isCircular = false
+                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(22f)).apply { marginEnd = dp(9f) }
+            })
+            row.addView(makeLabel(srv.name, 12.2f, txtPrimary, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
+            })
+            row.addView(makeLabel(srv.latencyText, 10.2f, txtMuted, bold = true).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+            })
+            aiInlinePickerContainer.addView(row)
+        }
+    }
+
+    private fun toggleAiWarpTestMode() {
+        if (aiScanJob?.isActive == true) return
+        aiTestWithWarp = !aiTestWithWarp
+        updateAiWarpToggleUi()
+
+        val target = aiTargetProfile
+        if (target != null) {
+            val cached = aiTestedSummaries.firstOrNull { it.profile.id == target.id && it.usedWarp == aiTestWithWarp }
+            if (cached != null) loadSummaryIntoAiMatrix(cached) else resetAiMatrixToIdle()
+        }
+    }
+
+    private fun updateAiWarpToggleUi() {
+        if (!::aiWarpToggleChip.isInitialized) return
+        aiWarpToggleChip.text = if (aiTestWithWarp) T("AiModeWarp") else T("AiModeDirect")
+        if (aiTestWithWarp) {
+            aiWarpToggleChip.background = makeRoundedBox("#24F59E0B", "#88F59E0B", 11f)
+            aiWarpToggleChip.setTextColor(Color.parseColor(if (settings.isLightTheme) "#D97706" else "#FBBF24"))
+        } else {
+            aiWarpToggleChip.background = makeRoundedBox(bgInput, borderCol, 11f)
+            aiWarpToggleChip.setTextColor(Color.parseColor(txtSecondary))
+        }
+    }
+
+    private fun resetAiMatrixToIdle() {
+        if (!::aiDetectedIpView.isInitialized) return
+        val isFa = settings.language == "fa"
+        aiDetectedIpView.text = "🌐 IP: ---.---.---.---"
+        aiHeaderScorePill.text = "AI RADAR"
+        aiHeaderScorePill.background = makeRoundedBox("#1F818CF8", "#55818CF8", 11f)
+        aiHeaderScorePill.setTextColor(Color.parseColor("#A78BFA"))
+        aiRecommendationCard.visibility = View.GONE
+        aiScanStatusView.text = T("AiRadarSub")
+
+        for ((bId, _, _) in AiRadarTester.BRAND_CATALOG) {
+            applySnapshotToAiCardUi(
+                AiServiceItemSnapshot(
+                    brandId = bId,
+                    state = AiAccessState.IDLE,
+                    latencyMs = 0,
+                    detailFa = if (isFa) "آماده بررسی آی‌پی" else "Ready to audit IP",
+                    detailEn = "Ready to audit IP"
+                )
+            )
+        }
+    }
+
+    private fun setAiMatrixToChecking() {
+        for ((bId, _, _) in AiRadarTester.BRAND_CATALOG) {
+            applySnapshotToAiCardUi(
+                AiServiceItemSnapshot(
+                    brandId = bId,
+                    state = AiAccessState.CHECKING,
+                    latencyMs = 0,
+                    detailFa = "در حال تست پاسخگویی...",
+                    detailEn = "Probing AI edge..."
+                )
+            )
+        }
+    }
+
+    private fun applySnapshotToAiCardUi(snap: AiServiceItemSnapshot) {
+        val refs = aiCardViews[snap.brandId] ?: return
+        val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
+        refs.logo.isLightMode = isLight
+
+        val badgeText = when (snap.state) {
+            AiAccessState.CHECKING -> if (isFa) "⏳ بررسی..." else "⏳ Checking"
+            AiAccessState.OPEN -> if (snap.latencyMs > 0) {
+                if (isFa) "✓ آزاد • ${snap.latencyMs}ms" else "✓ Open • ${snap.latencyMs}ms"
+            } else {
+                if (isFa) "✓ آزاد" else "✓ Open"
+            }
+            AiAccessState.CHALLENGE -> if (isFa) "⚠ کپچا / حساس" else "⚠ Challenge"
+            AiAccessState.REJECTED -> if (isFa) "✕ ریجکت آی‌پی" else "✕ Rejected"
+            AiAccessState.IDLE -> if (isFa) "تست نشده" else "Untested"
+        }
+
+        val fgHex = when (snap.state) {
+            AiAccessState.CHECKING -> "#A78BFA"
+            AiAccessState.OPEN -> if (isLight) "#059669" else "#4CD08A"
+            AiAccessState.CHALLENGE -> if (isLight) "#D97706" else "#FBBF24"
+            AiAccessState.REJECTED -> if (isLight) "#E11D48" else "#FB7185"
+            AiAccessState.IDLE -> if (isLight) "#64748B" else "#94A3B8"
+        }
+
+        val pillBgHex = when (snap.state) {
+            AiAccessState.CHECKING -> "#1F8B5CF6"
+            AiAccessState.OPEN -> "#1F10B981"
+            AiAccessState.CHALLENGE -> "#1FF59E0B"
+            AiAccessState.REJECTED -> "#1FFB7185"
+            AiAccessState.IDLE -> "#1464748B"
+        }
+
+        val cardBorderHex = when (snap.state) {
+            AiAccessState.CHECKING -> "#778B5CF6"
+            AiAccessState.OPEN -> "#6610B981"
+            AiAccessState.CHALLENGE -> "#66F59E0B"
+            AiAccessState.REJECTED -> "#66FB7185"
+            AiAccessState.IDLE -> borderCol
+        }
+
+        refs.card.background = makeRoundedBox(bgCard, cardBorderHex, 16f)
+        refs.statusPill.text = badgeText
+        refs.statusPill.setTextColor(Color.parseColor(fgHex))
+        refs.statusPill.background = makeRoundedBox(pillBgHex, "#00000000", 9f)
+        refs.detailText.text = if (isFa) snap.detailFa else snap.detailEn
+    }
+
+    private fun onRunSingleAiAuditClicked() {
+        if (aiScanJob?.isActive == true) {
+            aiScanJob?.cancel()
+            return
+        }
+        val target = aiTargetProfile
+            ?: allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId }
+            ?: selectedProfile
+            ?: allProfiles.firstOrNull()
+        if (target == null) {
+            toast(T("NoLocation"))
+            return
+        }
+        runSingleServerAiAudit(target)
+    }
+
+    private fun runSingleServerAiAudit(target: ServerProfile) {
+        aiScanJob?.cancel()
+        aiTargetProfile = target
+        aiInlinePickerScroll.visibility = View.GONE
+        refreshAiTargetHeaderUi()
+
+        val isFa = settings.language == "fa"
+        aiRunSingleBtn.text = T("AiBtnStop")
+        aiRunAllBtn.isEnabled = false
+        aiScanProgBar.isIndeterminate = true
+        aiScanProgBar.visibility = View.VISIBLE
+        aiRecommendationCard.visibility = View.GONE
+        aiDetectedIpView.text = if (isFa) "🌐 در حال دریافت آی‌پی خروجی..." else "🌐 Detecting exit IP..."
+        aiScanStatusView.text = if (isFa) {
+            "در حال تست پاسخگویی ۶ هوش مصنوعی روی «${target.name}»..."
+        } else {
+            "Testing 6 AI platforms via '${target.name}'..."
+        }
+        setAiMatrixToChecking()
+
+        aiScanJob = uiScope.launch {
+            try {
+                ensureFreshParsedProfiles()
+                val liveTarget = allProfiles.firstOrNull {
+                    it.address == target.address && it.port == target.port && it.protocol == target.protocol
+                } ?: target
+                aiTargetProfile = liveTarget
+
+                var warpAcc = vault.warpAccount
+                if (aiTestWithWarp && warpAcc?.isValid != true) {
+                    val activePort = if (latestSnapshot.state == TunnelState.CONNECTED) 10809 else 0
+                    warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false, localHttpProxyPort = activePort)
+                }
+
+                val canReuseActive = latestSnapshot.state == TunnelState.CONNECTED &&
+                    latestSnapshot.activeServerId == liveTarget.id &&
+                    ((settings.warpMode != 0) == aiTestWithWarp)
+
+                val summary = AiRadarTester.auditServer(
+                    profile = liveTarget,
+                    settings = settings,
+                    warpAccount = warpAcc,
+                    testWithWarp = aiTestWithWarp,
+                    useActiveConnectedProxy = canReuseActive,
+                    onExitIpDetected = { ip, cc, usedWarp ->
+                        val ccPart = if (cc.isBlank()) "" else " • $cc"
+                        val wPart = if (usedWarp) " • ☁ WARP" else ""
+                        aiDetectedIpView.text = "🌐 $ip$ccPart$wPart"
+                    },
+                    onItemUpdated = { snap ->
+                        applySnapshotToAiCardUi(snap)
+                    }
+                )
+
+                upsertAiSummaryAndRebuildLeaderboard(summary)
+                loadSummaryIntoAiMatrix(summary)
+            } catch (_: CancellationException) {
+                aiScanStatusView.text = if (isFa) "پایش متوقف شد." else "AI scan stopped."
+            } catch (e: Exception) {
+                aiScanStatusView.text = e.message ?: "AI Radar Error"
+            } finally {
+                aiScanProgBar.isIndeterminate = false
+                aiScanProgBar.visibility = View.GONE
+                aiRunSingleBtn.text = T("AiBtnTestOne")
+                aiRunAllBtn.text = T("AiBtnScanAll")
+                aiRunAllBtn.isEnabled = true
+            }
+        }
+    }
+
+    private fun onRunBatchAiAuditClicked() {
+        if (aiScanJob?.isActive == true) {
+            aiScanJob?.cancel()
+            return
+        }
+        if (allProfiles.isEmpty()) {
+            toast(T("NoLocation"))
+            return
+        }
+
+        aiInlinePickerScroll.visibility = View.GONE
+        val isFa = settings.language == "fa"
+        aiRunAllBtn.text = T("AiBtnStop")
+        aiRunSingleBtn.isEnabled = false
+        aiScanProgBar.isIndeterminate = false
+        aiScanProgBar.progress = 4
+        aiScanProgBar.visibility = View.VISIBLE
+
+        aiScanJob = uiScope.launch {
+            try {
+                ensureFreshParsedProfiles()
+                var warpAcc = vault.warpAccount
+                if (aiTestWithWarp && warpAcc?.isValid != true) {
+                    val activePort = if (latestSnapshot.state == TunnelState.CONNECTED) 10809 else 0
+                    warpAcc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = false, localHttpProxyPort = activePort)
+                }
+
+                val list = allProfiles.toList()
+                for ((idx, srv) in list.withIndex()) {
+                    aiTargetProfile = srv
+                    refreshAiTargetHeaderUi()
+                    setAiMatrixToChecking()
+                    aiScanProgBar.progress = ((idx * 100) / list.size).coerceAtLeast(6)
+                    aiScanStatusView.text = if (isFa) {
+                        "[${idx + 1}/${list.size}] در حال تست «${srv.name}» با ۶ سرویس هوش مصنوعی..."
+                    } else {
+                        "[${idx + 1}/${list.size}] Auditing '${srv.name}' across 6 AI platforms..."
+                    }
+
+                    val canReuseActive = latestSnapshot.state == TunnelState.CONNECTED &&
+                        latestSnapshot.activeServerId == srv.id &&
+                        ((settings.warpMode != 0) == aiTestWithWarp)
+
+                    val summary = AiRadarTester.auditServer(
+                        profile = srv,
+                        settings = settings,
+                        warpAccount = warpAcc,
+                        testWithWarp = aiTestWithWarp,
+                        useActiveConnectedProxy = canReuseActive,
+                        onExitIpDetected = { ip, cc, usedWarp ->
+                            val ccPart = if (cc.isBlank()) "" else " • $cc"
+                            val wPart = if (usedWarp) " • ☁ WARP" else ""
+                            aiDetectedIpView.text = "🌐 $ip$ccPart$wPart"
+                        },
+                        onItemUpdated = { snap ->
+                            applySnapshotToAiCardUi(snap)
+                        }
+                    )
+
+                    upsertAiSummaryAndRebuildLeaderboard(summary)
+                    loadSummaryIntoAiMatrix(summary)
+                }
+
+                aiScanProgBar.progress = 100
+                val best = aiTestedSummaries
+                    .filter { it.usedWarp == aiTestWithWarp }
+                    .sortedWith(
+                        compareByDescending<ServerAiScanSummary> { it.openCount }
+                            .thenBy { if (it.avgLatencyMs > 0) it.avgLatencyMs else Int.MAX_VALUE }
+                    )
+                    .firstOrNull()
+
+                if (best != null) {
+                    aiTargetProfile = best.profile
+                    refreshAiTargetHeaderUi()
+                    loadSummaryIntoAiMatrix(best)
+                    toast(
+                        if (isFa) "✨ بهترین لینک هوش مصنوعی: ${best.profile.name} (${best.openCount}/6 آزاد)"
+                        else "✨ Best AI Server: ${best.profile.name} (${best.openCount}/6 Open)"
+                    )
+                }
+            } catch (_: CancellationException) {
+                aiScanStatusView.text = if (isFa) "اسکن گروهی متوقف شد." else "Batch AI scan stopped."
+            } catch (e: Exception) {
+                aiScanStatusView.text = e.message ?: "AI Radar Error"
+            } finally {
+                aiScanProgBar.visibility = View.GONE
+                aiRunSingleBtn.isEnabled = true
+                aiRunSingleBtn.text = T("AiBtnTestOne")
+                aiRunAllBtn.text = T("AiBtnScanAll")
+            }
+        }
+    }
+
+    private fun upsertAiSummaryAndRebuildLeaderboard(summary: ServerAiScanSummary) {
+        aiTestedSummaries.removeAll { it.profile.id == summary.profile.id && it.usedWarp == summary.usedWarp }
+        aiTestedSummaries.add(summary)
+        rebuildAiLeaderboardRows()
+    }
+
+    private fun rebuildAiLeaderboardRows() {
+        if (!::aiLeaderboardListBox.isInitialized) return
+        aiLeaderboardListBox.removeAllViews()
+        if (aiTestedSummaries.isEmpty()) {
+            aiLeaderboardSection.visibility = View.GONE
+            return
+        }
+
+        val sorted = aiTestedSummaries.sortedWith(
+            compareByDescending<ServerAiScanSummary> { it.openCount }
+                .thenByDescending { it.challengeCount }
+                .thenBy { if (it.avgLatencyMs > 0) it.avgLatencyMs else Int.MAX_VALUE }
+        )
+
+        aiLeaderboardSection.visibility = View.VISIBLE
+        for (item in sorted) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBox(bgCard, borderCol, 13f)
+                setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6f) }
+                setOnClickListener {
+                    aiTargetProfile = item.profile
+                    aiTestWithWarp = item.usedWarp
+                    updateAiWarpToggleUi()
+                    refreshAiTargetHeaderUi()
+                    loadSummaryIntoAiMatrix(item)
+                }
+            }
+
+            row.addView(CountryFlagView(this).apply {
+                countryCode = item.profile.countryCode
+                isCircular = false
+                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(22f)).apply { marginEnd = dp(9f) }
+            })
+
+            val infoCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
+            }
+            infoCol.addView(makeLabel(item.profile.name, 12.2f, txtPrimary, bold = true).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            infoCol.addView(makeLabel(item.exitMetaLine, 9.5f, txtMuted, bold = true).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(2f) }
+            })
+            row.addView(infoCol)
+
+            // 6 Mini Official AI Brand Logos + Status Dots
+            val miniStrip = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(7f) }
+            }
+            for ((bId, _, _) in AiRadarTester.BRAND_CATALOG) {
+                val miniCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(3.5f) }
+                }
+                miniCol.addView(AiBrandLogoView(this).apply {
+                    brandId = bId
+                    showBadgeFrame = false
+                    isLightMode = settings.isLightTheme
+                    layoutParams = LinearLayout.LayoutParams(dp(13f), dp(13f))
+                })
+                val dotHex = when (item.snapshots[bId]?.state) {
+                    AiAccessState.OPEN -> "#4CD08A"
+                    AiAccessState.CHALLENGE -> "#FBBF24"
+                    AiAccessState.REJECTED -> "#FB7185"
+                    else -> "#475569"
+                }
+                miniCol.addView(View(this).apply {
+                    background = makeCircle(dotHex)
+                    layoutParams = LinearLayout.LayoutParams(dp(5f), dp(5f)).apply { topMargin = dp(3f) }
+                })
+                miniStrip.addView(miniCol)
+            }
+            row.addView(miniStrip)
+
+            val (scBg, scBd, scFg) = when {
+                item.openCount == 6 -> Triple("#1F10B981", "#5510B981", "#4CD08A")
+                item.openCount >= 4 -> Triple("#1FF59E0B", "#55F59E0B", "#FBBF24")
+                else -> Triple("#1FFB7185", "#55FB7185", "#FB7185")
+            }
+            row.addView(makeChip("${item.openCount} / 6", scBg, scBd, scFg).apply {
+                typeface = android.graphics.Typeface.MONOSPACE
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+                setPadding(dp(7f), dp(4f), dp(7f), dp(4f))
+            })
+
+            aiLeaderboardListBox.addView(row)
+        }
+    }
+
+    private fun loadSummaryIntoAiMatrix(summary: ServerAiScanSummary) {
+        if (!::aiDetectedIpView.isInitialized) return
+        val isFa = settings.language == "fa"
+        val ccPart = if (summary.exitCountry.isBlank()) "" else " • ${summary.exitCountry}"
+        val wPart = if (summary.usedWarp) " • ☁ WARP" else ""
+        aiDetectedIpView.text = "🌐 ${summary.exitIp}$ccPart$wPart"
+
+        aiHeaderScorePill.text = "${summary.openCount} / 6 ${if (isFa) "آزاد" else "OPEN"}"
+        when {
+            summary.openCount == 6 -> {
+                aiHeaderScorePill.background = makeRoundedBox("#1F10B981", "#5510B981", 11f)
+                aiHeaderScorePill.setTextColor(Color.parseColor("#4CD08A"))
+            }
+            summary.openCount >= 4 -> {
+                aiHeaderScorePill.background = makeRoundedBox("#1FF59E0B", "#55F59E0B", 11f)
+                aiHeaderScorePill.setTextColor(Color.parseColor("#FBBF24"))
+            }
+            else -> {
+                aiHeaderScorePill.background = makeRoundedBox("#1FFB7185", "#55FB7185", 11f)
+                aiHeaderScorePill.setTextColor(Color.parseColor("#FB7185"))
+            }
+        }
+
+        for ((bId, _, _) in AiRadarTester.BRAND_CATALOG) {
+            val snap = summary.snapshots[bId]
+            if (snap != null) applySnapshotToAiCardUi(snap)
+        }
+
+        if (summary.exitIp == "Unreachable") {
+            aiScanStatusView.text = if (isFa) {
+                "این لینک در حال حاضر روی اینترنت شما پاسخ نداد."
+            } else {
+                "This server did not respond on your current network."
+            }
+            aiRecommendationCard.visibility = View.GONE
+            return
+        }
+
+        aiScanStatusView.text = if (isFa) {
+            "تست کامل شد • میانگین پاسخگویی هوش مصنوعی: ${summary.avgLatencyMs} ms"
+        } else {
+            "Audit complete • Avg AI response time: ${summary.avgLatencyMs} ms"
+        }
+
+        aiRecommendationCard.visibility = View.VISIBLE
+        if (summary.openCount == 6) {
+            aiRecommendUseWarp = summary.usedWarp
+            aiRecommendationCard.background = makeRoundedBox(bgCardElevated, "#5510B981", 16f)
+            aiRecommendationText.text = if (summary.usedWarp) {
+                if (isFa) "✓ با وارپ فعال، هر ۶ هوش مصنوعی روی «${summary.profile.name}» کاملاً باز و بدون ریجکت آی‌پی هستند."
+                else "✓ With WARP active, all 6 AI services are 100% open on '${summary.profile.name}'."
+            } else {
+                if (isFa) "✓ عالی! آی‌پی مستقیم «${summary.profile.name}» در هر ۶ هوش مصنوعی بدون ریجکت و بدون کپچا باز است."
+                else "✓ Great! Direct IP of '${summary.profile.name}' is accepted by all 6 AI platforms."
+            }
+            aiConnectRecommendedBtn.text = if (summary.usedWarp) T("AiBtnConnectWarp") else T("AiBtnConnectDirect")
+        } else if (!summary.usedWarp) {
+            aiRecommendUseWarp = true
+            aiRecommendationCard.background = makeRoundedBox(bgCardElevated, "#66F59E0B", 16f)
+            aiRecommendationText.text = if (isFa) {
+                "💡 ${summary.openCount} از ۶ سرویس با آی‌پی مستقیم باز شدند. برای رفع ریجکت/کپچای بقیه سرویس‌ها، با یک کلیک همراه با «وارپ هوشمند» متصل شوید."
+            } else {
+                "💡 ${summary.openCount}/6 services opened directly. Connect with Smart WARP to bypass datacenter IP blocks on the rest."
+            }
+            aiConnectRecommendedBtn.text = T("AiBtnConnectWarp")
+        } else {
+            aiRecommendUseWarp = true
+            aiRecommendationCard.background = makeRoundedBox(bgCardElevated, "#55818CF8", 16f)
+            aiRecommendationText.text = if (isFa) {
+                "${summary.openCount} از ۶ سرویس هوش مصنوعی روی این لینک پاسخ دادند."
+            } else {
+                "${summary.openCount} of 6 AI services responded on this link."
+            }
+            aiConnectRecommendedBtn.text = T("AiBtnConnectWarp")
+        }
+    }
+
+    private fun connectFromAiRecommendation() {
+        val target = aiTargetProfile ?: selectedProfile ?: return
+        if (aiRecommendUseWarp && settings.warpMode == 0) {
+            settings.warpMode = 1
+            storage.saveSettings(settings)
+            updateWarpModeUi()
+        }
+        selectedProfile = target
+        settings.selectedServerId = target.id
+        storage.saveSettings(settings)
+        updateActiveHeroCard()
+        navigateToScreenAnimated("Home")
+        requestAndStartVpn(target)
+    }
+
     // ==================== NAVIGATION & LIST ADAPTERS ====================
 
     private fun resetPageTransforms(v: View) {
@@ -4676,6 +5669,7 @@ class MainActivity : Activity() {
 
     private fun getScreenContainer(screen: String): View = when (screen) {
         "Servers" -> locationsContainer
+        "AiRadar" -> aiRadarContainer
         "Subs" -> subsContainer
         "Logs" -> logsContainer
         else -> homeContainer
@@ -4684,8 +5678,9 @@ class MainActivity : Activity() {
     private fun getScreenRank(screen: String): Int = when (screen) {
         "Home" -> 0
         "Servers" -> 1
-        "Subs" -> 2
-        "Logs" -> 3
+        "AiRadar" -> 2
+        "Subs" -> 3
+        "Logs" -> 4
         else -> 0
     }
 
@@ -4712,11 +5707,13 @@ class MainActivity : Activity() {
 
         resetPageTransforms(homeContainer)
         resetPageTransforms(locationsContainer)
+        resetPageTransforms(aiRadarContainer)
         resetPageTransforms(subsContainer)
         resetPageTransforms(logsContainer)
 
         homeContainer.visibility = if (screen == "Home") View.VISIBLE else View.GONE
         locationsContainer.visibility = if (screen == "Servers") View.VISIBLE else View.GONE
+        aiRadarContainer.visibility = if (screen == "AiRadar") View.VISIBLE else View.GONE
         subsContainer.visibility = if (screen == "Subs") View.VISIBLE else View.GONE
         logsContainer.visibility = if (screen == "Logs") View.VISIBLE else View.GONE
 
@@ -4735,6 +5732,8 @@ class MainActivity : Activity() {
             updateFavFilterButtonUi()
             updateConnectedHeroCard()
             refreshVisibleServers()
+        } else if (screen == "AiRadar") {
+            ensureAiRadarReadyUi()
         }
         if (screen == "Subs") subsAdapter.notifyDataSetChanged()
     }
@@ -4762,7 +5761,7 @@ class MainActivity : Activity() {
         isSheetTransitioning = false
         currentScreen = target
 
-        for (v in listOf(homeContainer, locationsContainer, subsContainer, logsContainer)) {
+        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, subsContainer, logsContainer)) {
             if (v !== outView && v !== inView) {
                 v.visibility = View.GONE
                 resetPageTransforms(v)
@@ -4782,6 +5781,8 @@ class MainActivity : Activity() {
             updateFavFilterButtonUi()
             updateConnectedHeroCard()
             refreshVisibleServers()
+        } else if (target == "AiRadar") {
+            ensureAiRadarReadyUi()
         } else if (target == "Subs") {
             subsAdapter.notifyDataSetChanged()
         }
@@ -4857,6 +5858,7 @@ class MainActivity : Activity() {
             tourServerSelector.scaleX = 1f
             tourServerSelector.scaleY = 1f
         }
+        aiRadarContainer.visibility = View.GONE
         subsContainer.visibility = View.GONE
         logsContainer.visibility = View.GONE
         updateFavFilterButtonUi()
@@ -5096,13 +6098,36 @@ class MainActivity : Activity() {
 
             // Per-Server Individual Speedometer Studio Button
             row.addView(makeChip(p.speedBtnText, bgCardElevated, borderCol, txtPrimary).apply {
-                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                setPadding(dp(8f), dp(5f), dp(8f), dp(5f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(3f)
-                    marginEnd = dp(7f)
+                    marginStart = dp(2f)
+                    marginEnd = dp(4f)
                 }
                 setOnClickListener { runSingleRowSpeedTest(p) }
             })
+
+            // Per-Server Quick AI Compatibility Audit Button
+            row.addView(
+                makeChip(
+                    "✦ AI",
+                    bgCardElevated,
+                    "#5510A37F",
+                    if (settings.isLightTheme) "#059669" else "#34D399"
+                ).apply {
+                    typeface = android.graphics.Typeface.MONOSPACE
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+                    setPadding(dp(7f), dp(5f), dp(7f), dp(5f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginEnd = dp(6f)
+                    }
+                    setOnClickListener {
+                        openAiRadarForProfile(p, autoStart = true, returnScreen = "Servers")
+                    }
+                }
+            )
 
             // Subtle Status / Selection Badge (NO Connect Button!)
             val indBg = if (isActive) "#244CD08A" else bgInput

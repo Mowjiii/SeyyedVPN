@@ -73,6 +73,17 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _speedTestCts;
     private bool _isSpeedTesting;
     private bool _isManualPingBusy;
+
+    // AI Compatibility & IP-Rejection Radar State
+    private List<AiPlatformCardItem> _aiMatrixCards = [];
+    private readonly List<ServerAiScanSummary> _aiTestedSummaries = [];
+    private ServerProfile? _aiTargetProfile;
+    private bool _aiTestWithWarp;
+    private bool _isAiScanning;
+    private bool _aiRecommendUseWarp;
+    private string _aiReturnTab = "Home";
+    private bool _suppressAiPickerEvent;
+    private CancellationTokenSource? _aiScanCts;
     private CancellationTokenSource? _toastCts;
     private CancellationTokenSource? _connectCts;
     private readonly System.Threading.SemaphoreSlim _connectGate = new(1, 1);
@@ -118,6 +129,9 @@ public partial class MainWindow : Window
 
         _settings = _storage.LoadSettings();
         _vault = _storage.LoadVault();
+
+        _aiMatrixCards = AiRadarService.CreateDefaultMatrix(_settings.Language, _settings.IsLightTheme);
+        AiMatrixItemsControl.ItemsSource = _aiMatrixCards;
 
         if (string.IsNullOrWhiteSpace(_settings.DeviceId))
         {
@@ -357,6 +371,10 @@ public partial class MainWindow : Window
         HeroSlideDisconnect.IsLightMode = _settings.IsLightTheme;
         MenuCheckUpdateBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#6EE7B7");
         MenuCheckUpdateBtn.BorderBrush = BrushHex(_settings.IsLightTheme ? "#34D399" : "#4D34D399");
+        AiRadarToolbarBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#34D399");
+        foreach (var aiCard in _aiMatrixCards)
+            aiCard.SetLanguageAndTheme(_settings.Language, _settings.IsLightTheme);
+        UpdateAiWarpModeToggleUi();
         SetLoginTabUi(_loginMode, _signUpStep);
     }
 
@@ -388,6 +406,7 @@ public partial class MainWindow : Window
         BestSpeedBtn.Content = T("BestSpeedConnectBtn");
         PingAllBtn.Content = T("PingAllShort");
         SpeedTestBtn.Content = T("SpeedStudioShort");
+        AiRadarToolbarBtn.Content = T("AiRadarShort");
         SearchPlaceholder.Text = T("SearchHint");
         UpdateAllSubsBtn.Content = T("UpdateExtSubs");
         AddExtSubBtn.Content = T("AddExtSub");
@@ -398,6 +417,7 @@ public partial class MainWindow : Window
         MenuHeaderSubtitle.Text = $"{T("MenuTitle")} • v{AppSettings.CurrentVersionName} ({AppSettings.CurrentVersionCode})";
         MenuHomeBtn.Content = isFa ? "🏠 صفحه اصلی اتصال" : "🏠 Home Connection";
         MenuServersBtn.Content = T("MenuServers");
+        MenuAiRadarBtn.Content = T("MenuAiRadar");
         MenuExtSubsBtn.Content = T("MenuExtSubs");
         MenuLogsBtn.Content = T("MenuLogs");
         MenuSpeedTestBtn.Content = T("MenuSpeedTest");
@@ -405,6 +425,20 @@ public partial class MainWindow : Window
         MenuTutorialBtn.Content = T("MenuTutorial");
         MenuCheckUpdateBtn.Content = T("MenuCheckUpdate");
         MenuLogoutBtn.Content = T("MenuLogout");
+
+        AiRadarTitleText.Text = T("AiRadarTitle");
+        AiPickServerChipText.Text = T("AiPickServer");
+        AiLeaderboardTitleText.Text = T("AiLeaderboardTitle");
+        if (!_isAiScanning)
+        {
+            AiRunSingleBtn.Content = T("AiBtnTestOne");
+            AiRunAllBtn.Content = T("AiBtnScanAll");
+            AiScanStatusText.Text = T("AiRadarSub");
+        }
+        foreach (var aiCard in _aiMatrixCards)
+            aiCard.SetLanguageAndTheme(_settings.Language, _settings.IsLightTheme);
+        UpdateAiWarpModeToggleUi();
+        RefreshAiTargetServerHeaderUi();
 
         SpeedModalTitleText.Text = T("SpeedModalTitle");
         SpeedJitterLabelText.Text = $"〰 {T("JitterLabel")}";
@@ -884,6 +918,7 @@ public partial class MainWindow : Window
     {
         _heartbeatTimer.Stop();
         _speedTestCts?.Cancel();
+        _aiScanCts?.Cancel();
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
         SpeedTestOverlay.Visibility = Visibility.Collapsed;
         TutorialOverlay.Visibility = Visibility.Collapsed;
@@ -2800,14 +2835,16 @@ public partial class MainWindow : Window
     {
         "Home" => 0,
         "Servers" => 1,
-        "Subs" => 2,
-        "Logs" => 3,
+        "AiRadar" => 2,
+        "Subs" => 3,
+        "Logs" => 4,
         _ => 0
     };
 
     private Grid GetPanelForTab(string tab) => NormalizeTabGroup(tab) switch
     {
         "Servers" => LocationsPanel,
+        "AiRadar" => AiRadarPanel,
         "Subs" => SubscriptionsPanel,
         "Logs" => LogsPanel,
         _ => HomeViewGrid
@@ -2827,6 +2864,7 @@ public partial class MainWindow : Window
         SetBtn(TabFavBtn, _favoritesOnlyTab);
         SetBtn(MenuHomeBtn, tab == "Home");
         SetBtn(MenuServersBtn, tab is "All" or "Fav" or "Servers");
+        SetBtn(MenuAiRadarBtn, tab == "AiRadar");
         SetBtn(MenuExtSubsBtn, tab == "Subs");
         SetBtn(MenuLogsBtn, tab == "Logs");
     }
@@ -2838,11 +2876,13 @@ public partial class MainWindow : Window
 
         ResetStageElement(HomeViewGrid);
         ResetStageElement(LocationsPanel);
+        ResetStageElement(AiRadarPanel);
         ResetStageElement(SubscriptionsPanel);
         ResetStageElement(LogsPanel);
 
         HomeViewGrid.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
         LocationsPanel.Visibility = tab is "All" or "Fav" or "Servers" ? Visibility.Visible : Visibility.Collapsed;
+        AiRadarPanel.Visibility = tab == "AiRadar" ? Visibility.Visible : Visibility.Collapsed;
         SubscriptionsPanel.Visibility = tab == "Subs" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = tab == "Logs" ? Visibility.Visible : Visibility.Collapsed;
 
@@ -2855,6 +2895,10 @@ public partial class MainWindow : Window
         else if (tab == "Home")
         {
             StartDockIdleFloatAnimation();
+        }
+        else if (tab == "AiRadar")
+        {
+            EnsureAiRadarReadyUi();
         }
 
         if (tab == "Logs")
@@ -2899,7 +2943,7 @@ public partial class MainWindow : Window
 
         UpdateTabButtonsStyle(targetTab);
 
-        foreach (var p in new[] { HomeViewGrid, LocationsPanel, SubscriptionsPanel, LogsPanel })
+        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, SubscriptionsPanel, LogsPanel })
         {
             if (!ReferenceEquals(p, outPanel) && !ReferenceEquals(p, inPanel))
             {
@@ -2912,6 +2956,10 @@ public partial class MainWindow : Window
         {
             UpdateConnectedServerCardUi();
             RefreshServerList();
+        }
+        else if (nextGroup == "AiRadar")
+        {
+            EnsureAiRadarReadyUi();
         }
         else if (nextGroup == "Logs")
         {
@@ -3054,6 +3102,7 @@ public partial class MainWindow : Window
 
         int gen = ++_pageAnimGen;
         UpdateTabButtonsStyle(_favoritesOnlyTab ? "Fav" : "Servers");
+        AiRadarPanel.Visibility = Visibility.Collapsed;
         SubscriptionsPanel.Visibility = Visibility.Collapsed;
         LogsPanel.Visibility = Visibility.Collapsed;
         UpdateConnectedServerCardUi();
@@ -3479,6 +3528,13 @@ public partial class MainWindow : Window
         HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
         ResetStageElement(HamburgerDrawerCard);
         NavigateToTabAnimated("Servers");
+    }
+
+    private void MenuAiRadar_Click(object sender, RoutedEventArgs e)
+    {
+        HamburgerMenuOverlay.Visibility = Visibility.Collapsed;
+        ResetStageElement(HamburgerDrawerCard);
+        OpenAiRadarForProfile(_connectedProfile ?? _selectedProfile ?? _allProfiles.FirstOrDefault(), autoStart: false, returnTab: "Home");
     }
 
     private void MenuExtSubs_Click(object sender, RoutedEventArgs e)
@@ -4331,6 +4387,36 @@ public partial class MainWindow : Window
             SpeedQueueBadgeText.Text = "1/5";
             SpeedStatusText.Text = "[1/5] در حال سنجش سرعت دانلود...";
         }
+        else if (viewMode.Equals("airadar", StringComparison.OrdinalIgnoreCase))
+        {
+            var demoSrv = _allProfiles.FirstOrDefault() ?? new ServerProfile { Name = "ترکیه", CountryCode = "TR", Protocol = "vless" };
+            _aiTargetProfile = demoSrv;
+            EnsureAiRadarReadyUi();
+            HighlightActiveTab("AiRadar");
+            AiDetectedExitIpText.Text = "🌐 143.246.136.125 • TR";
+            AiHeaderScoreText.Text = "5 / 6 OPEN";
+            AiHeaderScorePill.Background = BrushHex("#1F10B981");
+            AiHeaderScorePill.BorderBrush = BrushHex("#5510B981");
+            AiHeaderScoreText.Foreground = BrushHex("#4CD08A");
+            var states = new (AiAccessState St, int Ms, string Fa)[]
+            {
+                (AiAccessState.Open, 142, "آزاد • آی‌پی تایید شد (TR)"),
+                (AiAccessState.Open, 168, "آزاد • بدون ارور منطقه"),
+                (AiAccessState.Open, 195, "آزاد • آی‌پی مجاز (TR)"),
+                (AiAccessState.Challenge, 210, "آی‌پی دیتاسنتر (با وارپ باز می‌شود)"),
+                (AiAccessState.Open, 154, "آزاد • بدون محدودیت آی‌پی"),
+                (AiAccessState.Open, 176, "آزاد • ریجن TR")
+            };
+            for (int i = 0; i < Math.Min(_aiMatrixCards.Count, states.Length); i++)
+            {
+                _aiMatrixCards[i].LatencyMs = states[i].Ms;
+                _aiMatrixCards[i].DetailFa = states[i].Fa;
+                _aiMatrixCards[i].State = states[i].St;
+            }
+            AiRecommendationText.Text = "💡 ۵ سرویس کاملاً باز هستند؛ برای رفع کپچای Grok کافیست با «وارپ هوشمند» متصل شوید.";
+            AiConnectRecommendedBtn.Content = T("AiBtnConnectWarp");
+            AiRecommendationCard.Visibility = Visibility.Visible;
+        }
         else if (viewMode.StartsWith("tour", StringComparison.OrdinalIgnoreCase))
         {
             string digits = new string(viewMode.Where(char.IsDigit).ToArray());
@@ -4355,6 +4441,7 @@ public partial class MainWindow : Window
     internal void ForceCleanDisposeForTest()
     {
         _isExplicitExit = true;
+        _aiScanCts?.Cancel();
         if (_trayIcon != null)
         {
             _trayIcon.Visible = false;
@@ -4362,6 +4449,513 @@ public partial class MainWindow : Window
             _trayIcon = null;
         }
         Close();
+    }
+
+    #endregion
+
+    #region AI Compatibility & IP-Rejection Radar
+
+    private void OpenAiRadarScreen_Click(object sender, RoutedEventArgs e)
+    {
+        OpenAiRadarForProfile(_selectedProfile ?? _connectedProfile ?? _allProfiles.FirstOrDefault(), autoStart: false, returnTab: "Servers");
+    }
+
+    private void RowAiRadarTest_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not ServerProfile target)
+            return;
+        OpenAiRadarForProfile(target, autoStart: true, returnTab: "Servers");
+    }
+
+    private void BackFromAiRadar_Click(object sender, RoutedEventArgs e)
+    {
+        NavigateToTabAnimated(string.IsNullOrWhiteSpace(_aiReturnTab) ? "Home" : _aiReturnTab);
+    }
+
+    private void OpenAiRadarForProfile(ServerProfile? target, bool autoStart, string returnTab)
+    {
+        _aiReturnTab = returnTab;
+        if (target != null)
+        {
+            _aiTargetProfile = target;
+            // If currently connected to this exact server with WARP enabled, default the toggle to match live session
+            if (_isConnected && _connectedProfile?.Id == target.Id)
+                _aiTestWithWarp = _settings.WarpMode != WarpRoutingMode.Off;
+        }
+        EnsureAiRadarReadyUi();
+        NavigateToTabAnimated("AiRadar");
+
+        if (autoStart && _aiTargetProfile != null)
+        {
+            _ = RunSingleServerAiAuditInternalAsync(_aiTargetProfile);
+        }
+    }
+
+    private void EnsureAiRadarReadyUi()
+    {
+        _aiTargetProfile ??= _connectedProfile ?? _selectedProfile ?? _allProfiles.FirstOrDefault();
+        _suppressAiPickerEvent = true;
+        try
+        {
+            AiInlinePickerList.ItemsSource = _allProfiles.ToList();
+            AiInlinePickerList.SelectedItem = _aiTargetProfile;
+        }
+        finally
+        {
+            _suppressAiPickerEvent = false;
+        }
+
+        UpdateAiWarpModeToggleUi();
+        RefreshAiTargetServerHeaderUi();
+
+        if (_aiTargetProfile != null && !_isAiScanning)
+        {
+            var existing = _aiTestedSummaries.FirstOrDefault(s =>
+                s.ServerId == _aiTargetProfile.Id && s.UsedWarp == _aiTestWithWarp);
+            if (existing != null)
+            {
+                LoadSummaryIntoAiMatrix(existing);
+            }
+        }
+    }
+
+    private void RefreshAiTargetServerHeaderUi()
+    {
+        if (_aiTargetProfile == null)
+        {
+            AiTargetFlag.CountryCode = "GL";
+            AiTargetServerNameText.Text = T("NoLocation");
+            AiTargetProtoText.Text = "—";
+            return;
+        }
+
+        AiTargetFlag.CountryCode = _aiTargetProfile.CountryCode;
+        AiTargetServerNameText.Text = _aiTargetProfile.Name;
+        AiTargetProtoText.Text = $"{_aiTargetProfile.ProtocolBadge} • {_aiTargetProfile.LatencyText}";
+    }
+
+    private void ToggleAiServerPicker_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_isAiScanning) return;
+        if (AiInlinePickerBorder.Visibility == Visibility.Visible)
+        {
+            AiInlinePickerBorder.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            _suppressAiPickerEvent = true;
+            try
+            {
+                AiInlinePickerList.ItemsSource = _allProfiles.ToList();
+                AiInlinePickerList.SelectedItem = _aiTargetProfile;
+            }
+            finally
+            {
+                _suppressAiPickerEvent = false;
+            }
+            AiInlinePickerBorder.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void AiInlinePickerList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressAiPickerEvent) return;
+        if (AiInlinePickerList.SelectedItem is not ServerProfile picked) return;
+
+        _aiTargetProfile = picked;
+        AiInlinePickerBorder.Visibility = Visibility.Collapsed;
+        RefreshAiTargetServerHeaderUi();
+
+        var cached = _aiTestedSummaries.FirstOrDefault(s => s.ServerId == picked.Id && s.UsedWarp == _aiTestWithWarp);
+        if (cached != null)
+        {
+            LoadSummaryIntoAiMatrix(cached);
+        }
+        else
+        {
+            ResetAiMatrixToIdle();
+        }
+    }
+
+    private void ToggleAiWarpTestMode_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (_isAiScanning) return;
+        _aiTestWithWarp = !_aiTestWithWarp;
+        UpdateAiWarpModeToggleUi();
+
+        if (_aiTargetProfile != null)
+        {
+            var cached = _aiTestedSummaries.FirstOrDefault(s => s.ServerId == _aiTargetProfile.Id && s.UsedWarp == _aiTestWithWarp);
+            if (cached != null)
+                LoadSummaryIntoAiMatrix(cached);
+            else
+                ResetAiMatrixToIdle();
+        }
+    }
+
+    private void UpdateAiWarpModeToggleUi()
+    {
+        if (AiTestWarpModePill == null || AiTestWarpModeText == null) return;
+        AiTestWarpModeText.Text = _aiTestWithWarp ? T("AiModeWarp") : T("AiModeDirect");
+        if (_aiTestWithWarp)
+        {
+            AiTestWarpModePill.Background = BrushHex("#24F59E0B");
+            AiTestWarpModePill.BorderBrush = BrushHex("#88F59E0B");
+            AiTestWarpModeText.Foreground = BrushHex(_settings.IsLightTheme ? "#D97706" : "#FBBF24");
+        }
+        else
+        {
+            AiTestWarpModePill.Background = (SolidColorBrush)FindResource("ThemeBgInput");
+            AiTestWarpModePill.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
+            AiTestWarpModeText.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
+        }
+    }
+
+    private void ResetAiMatrixToIdle()
+    {
+        AiDetectedExitIpText.Text = "🌐 IP: ---.---.---.---";
+        AiHeaderScoreText.Text = "AI RADAR";
+        AiHeaderScorePill.Background = BrushHex("#1F818CF8");
+        AiHeaderScorePill.BorderBrush = BrushHex("#55818CF8");
+        AiHeaderScoreText.Foreground = BrushHex("#A78BFA");
+        AiRecommendationCard.Visibility = Visibility.Collapsed;
+        AiScanStatusText.Text = T("AiRadarSub");
+        foreach (var c in _aiMatrixCards)
+        {
+            c.LatencyMs = 0;
+            c.DetailFa = "آماده بررسی آی‌پی";
+            c.DetailEn = "Ready to audit IP";
+            c.State = AiAccessState.Idle;
+        }
+    }
+
+    private async void RunSingleAiAudit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isAiScanning)
+        {
+            _aiScanCts?.Cancel();
+            return;
+        }
+        var target = _aiTargetProfile ?? _connectedProfile ?? _selectedProfile ?? _allProfiles.FirstOrDefault();
+        if (target == null)
+        {
+            ShowToast(T("NoLocation"));
+            return;
+        }
+        await RunSingleServerAiAuditInternalAsync(target);
+    }
+
+    private async Task RunSingleServerAiAuditInternalAsync(ServerProfile target)
+    {
+        if (_isAiScanning)
+        {
+            _aiScanCts?.Cancel();
+            await Task.Delay(120);
+        }
+
+        _aiTargetProfile = target;
+        AiInlinePickerBorder.Visibility = Visibility.Collapsed;
+        RefreshAiTargetServerHeaderUi();
+
+        _aiScanCts = new CancellationTokenSource();
+        var ct = _aiScanCts.Token;
+        _isAiScanning = true;
+        bool isFa = _settings.Language == "fa";
+
+        AiRunSingleBtn.Content = T("AiBtnStop");
+        AiRunAllBtn.IsEnabled = false;
+        AiScanProgressBar.IsIndeterminate = true;
+        AiScanProgressBar.Visibility = Visibility.Visible;
+        AiRecommendationCard.Visibility = Visibility.Collapsed;
+        AiDetectedExitIpText.Text = isFa ? "🌐 در حال دریافت آی‌پی خروجی..." : "🌐 Detecting exit IP...";
+        AiScanStatusText.Text = isFa
+            ? $"در حال تست پاسخگویی ۶ هوش مصنوعی روی «{target.Name}»..."
+            : $"Testing 6 AI platforms via '{target.Name}'...";
+
+        try
+        {
+            WarpAccountInfo? warpAcc = _vault.WarpAccount;
+            if (_aiTestWithWarp && warpAcc is not { IsValid: true })
+            {
+                int activePort = _isConnected ? _settings.MixedPort : 0;
+                warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: activePort, ct: ct);
+            }
+
+            bool canReuseActive = _isConnected &&
+                                  _connectedProfile?.Id == target.Id &&
+                                  ((_settings.WarpMode != WarpRoutingMode.Off) == _aiTestWithWarp);
+            int reusablePort = canReuseActive ? _settings.MixedPort : 0;
+
+            var summary = await AiRadarService.AuditServerAsync(
+                target,
+                _settings,
+                warpAcc,
+                _aiTestWithWarp,
+                reusablePort,
+                _aiMatrixCards,
+                (ip, cc, usedWarp) => Dispatcher.BeginInvoke(() =>
+                {
+                    string ccPart = string.IsNullOrWhiteSpace(cc) ? "" : $" • {cc}";
+                    string wPart = usedWarp ? " • ☁ WARP" : "";
+                    AiDetectedExitIpText.Text = $"🌐 {ip}{ccPart}{wPart}";
+                }),
+                ct);
+
+            UpsertAiSummaryAndRefreshLeaderboard(summary);
+            LoadSummaryIntoAiMatrix(summary);
+        }
+        catch (OperationCanceledException)
+        {
+            AiScanStatusText.Text = isFa ? "پایش متوقف شد." : "AI scan stopped.";
+        }
+        catch (Exception ex)
+        {
+            AiScanStatusText.Text = ex.Message;
+        }
+        finally
+        {
+            _isAiScanning = false;
+            AiScanProgressBar.IsIndeterminate = false;
+            AiScanProgressBar.Visibility = Visibility.Collapsed;
+            AiRunSingleBtn.Content = T("AiBtnTestOne");
+            AiRunAllBtn.Content = T("AiBtnScanAll");
+            AiRunAllBtn.IsEnabled = true;
+        }
+    }
+
+    private async void RunBatchAiAudit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isAiScanning)
+        {
+            _aiScanCts?.Cancel();
+            return;
+        }
+        if (_allProfiles.Count == 0)
+        {
+            ShowToast(T("NoLocation"));
+            return;
+        }
+
+        AiInlinePickerBorder.Visibility = Visibility.Collapsed;
+        _aiScanCts = new CancellationTokenSource();
+        var ct = _aiScanCts.Token;
+        _isAiScanning = true;
+        bool isFa = _settings.Language == "fa";
+
+        AiRunAllBtn.Content = T("AiBtnStop");
+        AiRunSingleBtn.IsEnabled = false;
+        AiScanProgressBar.IsIndeterminate = false;
+        AiScanProgressBar.Value = 4;
+        AiScanProgressBar.Visibility = Visibility.Visible;
+
+        try
+        {
+            WarpAccountInfo? warpAcc = _vault.WarpAccount;
+            if (_aiTestWithWarp && warpAcc is not { IsValid: true })
+            {
+                int activePort = _isConnected ? _settings.MixedPort : 0;
+                warpAcc = await WarpService.EnsureWarpAccountAsync(_storage, _vault, forceRefresh: false, activeLocalProxyPort: activePort, ct: ct);
+            }
+
+            var list = _allProfiles.ToList();
+            for (int i = 0; i < list.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var srv = list[i];
+                _aiTargetProfile = srv;
+                RefreshAiTargetServerHeaderUi();
+                AiScanProgressBar.Value = Math.Max(6, (i * 100.0) / list.Count);
+                AiScanStatusText.Text = isFa
+                    ? $"[{i + 1}/{list.Count}] در حال تست «{srv.Name}» با ۶ سرویس هوش مصنوعی..."
+                    : $"[{i + 1}/{list.Count}] Auditing '{srv.Name}' across 6 AI platforms...";
+
+                bool canReuseActive = _isConnected &&
+                                      _connectedProfile?.Id == srv.Id &&
+                                      ((_settings.WarpMode != WarpRoutingMode.Off) == _aiTestWithWarp);
+                int reusablePort = canReuseActive ? _settings.MixedPort : 0;
+
+                var summary = await AiRadarService.AuditServerAsync(
+                    srv,
+                    _settings,
+                    warpAcc,
+                    _aiTestWithWarp,
+                    reusablePort,
+                    _aiMatrixCards,
+                    (ip, cc, usedWarp) => Dispatcher.BeginInvoke(() =>
+                    {
+                        string ccPart = string.IsNullOrWhiteSpace(cc) ? "" : $" • {cc}";
+                        string wPart = usedWarp ? " • ☁ WARP" : "";
+                        AiDetectedExitIpText.Text = $"🌐 {ip}{ccPart}{wPart}";
+                    }),
+                    ct);
+
+                UpsertAiSummaryAndRefreshLeaderboard(summary);
+                LoadSummaryIntoAiMatrix(summary);
+            }
+
+            AiScanProgressBar.Value = 100;
+            var best = _aiTestedSummaries
+                .Where(s => s.UsedWarp == _aiTestWithWarp)
+                .OrderByDescending(s => s.OpenCount)
+                .ThenBy(s => s.AvgLatencyMs > 0 ? s.AvgLatencyMs : int.MaxValue)
+                .FirstOrDefault();
+
+            if (best != null)
+            {
+                _aiTargetProfile = best.Profile;
+                RefreshAiTargetServerHeaderUi();
+                LoadSummaryIntoAiMatrix(best);
+                ShowToast(isFa
+                    ? $"✨ بهترین لینک هوش مصنوعی: {best.ServerName} ({best.OpenCount}/6 آزاد)"
+                    : $"✨ Best AI Server: {best.ServerName} ({best.OpenCount}/6 Open)");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            AiScanStatusText.Text = isFa ? "اسکن گروهی متوقف شد." : "Batch AI scan stopped.";
+        }
+        catch (Exception ex)
+        {
+            AiScanStatusText.Text = ex.Message;
+        }
+        finally
+        {
+            _isAiScanning = false;
+            AiScanProgressBar.Visibility = Visibility.Collapsed;
+            AiRunSingleBtn.IsEnabled = true;
+            AiRunSingleBtn.Content = T("AiBtnTestOne");
+            AiRunAllBtn.Content = T("AiBtnScanAll");
+        }
+    }
+
+    private void UpsertAiSummaryAndRefreshLeaderboard(ServerAiScanSummary summary)
+    {
+        _aiTestedSummaries.RemoveAll(s => s.ServerId == summary.ServerId && s.UsedWarp == summary.UsedWarp);
+        _aiTestedSummaries.Add(summary);
+
+        var sorted = _aiTestedSummaries
+            .OrderByDescending(s => s.OpenCount)
+            .ThenByDescending(s => s.ChallengeCount)
+            .ThenBy(s => s.AvgLatencyMs > 0 ? s.AvgLatencyMs : int.MaxValue)
+            .ToList();
+
+        AiLeaderboardItemsControl.ItemsSource = sorted;
+        AiLeaderboardSection.Visibility = sorted.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void LoadSummaryIntoAiMatrix(ServerAiScanSummary summary)
+    {
+        bool isFa = _settings.Language == "fa";
+        string ccPart = string.IsNullOrWhiteSpace(summary.ExitCountry) ? "" : $" • {summary.ExitCountry}";
+        string wPart = summary.UsedWarp ? " • ☁ WARP" : "";
+        AiDetectedExitIpText.Text = $"🌐 {summary.ExitIp}{ccPart}{wPart}";
+
+        AiHeaderScoreText.Text = $"{summary.OpenCount} / 6 {(isFa ? "آزاد" : "OPEN")}";
+        if (summary.OpenCount == 6)
+        {
+            AiHeaderScorePill.Background = BrushHex("#1F10B981");
+            AiHeaderScorePill.BorderBrush = BrushHex("#5510B981");
+            AiHeaderScoreText.Foreground = BrushHex("#4CD08A");
+        }
+        else if (summary.OpenCount >= 4)
+        {
+            AiHeaderScorePill.Background = BrushHex("#1FF59E0B");
+            AiHeaderScorePill.BorderBrush = BrushHex("#55F59E0B");
+            AiHeaderScoreText.Foreground = BrushHex("#FBBF24");
+        }
+        else
+        {
+            AiHeaderScorePill.Background = BrushHex("#1FFB7185");
+            AiHeaderScorePill.BorderBrush = BrushHex("#55FB7185");
+            AiHeaderScoreText.Foreground = BrushHex("#FB7185");
+        }
+
+        foreach (var card in _aiMatrixCards)
+        {
+            if (summary.Snapshots.TryGetValue(card.BrandId, out var snap))
+            {
+                card.LatencyMs = snap.LatencyMs;
+                card.DetailFa = snap.DetailFa;
+                card.DetailEn = snap.DetailEn;
+                card.State = snap.State;
+            }
+        }
+
+        if (summary.ExitIp == "Unreachable")
+        {
+            AiScanStatusText.Text = isFa ? "این لینک در حال حاضر روی اینترنت شما پاسخ نداد." : "This server did not respond on your current network.";
+            AiRecommendationCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        AiScanStatusText.Text = isFa
+            ? $"تست کامل شد • میانگین پاسخگویی هوش مصنوعی: {summary.AvgLatencyMs} ms"
+            : $"Audit complete • Avg AI response time: {summary.AvgLatencyMs} ms";
+
+        AiRecommendationCard.Visibility = Visibility.Visible;
+        if (summary.OpenCount == 6)
+        {
+            _aiRecommendUseWarp = summary.UsedWarp;
+            AiRecommendationCard.BorderBrush = BrushHex("#5510B981");
+            AiRecommendationText.Text = summary.UsedWarp
+                ? (isFa
+                    ? $"✓ با وارپ فعال، هر ۶ هوش مصنوعی روی «{summary.ServerName}» کاملاً باز و بدون ریجکت آی‌پی هستند."
+                    : $"✓ With WARP active, all 6 AI services are 100% open on '{summary.ServerName}'.")
+                : (isFa
+                    ? $"✓ عالی! آی‌پی مستقیم «{summary.ServerName}» در هر ۶ هوش مصنوعی بدون ریجکت و بدون کپچا باز است."
+                    : $"✓ Great! Direct IP of '{summary.ServerName}' is accepted by all 6 AI platforms.");
+            AiConnectRecommendedBtn.Content = summary.UsedWarp ? T("AiBtnConnectWarp") : T("AiBtnConnectDirect");
+        }
+        else if (!summary.UsedWarp)
+        {
+            _aiRecommendUseWarp = true;
+            AiRecommendationCard.BorderBrush = BrushHex("#66F59E0B");
+            AiRecommendationText.Text = isFa
+                ? $"💡 {summary.OpenCount} از ۶ سرویس با آی‌پی مستقیم باز شدند. برای رفع ریجکت/کپچای بقیه سرویس‌ها، با یک کلیک همراه با «وارپ هوشمند» متصل شوید."
+                : $"💡 {summary.OpenCount}/6 services opened directly. Connect with Smart WARP to bypass datacenter IP blocks on the rest.";
+            AiConnectRecommendedBtn.Content = T("AiBtnConnectWarp");
+        }
+        else
+        {
+            _aiRecommendUseWarp = true;
+            AiRecommendationCard.BorderBrush = BrushHex("#55818CF8");
+            AiRecommendationText.Text = isFa
+                ? $"{summary.OpenCount} از ۶ سرویس هوش مصنوعی روی این لینک پاسخ دادند."
+                : $"{summary.OpenCount} of 6 AI services responded on this link.";
+            AiConnectRecommendedBtn.Content = T("AiBtnConnectWarp");
+        }
+    }
+
+    private void AiLeaderboardRow_Click(object sender, MouseButtonEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ServerAiScanSummary summary) return;
+        _aiTargetProfile = summary.Profile;
+        _aiTestWithWarp = summary.UsedWarp;
+        UpdateAiWarpModeToggleUi();
+        RefreshAiTargetServerHeaderUi();
+        LoadSummaryIntoAiMatrix(summary);
+    }
+
+    private async void AiConnectRecommended_Click(object sender, RoutedEventArgs e)
+    {
+        var target = _aiTargetProfile ?? _selectedProfile;
+        if (target == null) return;
+
+        if (_aiRecommendUseWarp && _settings.WarpMode == WarpRoutingMode.Off)
+        {
+            _settings.WarpMode = WarpRoutingMode.Smart;
+            _storage.SaveSettings(_settings);
+            UpdateWarpPillsUi();
+        }
+
+        _selectedProfile = target;
+        _settings.SelectedServerId = target.Id;
+        _storage.SaveSettings(_settings);
+        UpdateActiveServerHeroUi();
+
+        NavigateToTabAnimated("Home");
+        await ConnectAsync(target, allowInterruptConnecting: true);
     }
 
     #endregion
