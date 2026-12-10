@@ -3,468 +3,1717 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SeyyedVPN — پنل مدیریت اپلیکیشن</title>
+  <title>SeyyedVPN — پنل مدیریت یکپارچه</title>
   <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet">
   <style>
     :root {
-      --bg: #000000;
-      --surface: #14213d;
-      --surface-2: #0c1528;
-      --gold: #fca311;
-      --gold-hover: #ffb733;
-      --platinum: #e5e5e5;
-      --white: #ffffff;
-      --border: rgba(252, 163, 17, 0.25);
-      --danger: #ef4444;
-      --success: #10b981;
+      --bg-canvas: #080c14;
+      --bg-sidebar: #0c1220;
+      --bg-card: #111827;
+      --bg-card-alt: #162033;
+      --bg-input: #0b101b;
+      --bg-hover: rgba(245, 158, 11, 0.08);
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(245, 158, 11, 0.34);
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #7c8ba1;
+      --accent: #f59e0b;
+      --accent-hover: #fbbf24;
+      --accent-soft: rgba(245, 158, 11, 0.14);
+      --accent-ink: #090d16;
+      --ok: #10b981;
+      --ok-soft: rgba(16, 185, 129, 0.14);
+      --info: #38bdf8;
+      --info-soft: rgba(56, 189, 248, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --danger: #f43f5e;
+      --danger-soft: rgba(244, 63, 94, 0.14);
+      --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.32);
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 9px;
+      --sidebar-w: 272px;
     }
+
     body.light {
-      --bg: #e5e5e5;
-      --surface: #ffffff;
-      --surface-2: #f4f5f7;
-      --platinum: #14213d;
-      --white: #000000;
-      --border: rgba(20, 33, 61, 0.18);
+      --bg-canvas: #f1f5f9;
+      --bg-sidebar: #ffffff;
+      --bg-card: #ffffff;
+      --bg-card-alt: #f8fafc;
+      --bg-input: #f1f5f9;
+      --bg-hover: rgba(217, 119, 6, 0.07);
+      --border: rgba(15, 23, 42, 0.10);
+      --border-strong: rgba(217, 119, 6, 0.35);
+      --text-primary: #0f172a;
+      --text-secondary: #334155;
+      --text-muted: #64748b;
+      --accent: #d97706;
+      --accent-hover: #b45309;
+      --accent-soft: rgba(217, 119, 6, 0.11);
+      --accent-ink: #ffffff;
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.11);
+      --info: #0284c7;
+      --info-soft: rgba(2, 132, 199, 0.11);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --danger: #e11d48;
+      --danger-soft: rgba(225, 29, 72, 0.10);
+      --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.06);
     }
-    * { box-sizing: border-box; font-family: 'Vazirmatn', Tahoma, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--white); min-height: 100vh; transition: background .25s, color .25s; }
-    .topbar {
-      background: #14213d; color: #fff; padding: 14px 24px;
-      display: flex; align-items: center; justify-content: space-between;
-      border-bottom: 2px solid var(--gold);
+
+    * {
+      box-sizing: border-box;
+      font-family: 'Vazirmatn', Tahoma, system-ui, sans-serif;
     }
-    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 19px; letter-spacing: .5px; }
-    .brand img { width: 42px; height: 42px; border-radius: 50%; border: 1.5px solid var(--gold); }
-    .brand span { color: var(--gold); }
-    .container { max-width: 1220px; margin: 24px auto; padding: 0 16px; }
-    .card {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 16px; padding: 20px; margin-bottom: 20px;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.28);
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      min-height: 100vh;
+      font-size: 13.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
     }
-    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 22px; }
-    .stat-box {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 14px; padding: 16px; position: relative; overflow: hidden;
-    }
-    .stat-box::after { content: ''; position: absolute; top: 0; right: 0; width: 4px; height: 100%; background: var(--gold); }
-    .stat-label { font-size: 12.5px; color: var(--platinum); opacity: .85; }
-    .stat-val { font-size: 26px; font-weight: 800; color: var(--gold); margin-top: 6px; }
-    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
-    .tab-btn {
-      background: var(--surface); color: var(--white); border: 1px solid var(--border);
-      padding: 10px 18px; border-radius: 11px; cursor: pointer; font-weight: 700; font-size: 13.5px;
-      transition: all .2s;
-    }
-    .tab-btn.active, .tab-btn:hover { background: var(--gold); color: #000; border-color: var(--gold); }
-    input, select, textarea {
-      width: 100%; background: var(--surface-2); color: var(--white);
-      border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
-      font-size: 13.5px; outline: none; margin-top: 5px;
-    }
-    input:focus, textarea:focus { border-color: var(--gold); }
-    label { font-size: 12.5px; color: var(--platinum); font-weight: 600; display: block; margin-top: 10px; }
-    .btn {
-      background: var(--gold); color: #000; border: none; border-radius: 10px;
-      padding: 10px 18px; font-weight: 800; font-size: 13.5px; cursor: pointer;
-      transition: transform .12s, background .2s;
-    }
-    .btn:hover { background: var(--gold-hover); transform: translateY(-1px); }
-    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
-    .btn-outline { background: transparent; color: var(--gold); border: 1px solid var(--gold); }
-    .btn-danger { background: var(--danger); color: #fff; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { padding: 11px 10px; border-bottom: 1px solid var(--border); text-align: right; }
-    th { color: var(--gold); font-weight: 800; }
-    .badge { padding: 3px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 700; display: inline-block; }
-    .bg-ok { background: rgba(16,185,129,.18); color: #10b981; }
-    .bg-warn { background: rgba(252,163,17,.2); color: #fca311; }
-    .bg-err { background: rgba(239,68,68,.2); color: #ef4444; }
-    .code-pill { font-family: monospace; background: #000; color: #fca311; padding: 4px 8px; border-radius: 6px; direction: ltr; display: inline-block; }
-    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    @media(max-width: 768px) { .grid-2 { grid-template-columns: 1fr; } }
-    #loginBox { max-width: 400px; margin: 90px auto; }
+
     .hidden { display: none !important; }
-    .flag-preview {
-      width: 42px; height: 28px; border-radius: 6px; object-fit: cover;
-      border: 1px solid rgba(255,255,255,0.28); box-shadow: 0 2px 8px rgba(0,0,0,0.35);
-      background: #0c1528; flex-shrink: 0;
+    .ltr { direction: ltr; unicode-bidi: embed; }
+    .mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; direction: ltr; unicode-bidi: embed; }
+
+    /* ==================== LOGIN GATE ==================== */
+    .login-shell {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background:
+        radial-gradient(circle at 80% 15%, rgba(245, 158, 11, 0.10), transparent 40%),
+        radial-gradient(circle at 20% 85%, rgba(56, 189, 248, 0.07), transparent 42%),
+        var(--bg-canvas);
     }
-    .srv-meta-pill {
-      font-family: monospace; font-size: 11.5px; color: var(--gold);
-      background: rgba(0,0,0,0.45); border: 1px solid var(--border);
-      padding: 2px 7px; border-radius: 6px; direction: ltr; display: inline-block; margin-top: 4px;
+
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 28px;
+      box-shadow: var(--shadow-card);
     }
-    .srv-raw-remark {
-      font-size: 12px; color: var(--platinum); opacity: 0.88; word-break: break-word;
+
+    .login-brand {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 24px;
+      text-align: center;
     }
-    .ord-btn {
-      background: var(--surface-2); color: var(--platinum); border: 1px solid var(--border);
-      border-radius: 6px; padding: 3px 7px; cursor: pointer; font-size: 11px;
+
+    .login-brand img {
+      width: 64px;
+      height: 64px;
+      border-radius: 18px;
+      border: 1.5px solid var(--border-strong);
+      object-fit: cover;
+      background: var(--bg-input);
     }
-    .ord-btn:hover { border-color: var(--gold); color: var(--gold); }
-    .toast-ok {
-      background: rgba(16,185,129,0.16); border: 1px solid #10b981; color: #34d399;
-      padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 700; margin-bottom: 14px;
+
+    .login-brand-title {
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: 0.4px;
     }
-    .dev-mini-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
-    .dev-mini-chip {
-      background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
-      padding: 5px 8px; font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+
+    .login-brand-title span { color: var(--accent); }
+    .login-brand-sub { font-size: 12.5px; color: var(--text-muted); }
+
+    /* ==================== APP SHELL (SIDEBAR + WORKSPACE) ==================== */
+    .app-shell {
+      display: grid;
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+      min-height: 100vh;
     }
-    .dot-online {
-      width: 8px; height: 8px; border-radius: 50%; background: #10b981;
-      box-shadow: 0 0 8px #10b981; display: inline-block; flex-shrink: 0;
+
+    .sidebar {
+      background: var(--bg-sidebar);
+      border-left: 1px solid var(--border);
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      z-index: 40;
     }
-    .dot-offline {
-      width: 8px; height: 8px; border-radius: 50%; background: #64748b;
-      display: inline-block; flex-shrink: 0;
+
+    .sb-brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 6px 8px 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
     }
-    .modal-backdrop {
-      position: fixed; inset: 0; background: rgba(0,0,0,0.74); backdrop-filter: blur(5px);
-      display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px;
+
+    .sb-brand img {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      border: 1.5px solid var(--border-strong);
+      object-fit: cover;
+      flex-shrink: 0;
     }
-    .modal-card {
-      background: var(--surface); border: 1.5px solid var(--gold); border-radius: 18px;
-      max-width: 780px; width: 100%; max-height: 88vh; overflow-y: auto; padding: 22px;
-      box-shadow: 0 20px 60px rgba(0,0,0,0.65);
+
+    .sb-brand-name {
+      font-weight: 900;
+      font-size: 16.5px;
+      letter-spacing: 0.3px;
+      line-height: 1.25;
     }
-    .filter-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+
+    .sb-brand-name span { color: var(--accent); }
+    .sb-brand-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .sb-section-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      padding: 0 10px;
+      margin: 6px 0 8px;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      flex: 1;
+    }
+
+    .nav-btn {
+      width: 100%;
+      background: transparent;
+      color: var(--text-secondary);
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      text-align: right;
+      transition: background 0.16s, color 0.16s, border-color 0.16s, transform 0.12s;
+    }
+
+    .nav-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .nav-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--border-strong);
+    }
+
+    .nav-btn-label {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .nav-icon {
+      width: 22px;
+      text-align: center;
+      font-size: 15px;
+      flex-shrink: 0;
+    }
+
+    .nav-count {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 20px;
+      background: var(--bg-card-alt);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .nav-btn.active .nav-count {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+
+    .sb-footer {
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .sb-footer-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    /* ==================== MAIN WORKSPACE ==================== */
+    .workspace {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .mobile-topbar {
+      display: none;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+
+    .workspace-inner {
+      width: 100%;
+      max-width: 1480px;
+      margin: 0 auto;
+      padding: 24px 28px 48px;
+    }
+
+    .page-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+
+    .page-title {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 900;
+      color: var(--text-primary);
+    }
+
+    .page-sub {
+      margin: 3px 0 0;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    /* ==================== KPI METRIC CARDS ==================== */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .stat-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      box-shadow: var(--shadow-card);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .stat-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 4px;
+      height: 100%;
+      background: var(--stat-accent, var(--accent));
+    }
+
+    .stat-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .stat-val {
+      font-size: 23px;
+      font-weight: 900;
+      color: var(--text-primary);
+      letter-spacing: -0.3px;
+      line-height: 1.2;
+    }
+
+    .stat-foot {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* ==================== PANELS, CARDS & FORMS ==================== */
+    .panel-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 22px;
+      box-shadow: var(--shadow-card);
+      margin-bottom: 20px;
+    }
+
+    .sub-panel {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 18px;
+      margin-top: 18px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-desc {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      max-width: 780px;
+    }
+
+    .toolbar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    .search-box {
+      position: relative;
+      flex: 1 1 280px;
+      max-width: 380px;
+    }
+
+    .search-box input {
+      margin-top: 0;
+      padding-right: 36px;
+      height: 38px;
+    }
+
+    .search-box-icon {
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-muted);
+      pointer-events: none;
+      font-size: 13.5px;
+    }
+
+    .chip-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
     .flt-chip {
-      background: var(--surface-2); color: var(--platinum); border: 1px solid var(--border);
-      border-radius: 9px; padding: 7px 13px; font-size: 12px; font-weight: 700; cursor: pointer;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-card-alt);
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: all 0.15s;
     }
-    .flt-chip.active { background: var(--gold); color: #000; border-color: var(--gold); }
+
+    .flt-chip:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .flt-chip.active {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+
+    /* ==================== FORM CONTROLS ==================== */
+    .form-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px 16px;
+    }
+
+    .form-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px 16px;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+
+    .field-group.span-2 { grid-column: span 2; }
+
+    label {
+      font-size: 12.2px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      margin: 0;
+    }
+
+    input:not([type="checkbox"]):not([type="file"]),
+    select,
+    textarea {
+      width: 100%;
+      background: var(--bg-input);
+      color: var(--text-primary);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+
+    input:not([type="checkbox"]):not([type="file"]),
+    select {
+      height: 40px;
+    }
+
+    input[type="file"] {
+      width: 100%;
+      background: var(--bg-input);
+      color: var(--text-secondary);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
+      font-size: 12.5px;
+      height: 40px;
+    }
+
+    textarea {
+      min-height: 86px;
+      resize: vertical;
+      line-height: 1.6;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .check-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-top: 14px;
+    }
+
+    .check-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      margin: 0;
+    }
+
+    /* ==================== BUTTONS ==================== */
+    .btn {
+      height: 38px;
+      padding: 0 16px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 800;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s, opacity 0.15s;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn:active:not(:disabled) { transform: translateY(0); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-sm {
+      height: 31px;
+      padding: 0 10px;
+      font-size: 11.8px;
+      font-weight: 700;
+      border-radius: 8px;
+      gap: 5px;
+    }
+
+    .btn-xs {
+      height: 27px;
+      padding: 0 8px;
+      font-size: 11.2px;
+      font-weight: 700;
+      border-radius: 7px;
+      gap: 4px;
+    }
+
+    .btn-ghost {
+      background: var(--bg-card-alt);
+      color: var(--text-secondary);
+      border-color: var(--border);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .btn-outline {
+      background: transparent;
+      color: var(--accent);
+      border-color: var(--border-strong);
+    }
+
+    .btn-outline:hover:not(:disabled) {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .btn-danger-soft {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: rgba(244, 63, 94, 0.28);
+    }
+
+    .btn-danger-soft:hover:not(:disabled) {
+      background: var(--danger);
+      color: #ffffff;
+    }
+
+    .btn-ok-soft {
+      background: var(--ok-soft);
+      color: var(--ok);
+      border-color: rgba(16, 185, 129, 0.30);
+    }
+
+    .btn-ok-soft:hover:not(:disabled) {
+      background: var(--ok);
+      color: #ffffff;
+    }
+
+    /* ==================== TABLES (ZERO COLLISION / ZERO TD-FLEX) ==================== */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--bg-card);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 820px;
+    }
+
+    thead th {
+      background: var(--bg-card-alt);
+      color: var(--text-muted);
+      font-size: 11.8px;
+      font-weight: 800;
+      padding: 12px 14px;
+      text-align: right;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 13px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+      text-align: right;
+    }
+
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr { transition: background 0.12s; }
+    tbody tr:hover { background: rgba(148, 163, 184, 0.04); }
+
+    tbody tr.row-subuser {
+      background: rgba(56, 189, 248, 0.03);
+    }
+
+    tbody tr.row-subuser td:first-child {
+      border-right: 3px solid var(--info);
+      padding-right: 22px;
+    }
+
+    tbody tr.row-blocked {
+      background: rgba(244, 63, 94, 0.04);
+    }
+
+    .actions-wrap {
+      display: flex;
+      align-items: center;
+      flex-wrap: nowrap;
+      gap: 6px;
+    }
+
+    /* ==================== BADGES, PILLS & DEVICE CHIPS ==================== */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-size: 11.3px;
+      font-weight: 700;
+      white-space: nowrap;
+      line-height: 1.4;
+    }
+
+    .bg-ok { background: var(--ok-soft); color: var(--ok); }
+    .bg-warn { background: var(--warn-soft); color: var(--warn); }
+    .bg-err { background: var(--danger-soft); color: var(--danger); }
+    .bg-info { background: var(--info-soft); color: var(--info); }
+    .bg-neutral { background: var(--bg-card-alt); color: var(--text-secondary); border: 1px solid var(--border); }
+
+    .code-pill {
+      font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+      font-size: 11.8px;
+      font-weight: 700;
+      background: var(--bg-input);
+      color: var(--accent);
+      border: 1px solid var(--border);
+      padding: 3px 9px;
+      border-radius: 7px;
+      direction: ltr;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .code-pill:hover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .user-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 170px;
+    }
+
+    .user-primary {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 800;
+      font-size: 13.8px;
+      color: var(--text-primary);
+    }
+
+    .user-meta-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .quota-mini-bar {
+      width: 140px;
+      height: 6px;
+      background: var(--bg-input);
+      border-radius: 99px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      margin-top: 4px;
+    }
+
+    .quota-mini-fill {
+      height: 100%;
+      background: var(--info);
+      border-radius: 99px;
+    }
+
+    .dev-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 220px;
+      max-width: 310px;
+    }
+
+    .dev-summary-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .dev-pills-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .dev-mini-chip {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-size: 11.4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .dev-mini-name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+    }
+
+    .dev-mini-name span.model-txt {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .dot-online {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 0 3px var(--ok-soft);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .dot-offline {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #64748b;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    /* ==================== SERVER STUDIO CONTROLS ==================== */
+    .flag-preview {
+      width: 42px;
+      height: 28px;
+      border-radius: 6px;
+      object-fit: cover;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: var(--bg-input);
+      flex-shrink: 0;
+    }
+
+    .srv-meta-pill {
+      font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+      font-size: 11.2px;
+      color: var(--text-muted);
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      padding: 2px 7px;
+      border-radius: 6px;
+      direction: ltr;
+      display: inline-block;
+      margin-top: 4px;
+    }
+
+    .ord-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .ord-num {
+      font-weight: 800;
+      color: var(--accent);
+      min-width: 22px;
+      text-align: center;
+      font-size: 12.5px;
+    }
+
+    .ord-btn {
+      width: 26px;
+      height: 26px;
+      background: var(--bg-card-alt);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.14s;
+    }
+
+    .ord-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    /* Toggle Switch */
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 40px;
+      height: 22px;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .switch-slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 99px;
+      transition: 0.18s;
+    }
+
+    .switch-slider::before {
+      content: '';
+      position: absolute;
+      height: 16px;
+      width: 16px;
+      left: 3px;
+      bottom: 2px;
+      background: var(--text-muted);
+      border-radius: 50%;
+      transition: 0.18s;
+    }
+
+    .switch input:checked + .switch-slider {
+      background: var(--ok-soft);
+      border-color: var(--ok);
+    }
+
+    .switch input:checked + .switch-slider::before {
+      transform: translateX(16px);
+      background: var(--ok);
+    }
+
+    /* ==================== MODALS & TOASTS ==================== */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 8, 15, 0.76);
+      backdrop-filter: blur(5px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 16px;
+    }
+
+    .modal-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      max-width: 860px;
+      width: 100%;
+      max-height: 90vh;
+      overflow-y: auto;
+      padding: 24px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+    }
+
+    .modal-card.modal-sm {
+      max-width: 440px;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .modal-head h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--text-primary);
+    }
+
+    .wl-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 1.1fr 130px auto;
+      gap: 10px;
+      align-items: end;
+    }
+
+    .toast-stack {
+      position: fixed;
+      bottom: 20px;
+      left: 20px;
+      z-index: 200;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 380px;
+    }
+
+    .toast-item {
+      background: var(--bg-card);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+      border-right: 4px solid var(--accent);
+      border-radius: 11px;
+      padding: 11px 14px;
+      font-size: 12.8px;
+      font-weight: 700;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      animation: toastIn 0.2s ease-out;
+    }
+
+    .toast-item.ok { border-right-color: var(--ok); }
+    .toast-item.err { border-right-color: var(--danger); }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.6);
+      z-index: 35;
+    }
+
+    /* ==================== RESPONSIVE BREAKPOINTS ==================== */
+    @media (max-width: 1120px) {
+      .stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 980px) {
+      .app-shell {
+        grid-template-columns: 1fr;
+      }
+
+      .mobile-topbar {
+        display: flex;
+      }
+
+      .sidebar {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 280px;
+        height: 100vh;
+        transform: translateX(105%);
+        transition: transform 0.22s ease;
+        box-shadow: -12px 0 36px rgba(0, 0, 0, 0.5);
+      }
+
+      .sidebar.open {
+        transform: translateX(0);
+      }
+
+      .drawer-backdrop.open {
+        display: block;
+      }
+
+      .workspace-inner {
+        padding: 18px 14px 40px;
+      }
+
+      .wl-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .stats-grid,
+      .form-grid-2,
+      .form-grid-3,
+      .wl-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .field-group.span-2 {
+        grid-column: span 1;
+      }
+
+      .panel-card {
+        padding: 16px 14px;
+      }
+    }
   </style>
 </head>
 <body>
 
-  <div class="topbar">
-    <div class="brand">
-      <img src="/static/logo_192.png" onerror="this.style.display='none'" alt="Logo">
-      <div>SEYYED<span>VPN</span> — پنل مدیریت اپلیکیشن</div>
-    </div>
-    <div style="display:flex;gap:8px;">
-      <button class="btn btn-sm btn-outline" onclick="document.body.classList.toggle('light')">🌓 تغییر تم</button>
-      <button id="logoutBtn" class="btn btn-sm btn-danger hidden" onclick="logout()">خروج</button>
-    </div>
-  </div>
+  <!-- FLOATING TOAST NOTIFICATIONS -->
+  <div id="toastStack" class="toast-stack"></div>
 
-  <!-- LOGIN VIEW -->
-  <div id="loginBox" class="card">
-    <h3 style="margin-top:0;color:var(--gold);text-align:center;">ورود به پنل مدیریت SeyyedVPN</h3>
-    <label>نام کاربری ادمین</label>
-    <input id="admUser" placeholder="seyyed">
-    <label>رمز عبور</label>
-    <input id="admPass" type="password" placeholder="••••••••" onkeydown="if(event.key==='Enter')doAdminLogin()">
-    <button class="btn" style="width:100%;margin-top:18px;" onclick="doAdminLogin()">ورود به داشبورد</button>
-  </div>
-
-  <!-- MAIN ADMIN DASHBOARD -->
-  <div id="mainApp" class="container hidden">
-    <div class="stats-grid">
-      <div class="stat-box"><div class="stat-label">کاربران متصل به اپ</div><div id="stAccounts" class="stat-val">0</div></div>
-      <div class="stat-box"><div class="stat-label">دستگاه‌های ثبت‌شده (ویندوز / اندروید)</div><div id="stDevices" class="stat-val">0</div></div>
-      <div class="stat-box"><div class="stat-label">آنلاین لحظه‌ای اپ / نسخه قدیمی</div><div id="stAppLiveVer" class="stat-val">0 / 0</div></div>
-      <div class="stat-box"><div class="stat-label">کل کاربران / آنلاین PasarGuard</div><div id="stPgTotal" class="stat-val">—</div></div>
-    </div>
-
-    <div class="tabs">
-      <button class="tab-btn active" onclick="showTab('usersTab', this)">👥 کاربران و لینک‌های اختصاصی</button>
-      <button class="tab-btn" onclick="showTab('devicesTab', this)">📱 مانیتورینگ دستگاه‌ها و نسخه اپ</button>
-      <button class="tab-btn" onclick="showTab('serversTab', this); loadServersCatalog();">🌍 مدیریت نام و پرچم سرورها</button>
-      <button class="tab-btn" onclick="showTab('pgTab', this)">🔍 جستجوی PasarGuard و ساخت اکانت</button>
-      <button class="tab-btn" onclick="showTab('updatesTab', this)">🚀 آپدیت درون‌برنامه‌ای (اجباری/اختیاری)</button>
-      <button class="tab-btn" onclick="showTab('annTab', this)">🔔 ارسال نوتیفیکیشن و اطلاعیه</button>
-    </div>
-
-    <!-- TAB 1: REGISTERED USERS -->
-    <div id="usersTab" class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h3 style="margin:0;color:var(--gold)">لیست حساب‌های اپلیکیشن، دستگاه‌ها و لینک‌های اختصاصی</h3>
-        <button class="btn btn-sm btn-outline" onclick="loadOverview()">↻ بروزرسانی</button>
-      </div>
-      <div style="overflow-x:auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>یوزر PasarGuard</th>
-              <th>یوزرنیم اپلیکیشن</th>
-              <th>کد / لینک اختصاصی ورود</th>
-              <th style="min-width:270px;">دستگاه‌های ثبت‌شده و نسخه اپ</th>
-              <th>وضعیت</th>
-              <th>عملیات</th>
-            </tr>
-          </thead>
-          <tbody id="accountsTbody"></tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- TAB 1.5: FULL DEVICE TELEMETRY & APP VERSION EXPLORER -->
-    <div id="devicesTab" class="card hidden">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
+  <!-- ==================== LOGIN SCREEN ==================== -->
+  <div id="loginShell" class="login-shell">
+    <div id="loginBox" class="login-card">
+      <div class="login-brand">
+        <img src="/static/logo_192.png" onerror="this.style.display='none'" alt="SeyyedVPN">
         <div>
-          <h3 style="margin:0;color:var(--gold)">📱 مانیتورینگ کامل دستگاه‌ها، مدل گوشی/سیستم، کد دیوایس و نسخه اپلیکیشن</h3>
-          <p style="margin:6px 0 0;font-size:12.5px;color:var(--platinum);opacity:.85;">
-            هر دستگاه یک <b>کد اختصاصی سخت‌افزاری</b> دارد؛ اگر کد دیوایس کاربری در این لیست باشد، حتی در صورت پر بودن سقف دستگاه‌ها بدون خطای محدودیت وارد می‌شود.
-          </p>
-        </div>
-        <button class="btn btn-sm btn-outline" onclick="loadOverview()">↻ بروزرسانی زنده</button>
-      </div>
-
-      <div class="filter-row">
-        <input id="devSearchInput" style="max-width:320px;margin-top:0;" placeholder="جستجوی نام کاربر، مدل گوشی، نسخه یا کد SVPN..." oninput="renderAllDevicesTable()">
-        <button type="button" class="flt-chip active" onclick="setDevFilter('all', this)">همه دستگاه‌ها</button>
-        <button type="button" class="flt-chip" onclick="setDevFilter('online', this)">🟢 آنلاین الان</button>
-        <button type="button" class="flt-chip" onclick="setDevFilter('outdated', this)">⚠ نسخه قدیمی اپ</button>
-        <button type="button" class="flt-chip" onclick="setDevFilter('android', this)">📱 اندروید</button>
-        <button type="button" class="flt-chip" onclick="setDevFilter('windows', this)">💻 ویندوز</button>
-      </div>
-
-      <div style="overflow-x:auto;">
-        <table>
-          <thead>
-            <tr>
-              <th>کاربر اپ / PasarGuard</th>
-              <th>پلتفرم و مدل دقیق گوشی / سیستم</th>
-              <th>کد اختصاصی دیوایس</th>
-              <th>نسخه اپلیکیشن</th>
-              <th>وضعیت و آخرین اتصال</th>
-              <th>عملیات</th>
-            </tr>
-          </thead>
-          <tbody id="allDevicesTbody"></tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- TAB 2: SEARCH PASARGUARD & GENERATE DEDICATED ACCESS -->
-    <div id="pgTab" class="card hidden">
-      <h3 style="margin-top:0;color:var(--gold)">جستجوی زنده در PasarGuard و صدور لینک اختصاصی / رمز ورود</h3>
-      <div style="display:flex;gap:10px;margin-bottom:16px;">
-        <input id="pgSearchInput" placeholder="نام کاربری پاسارگارد را جستجو کنید..." onkeydown="if(event.key==='Enter')searchPg()">
-        <button class="btn" style="margin-top:5px;white-space:nowrap;" onclick="searchPg()">🔍 جستجو</button>
-      </div>
-      <div style="overflow-x:auto;margin-bottom:20px;">
-        <table>
-          <thead><tr><th>یوزر PasarGuard</th><th>وضعیت</th><th>مصرف / حجم کل</th><th>عملیات</th></tr></thead>
-          <tbody id="pgResultsTbody"></tbody>
-        </table>
-      </div>
-
-      <div class="card" style="background:var(--surface-2);">
-        <h4 style="margin-top:0;color:var(--gold)">فرم ساخت / ویرایش دسترسی اپلیکیشن برای کاربر</h4>
-        <div class="grid-2">
-          <div>
-            <label>نام کاربری دقیق در PasarGuard *</label>
-            <input id="fPgUser" placeholder="مثلاً 18911">
-          </div>
-          <div>
-            <label>حداکثر تعداد دستگاه هم‌زمان</label>
-            <input id="fMaxDev" type="number" value="3">
-          </div>
-          <div>
-            <label>حداکثر کاربران زیرمجموعه مجاز (که این کاربر بتواند داخل اپ بسازد)</label>
-            <input id="fMaxSubUsers" type="number" value="3">
-          </div>
-          <div>
-            <label>نام کاربری ورود به اپ (اختیاری - خالی بماند کاربر خودش می‌سازد)</label>
-            <input id="fAppUser" placeholder="اختیاری">
-          </div>
-          <div>
-            <label>رمز عبور ورود به اپ (اختیاری - خالی بماند کاربر بار اول می‌سازد)</label>
-            <input id="fAppPass" placeholder="اختیاری">
-          </div>
-        </div>
-        <label style="display:flex;align-items:center;gap:8px;margin-top:14px;cursor:pointer;">
-          <input id="fAllowDirect" type="checkbox" style="width:18px;margin:0;" checked>
-          اجازه ورود مستقیم با کد/لینک اختصاصی بدون نیاز به ساخت رمز توسط کاربر
-        </label>
-        <button class="btn" style="margin-top:16px;" onclick="createOrUpdateAccount()">✨ ساخت لینک اختصاصی و ذخیره در دیتابیس</button>
-        <div id="createdLinkResult" style="margin-top:14px;"></div>
-      </div>
-    </div>
-
-    <!-- TAB 3: IN-APP UPDATES -->
-    <div id="updatesTab" class="card hidden">
-      <h3 style="margin-top:0;color:var(--gold)">انتشار آپدیت جدید درون‌برنامه‌ای (ویندوز و اندروید)</h3>
-      <div class="grid-2">
-        <div>
-          <label>پلتفرم هدف</label>
-          <select id="upPlatform">
-            <option value="android">اندروید (Android APK)</option>
-            <option value="windows">ویندوز (Windows EXE)</option>
-          </select>
-        </div>
-        <div>
-          <label>نوع آپدیت</label>
-          <select id="upForce">
-            <option value="false">اختیاری (نمایش نوتیف + دکمه بعداً)</option>
-            <option value="true">اجباری (قفل برنامه تا زمان نصب آپدیت!)</option>
-          </select>
-        </div>
-        <div>
-          <label>نام نسخه (مثلاً 2.1.0)</label>
-          <input id="upVerName" placeholder="2.1.0">
-        </div>
-        <div>
-          <label>کد عددی نسخه (بزرگ‌تر از 200، مثلاً 210)</label>
-          <input id="upVerCode" type="number" placeholder="210">
-        </div>
-        <div>
-          <label>آپلود مستقیم فایل نصبی (.apk یا .exe) روی همین سرور (تشخیص خودکار نسخه)</label>
-          <input id="upFile" type="file" onchange="autoDetectReleaseMeta(this)">
-        </div>
-        <div>
-          <label>یا لینک دانلود مستقیم خارجی (اختیاری)</label>
-          <input id="upExtUrl" placeholder="https://...">
-        </div>
-        <div>
-          <label>توضیحات تغییرات (فارسی)</label>
-          <textarea id="upLogFa" rows="3" placeholder="بهبود سرعت اتصال و رفع باگ‌ها"></textarea>
-        </div>
-        <div>
-          <label>Changelog (English)</label>
-          <textarea id="upLogEn" rows="3" placeholder="Faster connection and stability improvements"></textarea>
-        </div>
-      </div>
-      <button class="btn" style="margin-top:14px;" onclick="publishRelease()">🚀 انتشار آپدیت و ارسال نوتیف به اپ‌ها</button>
-
-      <h4 style="color:var(--gold);margin-top:26px;">نسخه‌های منتشرشده</h4>
-      <table>
-        <thead><tr><th>پلتفرم</th><th>نسخه</th><th>نوع</th><th>لینک فایل</th><th>حذف</th></tr></thead>
-        <tbody id="releasesTbody"></tbody>
-      </table>
-    </div>
-
-    <!-- TAB 4: ANNOUNCEMENTS -->
-    <div id="annTab" class="card hidden">
-      <h3 style="margin-top:0;color:var(--gold)">ارسال اطلاعیه / نوتیفیکیشن داخل برنامه</h3>
-      <div class="grid-2">
-        <div>
-          <label>عنوان اطلاعیه (فارسی)</label>
-          <input id="anTitleFa" placeholder="سرورهای جدید VIP اضافه شد">
-        </div>
-        <div>
-          <label>Title (English)</label>
-          <input id="anTitleEn" placeholder="New VIP Servers Added">
-        </div>
-        <div>
-          <label>متن پیام (فارسی)</label>
-          <textarea id="anBodyFa" rows="3"></textarea>
-        </div>
-        <div>
-          <label>Message (English)</label>
-          <textarea id="anBodyEn" rows="3"></textarea>
-        </div>
-      </div>
-      <button class="btn" style="margin-top:14px;" onclick="publishAnn()">🔔 ارسال اطلاعیه</button>
-
-      <h4 style="color:var(--gold);margin-top:24px;">اطلاعیه‌های فعال</h4>
-      <table>
-        <thead><tr><th>عنوان</th><th>متن</th><th>حذف</th></tr></thead>
-        <tbody id="annTbody"></tbody>
-      </table>
-    </div>
-
-    <!-- TAB 5: SERVER NAMING & COUNTRY FLAGS STUDIO -->
-    <div id="serversTab" class="card hidden">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
-        <div>
-          <h3 style="margin:0;color:var(--gold)">🌍 مدیریت نام نمایشی، پرچم کشور و ترتیب سرورها در اپلیکیشن</h3>
-          <p style="margin:6px 0 0;font-size:12.5px;color:var(--platinum);opacity:.85;">
-            سرورهای PasarGuard اینجا بارگذاری می‌شوند. پرچم کشور و نام دلخواه هر سرور را انتخاب و ذخیره کنید تا به‌صورت خودکار در اپلیکیشن ویندوز و اندروید همه کاربران اعمال شود.
-          </p>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button id="btnSyncPgSrv" class="btn btn-sm btn-outline" onclick="syncServersFromPg()">↻ دریافت سرورها از PasarGuard</button>
-          <button class="btn btn-sm btn-outline" onclick="autoFillNamesFromFlags()">🪄 نام‌گذاری خودکار از روی پرچم</button>
-          <button id="btnSaveSrv" class="btn btn-sm" onclick="saveAllServers()">💾 ذخیره تغییرات و اعمال در اپ</button>
+          <div class="login-brand-title">SEYYED<span>VPN</span></div>
+          <div class="login-brand-sub">پنل مدیریت مرکزی کاربران، سرورها و آپدیت OTA</div>
         </div>
       </div>
 
-      <div id="srvToast" class="toast-ok hidden"></div>
-
-      <div style="overflow-x:auto;">
-        <table>
-          <thead>
-            <tr>
-              <th style="width:76px;">ترتیب</th>
-              <th style="min-width:220px;">سرور اصلی در PasarGuard</th>
-              <th style="min-width:230px;">پرچم و کشور نمایشی</th>
-              <th style="min-width:190px;">نام سرور در برنامه (فارسی)</th>
-              <th style="min-width:170px;">نام انگلیسی (اختیاری)</th>
-              <th style="width:80px;text-align:center;">فعال</th>
-              <th style="width:60px;text-align:center;">حذف</th>
-            </tr>
-          </thead>
-          <tbody id="serversTbody">
-            <tr><td colspan="7" style="text-align:center;padding:24px;opacity:.75;">در حال بارگذاری لیست سرورها...</td></tr>
-          </tbody>
-        </table>
+      <div class="field-group" style="margin-bottom:14px;">
+        <label for="admUser">نام کاربری مدیر</label>
+        <input id="admUser" class="ltr" placeholder="seyyed" autocomplete="username">
       </div>
 
-      <div style="display:flex;justify-content:flex-end;margin-top:16px;">
-        <button class="btn" onclick="saveAllServers()">💾 ذخیره همه تغییرات و بروزرسانی خودکار اپلیکیشن‌ها</button>
+      <div class="field-group" style="margin-bottom:20px;">
+        <label for="admPass">رمز عبور</label>
+        <input id="admPass" class="ltr" type="password" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')doAdminLogin()">
       </div>
+
+      <button class="btn" style="width:100%;height:42px;" onclick="doAdminLogin()">ورود به پنل مدیریت</button>
+      <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:10px;" onclick="toggleTheme()">🌓 تغییر تم روشن / تیره</button>
     </div>
   </div>
 
-  <!-- ACCOUNT DEVICES MANAGEMENT & MANUAL CODE WHITELIST MODAL -->
+  <!-- ==================== MAIN ADMIN APP SHELL ==================== -->
+  <div id="mainApp" class="app-shell hidden">
+    <div id="drawerBackdrop" class="drawer-backdrop" onclick="closeMobileMenu()"></div>
+
+    <!-- RIGHT NAVIGATION SIDEBAR -->
+    <aside id="sidebarNav" class="sidebar">
+      <div class="sb-brand">
+        <img src="/static/logo_192.png" onerror="this.style.display='none'" alt="Logo">
+        <div>
+          <div class="sb-brand-name">SEYYED<span>VPN</span></div>
+          <div class="sb-brand-sub"><span class="dot-online"></span> کنسول مدیریت سرور</div>
+        </div>
+      </div>
+
+      <div class="sb-section-label">بخش‌های مدیریتی</div>
+      <nav class="nav-list">
+        <button type="button" class="nav-btn active" data-tab="usersTab" onclick="showTab('usersTab', this)">
+          <span class="nav-btn-label"><span class="nav-icon">👥</span><span>حساب‌ها و زیرمجموعه‌ها</span></span>
+          <span id="navCntUsers" class="nav-count">0</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="devicesTab" onclick="showTab('devicesTab', this)">
+          <span class="nav-btn-label"><span class="nav-icon">📱</span><span>مانیتورینگ دستگاه‌ها</span></span>
+          <span id="navCntDevices" class="nav-count">0</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="serversTab" onclick="showTab('serversTab', this); loadServersCatalog();">
+          <span class="nav-btn-label"><span class="nav-icon">🌍</span><span>نام و پرچم سرورها</span></span>
+          <span id="navCntServers" class="nav-count">—</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="pgTab" onclick="showTab('pgTab', this)">
+          <span class="nav-btn-label"><span class="nav-icon">🔍</span><span>جستجو و صدور دسترسی</span></span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="updatesTab" onclick="showTab('updatesTab', this)">
+          <span class="nav-btn-label"><span class="nav-icon">🚀</span><span>آپدیت درون‌برنامه‌ای OTA</span></span>
+          <span id="navCntReleases" class="nav-count">0</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="annTab" onclick="showTab('annTab', this)">
+          <span class="nav-btn-label"><span class="nav-icon">🔔</span><span>نوتیفیکیشن و اطلاعیه</span></span>
+          <span id="navCntAnn" class="nav-count">0</span>
+        </button>
+      </nav>
+
+      <div class="sb-footer">
+        <button type="button" class="btn btn-ghost btn-sm" style="width:100%;" onclick="loadOverview(true)">↻ همگام‌سازی زنده اطلاعات</button>
+        <div class="sb-footer-row">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="toggleTheme()">🌓 تم</button>
+          <button id="logoutBtn" type="button" class="btn btn-danger-soft btn-sm" onclick="logout()">⎋ خروج</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT WORKSPACE -->
+    <main class="workspace">
+      <!-- MOBILE HEADER -->
+      <div class="mobile-topbar">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="openMobileMenu()">☰ منوی مدیریت</button>
+        <div style="font-weight:900;font-size:15px;">SEYYED<span style="color:var(--accent);">VPN</span></div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="loadOverview(true)">↻</button>
+      </div>
+
+      <div class="workspace-inner">
+        <div class="page-header">
+          <div>
+            <h1 id="activePageHeading" class="page-title">حساب‌های اپلیکیشن، لینک‌های اختصاصی و زیرمجموعه‌ها</h1>
+            <p class="page-sub">مدیریت یکپارچه کاربران ویندوز و اندروید، سهمیه زیرمجموعه‌ها، کد سخت‌افزاری دستگاه‌ها و آپدیت مستقیم</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="latestRelPill" class="badge bg-neutral mono">WIN: — | AND: —</span>
+            <button type="button" class="btn btn-outline btn-sm" onclick="loadOverview(true)">↻ بروزرسانی</button>
+          </div>
+        </div>
+
+        <!-- TOP 4 KPI CARDS -->
+        <div class="stats-grid">
+          <div class="stat-card" style="--stat-accent: var(--accent);">
+            <div class="stat-head"><span>کل حساب‌های اپلیکیشن</span><span>👥</span></div>
+            <div id="stAccounts" class="stat-val">0</div>
+            <div id="stAccountsSub" class="stat-foot">ادمین لینک و زیرمجموعه‌ها</div>
+          </div>
+
+          <div class="stat-card" style="--stat-accent: var(--info);">
+            <div class="stat-head"><span>دستگاه‌های ثبت‌شده</span><span>💻📱</span></div>
+            <div id="stDevices" class="stat-val">0</div>
+            <div id="stDevicesSub" class="stat-foot">ویندوز: 0 • اندروید: 0</div>
+          </div>
+
+          <div class="stat-card" style="--stat-accent: var(--ok);">
+            <div class="stat-head"><span>وضعیت آنلاین و نسخه اپ</span><span>🟢</span></div>
+            <div id="stAppLiveVer" class="stat-val">0 آنلاین</div>
+            <div id="stOutdatedSub" class="stat-foot">نسخه قدیمی: 0 دستگاه</div>
+          </div>
+
+          <div class="stat-card" style="--stat-accent: #14b8a6;">
+            <div class="stat-head"><span>پنل اصلی PasarGuard</span><span>⚡</span></div>
+            <div id="stPgTotal" class="stat-val">—</div>
+            <div class="stat-foot">کل کاربران / آنلاین در پنل</div>
+          </div>
+        </div>
+
+        <!-- ==================== TAB 1: ACCOUNTS & SUB-USERS ==================== -->
+        <section id="usersTab" class="panel-card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">👥 لیست حساب‌های اپلیکیشن و زیرمجموعه‌ها</h2>
+              <p class="section-desc">ادمین‌های اصلی لینک می‌توانند تا سقف تعیین‌شده توسط شما کاربر زیرمجموعه (تک‌دیوایسی با حجم مجزا) بسازند.</p>
+            </div>
+            <button type="button" class="btn btn-sm" onclick="jumpToCreateAccount()">➕ صدور دسترسی جدید</button>
+          </div>
+
+          <div class="toolbar-row">
+            <div class="search-box">
+              <span class="search-box-icon">🔍</span>
+              <input id="accSearchInput" placeholder="جستجوی یوزر اپ، یوزر PasarGuard یا کد ورود..." oninput="renderAccountsTable()">
+            </div>
+            <div class="chip-group">
+              <button type="button" class="flt-chip active" data-acc-flt="all" onclick="setAccFilter('all', this)">همه حساب‌ها</button>
+              <button type="button" class="flt-chip" data-acc-flt="owners" onclick="setAccFilter('owners', this)">👑 ادمین‌های لینک</button>
+              <button type="button" class="flt-chip" data-acc-flt="subs" onclick="setAccFilter('subs', this)">👤 زیرمجموعه‌ها</button>
+              <button type="button" class="flt-chip" data-acc-flt="online" onclick="setAccFilter('online', this)">🟢 آنلاین الان</button>
+              <button type="button" class="flt-chip" data-acc-flt="blocked" onclick="setAccFilter('blocked', this)">⛔ مسدود</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>حساب کاربری و نقش</th>
+                  <th>یوزرنیم ورود به اپ</th>
+                  <th>کد اختصاصی / سهمیه زیرمجموعه</th>
+                  <th>دستگاه‌های متصل و نسخه اپ</th>
+                  <th>وضعیت</th>
+                  <th>مدیریت سریع</th>
+                </tr>
+              </thead>
+              <tbody id="accountsTbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 2: DEVICE TELEMETRY & APP VERSIONS ==================== -->
+        <section id="devicesTab" class="panel-card hidden">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">📱 مانیتورینگ دستگاه‌ها، مدل گوشی/سیستم و نسخه اپلیکیشن</h2>
+              <p class="section-desc">هر دستگاه یک کد سخت‌افزاری دائمی (<span class="mono">SVPN-WIN-...</span> یا <span class="mono">SVPN-AND-...</span>) دارد؛ دستگاه‌های موجود در این لیست هنگام ورود مجدد با خطای سقف دیوایس مواجه نمی‌شوند.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="loadOverview(true)">↻ بروزرسانی زنده</button>
+          </div>
+
+          <div class="toolbar-row">
+            <div class="search-box">
+              <span class="search-box-icon">🔍</span>
+              <input id="devSearchInput" placeholder="جستجوی کاربر، مدل گوشی، سیستم‌عامل، IP یا کد SVPN..." oninput="renderAllDevicesTable()">
+            </div>
+            <div class="chip-group">
+              <button type="button" class="flt-chip active" data-dev-flt="all" onclick="setDevFilter('all', this)">همه دستگاه‌ها</button>
+              <button type="button" class="flt-chip" data-dev-flt="online" onclick="setDevFilter('online', this)">🟢 آنلاین الان</button>
+              <button type="button" class="flt-chip" data-dev-flt="outdated" onclick="setDevFilter('outdated', this)">⚠ نسخه قدیمی</button>
+              <button type="button" class="flt-chip" data-dev-flt="android" onclick="setDevFilter('android', this)">📱 اندروید</button>
+              <button type="button" class="flt-chip" data-dev-flt="windows" onclick="setDevFilter('windows', this)">💻 ویندوز</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>کاربر اپ / PasarGuard</th>
+                  <th>مدل دقیق گوشی / سیستم‌عامل</th>
+                  <th>کد سخت‌افزاری دیوایس</th>
+                  <th>نسخه اپلیکیشن</th>
+                  <th>آخرین اتصال و IP</th>
+                  <th>عملیات</th>
+                </tr>
+              </thead>
+              <tbody id="allDevicesTbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 3: SERVER NAMING & FLAGS STUDIO ==================== -->
+        <section id="serversTab" class="panel-card hidden">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">🌍 استودیو نام نمایشی، پرچم کشور و چیدمان سرورها</h2>
+              <p class="section-desc">پرچم کشور و نام دلخواه فارسی/انگلیسی هر سرور را تنظیم و ذخیره کنید تا بلافاصله در اپلیکیشن ویندوز و اندروید همه کاربران اعمال شود.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="btnSyncPgSrv" type="button" class="btn btn-ghost btn-sm" onclick="syncServersFromPg()">↻ دریافت سرورها از PasarGuard</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="autoFillNamesFromFlags()">🪄 نام‌گذاری خودکار از پرچم</button>
+              <button id="btnSaveSrv" type="button" class="btn btn-sm" onclick="saveAllServers()">💾 ذخیره و اعمال در اپ‌ها</button>
+            </div>
+          </div>
+
+          <div id="srvToast" class="sub-panel hidden" style="margin-top:0;margin-bottom:14px;border-color:var(--ok);color:var(--ok);font-weight:700;padding:11px 14px;"></div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:96px;">ترتیب</th>
+                  <th style="min-width:210px;">سرور اصلی در PasarGuard</th>
+                  <th style="min-width:230px;">پرچم و کشور نمایشی</th>
+                  <th style="min-width:185px;">نام نمایشی فارسی</th>
+                  <th style="min-width:175px;">نام نمایشی انگلیسی</th>
+                  <th style="width:80px;text-align:center;">وضعیت</th>
+                  <th style="width:64px;text-align:center;">حذف</th>
+                </tr>
+              </thead>
+              <tbody id="serversTbody">
+                <tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-muted);">در حال بارگذاری لیست سرورها...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+            <button type="button" class="btn" onclick="saveAllServers()">💾 ذخیره همه تغییرات و بروزرسانی خودکار اپلیکیشن‌ها</button>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 4: PASARGUARD SEARCH & CREATE ACCESS ==================== -->
+        <section id="pgTab" class="panel-card hidden">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">🔍 جستجوی PasarGuard و صدور لینک / اکانت اختصاصی</h2>
+              <p class="section-desc">کاربر را در پنل PasarGuard جستجو کنید یا مستقیماً نام کاربری او را وارد نمایید تا کد ورود، سقف دیوایس و سقف زیرمجموعه صادر شود.</p>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:10px;margin-bottom:16px;">
+            <input id="pgSearchInput" style="flex:1;" placeholder="نام کاربری PasarGuard را وارد و جستجو کنید..." onkeydown="if(event.key==='Enter')searchPg()">
+            <button type="button" class="btn" style="height:40px;" onclick="searchPg()">🔍 جستجو در PasarGuard</button>
+          </div>
+
+          <div id="pgSearchWrap" class="table-wrap hidden" style="margin-bottom:20px;">
+            <table style="min-width:620px;">
+              <thead>
+                <tr>
+                  <th>یوزر PasarGuard</th>
+                  <th>وضعیت پنل</th>
+                  <th>مصرف / حجم کل</th>
+                  <th>انتخاب</th>
+                </tr>
+              </thead>
+              <tbody id="pgResultsTbody"></tbody>
+            </table>
+          </div>
+
+          <div class="sub-panel">
+            <h3 style="margin:0 0 14px;font-size:14.5px;font-weight:800;color:var(--accent);">✨ فرم ساخت یا بروزرسانی دسترسی اپلیکیشن</h3>
+            <div class="form-grid-3">
+              <div class="field-group">
+                <label for="fPgUser">نام کاربری دقیق در PasarGuard *</label>
+                <input id="fPgUser" class="ltr" placeholder="مثلاً seyyed_vip">
+              </div>
+              <div class="field-group">
+                <label for="fMaxDev">سقف دستگاه هم‌زمان این کاربر</label>
+                <input id="fMaxDev" class="ltr" type="number" min="1" value="3">
+              </div>
+              <div class="field-group">
+                <label for="fMaxSubUsers">سقف ساخت کاربر زیرمجموعه در اپ</label>
+                <input id="fMaxSubUsers" class="ltr" type="number" min="0" value="3">
+              </div>
+            </div>
+
+            <div class="form-grid-2" style="margin-top:14px;">
+              <div class="field-group">
+                <label for="fAppUser">نام کاربری ورود به اپ (اختیاری — خالی = کاربر می‌سازد)</label>
+                <input id="fAppUser" class="ltr" placeholder="اختیاری">
+              </div>
+              <div class="field-group">
+                <label for="fAppPass">رمز عبور ورود به اپ (اختیاری — خالی = کاربر می‌سازد)</label>
+                <input id="fAppPass" class="ltr" placeholder="اختیاری">
+              </div>
+            </div>
+
+            <label class="check-row">
+              <input id="fAllowDirect" type="checkbox" checked>
+              <span>اجازه ورود مستقیم با کد یا لینک اختصاصی بدون الزام ساخت رمز عبور</span>
+            </label>
+
+            <div style="margin-top:18px;">
+              <button type="button" class="btn" onclick="createOrUpdateAccount()">✨ ذخیره در دیتابیس و صدور لینک اختصاصی</button>
+            </div>
+
+            <div id="createdLinkResult" style="margin-top:14px;"></div>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 5: IN-APP OTA UPDATES ==================== -->
+        <section id="updatesTab" class="panel-card hidden">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">🚀 مدیریت آپدیت درون‌برنامه‌ای (Direct OTA)</h2>
+              <p class="section-desc">انتشار نسخه جدید برای ویندوز و اندروید به صورت اختیاری یا اجباری؛ هنگام انتخاب فایل نصبی، شماره و کد نسخه خودکار تشخیص داده می‌شود.</p>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label for="upPlatform">پلتفرم هدف</label>
+              <select id="upPlatform">
+                <option value="android">📱 اندروید (Android APK)</option>
+                <option value="windows">💻 ویندوز (Windows EXE)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="upForce">نوع بروزرسانی</label>
+              <select id="upForce">
+                <option value="false">اختیاری (نمایش اعلان + دکمه فعلاً نه)</option>
+                <option value="true">اجباری (الزام نصب برای ادامه کار با اپ)</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="upVerName">نام نسخه (مثلاً 3.5.0)</label>
+              <input id="upVerName" class="ltr" placeholder="3.5.0">
+            </div>
+            <div class="field-group">
+              <label for="upVerCode">کد عددی نسخه (بزرگ‌تر از نسخه فعلی، مثلاً 350)</label>
+              <input id="upVerCode" class="ltr" type="number" placeholder="350">
+            </div>
+            <div class="field-group">
+              <label for="upFile">آپلود مستقیم فایل نصبی (.apk یا .exe)</label>
+              <input id="upFile" type="file" onchange="autoDetectReleaseMeta(this)">
+            </div>
+            <div class="field-group">
+              <label for="upExtUrl">یا لینک مستقیم خارجی (اختیاری)</label>
+              <input id="upExtUrl" class="ltr" placeholder="https://...">
+            </div>
+            <div class="field-group">
+              <label for="upLogFa">توضیحات تغییرات (فارسی)</label>
+              <textarea id="upLogFa" placeholder="بهبود سرعت اتصال و افزودن قابلیت‌های جدید"></textarea>
+            </div>
+            <div class="field-group">
+              <label for="upLogEn">Changelog (English)</label>
+              <textarea id="upLogEn" class="ltr" placeholder="Performance and stability improvements"></textarea>
+            </div>
+          </div>
+
+          <div style="margin-top:16px;">
+            <button id="btnPubRel" type="button" class="btn" onclick="publishRelease()">🚀 انتشار آپدیت و ارسال اعلان به کاربران</button>
+          </div>
+
+          <h3 style="margin:28px 0 12px;font-size:14.5px;font-weight:800;color:var(--text-primary);">📦 آرشیو نسخه‌های منتشرشده</h3>
+          <div class="table-wrap">
+            <table style="min-width:640px;">
+              <thead>
+                <tr>
+                  <th>پلتفرم</th>
+                  <th>نام و کد نسخه</th>
+                  <th>نوع آپدیت</th>
+                  <th>فایل دانلود</th>
+                  <th>عملیات</th>
+                </tr>
+              </thead>
+              <tbody id="releasesTbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- ==================== TAB 6: ANNOUNCEMENTS ==================== -->
+        <section id="annTab" class="panel-card hidden">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">🔔 ارسال اطلاعیه و پیام داخل اپلیکیشن</h2>
+              <p class="section-desc">اطلاعیه‌های فعال در بنر بالای صفحه اصلی اپلیکیشن ویندوز و اندروید به کاربران نمایش داده می‌شوند.</p>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label for="anTitleFa">عنوان اطلاعیه (فارسی)</label>
+              <input id="anTitleFa" placeholder="سرورهای جدید پرسرعت اضافه شد">
+            </div>
+            <div class="field-group">
+              <label for="anTitleEn">Title (English)</label>
+              <input id="anTitleEn" class="ltr" placeholder="New High-Speed Servers Added">
+            </div>
+            <div class="field-group">
+              <label for="anBodyFa">متن پیام (فارسی)</label>
+              <textarea id="anBodyFa" placeholder="متن کامل اطلاعیه برای نمایش به کاربران..."></textarea>
+            </div>
+            <div class="field-group">
+              <label for="anBodyEn">Message (English)</label>
+              <textarea id="anBodyEn" class="ltr" placeholder="Announcement message..."></textarea>
+            </div>
+          </div>
+
+          <div style="margin-top:16px;">
+            <button type="button" class="btn" onclick="publishAnn()">🔔 ثبت و انتشار اطلاعیه</button>
+          </div>
+
+          <h3 style="margin:28px 0 12px;font-size:14.5px;font-weight:800;color:var(--text-primary);">📣 اطلاعیه‌های فعال</h3>
+          <div class="table-wrap">
+            <table style="min-width:580px;">
+              <thead>
+                <tr>
+                  <th>عنوان</th>
+                  <th>متن پیام</th>
+                  <th style="width:90px;">عملیات</th>
+                </tr>
+              </thead>
+              <tbody id="annTbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- ==================== MODAL 1: ACCOUNT DEVICES & WHITELIST ==================== -->
   <div id="accDevicesModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeAccDevicesModal()">
     <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-        <h3 id="modalAccTitle" style="margin:0;color:var(--gold)">📱 مدیریت دستگاه‌های کاربر</h3>
-        <button class="btn btn-sm btn-danger" onclick="closeAccDevicesModal()">✕ بستن</button>
+      <div class="modal-head">
+        <h3 id="modalAccTitle">📱 مدیریت دستگاه‌های کاربر</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeAccDevicesModal()">✕ بستن</button>
       </div>
 
       <div id="modalDevicesList" style="margin-bottom:18px;"></div>
 
-      <div class="card" style="background:var(--surface-2);margin-bottom:0;">
-        <h4 style="margin:0 0 8px;color:var(--gold)">➕ ثبت دستی کد اختصاصی دیوایس (عبور از سقف محدودیت برای این دیوایس)</h4>
-        <p style="margin:0 0 10px;font-size:12px;color:var(--platinum);opacity:.85;">
-          اگر سقف دستگاه‌های کاربر پر است، کد اختصاصی نمایش‌داده‌شده در صفحه ورود برنامه کاربر (مثلاً <code>SVPN-AND-...</code> یا <code>SVPN-WIN-...</code>) را اینجا ثبت کنید تا بدون محدودیت وارد شود.
+      <div class="sub-panel" style="margin-top:0;">
+        <h4 style="margin:0 0 6px;font-size:13.8px;font-weight:800;color:var(--accent);">➕ ثبت دستی کد سخت‌افزاری دیوایس (Whitelist)</h4>
+        <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">
+          کد نمایش‌داده‌شده در برنامه کاربر (مانند <span class="mono">SVPN-AND-...</span> یا <span class="mono">SVPN-WIN-...</span>) را ثبت کنید تا بدون محدودیت سقف وارد شود.
         </p>
-        <div style="display:grid;grid-template-columns:1.3fr 1fr auto auto;gap:8px;align-items:end;">
-          <div>
-            <label style="margin-top:0;">کد اختصاصی دیوایس *</label>
-            <input id="wlDevCode" style="direction:ltr;text-align:left;font-family:monospace;" placeholder="SVPN-AND-XXXXXXXXXX">
+        <div class="wl-grid">
+          <div class="field-group">
+            <label for="wlDevCode">کد سخت‌افزاری دیوایس *</label>
+            <input id="wlDevCode" class="mono" placeholder="SVPN-AND-XXXXXXXXXX">
           </div>
-          <div>
-            <label style="margin-top:0;">توضیح / نام گوشی (اختیاری)</label>
+          <div class="field-group">
+            <label for="wlDevLabel">توضیح / مدل گوشی (اختیاری)</label>
             <input id="wlDevLabel" placeholder="مثلاً گوشی دوم کاربر">
           </div>
-          <div>
-            <label style="margin-top:0;">پلتفرم</label>
+          <div class="field-group">
+            <label for="wlDevPlat">پلتفرم</label>
             <select id="wlDevPlat">
-              <option value="android">اندروید</option>
-              <option value="windows">ویندوز</option>
+              <option value="android">📱 اندروید</option>
+              <option value="windows">💻 ویندوز</option>
             </select>
           </div>
-          <button class="btn" style="height:40px;white-space:nowrap;" onclick="submitManualDeviceCode()">➕ ثبت کد</button>
+          <button type="button" class="btn" style="height:40px;" onclick="submitManualDeviceCode()">➕ ثبت کد</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: EDIT MAX SUB-USERS ==================== -->
+  <div id="maxSubModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeMaxSubModal()">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3>👥 تنظیم سقف کاربران زیرمجموعه</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeMaxSubModal()">✕</button>
+      </div>
+      <p id="maxSubModalDesc" style="margin:0 0 14px;font-size:12.5px;color:var(--text-muted);">
+        حداکثر تعداد کاربران زیرمجموعه‌ای که این ادمین لینک اجازه دارد داخل اپلیکیشن بسازد را مشخص کنید (عدد ۰ = غیرفعال):
+      </p>
+      <div class="field-group" style="margin-bottom:18px;">
+        <label for="maxSubModalInput">تعداد مجاز زیرمجموعه</label>
+        <input id="maxSubModalInput" class="ltr" type="number" min="0" max="100" value="3" onkeydown="if(event.key==='Enter')saveMaxSubModal()">
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn btn-ghost" onclick="closeMaxSubModal()">انصراف</button>
+        <button type="button" class="btn" onclick="saveMaxSubModal()">💾 ذخیره سقف</button>
       </div>
     </div>
   </div>
 
 <script>
+  // Theme persistence
+  if (localStorage.getItem('svpn_adm_theme') === 'light') {
+    document.body.classList.add('light');
+  }
+  function toggleTheme() {
+    document.body.classList.toggle('light');
+    localStorage.setItem('svpn_adm_theme', document.body.classList.contains('light') ? 'light' : 'dark');
+  }
+
+  function showToast(msg, type = 'ok') {
+    const stack = document.getElementById('toastStack');
+    const el = document.createElement('div');
+    el.className = 'toast-item ' + type;
+    el.textContent = msg;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transition = 'opacity 0.2s';
+      setTimeout(() => el.remove(), 220);
+    }, 3600);
+  }
+
+  function openMobileMenu() {
+    document.getElementById('sidebarNav').classList.add('open');
+    document.getElementById('drawerBackdrop').classList.add('open');
+  }
+
+  function closeMobileMenu() {
+    document.getElementById('sidebarNav').classList.remove('open');
+    document.getElementById('drawerBackdrop').classList.remove('open');
+  }
+
   let token = localStorage.getItem('svpn_adm_tok') || '';
+  let allAccountsCache = [];
+  let allDevicesCache = [];
+  let currentAccFilter = 'all';
+  let currentDevFilter = 'all';
+  let activeModalAccId = 0;
+  let editingMaxSubAccId = 0;
+
+  const TAB_TITLES = {
+    usersTab: 'حساب‌های اپلیکیشن، لینک‌های اختصاصی و زیرمجموعه‌ها',
+    devicesTab: 'مانیتورینگ کامل دستگاه‌ها، مدل گوشی/سیستم و نسخه اپ',
+    serversTab: 'استودیو نام‌گذاری، پرچم کشورها و ترتیب سرورها',
+    pgTab: 'جستجوی زنده PasarGuard و صدور لینک اختصاصی',
+    updatesTab: 'مدیریت و انتشار آپدیت درون‌برنامه‌ای (Direct OTA)',
+    annTab: 'ارسال نوتیفیکیشن و اطلاعیه‌های درون‌برنامه‌ای'
+  };
+
   if (token) initDashboard();
 
   async function api(path, opts = {}) {
     opts.headers = opts.headers || {};
     if (token) opts.headers['Authorization'] = 'Bearer ' + token;
-        const res = await fetch(path, opts);
-        if (res.status === 401) { logout(); throw new Error('نشست منقضی شد'); }
+    const res = await fetch(path, opts);
+    if (res.status === 401) {
+      logout();
+      throw new Error('نشست مدیریتی منقضی شد؛ لطفاً مجدداً وارد شوید.');
+    }
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'خطا در عملیات');
+    if (!res.ok) throw new Error(data.detail || 'خطا در اجرای درخواست');
     return data;
   }
 
   async function doAdminLogin() {
     try {
-      const u = document.getElementById('admUser').value;
+      const u = document.getElementById('admUser').value.trim();
       const p = document.getElementById('admPass').value;
       const r = await api('/api/admin/login', {
         method: 'POST',
@@ -474,160 +1723,293 @@
       token = r.token;
       localStorage.setItem('svpn_adm_tok', token);
       initDashboard();
-    } catch (e) { alert(e.message); }
+      showToast('خوش آمدید! پنل مدیریت بارگذاری شد.');
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
   }
 
   function logout() {
     token = '';
     localStorage.removeItem('svpn_adm_tok');
     document.getElementById('mainApp').classList.add('hidden');
-    document.getElementById('logoutBtn').classList.add('hidden');
-    document.getElementById('loginBox').classList.remove('hidden');
+    document.getElementById('loginShell').classList.remove('hidden');
   }
 
   function initDashboard() {
-    document.getElementById('loginBox').classList.add('hidden');
+    document.getElementById('loginShell').classList.add('hidden');
     document.getElementById('mainApp').classList.remove('hidden');
-    document.getElementById('logoutBtn').classList.remove('hidden');
     loadOverview();
   }
 
-  let allAccountsCache = [];
-  let allDevicesCache = [];
-  let currentDevFilter = 'all';
-  let activeModalAccId = 0;
-
   function showTab(id, btn) {
-    ['usersTab','devicesTab','serversTab','pgTab','updatesTab','annTab'].forEach(t => document.getElementById(t).classList.add('hidden'));
+    ['usersTab','devicesTab','serversTab','pgTab','updatesTab','annTab'].forEach(t => {
+      document.getElementById(t).classList.add('hidden');
+    });
     document.getElementById(id).classList.remove('hidden');
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    const targetBtn = btn || document.querySelector(`.nav-btn[data-tab="${id}"]`);
+    if (targetBtn) targetBtn.classList.add('active');
+    document.getElementById('activePageHeading').textContent = TAB_TITLES[id] || 'پنل مدیریت SeyyedVPN';
+    closeMobileMenu();
+  }
+
+  function jumpToCreateAccount() {
+    showTab('pgTab');
+    setTimeout(() => document.getElementById('fPgUser')?.focus(), 80);
+  }
+
+  function escHtml(s) {
+    return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   }
 
   function fmtBytes(b) {
-    if (!b) return '0 GB';
-    return (b / (1024**3)).toFixed(2) + ' GB';
+    if (!b || b <= 0) return '0 GB';
+    const gb = b / (1024 ** 3);
+    if (gb >= 0.1) return gb.toFixed(2).replace(/\.00$/, '') + ' GB';
+    return (b / (1024 ** 2)).toFixed(1) + ' MB';
   }
 
   function fmtAgo(sec, isPending) {
-    if (isPending) return 'منتظر اولین ورود با این کد';
+    if (isPending) return 'منتظر اولین ورود با کد';
     if (sec <= 45) return '🟢 آنلاین همین الان';
     if (sec < 3600) return `${Math.max(1, Math.floor(sec / 60))} دقیقه پیش`;
     if (sec < 86400) return `${Math.floor(sec / 3600)} ساعت پیش`;
     return `${Math.floor(sec / 86400)} روز پیش`;
   }
 
-  function renderVersionBadge(d) {
-    if (d.is_pending_login) {
-      return '<span class="badge bg-warn">کد مجاز (منتظر ورود)</span>';
-    }
-    if (!d.app_version && !d.app_version_code) {
-      return '<span class="badge bg-warn" title="کاربر هنوز به نسخه ۳.۴.۳ بروزرسانی نکرده است">نسخه قدیمی (&lt; 3.4.3)</span>';
-    }
-    const verTxt = `v${escHtml(d.app_version || '?')} (${d.app_version_code || 0})`;
-    if (d.is_latest_version) {
-      return `<span class="badge bg-ok" style="direction:ltr;">✓ ${verTxt}</span>`;
-    }
-    return `<span class="badge bg-warn" style="direction:ltr;" title="آخرین نسخه: v${escHtml(d.latest_version_name)}">⚠ ${verTxt}</span>`;
-  }
-
   function platIcon(p) {
     return String(p || '').toLowerCase() === 'android' ? '📱' : '💻';
   }
 
-  function copyText(txt, msg) {
-    navigator.clipboard.writeText(txt);
-    if (msg) alert(msg);
+  function renderVersionBadge(d) {
+    if (d.is_pending_login) {
+      return '<span class="badge bg-info">کد مجاز ثبت‌شده</span>';
+    }
+    if (!d.app_version && !d.app_version_code) {
+      return '<span class="badge bg-warn" title="قبل از نسخه ۳.۴.۳">قدیمی (&lt;3.4.3)</span>';
+    }
+    const verTxt = `v${escHtml(d.app_version || '?')} (${d.app_version_code || 0})`;
+    if (d.is_latest_version) {
+      return `<span class="badge bg-ok mono">✓ ${verTxt}</span>`;
+    }
+    return `<span class="badge bg-warn mono" title="نسخه جدیدتر منتشر شده: v${escHtml(d.latest_version_name || '')}">⚠ ${verTxt}</span>`;
   }
 
-  async function loadOverview() {
+  function copyText(txt, msg) {
+    if (!txt) return;
+    navigator.clipboard.writeText(txt).then(() => {
+      showToast(msg || 'در کلیپ‌بورد کپی شد!');
+    }).catch(() => {
+      showToast(msg || 'کپی شد');
+    });
+  }
+
+  async function loadOverview(notify = false) {
     try {
       const d = await api('/api/admin/overview');
       allAccountsCache = d.accounts || [];
       allDevicesCache = d.devices || [];
 
-      document.getElementById('stAccounts').textContent = d.stats.accounts;
-      document.getElementById('stDevices').textContent = `${d.stats.devices} (${d.stats.windows_devices}W / ${d.stats.android_devices}A)`;
-      document.getElementById('stAppLiveVer').textContent = `${d.stats.online_devices ?? 0} سبز / ${d.stats.outdated_devices ?? 0} قدیمی`;
-      document.getElementById('stPgTotal').textContent = `${d.pasarguard.total_user ?? '—'} / ${d.pasarguard.online_users ?? '—'}`;
+      const ownersCount = allAccountsCache.filter(a => !a.parent_account_id).length;
+      const subsCount = allAccountsCache.filter(a => Boolean(a.parent_account_id)).length;
 
-      const tb = document.getElementById('accountsTbody');
-      tb.innerHTML = allAccountsCache.map(a => {
-        const devs = a.devices || [];
-        const devHtml = devs.length
-          ? `<div class="dev-mini-list">` + devs.map(dv => `
-              <div class="dev-mini-chip">
-                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-                  <span class="${dv.is_online_now ? 'dot-online' : 'dot-offline'}"></span>
-                  <span>${platIcon(dv.platform)}</span>
-                  <b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:155px;" title="${escHtml(dv.device_model || dv.device_name)} (${escHtml(dv.os_version)})">${escHtml(dv.device_model || dv.device_name || dv.platform)}</b>
-                </div>
-                <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-                  ${renderVersionBadge(dv)}
-                </div>
-              </div>
-            `).join('') + `</div>`
-          : `<div style="font-size:11.5px;opacity:.65;margin-top:3px;">بدون دستگاه فعال</div>`;
+      document.getElementById('stAccounts').textContent = d.stats.accounts ?? allAccountsCache.length;
+      document.getElementById('stAccountsSub').textContent = `👑 ${ownersCount} ادمین لینک  •  👤 ${subsCount} زیرمجموعه`;
+      document.getElementById('stDevices').textContent = d.stats.devices ?? 0;
+      document.getElementById('stDevicesSub').textContent = `💻 ویندوز: ${d.stats.windows_devices ?? 0}  •  📱 اندروید: ${d.stats.android_devices ?? 0}`;
+      document.getElementById('stAppLiveVer').textContent = `${d.stats.online_devices ?? 0} آنلاین`;
+      document.getElementById('stOutdatedSub').textContent = `نسخه قدیمی اپ: ${d.stats.outdated_devices ?? 0} دستگاه`;
+      document.getElementById('stPgTotal').textContent = `${d.pasarguard?.total_user ?? '—'} / ${d.pasarguard?.online_users ?? '—'}`;
 
-        const isSub = Boolean(a.parent_account_id);
-        const roleMetaHtml = isSub
-          ? `<div style="margin-top:4px;"><span class="badge bg-warn">↳ 👤 زیرمجموعهٔ ${escHtml(a.parent_app_username || a.parent_pg_username || '#' + a.parent_account_id)}</span> <span class="badge bg-ok" style="direction:ltr;">${fmtBytes(a.sub_used_bytes)} / ${fmtBytes(a.sub_quota_bytes)}</span></div>`
-          : `<div style="margin-top:4px;"><span class="badge bg-ok">👑 ادمین لینک</span> <span class="badge bg-warn" style="cursor:pointer;" title="کلیک برای تغییر سقف مجاز ساخت زیرمجموعه" onclick="editMaxSubUsers(${a.id}, ${a.max_sub_users ?? 3})">👥 زیرمجموعه: ${a.sub_users_count || 0} / ${a.max_sub_users ?? 3} ✎</span></div>`;
+      document.getElementById('navCntUsers').textContent = allAccountsCache.length;
+      document.getElementById('navCntDevices').textContent = allDevicesCache.length;
+      if (d.stats.servers !== undefined) {
+        document.getElementById('navCntServers').textContent = d.stats.servers;
+      }
+      document.getElementById('navCntReleases').textContent = (d.releases || []).length;
+      document.getElementById('navCntAnn').textContent = (d.announcements || []).length;
 
-        return `
-        <tr style="${isSub ? 'background:rgba(255,255,255,0.025);' : ''}">
-          <td><b>${escHtml(isSub ? (a.parent_pg_username || 'زیرمجموعه') : a.pg_username)}</b>${roleMetaHtml}</td>
-          <td>${a.app_username ? `<b>${escHtml(a.app_username)}</b>` : '<span class="badge bg-warn">ثبت‌نشده</span>'}</td>
-          <td>
-            ${isSub ? '<span style="font-size:11.5px;opacity:.75;">ورود با یوزر/رمز (۱ دیوایس)</span>' : `<span class="code-pill">${escHtml(a.access_code)}</span> <button class="btn btn-sm btn-outline" onclick="copyText('${escHtml(a.dedicated_link)}','لینک اختصاصی کپی شد!')">کپی لینک</button>`}
-          </td>
-          <td>
-            <div style="display:flex;align-items:center;justify-content:space-between;">
-              <span class="badge ${a.active_devices >= (isSub ? 1 : a.max_devices) ? 'bg-warn' : 'bg-ok'}">${a.active_devices} / ${isSub ? 1 : a.max_devices} دستگاه</span>
-              <button class="btn btn-sm btn-outline" style="padding:3px 9px;font-size:11.5px;" onclick="openAccDevicesModal(${a.id})">📱 جزئیات و کدها</button>
-            </div>
-            ${devHtml}
-          </td>
-          <td>${a.is_blocked ? '<span class="badge bg-err">مسدود</span>' : '<span class="badge bg-ok">فعال</span>'}</td>
-          <td style="display:flex;gap:5px;flex-wrap:wrap;">
-            ${!isSub ? `<button class="btn btn-sm btn-outline" onclick="editMaxSubUsers(${a.id}, ${a.max_sub_users ?? 3})">👥 سقف زیرمجموعه</button>` : ''}
-            <button class="btn btn-sm btn-outline" onclick="openAccDevicesModal(${a.id})">📱 دستگاه‌ها</button>
-            <button class="btn btn-sm btn-outline" onclick="resetDevs(${a.id})">ریست همه</button>
-            <button class="btn btn-sm btn-outline" onclick="toggleBlk(${a.id})">${a.is_blocked ? 'رفع مسدودی' : 'مسدود'}</button>
-            <button class="btn btn-sm btn-danger" onclick="delAcc(${a.id})">✕</button>
-          </td>
-        </tr>
-      `;
-      }).join('');
+      const winLatest = d.latest_releases?.windows ? `v${d.latest_releases.windows.version_name}` : '—';
+      const andLatest = d.latest_releases?.android ? `v${d.latest_releases.android.version_name}` : '—';
+      document.getElementById('latestRelPill').textContent = `WIN: ${winLatest}  |  AND: ${andLatest}`;
 
+      renderAccountsTable();
       renderAllDevicesTable();
+
       if (activeModalAccId > 0 && !document.getElementById('accDevicesModal').classList.contains('hidden')) {
         renderAccDevicesModalContent(activeModalAccId);
       }
 
-      document.getElementById('releasesTbody').innerHTML = d.releases.map(r => `
+      const relTb = document.getElementById('releasesTbody');
+      const rels = d.releases || [];
+      relTb.innerHTML = rels.length ? rels.map(r => `
         <tr>
-          <td><b>${escHtml(r.platform.toUpperCase())}</b></td>
-          <td>${escHtml(r.version_name)} (${r.version_code})</td>
+          <td><span class="badge ${r.platform === 'android' ? 'bg-ok' : 'bg-info'}">${r.platform === 'android' ? '📱 ANDROID' : '💻 WINDOWS'}</span></td>
+          <td><b class="mono">v${escHtml(r.version_name)}</b> <span class="badge bg-neutral mono">code ${r.version_code}</span></td>
           <td>${r.is_force ? '<span class="badge bg-err">اجباری</span>' : '<span class="badge bg-ok">اختیاری</span>'}</td>
-          <td><a href="${escHtml(r.download_url)}" target="_blank" style="color:var(--gold)">دانلود فایل</a></td>
-          <td><button class="btn btn-sm btn-danger" onclick="delRel(${r.id})">حذف</button></td>
+          <td><a href="${escHtml(r.download_url)}" target="_blank" style="color:var(--accent);font-weight:700;text-decoration:none;">⬇ دریافت فایل نصبی</a></td>
+          <td><div class="actions-wrap"><button type="button" class="btn btn-xs btn-danger-soft" onclick="delRel(${r.id})">🗑 حذف</button></div></td>
         </tr>
-      `).join('');
+      `).join('') : '<tr><td colspan="5" style="text-align:center;padding:22px;color:var(--text-muted);">هنوز نسخه‌ای ثبت نشده است.</td></tr>';
 
-      document.getElementById('annTbody').innerHTML = d.announcements.map(an => `
+      const annTb = document.getElementById('annTbody');
+      const anns = d.announcements || [];
+      annTb.innerHTML = anns.length ? anns.map(an => `
         <tr>
-          <td><b>${escHtml(an.title_fa)}</b></td>
-          <td>${escHtml(an.body_fa)}</td>
-          <td><button class="btn btn-sm btn-danger" onclick="delAnn(${an.id})">حذف</button></td>
+          <td><b>${escHtml(an.title_fa)}</b>${an.title_en ? `<div style="font-size:11.5px;color:var(--text-muted);" class="ltr">${escHtml(an.title_en)}</div>` : ''}</td>
+          <td style="max-width:460px;">${escHtml(an.body_fa)}</td>
+          <td><div class="actions-wrap"><button type="button" class="btn btn-xs btn-danger-soft" onclick="delAnn(${an.id})">🗑 حذف</button></div></td>
         </tr>
-      `).join('');
-    } catch (e) { console.error(e); }
+      `).join('') : '<tr><td colspan="3" style="text-align:center;padding:22px;color:var(--text-muted);">هیچ اطلاعیه فعالی ثبت نشده است.</td></tr>';
+
+      if (notify) showToast('اطلاعات پنل با موفقیت بروزرسانی شد.');
+    } catch (e) {
+      console.error(e);
+      if (notify) showToast(e.message, 'err');
+    }
+  }
+
+  function setAccFilter(flt, btn) {
+    currentAccFilter = flt;
+    document.querySelectorAll('[data-acc-flt]').forEach(c => c.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    renderAccountsTable();
+  }
+
+  function renderAccountsTable() {
+    const tb = document.getElementById('accountsTbody');
+    if (!tb) return;
+    const q = (document.getElementById('accSearchInput')?.value || '').trim().toLowerCase();
+
+    const filtered = allAccountsCache.filter(a => {
+      const isSub = Boolean(a.parent_account_id);
+      const hasOnline = (a.devices || []).some(dv => dv.is_online_now);
+      if (currentAccFilter === 'owners' && isSub) return false;
+      if (currentAccFilter === 'subs' && !isSub) return false;
+      if (currentAccFilter === 'online' && !hasOnline) return false;
+      if (currentAccFilter === 'blocked' && !a.is_blocked) return false;
+      if (!q) return true;
+      const hay = `${a.app_username||''} ${a.pg_username||''} ${a.parent_app_username||''} ${a.parent_pg_username||''} ${a.access_code||''} ${a.note||''}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (!filtered.length) {
+      tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--text-muted);">حسابی مطابق فیلتر یا جستجوی فعلی یافت نشد.</td></tr>';
+      return;
+    }
+
+    tb.innerHTML = filtered.map(a => {
+      const isSub = Boolean(a.parent_account_id);
+      const devs = a.devices || [];
+      const maxDev = isSub ? 1 : (a.max_devices || 3);
+      const hasOnline = devs.some(dv => dv.is_online_now);
+
+      // Column 1: Identity & Role Hierarchy
+      const titleName = isSub
+        ? escHtml(a.parent_pg_username || 'اشتراک والد')
+        : escHtml(a.pg_username);
+      const roleBadges = isSub
+        ? `<span class="badge bg-info">↳ 👤 زیرمجموعهٔ ${escHtml(a.parent_app_username || a.parent_pg_username || ('#' + a.parent_account_id))}</span>${a.note ? `<span class="badge bg-neutral">${escHtml(a.note)}</span>` : ''}`
+        : `<span class="badge bg-ok">👑 ادمین اصلی لینک</span>`;
+
+      // Column 3: Access Code OR Sub-User Dedicated Quota Progress
+      let col3Html = '';
+      if (isSub) {
+        const usedB = Number(a.sub_used_bytes || 0);
+        const quotaB = Number(a.sub_quota_bytes || 0);
+        const pct = quotaB > 0 ? Math.min(100, Math.round((usedB / quotaB) * 100)) : 0;
+        col3Html = `
+          <div style="display:flex;flex-direction:column;gap:3px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="mono" style="font-size:12px;font-weight:800;color:var(--text-primary);">${fmtBytes(usedB)} / ${fmtBytes(quotaB)}</span>
+              <span class="badge ${pct >= 90 ? 'bg-warn' : 'bg-info'} mono">${pct}%</span>
+            </div>
+            <div class="quota-mini-bar"><div class="quota-mini-fill" style="width:${pct}%;${pct >= 90 ? 'background:var(--warn);' : ''}"></div></div>
+            <span style="font-size:11px;color:var(--text-muted);">قفل تک‌دیوایسی فعال</span>
+          </div>
+        `;
+      } else {
+        const subCnt = a.sub_users_count || 0;
+        const maxSub = a.max_sub_users ?? 3;
+        col3Html = `
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="code-pill" title="کلیک برای کپی کد ورود" onclick="copyText('${escHtml(a.access_code)}','کد اختصاصی کپی شد!')">📋 ${escHtml(a.access_code)}</span>
+              <button type="button" class="btn btn-xs btn-ghost" onclick="copyText('${escHtml(a.dedicated_link)}','لینک اختصاصی ورود کپی شد!')">🔗 لینک</button>
+            </div>
+            <span class="badge bg-warn" style="cursor:pointer;" title="کلیک برای ویرایش سقف زیرمجموعه" onclick="openMaxSubModal(${a.id}, ${maxSub}, '${escHtml(a.app_username || a.pg_username)}')">
+              👥 زیرمجموعه‌ها: ${subCnt} از ${maxSub} ✎
+            </span>
+          </div>
+        `;
+      }
+
+      // Column 4: Compact Non-Overlapping Device Stack (shows up to 2 inline + modal button)
+      const shownDevs = devs.slice(0, 2);
+      const extraCount = Math.max(0, devs.length - 2);
+      const devPillsHtml = shownDevs.length
+        ? `<div class="dev-pills-row">` + shownDevs.map(dv => `
+            <div class="dev-mini-chip">
+              <div class="dev-mini-name">
+                <span class="${dv.is_online_now ? 'dot-online' : 'dot-offline'}"></span>
+                <span>${platIcon(dv.platform)}</span>
+                <span class="model-txt" title="${escHtml(dv.device_model || dv.device_name)} (${escHtml(dv.os_version || '')})">${escHtml(dv.device_model || dv.device_name || dv.platform)}</span>
+              </div>
+              ${renderVersionBadge(dv)}
+            </div>
+          `).join('') + (extraCount > 0 ? `<div style="font-size:11px;color:var(--accent);cursor:pointer;font-weight:700;" onclick="openAccDevicesModal(${a.id})">+ ${extraCount} دستگاه دیگر (مشاهده همه)</div>` : '') + `</div>`
+        : `<div style="font-size:11.5px;color:var(--text-muted);">بدون دستگاه ثبت‌شده</div>`;
+
+      const rowClasses = [isSub ? 'row-subuser' : '', a.is_blocked ? 'row-blocked' : ''].filter(Boolean).join(' ');
+
+      return `
+        <tr class="${rowClasses}">
+          <td>
+            <div class="user-cell">
+              <div class="user-primary">
+                ${hasOnline ? '<span class="dot-online" title="آنلاین"></span>' : ''}
+                <span>${titleName}</span>
+              </div>
+              <div class="user-meta-row">${roleBadges}</div>
+            </div>
+          </td>
+          <td>
+            ${a.app_username
+              ? `<span class="mono" style="font-weight:800;font-size:13.2px;color:var(--text-primary);">@${escHtml(a.app_username)}</span>`
+              : '<span class="badge bg-neutral">ثبت‌نشده</span>'}
+          </td>
+          <td>${col3Html}</td>
+          <td>
+            <div class="dev-stack">
+              <div class="dev-summary-line">
+                <span class="badge ${a.active_devices >= maxDev ? 'bg-warn' : 'bg-ok'}">${a.active_devices} / ${maxDev} دستگاه</span>
+                <button type="button" class="btn btn-xs btn-ghost" onclick="openAccDevicesModal(${a.id})">📱 مدیریت و کدها</button>
+              </div>
+              ${devPillsHtml}
+            </div>
+          </td>
+          <td>
+            ${a.is_blocked
+              ? '<span class="badge bg-err">⛔ مسدود</span>'
+              : '<span class="badge bg-ok">✓ فعال</span>'}
+          </td>
+          <td>
+            <div class="actions-wrap">
+              ${!isSub ? `<button type="button" class="btn btn-xs btn-ghost" title="تنظیم سقف کاربران زیرمجموعه" onclick="openMaxSubModal(${a.id}, ${a.max_sub_users ?? 3}, '${escHtml(a.app_username || a.pg_username)}')">👥 سقف</button>` : ''}
+              <button type="button" class="btn btn-xs btn-ghost" title="پاک‌سازی همه دستگاه‌های فعال این حساب" onclick="resetDevs(${a.id})">↺ ریست دیوایس</button>
+              <button type="button" class="btn btn-xs ${a.is_blocked ? 'btn-ok-soft' : 'btn-ghost'}" onclick="toggleBlk(${a.id})">${a.is_blocked ? '▶ رفع مسدودی' : '⏸ مسدود'}</button>
+              <button type="button" class="btn btn-xs btn-danger-soft" title="حذف کامل حساب" onclick="delAcc(${a.id})">🗑</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('');
   }
 
   function setDevFilter(flt, btn) {
     currentDevFilter = flt;
-    document.querySelectorAll('.flt-chip').forEach(c => c.classList.remove('active'));
+    document.querySelectorAll('[data-dev-flt]').forEach(c => c.classList.remove('active'));
     if (btn) btn.classList.add('active');
     renderAllDevicesTable();
   }
@@ -647,35 +2029,38 @@
     });
 
     if (!filtered.length) {
-      tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:22px;opacity:.75;">دستگاهی مطابق فیلتر انتخابی یافت نشد.</td></tr>';
+      tb.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--text-muted);">دستگاهی مطابق فیلتر انتخاب‌شده یافت نشد.</td></tr>';
       return;
     }
 
     tb.innerHTML = filtered.map(dv => `
       <tr>
         <td>
-          <b>${escHtml(dv.app_username || dv.pg_username)}</b>
-          <div style="font-size:11.5px;opacity:.75;">PG: ${escHtml(dv.pg_username)}</div>
+          <div style="font-weight:800;color:var(--text-primary);">${escHtml(dv.app_username || dv.pg_username)}</div>
+          <div class="mono" style="font-size:11.3px;color:var(--text-muted);">PG: ${escHtml(dv.pg_username)}</div>
         </td>
         <td>
-          <div><b>${platIcon(dv.platform)} ${escHtml(dv.device_model || dv.device_name || dv.platform)}</b></div>
-          <div style="font-size:11.5px;opacity:.78;direction:ltr;text-align:right;">${escHtml(dv.os_version || (dv.platform === 'android' ? 'Android' : 'Windows'))}</div>
+          <div style="font-weight:700;color:var(--text-primary);">${platIcon(dv.platform)} ${escHtml(dv.device_model || dv.device_name || dv.platform)}</div>
+          <div class="ltr" style="font-size:11.3px;color:var(--text-muted);text-align:right;">${escHtml(dv.os_version || (dv.platform === 'android' ? 'Android' : 'Windows'))}</div>
         </td>
         <td>
-          <span class="code-pill" style="cursor:pointer;" title="کلیک برای کپی کد دیوایس" onclick="copyText('${escHtml(dv.device_code)}','کد اختصاصی دیوایس کپی شد!')">${escHtml(dv.device_code || '—')}</span>
+          <span class="code-pill" title="کلیک برای کپی کد سخت‌افزاری" onclick="copyText('${escHtml(dv.device_code)}','کد سخت‌افزاری دیوایس کپی شد!')">📋 ${escHtml(dv.device_code || '—')}</span>
         </td>
         <td>${renderVersionBadge(dv)}</td>
         <td>
           <div style="font-size:12px;font-weight:700;">${fmtAgo(dv.seconds_ago, dv.is_pending_login)}</div>
-          ${dv.last_ip ? `<div style="font-size:11px;opacity:.75;font-family:monospace;direction:ltr;text-align:right;">IP: ${escHtml(dv.last_ip)}</div>` : ''}
+          ${dv.last_ip ? `<div class="mono" style="font-size:11.2px;color:var(--text-muted);text-align:right;">IP: ${escHtml(dv.last_ip)}</div>` : ''}
         </td>
         <td>
-          <button class="btn btn-sm btn-danger" onclick="removeSingleDevice(${dv.id})">🗑 حذف دیوایس</button>
+          <div class="actions-wrap">
+            <button type="button" class="btn btn-xs btn-danger-soft" onclick="removeSingleDevice(${dv.id})">🗑 حذف دیوایس</button>
+          </div>
         </td>
       </tr>
     `).join('');
   }
 
+  // ==================== MODALS: ACCOUNT DEVICES & SUB-USER CAP ====================
   function openAccDevicesModal(accId) {
     activeModalAccId = accId;
     renderAccDevicesModalContent(accId);
@@ -690,51 +2075,56 @@
   function renderAccDevicesModalContent(accId) {
     const acc = allAccountsCache.find(x => x.id === accId);
     if (!acc) return;
-    document.getElementById('modalAccTitle').textContent = `📱 دستگاه‌های کاربر: ${acc.app_username || acc.pg_username} (${acc.active_devices} / ${acc.max_devices})`;
+    const isSub = Boolean(acc.parent_account_id);
+    const maxDev = isSub ? 1 : acc.max_devices;
+    document.getElementById('modalAccTitle').textContent = `📱 دستگاه‌های کاربر: ${acc.app_username || acc.pg_username} (${acc.active_devices} از ${maxDev})`;
     const devs = acc.devices || [];
     const box = document.getElementById('modalDevicesList');
     if (!devs.length) {
-      box.innerHTML = '<div style="padding:16px;text-align:center;opacity:.75;border:1px dashed var(--border);border-radius:12px;">هیچ دستگاهی برای این کاربر ثبت نشده است.</div>';
+      box.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);border:1px dashed var(--border);border-radius:12px;">هیچ دستگاه فعالی برای این کاربر ثبت نشده است.</div>';
       return;
     }
     box.innerHTML = `
-      <table>
-        <thead>
-          <tr>
-            <th>مدل گوشی / سیستم</th>
-            <th>کد اختصاصی دیوایس</th>
-            <th>نسخه اپ</th>
-            <th>وضعیت / IP</th>
-            <th>حذف تکی</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${devs.map(dv => `
+      <div class="table-wrap">
+        <table style="min-width:620px;">
+          <thead>
             <tr>
-              <td>
-                <b>${platIcon(dv.platform)} ${escHtml(dv.device_model || dv.device_name || dv.platform)}</b>
-                <div style="font-size:11.5px;opacity:.78;direction:ltr;text-align:right;">${escHtml(dv.os_version || '')}</div>
-              </td>
-              <td>
-                <span class="code-pill" style="cursor:pointer;" onclick="copyText('${escHtml(dv.device_code)}','کد دیوایس کپی شد!')">${escHtml(dv.device_code)}</span>
-              </td>
-              <td>${renderVersionBadge(dv)}</td>
-              <td>
-                <div style="font-size:12px;">${fmtAgo(dv.seconds_ago, dv.is_pending_login)}</div>
-                ${dv.last_ip ? `<div style="font-size:11px;opacity:.75;font-family:monospace;">${escHtml(dv.last_ip)}</div>` : ''}
-              </td>
-              <td><button class="btn btn-sm btn-danger" onclick="removeSingleDevice(${dv.id})">🗑 حذف</button></td>
+              <th>مدل گوشی / سیستم</th>
+              <th>کد سخت‌افزاری</th>
+              <th>نسخه اپ</th>
+              <th>آخرین فعالیت / IP</th>
+              <th>عملیات</th>
             </tr>
-          `).join('')}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            ${devs.map(dv => `
+              <tr>
+                <td>
+                  <div style="font-weight:700;">${platIcon(dv.platform)} ${escHtml(dv.device_model || dv.device_name || dv.platform)}</div>
+                  <div class="ltr" style="font-size:11.2px;color:var(--text-muted);text-align:right;">${escHtml(dv.os_version || '')}</div>
+                </td>
+                <td><span class="code-pill" onclick="copyText('${escHtml(dv.device_code)}','کد دیوایس کپی شد!')">📋 ${escHtml(dv.device_code)}</span></td>
+                <td>${renderVersionBadge(dv)}</td>
+                <td>
+                  <div style="font-size:12px;font-weight:700;">${fmtAgo(dv.seconds_ago, dv.is_pending_login)}</div>
+                  ${dv.last_ip ? `<div class="mono" style="font-size:11px;color:var(--text-muted);">${escHtml(dv.last_ip)}</div>` : ''}
+                </td>
+                <td><div class="actions-wrap"><button type="button" class="btn btn-xs btn-danger-soft" onclick="removeSingleDevice(${dv.id})">🗑 حذف</button></div></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
     `;
   }
 
   async function removeSingleDevice(devId) {
-    if (!confirm('این دستگاه از حساب کاربر حذف و دسترسی آن قطع شود؟')) return;
-    await api(`/api/admin/devices/${devId}`, { method: 'DELETE' });
-    await loadOverview();
+    if (!confirm('این دستگاه از حساب کاربر حذف و نشست آن قطع شود؟')) return;
+    try {
+      await api(`/api/admin/devices/${devId}`, { method: 'DELETE' });
+      showToast('دستگاه انتخابی حذف شد.');
+      await loadOverview();
+    } catch (e) { showToast(e.message, 'err'); }
   }
 
   async function submitManualDeviceCode() {
@@ -742,7 +2132,7 @@
     const code = document.getElementById('wlDevCode').value.trim();
     const label = document.getElementById('wlDevLabel').value.trim();
     const plat = document.getElementById('wlDevPlat').value;
-    if (!code) { alert('لطفاً کد اختصاصی دیوایس را وارد کنید'); return; }
+    if (!code) { showToast('لطفاً کد سخت‌افزاری دیوایس را وارد کنید.', 'err'); return; }
     try {
       await api(`/api/admin/accounts/${activeModalAccId}/register-device-code`, {
         method: 'POST',
@@ -752,67 +2142,147 @@
       document.getElementById('wlDevCode').value = '';
       document.getElementById('wlDevLabel').value = '';
       await loadOverview();
-      alert('✅ کد دیوایس ثبت شد! اکنون این دستگاه حتی در صورت پر بودن سقف دستگاه‌ها بدون خطا وارد می‌شود.');
+      showToast('کد دیوایس ثبت شد و بدون محدودیت سقف مجاز به ورود است.');
     } catch (e) {
-      alert(e.message);
+      showToast(e.message, 'err');
     }
   }
 
-  async function searchPg() {
-    const q = document.getElementById('pgSearchInput').value.trim();
-    const list = await api('/api/admin/pasarguard/search?q=' + encodeURIComponent(q));
-    document.getElementById('pgResultsTbody').innerHTML = list.map(u => `
-      <tr>
-        <td><b>${u.username}</b></td>
-        <td><span class="badge ${u.status==='active'?'bg-ok':'bg-warn'}">${u.status}</span></td>
-        <td style="direction:ltr">${fmtBytes(u.used_traffic)} / ${u.data_limit ? fmtBytes(u.data_limit) : '∞'}</td>
-        <td><button class="btn btn-sm" onclick="document.getElementById('fPgUser').value='${u.username}';document.getElementById('fPgUser').scrollIntoView({behavior:'smooth'})">انتخاب و ساخت لینک</button></td>
-      </tr>
-    `).join('');
+  function openMaxSubModal(accId, curMax, labelName) {
+    editingMaxSubAccId = accId;
+    document.getElementById('maxSubModalDesc').textContent =
+      `سقف مجاز ساخت کاربر زیرمجموعه برای «${labelName}» را وارد کنید (عدد ۰ امکان ساخت زیرمجموعه را می‌بندد):`;
+    document.getElementById('maxSubModalInput').value = String(curMax ?? 3);
+    document.getElementById('maxSubModal').classList.remove('hidden');
+    setTimeout(() => document.getElementById('maxSubModalInput').focus(), 60);
   }
 
-  async function editMaxSubUsers(accId, curMax) {
-    const val = prompt('حداکثر تعداد کاربران زیرمجموعه‌ای که این کاربر اجازه دارد در اپلیکیشن بسازد را وارد کنید (۰ برای غیرفعال کردن):', String(curMax ?? 3));
-    if (val === null) return;
-    const n = parseInt(val);
-    if (isNaN(n) || n < 0) { alert('عدد معتبر وارد کنید'); return; }
+  function closeMaxSubModal() {
+    editingMaxSubAccId = 0;
+    document.getElementById('maxSubModal').classList.add('hidden');
+  }
+
+  async function saveMaxSubModal() {
+    if (!editingMaxSubAccId) return;
+    const n = parseInt(document.getElementById('maxSubModalInput').value);
+    if (isNaN(n) || n < 0) {
+      showToast('لطفاً عدد صحیح بزرگ‌تر یا مساوی صفر وارد کنید.', 'err');
+      return;
+    }
     try {
-      await api(`/api/admin/accounts/${accId}/set-max-sub-users`, {
+      await api(`/api/admin/accounts/${editingMaxSubAccId}/set-max-sub-users`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ max_sub_users: n })
       });
+      closeMaxSubModal();
       await loadOverview();
-    } catch (e) { alert(e.message); }
+      showToast(`سقف زیرمجموعه‌های کاربر به ${n} تغییر یافت.`);
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  // Keep editMaxSubUsers alias for backward compatibility
+  function editMaxSubUsers(accId, curMax) {
+    openMaxSubModal(accId, curMax, '#' + accId);
+  }
+
+  // ==================== PASARGUARD SEARCH & ACCOUNT ACTIONS ====================
+  async function searchPg() {
+    try {
+      const q = document.getElementById('pgSearchInput').value.trim();
+      const list = await api('/api/admin/pasarguard/search?q=' + encodeURIComponent(q));
+      document.getElementById('pgSearchWrap').classList.remove('hidden');
+      const tb = document.getElementById('pgResultsTbody');
+      if (!list.length) {
+        tb.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:20px;color:var(--text-muted);">کاربری در PasarGuard یافت نشد.</td></tr>';
+        return;
+      }
+      tb.innerHTML = list.map(u => `
+        <tr>
+          <td><b class="mono">${escHtml(u.username)}</b></td>
+          <td><span class="badge ${u.status==='active'?'bg-ok':'bg-warn'}">${escHtml(u.status)}</span></td>
+          <td class="mono">${fmtBytes(u.used_traffic)} / ${u.data_limit ? fmtBytes(u.data_limit) : '∞'}</td>
+          <td>
+            <div class="actions-wrap">
+              <button type="button" class="btn btn-xs" onclick="selectPgUserForForm('${escHtml(u.username)}')">✨ انتخاب و صدور لینک</button>
+            </div>
+          </td>
+        </tr>
+      `).join('');
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  function selectPgUserForForm(uname) {
+    const inp = document.getElementById('fPgUser');
+    inp.value = uname;
+    inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    inp.focus();
   }
 
   async function createOrUpdateAccount() {
     try {
+      const pgU = document.getElementById('fPgUser').value.trim();
+      if (!pgU) { showToast('نام کاربری PasarGuard الزامی است.', 'err'); return; }
       const body = {
-        pg_username: document.getElementById('fPgUser').value,
-        app_username: document.getElementById('fAppUser').value,
+        pg_username: pgU,
+        app_username: document.getElementById('fAppUser').value.trim(),
         password: document.getElementById('fAppPass').value,
         max_devices: parseInt(document.getElementById('fMaxDev').value || '3'),
         max_sub_users: parseInt(document.getElementById('fMaxSubUsers')?.value || '3'),
         allow_direct_code: document.getElementById('fAllowDirect').checked
       };
       const r = await api('/api/admin/accounts/create', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
       });
       document.getElementById('createdLinkResult').innerHTML = `
-        <div class="card" style="border-color:var(--gold);background:#000;">
-          <b style="color:var(--gold)">✅ دسترسی ساخته شد!</b><br>
-          کد اختصاصی: <span class="code-pill">${r.access_code}</span><br>
-          لینک اختصاصی کاربر: <a href="${r.dedicated_link}" target="_blank" style="color:var(--gold)">${r.dedicated_link}</a>
+        <div class="sub-panel" style="border-color:var(--ok);background:var(--bg-input);margin-top:0;">
+          <div style="font-weight:800;color:var(--ok);margin-bottom:8px;">✅ دسترسی اپلیکیشن با موفقیت صادر و ذخیره شد!</div>
+          <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;">
+            <span>کد ورود: <span class="code-pill" onclick="copyText('${escHtml(r.access_code)}','کد ورود کپی شد!')">📋 ${escHtml(r.access_code)}</span></span>
+            <button type="button" class="btn btn-xs btn-outline" onclick="copyText('${escHtml(r.dedicated_link)}','لینک اختصاصی کپی شد!')">🔗 کپی لینک مستقیم کاربر</button>
+            <a href="${escHtml(r.dedicated_link)}" target="_blank" class="mono" style="color:var(--accent);font-size:12px;">${escHtml(r.dedicated_link)}</a>
+          </div>
         </div>`;
-      loadOverview();
-    } catch (e) { alert(e.message); }
+      showToast('دسترسی کاربر ساخته و ذخیره شد.');
+      await loadOverview();
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
   }
 
-  async function resetDevs(id) { await api(`/api/admin/accounts/${id}/reset-devices`, {method:'POST'}); loadOverview(); alert('دستگاه‌های کاربر پاکسازی شد'); }
-  async function toggleBlk(id) { await api(`/api/admin/accounts/${id}/toggle-block`, {method:'POST'}); loadOverview(); }
-  async function delAcc(id) { if(confirm('حذف شود؟')) { await api(`/api/admin/accounts/${id}`, {method:'DELETE'}); loadOverview(); } }
+  async function resetDevs(id) {
+    if (!confirm('تمام دستگاه‌های ثبت‌شده این کاربر پاک‌سازی شوند؟')) return;
+    try {
+      await api(`/api/admin/accounts/${id}/reset-devices`, {method:'POST'});
+      await loadOverview();
+      showToast('دستگاه‌های کاربر ریست شد.');
+    } catch (e) { showToast(e.message, 'err'); }
+  }
 
+  async function toggleBlk(id) {
+    try {
+      await api(`/api/admin/accounts/${id}/toggle-block`, {method:'POST'});
+      await loadOverview();
+      showToast('وضعیت دسترسی حساب تغییر کرد.');
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function delAcc(id) {
+    if (!confirm('آیا از حذف کامل این حساب اطمینان دارید؟')) return;
+    try {
+      await api(`/api/admin/accounts/${id}`, {method:'DELETE'});
+      await loadOverview();
+      showToast('حساب کاربری حذف شد.');
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  // ==================== OTA RELEASES & ANNOUNCEMENTS ====================
   function autoDetectReleaseMeta(input) {
     if (!input.files || !input.files.length) return;
     const name = input.files[0].name;
@@ -827,6 +2297,8 @@
   }
 
   async function publishRelease() {
+    const btn = document.getElementById('btnPubRel');
+    btn.disabled = true;
     try {
       const fd = new FormData();
       fd.append('platform', document.getElementById('upPlatform').value);
@@ -839,17 +2311,29 @@
       const fileEl = document.getElementById('upFile');
       if (fileEl.files.length > 0) fd.append('binary_file', fileEl.files[0]);
       await api('/api/admin/releases', { method: 'POST', body: fd });
-      alert('نسخه جدید با موفقیت منتشر شد!');
-      loadOverview();
-    } catch (e) { alert(e.message); }
+      showToast('نسخه جدید با موفقیت منتشر شد!');
+      await loadOverview();
+    } catch (e) {
+      showToast(e.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
   }
 
-  async function delRel(id) { await api(`/api/admin/releases/${id}`, {method:'DELETE'}); loadOverview(); }
+  async function delRel(id) {
+    if (!confirm('این نسخه از لیست آپدیت‌ها حذف شود؟')) return;
+    try {
+      await api(`/api/admin/releases/${id}`, {method:'DELETE'});
+      await loadOverview();
+      showToast('نسخه حذف شد.');
+    } catch (e) { showToast(e.message, 'err'); }
+  }
 
   async function publishAnn() {
     try {
       await api('/api/admin/announcements', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({
           title_fa: document.getElementById('anTitleFa').value,
           title_en: document.getElementById('anTitleEn').value,
@@ -857,24 +2341,33 @@
           body_en: document.getElementById('anBodyEn').value
         })
       });
-      alert('اطلاعیه ثبت شد!');
-      loadOverview();
-    } catch (e) { alert(e.message); }
+      document.getElementById('anTitleFa').value = '';
+      document.getElementById('anTitleEn').value = '';
+      document.getElementById('anBodyFa').value = '';
+      document.getElementById('anBodyEn').value = '';
+      showToast('اطلاعیه جدید ثبت و منتشر شد!');
+      await loadOverview();
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
   }
 
-  async function delAnn(id) { await api(`/api/admin/announcements/${id}`, {method:'DELETE'}); loadOverview(); }
+  async function delAnn(id) {
+    if (!confirm('این اطلاعیه حذف شود؟')) return;
+    try {
+      await api(`/api/admin/announcements/${id}`, {method:'DELETE'});
+      await loadOverview();
+      showToast('اطلاعیه حذف شد.');
+    } catch (e) { showToast(e.message, 'err'); }
+  }
 
   // ==================== SERVER NAMING & COUNTRY FLAGS STUDIO ====================
   let countriesCatalog = [];
   let serversCatalog = [];
 
   const GLOBE_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 28"><rect width="42" height="28" rx="5" fill="#18223a"/><circle cx="21" cy="14" r="8" fill="none" stroke="#818cf8" stroke-width="1.5"/><ellipse cx="21" cy="14" rx="4" ry="8" fill="none" stroke="#818cf8" stroke-width="1.3"/><line x1="13" y1="14" x2="29" y2="14" stroke="#818cf8" stroke-width="1.3"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 28"><rect width="42" height="28" rx="5" fill="#111827"/><circle cx="21" cy="14" r="8" fill="none" stroke="#f59e0b" stroke-width="1.5"/><ellipse cx="21" cy="14" rx="4" ry="8" fill="none" stroke="#f59e0b" stroke-width="1.3"/><line x1="13" y1="14" x2="29" y2="14" stroke="#f59e0b" stroke-width="1.3"/></svg>'
   );
-
-  function escHtml(s) {
-    return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  }
 
   function flagImgUrl(code) {
     const c = String(code || 'GL').trim().toUpperCase();
@@ -911,25 +2404,27 @@
       const res = await api('/api/admin/servers');
       countriesCatalog = res.countries || [];
       serversCatalog = res.servers || [];
+      document.getElementById('navCntServers').textContent = serversCatalog.length;
       renderServersTable();
     } catch (e) {
-      alert(e.message);
+      showToast(e.message, 'err');
     }
   }
 
   async function syncServersFromPg() {
     const btn = document.getElementById('btnSyncPgSrv');
     btn.disabled = true;
-    btn.textContent = '⏳ در حال دریافت از PasarGuard...';
+    btn.textContent = '⏳ در حال دریافت...';
     try {
       syncDomInputsToState();
       const res = await api('/api/admin/servers/sync', { method: 'POST' });
       countriesCatalog = res.countries || countriesCatalog;
       serversCatalog = res.servers || [];
+      document.getElementById('navCntServers').textContent = serversCatalog.length;
       renderServersTable();
-      showSrvToast(`✅ همگام‌سازی انجام شد! مجموع سرورها: ${serversCatalog.length} (${res.added} سرور جدید اضافه شد)`);
+      showSrvToast(`✅ همگام‌سازی کامل شد: مجموع ${serversCatalog.length} سرور (${res.added} سرور جدید اضافه شد).`);
     } catch (e) {
-      alert(e.message);
+      showToast(e.message, 'err');
     } finally {
       btn.disabled = false;
       btn.textContent = '↻ دریافت سرورها از PasarGuard';
@@ -959,8 +2454,8 @@
   function renderServersTable() {
     const tb = document.getElementById('serversTbody');
     if (!serversCatalog.length) {
-      tb.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:24px;opacity:.8;">
-        هنوز سروری ثبت نشده است. روی دکمه <b>«↻ دریافت سرورها از PasarGuard»</b> کلیک کنید.
+      tb.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-muted);">
+        هنوز سروری در کاتالوگ ثبت نشده است؛ روی دکمه <b>«↻ دریافت سرورها از PasarGuard»</b> کلیک کنید.
       </td></tr>`;
       return;
     }
@@ -974,41 +2469,42 @@
       ).join('');
 
       return `
-        <tr data-srv-id="${s.id}" style="${s.is_enabled ? '' : 'opacity:0.55;'}">
-          <td style="white-space:nowrap;">
-            <div style="display:flex;align-items:center;gap:4px;">
-              <span style="font-weight:800;color:var(--gold);min-width:18px;display:inline-block;">${idx + 1}</span>
+        <tr data-srv-id="${s.id}" style="${s.is_enabled ? '' : 'opacity:0.52;'}">
+          <td>
+            <div class="ord-group">
+              <span class="ord-num">${idx + 1}</span>
               <button type="button" class="ord-btn" title="انتقال به بالا" onclick="moveServerRow(${idx}, -1)">▲</button>
               <button type="button" class="ord-btn" title="انتقال به پایین" onclick="moveServerRow(${idx}, 1)">▼</button>
             </div>
           </td>
           <td>
-            <div class="srv-raw-remark">${escHtml(s.raw_remark || 'بدون عنوان در پنل')}</div>
+            <div style="font-weight:700;font-size:12.5px;color:var(--text-primary);">${escHtml(s.raw_remark || 'بدون عنوان در پنل')}</div>
             <span class="srv-meta-pill">${escHtml((s.protocol || 'vless').toUpperCase())} • ${escHtml(s.host)}:${s.port}</span>
           </td>
           <td>
             <div style="display:flex;align-items:center;gap:10px;">
               <img class="flag-preview js-srv-flag" src="${flagImgUrl(cc)}" alt="${cc}"
                    onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
-              <select class="js-srv-cc" style="margin-top:0;" onchange="onRowFlagChange(this)">
+              <select class="js-srv-cc" onchange="onRowFlagChange(this)">
                 ${optsHtml}
               </select>
             </div>
           </td>
           <td>
-            <input class="js-srv-fa" style="margin-top:0;" value="${escHtml(s.custom_name_fa || '')}"
-                   placeholder="پیش‌فرض: ${escHtml(autoNames.fa)}">
+            <input class="js-srv-fa" value="${escHtml(s.custom_name_fa || '')}" placeholder="پیش‌فرض: ${escHtml(autoNames.fa)}">
           </td>
           <td>
-            <input class="js-srv-en" style="margin-top:0;direction:ltr;text-align:left;" value="${escHtml(s.custom_name_en || '')}"
-                   placeholder="Default: ${escHtml(autoNames.en)}">
+            <input class="js-srv-en ltr" value="${escHtml(s.custom_name_en || '')}" placeholder="Default: ${escHtml(autoNames.en)}">
           </td>
           <td style="text-align:center;">
-            <input type="checkbox" class="js-srv-enab" style="width:18px;height:18px;margin:0;cursor:pointer;"
-                   ${s.is_enabled ? 'checked' : ''} onchange="this.closest('tr').style.opacity=this.checked?'1':'0.55'">
+            <label class="switch">
+              <input type="checkbox" class="js-srv-enab" ${s.is_enabled ? 'checked' : ''}
+                     onchange="this.closest('tr').style.opacity=this.checked?'1':'0.52'">
+              <span class="switch-slider"></span>
+            </label>
           </td>
           <td style="text-align:center;">
-            <button type="button" class="btn btn-sm btn-danger" title="حذف از لیست" onclick="deleteServerRow(${s.id})">✕</button>
+            <button type="button" class="btn btn-xs btn-danger-soft" title="حذف از کاتالوگ" onclick="deleteServerRow(${s.id})">🗑</button>
           </td>
         </tr>
       `;
@@ -1052,7 +2548,7 @@
       }
     });
     renderServersTable();
-    showSrvToast('🪄 نام فارسی و انگلیسی همه سرورها بر اساس پرچم انتخاب‌شده پر شد. اکنون می‌توانید هر کدام را ویرایش و «ذخیره» کنید.');
+    showSrvToast('🪄 نام فارسی و انگلیسی همه سرورها بر اساس پرچم کشورها تکمیل شد؛ برای اعمال نهایی «ذخیره» را بزنید.');
   }
 
   async function saveAllServers() {
@@ -1078,21 +2574,28 @@
       });
       serversCatalog = res.servers || serversCatalog;
       renderServersTable();
-      showSrvToast('✅ نام‌ها، پرچم‌ها و ترتیب سرورها با موفقیت ذخیره شد و به‌صورت خودکار در اپلیکیشن کاربران بارگذاری می‌شود!');
+      showSrvToast('✅ نام‌ها، پرچم‌ها و ترتیب سرورها با موفقیت ذخیره شد و در اپلیکیشن کاربران اعمال می‌گردد!');
+      showToast('تغییرات سرورها ذخیره شد.');
     } catch (e) {
-      alert(e.message);
+      showToast(e.message, 'err');
     } finally {
       btn.disabled = false;
-      btn.textContent = '💾 ذخیره تغییرات و اعمال در اپ';
+      btn.textContent = '💾 ذخیره و اعمال در اپ‌ها';
     }
   }
 
   async function deleteServerRow(id) {
-    if (!confirm('این ردیف از کاتالوگ نام‌گذاری حذف شود؟')) return;
-    syncDomInputsToState();
-    await api(`/api/admin/servers/${id}`, { method: 'DELETE' });
-    serversCatalog = serversCatalog.filter(x => x.id !== id);
-    renderServersTable();
+    if (!confirm('این سرور از لیست کاتالوگ حذف شود؟')) return;
+    try {
+      syncDomInputsToState();
+      await api(`/api/admin/servers/${id}`, { method: 'DELETE' });
+      serversCatalog = serversCatalog.filter(x => x.id !== id);
+      document.getElementById('navCntServers').textContent = serversCatalog.length;
+      renderServersTable();
+      showToast('ردیف سرور حذف شد.');
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
   }
 </script>
 </body>
