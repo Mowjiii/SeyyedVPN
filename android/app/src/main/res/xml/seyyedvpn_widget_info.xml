@@ -1,11 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:initialLayout="@layout/widget_seyyedvpn"
-    android:minWidth="250dp"
-    android:minHeight="105dp"
-    android:minResizeWidth="220dp"
-    android:minResizeHeight="95dp"
+    android:maxResizeHeight="260dp"
+    android:maxResizeWidth="540dp"
+    android:minHeight="132dp"
+    android:minResizeHeight="116dp"
+    android:minResizeWidth="280dp"
+    android:minWidth="320dp"
     android:previewImage="@drawable/seyyed_logo"
+    android:previewLayout="@layout/widget_seyyedvpn"
     android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="2"
+    android:targetCellWidth="5"
     android:updatePeriodMillis="1800000"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen"
+    tools:targetApi="s" />

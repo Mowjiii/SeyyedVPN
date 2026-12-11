@@ -1,177 +1,603 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_glass_bg"
+    android:layoutDirection="ltr"
+    android:paddingLeft="11dp"
+    android:paddingTop="8dp"
+    android:paddingRight="11dp"
+    android:paddingBottom="8dp">
 
-    <ImageView
-        android:id="@+id/widget_canvas_img"
+    <ViewFlipper
+        android:id="@+id/widget_flipper"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="SeyyedVPN Widget"
-        android:scaleType="fitXY" />
+        android:inAnimation="@anim/widget_deck_in"
+        android:outAnimation="@anim/widget_deck_out">
 
-    <!-- MODE 1: Normal Bento Mode Hit-Zones (1:1 aligned with Canvas coordinates) -->
-    <LinearLayout
-        android:id="@+id/widget_overlay_normal"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:baselineAligned="false"
-        android:layoutDirection="ltr"
-        android:orientation="horizontal"
-        android:weightSum="1000">
-
-        <!-- Left 69.5% Bento Deck -->
+        <!-- ================================================================ -->
+        <!-- CHILD 0: 5-COLUMN ARCHITECTURAL COCKPIT                          -->
+        <!-- ================================================================ -->
         <LinearLayout
-            android:layout_width="0dp"
+            android:id="@+id/widget_panel_main"
+            android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_weight="695"
+            android:baselineAligned="false"
             android:layoutDirection="ltr"
-            android:orientation="vertical"
-            android:weightSum="1000">
+            android:orientation="horizontal">
 
-            <!-- Top Row (27%): Brand + Status -> Opens Main App -->
-            <FrameLayout
-                android:id="@+id/widget_hit_open"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="270" />
-
-            <!-- Middle Row (45%): In-Widget Server Card (Open Picker + < / > Stepper) -->
+            <!-- LEFT WORKSPACE (Flexible width, cleanly proportioned) -->
             <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="450"
-                android:baselineAligned="false"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:layoutDirection="ltr"
-                android:orientation="horizontal"
-                android:weightSum="1000">
+                android:orientation="vertical"
+                android:paddingRight="10dp">
 
-                <FrameLayout
-                    android:id="@+id/widget_hit_server_pick"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="685" />
+                <!-- ROW 1: Brand + Live Status Chip + Quota Refresh Action (24dp) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="24dp"
+                    android:gravity="center_vertical"
+                    android:layoutDirection="ltr"
+                    android:orientation="horizontal">
 
-                <FrameLayout
-                    android:id="@+id/widget_hit_prev_srv"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="130" />
+                    <LinearLayout
+                        android:id="@+id/widget_brand_zone"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                <FrameLayout
-                    android:id="@+id/widget_hit_next_srv"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="185" />
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:contentDescription="SeyyedVPN"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/seyyed_logo" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:fontFamily="@font/vazirmatn_bold"
+                            android:includeFontPadding="false"
+                            android:text="SEYYED"
+                            android:textColor="#F8FAFC"
+                            android:textSize="11.5sp"
+                            tools:targetApi="o" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="@font/vazirmatn_bold"
+                            android:includeFontPadding="false"
+                            android:text="VPN"
+                            android:textColor="#818CF8"
+                            android:textSize="11.5sp"
+                            tools:targetApi="o" />
+                    </LinearLayout>
+
+                    <!-- Status Pill -->
+                    <LinearLayout
+                        android:id="@+id/widget_status_pill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="20dp"
+                        android:background="@drawable/widget_pill_idle"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="7dp"
+                        android:paddingRight="8dp">
+
+                        <ImageView
+                            android:id="@+id/widget_status_dot"
+                            android:layout_width="6dp"
+                            android:layout_height="6dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_widget_dot_slate" />
+
+                        <ProgressBar
+                            android:id="@+id/widget_status_spinner"
+                            style="@android:style/Widget.ProgressBar.Small"
+                            android:layout_width="10dp"
+                            android:layout_height="10dp"
+                            android:indeterminate="true"
+                            android:indeterminateDrawable="@drawable/widget_sync_spin"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/widget_status_text"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="5dp"
+                            android:ellipsize="end"
+                            android:fontFamily="@font/vazirmatn_bold"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="آماده"
+                            android:textColor="#CBD5E1"
+                            android:textSize="9.5sp"
+                            tools:targetApi="o" />
+                    </LinearLayout>
+
+                    <!-- Refresh Live Quota Button -->
+                    <FrameLayout
+                        android:id="@+id/widget_btn_refresh_quota"
+                        android:layout_width="24dp"
+                        android:layout_height="24dp"
+                        android:layout_marginStart="5dp"
+                        android:background="@drawable/widget_ripple_circle">
+
+                        <ImageView
+                            android:id="@+id/widget_refresh_icon"
+                            android:layout_width="13dp"
+                            android:layout_height="13dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="Refresh Quota"
+                            android:src="@drawable/ic_widget_refresh" />
+
+                        <ProgressBar
+                            android:id="@+id/widget_refresh_spinner"
+                            style="@android:style/Widget.ProgressBar.Small"
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:layout_gravity="center"
+                            android:indeterminate="true"
+                            android:indeterminateDrawable="@drawable/widget_sync_spin"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <!-- 1dp Hairline Divider -->
+                <ImageView
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="3dp"
+                    android:layout_marginBottom="2dp"
+                    android:background="#1D2C4B"
+                    android:contentDescription="@null" />
+
+                <!-- ROW 2: Server Selector Strip (Opens Animated Scrollable Server List) -->
+                <LinearLayout
+                    android:id="@+id/widget_server_selector_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/widget_ripple_card"
+                    android:gravity="center_vertical"
+                    android:minHeight="34dp"
+                    android:orientation="horizontal"
+                    android:paddingLeft="4dp"
+                    android:paddingRight="4dp">
+
+                    <ImageView
+                        android:id="@+id/widget_flag_img"
+                        android:layout_width="28dp"
+                        android:layout_height="19dp"
+                        android:contentDescription="Country Flag"
+                        android:scaleType="fitCenter" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/widget_server_name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="@font/vazirmatn_bold"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="انتخاب سرور"
+                            android:textColor="#F8FAFC"
+                            android:textSize="13sp"
+                            tools:targetApi="o" />
+
+                        <TextView
+                            android:id="@+id/widget_server_meta"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="1dp"
+                            android:ellipsize="end"
+                            android:fontFamily="@font/vazirmatn_regular"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="VLESS • انتخاب از لیست"
+                            android:textColor="#94A3B8"
+                            android:textSize="9.5sp"
+                            tools:targetApi="o" />
+                    </LinearLayout>
+
+                    <!-- Clean List Trigger Pill -->
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="22dp"
+                        android:background="@drawable/widget_chip_accent"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingLeft="7dp"
+                        android:paddingRight="7dp">
+
+                        <TextView
+                            android:id="@+id/widget_server_list_label"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="@font/vazirmatn_bold"
+                            android:includeFontPadding="false"
+                            android:text="سرورها"
+                            android:textColor="#C7D2FE"
+                            android:textSize="9.5sp"
+                            tools:targetApi="o" />
+
+                        <ImageView
+                            android:layout_width="11dp"
+                            android:layout_height="11dp"
+                            android:layout_marginStart="3dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_widget_chevron_down" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- ROW 3: Cohesive Smart Quick-Connect Segmented Pill (Best Ping | Best Speed) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="25dp"
+                    android:layout_marginTop="3dp"
+                    android:background="@drawable/widget_segmented_bg"
+                    android:baselineAligned="false"
+                    android:layoutDirection="ltr"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/widget_btn_best_ping"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/widget_segment_left_ripple"
+                        android:gravity="center"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/widget_txt_best_ping"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="@font/vazirmatn_bold"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="⚡ بهترین پینگ"
+                            android:textColor="#C7D2FE"
+                            android:textSize="10sp"
+                            tools:targetApi="o" />
+                    </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="1dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginTop="4dp"
+                        android:layout_marginBottom="4dp"
+                        android:background="#2B3D63"
+                        android:contentDescription="@null" />
+
+                    <LinearLayout
+                        android:id="@+id/widget_btn_best_speed"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:background="@drawable/widget_segment_right_ripple"
+                        android:gravity="center"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/widget_txt_best_speed"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:ellipsize="end"
+                            android:fontFamily="@font/vazirmatn_bold"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="🚀 بهترین سرعت"
+                            android:textColor="#A5F3FC"
+                            android:textSize="10sp"
+                            tools:targetApi="o" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- ROW 4: Live Quota & Days Remaining + Smooth Progress Track -->
+                <LinearLayout
+                    android:id="@+id/widget_quota_zone"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:layoutDirection="ltr"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/widget_quota_text"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:fontFamily="@font/vazirmatn_bold"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="0.00 GB / ∞"
+                            android:textColor="#E2E8F0"
+                            android:textSize="10.5sp"
+                            tools:targetApi="o" />
+
+                        <TextView
+                            android:id="@+id/widget_days_text"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="6dp"
+                            android:ellipsize="end"
+                            android:fontFamily="@font/vazirmatn_bold"
+                            android:fontFeatureSettings="tnum"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="—"
+                            android:textColor="#34D399"
+                            android:textSize="10sp"
+                            tools:targetApi="o" />
+                    </LinearLayout>
+
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="4.5dp"
+                        android:layout_marginTop="3dp">
+
+                        <ProgressBar
+                            android:id="@+id/widget_quota_progress"
+                            style="@android:style/Widget.ProgressBar.Horizontal"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:max="1000"
+                            android:progress="120"
+                            android:progressDrawable="@drawable/widget_quota_progress" />
+
+                        <ProgressBar
+                            android:id="@+id/widget_quota_progress_crit"
+                            style="@android:style/Widget.ProgressBar.Horizontal"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:max="1000"
+                            android:progress="850"
+                            android:progressDrawable="@drawable/widget_quota_progress_crit"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- Bottom Row (28%): Quota & Progress -> Opens Main App -->
+            <!-- Vertical Architectural Hairline Divider -->
+            <ImageView
+                android:layout_width="1dp"
+                android:layout_height="match_parent"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="6dp"
+                android:background="#1E2E4E"
+                android:contentDescription="@null" />
+
+            <!-- RIGHT ZONE: Fixed-Proportion 1:1 Circular Animated Power Orb (NEVER STRETCHED!) -->
+            <LinearLayout
+                android:id="@+id/widget_power_zone"
+                android:layout_width="86dp"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingStart="6dp">
+
+                <FrameLayout
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
+                    android:layout_gravity="center_horizontal">
+
+                    <ProgressBar
+                        android:id="@+id/widget_orb_halo_connected"
+                        style="@android:style/Widget.ProgressBar"
+                        android:layout_width="58dp"
+                        android:layout_height="58dp"
+                        android:indeterminate="true"
+                        android:indeterminateDrawable="@drawable/widget_orb_halo_connected"
+                        android:visibility="gone" />
+
+                    <ProgressBar
+                        android:id="@+id/widget_orb_halo_connecting"
+                        style="@android:style/Widget.ProgressBar"
+                        android:layout_width="58dp"
+                        android:layout_height="58dp"
+                        android:indeterminate="true"
+                        android:indeterminateDrawable="@drawable/widget_orb_halo_connecting"
+                        android:visibility="gone" />
+
+                    <FrameLayout
+                        android:id="@+id/widget_orb_btn"
+                        android:layout_width="46dp"
+                        android:layout_height="46dp"
+                        android:layout_gravity="center"
+                        android:background="@drawable/widget_orb_idle">
+
+                        <ImageView
+                            android:layout_width="21dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="Toggle VPN"
+                            android:src="@drawable/ic_widget_power" />
+                    </FrameLayout>
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/widget_power_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/vazirmatn_bold"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="اتصال سریع"
+                    android:textColor="#E2E8F0"
+                    android:textSize="10.5sp"
+                    tools:targetApi="o" />
+
+                <TextView
+                    android:id="@+id/widget_power_sub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/vazirmatn_bold"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="آماده"
+                    android:textColor="#94A3B8"
+                    android:textSize="9sp"
+                    tools:targetApi="o" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- ================================================================ -->
+        <!-- CHILD 1: ANIMATED IN-WIDGET SCROLLABLE SERVER SELECTOR DRAWER    -->
+        <!-- ================================================================ -->
+        <LinearLayout
+            android:id="@+id/widget_panel_picker"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layoutDirection="ltr"
+            android:orientation="vertical">
+
+            <!-- Picker Header -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="28dp"
+                android:gravity="center_vertical"
+                android:layoutDirection="ltr"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/widget_picker_back"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:background="@drawable/widget_pill_idle"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingLeft="7dp"
+                    android:paddingRight="9dp">
+
+                    <ImageView
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_widget_back" />
+
+                    <TextView
+                        android:id="@+id/widget_picker_back_txt"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="3dp"
+                        android:fontFamily="@font/vazirmatn_bold"
+                        android:includeFontPadding="false"
+                        android:text="بازگشت"
+                        android:textColor="#E2E8F0"
+                        android:textSize="10sp"
+                        tools:targetApi="o" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/widget_picker_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/vazirmatn_bold"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="انتخاب سرور"
+                    android:textColor="#F8FAFC"
+                    android:textSize="11.5sp"
+                    tools:targetApi="o" />
+
+                <LinearLayout
+                    android:id="@+id/widget_picker_best_ping"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:background="@drawable/widget_chip_accent"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingLeft="8dp"
+                    android:paddingRight="8dp">
+
+                    <TextView
+                        android:id="@+id/widget_picker_best_txt"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/vazirmatn_bold"
+                        android:includeFontPadding="false"
+                        android:text="⚡ بهترین پینگ"
+                        android:textColor="#C7D2FE"
+                        android:textSize="9.5sp"
+                        tools:targetApi="o" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <ImageView
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="3dp"
+                android:background="#1D2C4B"
+                android:contentDescription="@null" />
+
             <FrameLayout
-                android:id="@+id/widget_hit_quota_open"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="280" />
+                android:layout_weight="1">
+
+                <ListView
+                    android:id="@+id/widget_server_listview"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:cacheColorHint="#00000000"
+                    android:divider="#1A2947"
+                    android:dividerHeight="1dp"
+                    android:scrollbars="none" />
+
+                <TextView
+                    android:id="@+id/widget_server_empty"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:fontFamily="@font/vazirmatn_bold"
+                    android:gravity="center"
+                    android:text="سروری برای نمایش موجود نیست"
+                    android:textColor="#94A3B8"
+                    android:textSize="11.5sp"
+                    tools:targetApi="o" />
+            </FrameLayout>
         </LinearLayout>
 
-        <!-- Right 30.5% Power Orb: Instant 1-Tap Connect / Disconnect -->
-        <FrameLayout
-            android:id="@+id/widget_hit_toggle"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="305" />
-    </LinearLayout>
-
-    <!-- MODE 2: In-Widget 2x2 Server Picker Deck Hit-Zones (Zero App Launch!) -->
-    <LinearLayout
-        android:id="@+id/widget_overlay_picker"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layoutDirection="ltr"
-        android:orientation="vertical"
-        android:visibility="gone"
-        android:weightSum="1000">
-
-        <!-- Picker Header (25%): Close + Title + < / > Page Buttons -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="250"
-            android:baselineAligned="false"
-            android:layoutDirection="ltr"
-            android:orientation="horizontal"
-            android:weightSum="1000">
-
-            <FrameLayout
-                android:id="@+id/widget_picker_close"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="240" />
-
-            <FrameLayout
-                android:id="@+id/widget_picker_title_close"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="500" />
-
-            <FrameLayout
-                android:id="@+id/widget_picker_prev_page"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="130" />
-
-            <FrameLayout
-                android:id="@+id/widget_picker_next_page"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="130" />
-        </LinearLayout>
-
-        <!-- Picker Grid Row 1 (37.5%): Slot 0 & Slot 1 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="375"
-            android:baselineAligned="false"
-            android:layoutDirection="ltr"
-            android:orientation="horizontal"
-            android:weightSum="1000">
-
-            <FrameLayout
-                android:id="@+id/widget_picker_slot_0"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="500" />
-
-            <FrameLayout
-                android:id="@+id/widget_picker_slot_1"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="500" />
-        </LinearLayout>
-
-        <!-- Picker Grid Row 2 (37.5%): Slot 2 & Slot 3 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="375"
-            android:baselineAligned="false"
-            android:layoutDirection="ltr"
-            android:orientation="horizontal"
-            android:weightSum="1000">
-
-            <FrameLayout
-                android:id="@+id/widget_picker_slot_2"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="500" />
-
-            <FrameLayout
-                android:id="@+id/widget_picker_slot_3"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="500" />
-        </LinearLayout>
-    </LinearLayout>
-
+    </ViewFlipper>
 </FrameLayout>

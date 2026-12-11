@@ -53,6 +53,8 @@ class SeyyedVpnService : VpnService() {
         const val ACTION_SMART_REFRESH = "com.seyyedvpn.client.ACTION_SMART_REFRESH"
         const val EXTRA_SERVER_ID = "server_id"
         const val SERVER_ID_SMART_AUTO = "__SMART_AUTO_BEST__"
+        const val SERVER_ID_BEST_PING = "__WIDGET_BEST_PING__"
+        const val SERVER_ID_BEST_SPEED = "__WIDGET_BEST_SPEED__"
 
         private const val CHANNEL_ID = "windray_vpn_channel"
         private const val NOTIF_ID = 1001
@@ -210,15 +212,150 @@ class SeyyedVpnService : VpnService() {
 
         tunnelLaunchJob?.cancel()
         tunnelLaunchJob = serviceScope.launch {
-            if (requestedId == SERVER_ID_SMART_AUTO) {
-                startSmartBestScanAndConnect()
-            } else {
-                tunnelMutex.withLock {
-                    startTunnelInternal(requestedId)
+            when (requestedId) {
+                SERVER_ID_SMART_AUTO -> startSmartBestScanAndConnect()
+                SERVER_ID_BEST_PING -> startBestPingScanAndConnect()
+                SERVER_ID_BEST_SPEED -> startBestSpeedScanAndConnect()
+                else -> {
+                    tunnelMutex.withLock {
+                        startTunnelInternal(requestedId)
+                    }
                 }
             }
         }
         return START_STICKY
+    }
+
+    private suspend fun startBestPingScanAndConnect() {
+        val storage = StorageManager(this)
+        val settings = storage.loadSettings()
+        val vault = storage.loadVault()
+        val profiles = (vault.accountProfiles + vault.externalProfiles).toMutableList()
+        CountryDetector.applyCleanCountryNames(profiles, settings.language)
+
+        if (profiles.isEmpty()) {
+            VpnStateBus.update {
+                it.copy(state = TunnelState.DISCONNECTED, connectingHint = "", lastError = "No server profiles")
+            }
+            SeyyedVpnWidgetProvider.refreshAll(this)
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
+
+        val isFa = settings.language == "fa"
+        val hint = if (isFa) "⚡ اسکن بهترین پینگ..." else "⚡ Scanning best ping..."
+        VpnStateBus.update {
+            it.copy(state = TunnelState.CONNECTING, connectingHint = hint, lastError = "")
+        }
+        updateNotification("SeyyedVPN • Best Ping", hint)
+        SeyyedVpnWidgetProvider.refreshLiveTelemetry(this)
+
+        val pingMap = try {
+            NetworkTester.probeBatchPingSilent(profiles)
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        if (userDisconnectedExplicitly) return
+
+        for (p in profiles) {
+            pingMap[p.id]?.let { p.latencyMs = it }
+        }
+        try { storage.saveVault(vault) } catch (_: Exception) {}
+
+        val best = profiles.filter { it.latencyMs > 0 }.minByOrNull { it.latencyMs }
+            ?: profiles.firstOrNull()
+
+        if (best == null) {
+            VpnStateBus.update {
+                it.copy(
+                    state = TunnelState.ERROR,
+                    connectingHint = "",
+                    lastError = if (isFa) "✕ سروری پاسخ نداد" else "✕ No server responded"
+                )
+            }
+            SeyyedVpnWidgetProvider.refreshAll(this)
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
+
+        settings.selectedServerId = best.id
+        settings.smartAutoBest = false
+        storage.saveSettings(settings)
+        VpnStateBus.appendLog("[WIDGET] Best Ping -> '${best.name}' (${best.latencyMs}ms)")
+        tunnelMutex.withLock {
+            startTunnelInternal(best.id)
+        }
+    }
+
+    private suspend fun startBestSpeedScanAndConnect() {
+        val storage = StorageManager(this)
+        val settings = storage.loadSettings()
+        val vault = storage.loadVault()
+        val profiles = (vault.accountProfiles + vault.externalProfiles).toMutableList()
+        CountryDetector.applyCleanCountryNames(profiles, settings.language)
+
+        if (profiles.isEmpty()) {
+            VpnStateBus.update {
+                it.copy(state = TunnelState.DISCONNECTED, connectingHint = "", lastError = "No server profiles")
+            }
+            SeyyedVpnWidgetProvider.refreshAll(this)
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
+
+        val isFa = settings.language == "fa"
+        val hint = if (isFa) "🚀 اسکن بهترین سرعت..." else "🚀 Scanning best speed..."
+        VpnStateBus.update {
+            it.copy(state = TunnelState.CONNECTING, connectingHint = hint, lastError = "")
+        }
+        updateNotification("SeyyedVPN • Best Speed", hint)
+        SeyyedVpnWidgetProvider.refreshLiveTelemetry(this)
+
+        val best = try {
+            NetworkTester.findBestSmartServer(
+                allProfiles = profiles,
+                excludeServerId = null,
+                silentBackground = false,
+                onProgressText = { msg ->
+                    if (!userDisconnectedExplicitly) {
+                        VpnStateBus.update { it.copy(connectingHint = msg) }
+                        SeyyedVpnWidgetProvider.refreshLiveTelemetry(this@SeyyedVpnService)
+                    }
+                },
+                isFa = isFa
+            )
+        } catch (_: Exception) {
+            null
+        }
+        if (userDisconnectedExplicitly) return
+
+        try { storage.saveVault(vault) } catch (_: Exception) {}
+
+        val chosen = best ?: profiles.firstOrNull { it.latencyMs > 0 } ?: profiles.firstOrNull()
+        if (chosen == null) {
+            VpnStateBus.update {
+                it.copy(
+                    state = TunnelState.ERROR,
+                    connectingHint = "",
+                    lastError = if (isFa) "✕ سروری در دسترس نیست" else "✕ No reachable server"
+                )
+            }
+            SeyyedVpnWidgetProvider.refreshAll(this)
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
+
+        settings.selectedServerId = chosen.id
+        settings.smartAutoBest = false
+        storage.saveSettings(settings)
+        VpnStateBus.appendLog("[WIDGET] Best Speed -> '${chosen.name}' (${chosen.latencyMs}ms)")
+        tunnelMutex.withLock {
+            startTunnelInternal(chosen.id)
+        }
     }
 
     private suspend fun startSmartBestScanAndConnect() {
@@ -729,6 +866,9 @@ class SeyyedVpnService : VpnService() {
                         "↓ ${SubscriptionItem.formatBytes(downDelta)}/s   ↑ ${SubscriptionItem.formatBytes(upDelta)}/s   •   ${SubscriptionItem.formatBytes(snap.sessionBytes)}"
                     )
                 }
+                if (notifTick % 3 == 0) {
+                    SeyyedVpnWidgetProvider.refreshLiveTelemetry(this@SeyyedVpnService)
+                }
 
                 // Live Server Block / Device Revoke Heartbeat Check (Instant Disconnect within 5 seconds)
                 if (notifTick % 5 == 0 && heartbeatBusy.compareAndSet(false, true)) {
@@ -754,6 +894,15 @@ class SeyyedVpnService : VpnService() {
                                     VpnStateBus.appendLog("[SECURITY] Live session revoked by server: $reason")
                                     VpnStateBus.update { it.copy(kickedReason = reason) }
                                     disconnectTunnel()
+                                } else if (notifTick % 30 == 0) {
+                                    // Background live quota sync every 30s while actively connected
+                                    try {
+                                        val res = BackendApi.syncSession(v.sessionToken, devId, forceFresh = false)
+                                        v.account = res.account
+                                        storage.saveVault(v)
+                                        SeyyedVpnWidgetProvider.refreshLiveTelemetry(this@SeyyedVpnService)
+                                    } catch (_: Exception) {
+                                    }
                                 }
                             }
                         } catch (_: Exception) {

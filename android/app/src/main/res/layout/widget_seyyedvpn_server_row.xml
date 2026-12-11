@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/widget_row_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:layoutDirection="ltr"
+    android:minHeight="31dp"
+    android:orientation="horizontal"
+    android:paddingLeft="8dp"
+    android:paddingTop="3.5dp"
+    android:paddingRight="8dp"
+    android:paddingBottom="3.5dp">
+
+    <ImageView
+        android:id="@+id/widget_row_flag"
+        android:layout_width="25dp"
+        android:layout_height="17dp"
+        android:contentDescription="Flag"
+        android:scaleType="fitCenter" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="9dp"
+        android:layout_marginEnd="8dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_row_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="@font/vazirmatn_bold"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="آلمان"
+            android:textColor="#F8FAFC"
+            android:textSize="11.5sp"
+            tools:targetApi="o" />
+
+        <TextView
+            android:id="@+id/widget_row_sub"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:fontFamily="@font/vazirmatn_regular"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="VLESS"
+            android:textColor="#94A3B8"
+            android:textSize="9sp"
+            tools:targetApi="o" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_row_ping"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/vazirmatn_bold"
+        android:fontFeatureSettings="tnum"
+        android:includeFontPadding="false"
+        android:text="—"
+        android:textColor="#34D399"
+        android:textDirection="ltr"
+        android:textSize="10.5sp"
+        tools:targetApi="o" />
+
+    <ImageView
+        android:id="@+id/widget_row_active_dot"
+        android:layout_width="7dp"
+        android:layout_height="7dp"
+        android:layout_marginStart="7dp"
+        android:contentDescription="@null"
+        android:src="@drawable/ic_widget_dot"
+        android:visibility="gone" />
+</LinearLayout>

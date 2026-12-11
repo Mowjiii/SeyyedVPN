@@ -883,8 +883,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 369
-    const val CURRENT_VERSION_NAME = "3.6.9"
+    const val CURRENT_VERSION_CODE = 370
+    const val CURRENT_VERSION_NAME = "3.7.0"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -996,6 +996,23 @@ object BackendApi {
     private val pendingCloudDown = java.util.concurrent.atomic.AtomicLong(0L)
     private val pendingCloudUp = java.util.concurrent.atomic.AtomicLong(0L)
     private val pendingCloudSec = java.util.concurrent.atomic.AtomicLong(0L)
+    private val syncedSessionBytesBaseline = java.util.concurrent.atomic.AtomicLong(0L)
+    val cachedIspHealthMap = java.util.concurrent.ConcurrentHashMap<String, com.seyyedvpn.client.core.IspHealthBadge>()
+
+    fun markQuotaSynced(sessionBytesAtSync: Long) {
+        syncedSessionBytesBaseline.set(sessionBytesAtSync.coerceAtLeast(0L))
+    }
+
+    fun resetQuotaBaseline() {
+        syncedSessionBytesBaseline.set(0L)
+    }
+
+    fun computeLiveUsedBytes(baseUsedBytes: Long, isConnectedOrConnecting: Boolean, currentSessionBytes: Long): Long {
+        if (!isConnectedOrConnecting) return baseUsedBytes.coerceAtLeast(0L)
+        val baseline = syncedSessionBytesBaseline.get()
+        val delta = if (currentSessionBytes >= baseline) (currentSessionBytes - baseline) else currentSessionBytes
+        return (baseUsedBytes + delta.coerceAtLeast(0L)).coerceAtLeast(0L)
+    }
 
     fun addPendingTrafficDelta(downBytes: Long, upBytes: Long, sec: Long = 1L) {
         if (downBytes > 0L) pendingCloudDown.addAndGet(downBytes)
@@ -1361,7 +1378,10 @@ object BackendApi {
         try {
             val encoded = java.net.URLEncoder.encode(ispId, "UTF-8")
             val o = requestAuthedJson("GET", "/api/v1/client/isp-health?isp_id=$encoded", sessionToken, deviceId)
-            parseIspHealthMap(o)
+            val parsed = parseIspHealthMap(o)
+            cachedIspHealthMap.clear()
+            cachedIspHealthMap.putAll(parsed)
+            parsed
         } catch (_: Exception) {
             null
         }
@@ -1383,7 +1403,10 @@ object BackendApi {
             if (arr.length() == 0) return@withContext null
             val payload = JSONObject().put("isp_id", ispId).put("samples", arr)
             val o = requestAuthedJson("POST", "/api/v1/client/isp-probes", sessionToken, deviceId, payload)
-            parseIspHealthMap(o)
+            val parsed = parseIspHealthMap(o)
+            cachedIspHealthMap.clear()
+            cachedIspHealthMap.putAll(parsed)
+            parsed
         } catch (_: Exception) {
             null
         }
@@ -1811,6 +1834,7 @@ object BackendApi {
         val profiles = decryptAndParseProfiles(enc, tok, deviceId)
         val anns = parseAnnouncements(obj.optJSONArray("announcements"))
         val rev = obj.optLong("servers_rev", 0L)
+        markQuotaSynced(com.seyyedvpn.client.service.VpnStateBus.snapshot.value.sessionBytes)
         return SyncPayloadResult(tok, acc, profiles, anns, rev)
     }
 

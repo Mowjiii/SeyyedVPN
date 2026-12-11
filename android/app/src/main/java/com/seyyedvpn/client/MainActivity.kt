@@ -8458,6 +8458,7 @@ class MainActivity : Activity() {
         ispHealthByServerKey = HashMap(map)
         applyIspHealthBadgesToProfiles()
         if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+        com.seyyedvpn.client.service.SeyyedVpnWidgetProvider.refreshAll(this@MainActivity)
     }
 
     private fun reportAnonymousIspProbes(probed: List<ServerProfile>, force: Boolean = false) {

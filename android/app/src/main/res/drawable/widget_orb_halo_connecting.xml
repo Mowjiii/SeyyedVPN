@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-rotate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:pivotX="50%"
+    android:pivotY="50%">
+    <shape
+        android:innerRadiusRatio="2.45"
+        android:shape="ring"
+        android:thickness="2.6dp"
+        android:useLevel="false">
+        <gradient
+            android:centerColor="#88F59E0B"
+            android:endColor="#FFFDE68A"
+            android:startColor="#00F59E0B"
+            android:type="sweep"
+            android:useLevel="false" />
+    </shape>
+</animated-rotate>

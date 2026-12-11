@@ -111,6 +111,11 @@
                 android:resource="@xml/seyyedvpn_widget_info" />
         </receiver>
 
+        <service
+            android:name=".service.SeyyedVpnWidgetListService"
+            android:exported="true"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
         <!-- Strip unused transitive diagnostic receiver so MainActivity is the sole exported entry point -->
         <receiver
             android:name="androidx.profileinstaller.ProfileInstallReceiver"
