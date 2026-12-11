@@ -3499,11 +3499,17 @@ public partial class MainWindow : Window
             _providerLogoId = provider?.Id;
             _providerLogoRequest?.Cancel();
             InternetProviderLogo.Source = provider is null ? null : new System.Windows.Media.Imaging.BitmapImage(provider.LogoUri);
+            ApplyProviderLogoFrame(provider?.Id, isCustom: false);
             _ = RefreshProviderLogoAsync();
         }
-        InternetProviderLogoTile.Background = provider?.Id == "hiweb"
-            ? new SolidColorBrush(Color.FromRgb(24, 30, 47))
-            : Brushes.White;
+    }
+
+    private void ApplyProviderLogoFrame(string? providerId, bool isCustom)
+    {
+        InternetProviderLogoTile.Padding = new Thickness(isCustom ? 0 : 2);
+        InternetProviderLogoTile.Background = isCustom
+            ? Brushes.Transparent
+            : providerId == "hiweb" ? BrushHex("#181E2F") : Brushes.White;
     }
 
     private async Task RefreshProviderLogoAsync()
@@ -3516,7 +3522,10 @@ public partial class MainWindow : Window
         {
             var logo = await InternetProviderService.FetchLogoAsync(provider, request.Token);
             if (!request.IsCancellationRequested && _internetProvider?.Id == provider.Id && logo != null)
-                InternetProviderLogo.Source = logo;
+            {
+                InternetProviderLogo.Source = logo.Image;
+                ApplyProviderLogoFrame(provider.Id, logo.IsCustom);
+            }
         }
         finally
         {

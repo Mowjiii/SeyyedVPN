@@ -1830,10 +1830,13 @@
         const row = rows.insertRow();
         row.insertCell().textContent = provider.name_fa;
         const logoCell = row.insertCell();
-        const logo = new Image(88, 42);
+        const logo = new Image();
         logo.alt = provider.name_fa;
-        logo.style.cssText = 'object-fit:contain;display:block;padding:4px;border-radius:6px;background:' +
-          (provider.id === 'hiweb' ? '#181e2f' : '#fff');
+        function styleProviderLogo() {
+          logo.style.cssText = 'display:block;width:auto;height:auto;max-width:88px;max-height:42px;object-fit:contain';
+          if (!provider.custom && provider.id === 'hiweb') logo.style.backgroundColor = '#181e2f';
+        }
+        styleProviderLogo();
         logo.src = '/api/v1/client/internet-providers/' + encodeURIComponent(provider.id) + '/logo';
         logoCell.append(logo);
         const input = document.createElement('input');
@@ -1865,8 +1868,9 @@
               options.body = await prepareProviderLogo(input.files[0]);
             }
             await api(path, options);
-            logo.src = logo.src.split('?')[0] + '?v=' + Date.now();
             provider.custom = method === 'PUT';
+            styleProviderLogo();
+            logo.src = logo.src.split('?')[0] + '?v=' + Date.now();
             input.value = '';
             showToast('لوگوی ' + provider.name_fa + ' به‌روزرسانی شد.');
           } catch (e) {

@@ -93,6 +93,7 @@ import com.seyyedvpn.client.ui.CountryFlagView
 import com.seyyedvpn.client.ui.CyberGlobeView
 import com.seyyedvpn.client.core.InternetProvider
 import com.seyyedvpn.client.core.InternetProviderLookup
+import com.seyyedvpn.client.core.InternetProviderLogo
 import com.seyyedvpn.client.ui.I18n
 import com.seyyedvpn.client.ui.PowerRingButtonView
 import com.seyyedvpn.client.ui.ServerDockShimmerView
@@ -236,7 +237,7 @@ class MainActivity : Activity() {
     private var providerLogoRequest: Job? = null
     private var providerLogoTicker: Job? = null
     private var providerLogoId: String? = null
-    private var providerLogoBitmap: android.graphics.Bitmap? = null
+    private var providerLogo: InternetProviderLogo? = null
     private var watchingInternetProvider = false
     private val internetProviderCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = scheduleInternetProviderRefresh()
@@ -8193,15 +8194,23 @@ class MainActivity : Activity() {
         internetProviderText.text = if (provider == null) T("InternetProviderUnknown")
             else T("InternetProviderConnected").replace("{0}", provider.name(settings.language))
         internetProviderLogo.visibility = if (provider == null) View.GONE else View.VISIBLE
-        val backgroundColor = if (provider?.id == "hiweb") "#181E2F" else "#FFFFFF"
-        internetProviderLogo.background = makeRoundedBox(backgroundColor, backgroundColor, 4f)
         if (providerLogoId != provider?.id) {
             providerLogoId = provider?.id
             providerLogoRequest?.cancel()
-            providerLogoBitmap = null
+            providerLogo = null
             refreshProviderLogo()
         }
-        val bitmap = providerLogoBitmap ?: provider?.let {
+        applyInternetProviderLogo(provider, providerLogo)
+    }
+
+    private fun applyInternetProviderLogo(provider: InternetProvider?, logo: InternetProviderLogo?) {
+        val isCustom = logo?.isCustom == true
+        val backgroundColor = if (provider?.id == "hiweb") "#181E2F" else "#FFFFFF"
+        internetProviderLogo.background = if (isCustom) null
+            else makeRoundedBox(backgroundColor, backgroundColor, 4f)
+        val padding = if (isCustom) 0 else dp(2f)
+        internetProviderLogo.setPadding(padding, padding, padding, padding)
+        val bitmap = logo?.bitmap ?: provider?.let {
             assets.open(it.logoPath).use(BitmapFactory::decodeStream)
         }
         internetProviderLogo.setImageBitmap(bitmap)
@@ -8211,10 +8220,10 @@ class MainActivity : Activity() {
         val provider = internetProvider ?: return
         if (!watchingInternetProvider || providerLogoRequest?.isActive == true) return
         providerLogoRequest = uiScope.launch {
-            val bitmap = withContext(Dispatchers.IO) { internetProviderLookup.fetchLogo(provider) }
-            if (bitmap != null && internetProvider?.id == provider.id && watchingInternetProvider) {
-                providerLogoBitmap = bitmap
-                internetProviderLogo.setImageBitmap(bitmap)
+            val logo = withContext(Dispatchers.IO) { internetProviderLookup.fetchLogo(provider) }
+            if (logo != null && internetProvider?.id == provider.id && watchingInternetProvider) {
+                providerLogo = logo
+                applyInternetProviderLogo(provider, logo)
             }
         }
     }

@@ -15,6 +15,8 @@ internal sealed record InternetProvider(string Id, string PersianName, string En
     public Uri LogoUri => InternetProviderService.AssetUri($"{Id}.png");
 }
 
+internal sealed record InternetProviderLogo(BitmapSource Image, bool IsCustom);
+
 internal static class InternetProviderService
 {
     private sealed record AddressRange(byte[] First, byte[] Last, InternetProvider Provider);
@@ -23,7 +25,7 @@ internal static class InternetProviderService
     private static readonly HttpClient LogoHttp = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(6));
     private static readonly Lazy<Dictionary<int, AddressRange[]>> Ranges = new(LoadRanges);
 
-    public static async Task<BitmapSource?> FetchLogoAsync(InternetProvider provider, CancellationToken ct)
+    public static async Task<InternetProviderLogo?> FetchLogoAsync(InternetProvider provider, CancellationToken ct)
     {
         try
         {
@@ -54,7 +56,9 @@ internal static class InternetProviderService
             png.Position = 0;
             var bitmap = BitmapFrame.Create(png, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
             bitmap.Freeze();
-            return bitmap;
+            bool isCustom = response.Headers.TryGetValues("X-SeyyedVPN-Logo", out var sources) &&
+                sources.Contains("custom", StringComparer.OrdinalIgnoreCase);
+            return new InternetProviderLogo(bitmap, isCustom);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or FormatException or NotSupportedException)
         {

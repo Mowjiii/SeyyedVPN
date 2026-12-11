@@ -20,6 +20,8 @@ internal data class InternetProvider(val id: String, val persianName: String, va
     val logoPath: String get() = "internet_providers/$id.png"
 }
 
+internal data class InternetProviderLogo(val bitmap: Bitmap, val isCustom: Boolean)
+
 internal class InternetProviderLookup(private val context: Context) {
     private data class AddressRange(val first: ByteArray, val last: ByteArray, val provider: InternetProvider)
 
@@ -86,7 +88,7 @@ internal class InternetProviderLookup(private val context: Context) {
         return bySimCode[code]
     }
 
-    fun fetchLogo(provider: InternetProvider): Bitmap? {
+    fun fetchLogo(provider: InternetProvider): InternetProviderLogo? {
         val maxBytes = 384 * 1024
         try {
             val url = "${BackendApi.BASE_URL}/api/v1/client/internet-providers/${provider.id}/logo"
@@ -113,7 +115,9 @@ internal class InternetProviderLookup(private val context: Context) {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 if (bounds.outMimeType != "image/png" || bounds.outWidth !in 1..256 || bounds.outHeight !in 1..256)
                     return null
-                return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+                val isCustom = connection.getHeaderField("X-SeyyedVPN-Logo").equals("custom", ignoreCase = true)
+                return InternetProviderLogo(bitmap, isCustom)
             } finally {
                 connection.disconnect()
             }

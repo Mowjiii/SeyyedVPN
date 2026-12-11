@@ -2906,13 +2906,16 @@ def get_internet_provider_logo(provider: str):
     try:
         try:
             image = override.read_bytes()
+            source = "custom"
         except FileNotFoundError:
             image = default.read_bytes()
+            source = "default"
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="لوگو پیدا نشد")
     return Response(image, media_type="image/png", headers={
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        "X-SeyyedVPN-Logo": source,
     })
 
 
