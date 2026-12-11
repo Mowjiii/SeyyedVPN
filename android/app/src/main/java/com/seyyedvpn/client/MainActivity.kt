@@ -66,6 +66,7 @@ import com.seyyedvpn.client.core.AiServiceItemSnapshot
 import com.seyyedvpn.client.core.BackendApi
 import com.seyyedvpn.client.core.CountryDetector
 import com.seyyedvpn.client.core.NetworkTester
+import com.seyyedvpn.client.core.Ipv6ApnPreflight
 import com.seyyedvpn.client.core.ServerAiScanSummary
 import com.seyyedvpn.client.core.SessionRevokedException
 import com.seyyedvpn.client.core.StorageManager
@@ -129,6 +130,8 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_VPN_PERMISSION = 2001
         private const val REQ_NOTIF_PERMISSION = 2002
+        private const val REQ_APN_SETTINGS = 2003
+        private const val STATE_APN_SERVER = "pendingApnServer"
     }
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -140,6 +143,8 @@ class MainActivity : Activity() {
     private val visibleProfiles = mutableListOf<ServerProfile>()
 
     private var selectedProfile: ServerProfile? = null
+    private var pendingApnServerId: String? = null
+    private var apnCheckJob: Job? = null
     private var currentScreen = "Home" // "Home", "Servers", "Subs", "Logs"
     private var favFilterOnly = false
     private var searchQuery = ""
@@ -516,6 +521,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingApnServerId = savedInstanceState?.getString(STATE_APN_SERVER)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { systemSplash ->
                 if (introHasVideoFrame || introPlayedThisSession) {
@@ -599,6 +605,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        apnCheckJob?.cancel()
         watchingInternetProvider = false
         internetProviderLookup.connectivity.unregisterNetworkCallback(internetProviderCallback)
         internetProviderLookup.connectivity.unregisterNetworkCallback(internetDefaultNetworkCallback)
@@ -610,6 +617,11 @@ class MainActivity : Activity() {
             wasStoppedInBackground = true
             lastStoppedAtMs = System.currentTimeMillis()
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_APN_SERVER, pendingApnServerId)
     }
 
     override fun onResume() {
@@ -5131,7 +5143,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun requestAndStartVpn(profile: ServerProfile) {
+    private fun requestAndStartVpn(profile: ServerProfile, returningFromApn: Boolean = false) {
+        checkApnBeforeConnect(profile.id, listOf(profile), returningFromApn) {
+            startVpnForProfile(profile)
+        }
+    }
+
+    private fun startVpnForProfile(profile: ServerProfile) {
         pendingSmartAutoLaunch = false
         selectedProfile = profile
         settings.selectedServerId = profile.id
@@ -5147,7 +5165,80 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun requestAndStartSmartAutoVpn() {
+    private fun requestAndStartSmartAutoVpn(returningFromApn: Boolean = false) {
+        checkApnBeforeConnect(SeyyedVpnService.SERVER_ID_SMART_AUTO, allProfiles.toList(), returningFromApn) {
+            startSmartAutoVpn()
+        }
+    }
+
+    private fun checkApnBeforeConnect(
+        serverId: String,
+        profiles: List<ServerProfile>,
+        returningFromApn: Boolean,
+        connect: () -> Unit
+    ) {
+        if (latestSnapshot.state == TunnelState.CONNECTED || latestSnapshot.state == TunnelState.CONNECTING) {
+            if (!returningFromApn) connect()
+            return
+        }
+        apnCheckJob?.cancel()
+        apnCheckJob = uiScope.launch {
+            if (returningFromApn) {
+                // Saving an APN can temporarily tear down the cellular connection.
+                delay(1800)
+            }
+            val needsApn = Ipv6ApnPreflight.needsSetup(
+                internetProviderLookup.connectivity, profiles.map { it.address }
+            )
+            if (isFinishing || isDestroyed ||
+                VpnStateBus.snapshot.value.state in listOf(TunnelState.CONNECTING, TunnelState.CONNECTED)
+            ) return@launch
+            if (needsApn && returningFromApn) {
+                toast(if (settings.language == "fa") "دیتای سیم‌کارت هنوز مسیر IPv6 ندارد. تنظیم APN را بررسی کنید." else
+                    "Mobile data still has no IPv6 route. Check the APN setting.")
+            } else if (needsApn) {
+                showApnGuide(serverId)
+            } else {
+                connect()
+            }
+        }
+    }
+
+    private fun showApnGuide(serverId: String) {
+        val fa = settings.language == "fa"
+        val dialog = AlertDialog.Builder(this, if (settings.isLightTheme) AlertDialog.THEME_DEVICE_DEFAULT_LIGHT
+            else AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle(if (fa) "فعال‌سازی IPv6 سیم‌کارت" else "Enable IPv6 for mobile data")
+            .setMessage(if (fa) {
+                "این سرور به IPv6 نیاز دارد.\n\n۱. APN فعال سیم‌کارت اینترنت را باز کنید.\n" +
+                    "۲. در APN protocol گزینهٔ IPv4/IPv6 را انتخاب و ذخیره کنید.\n" +
+                    "۳. به SeyyedVPN برگردید تا اتصال دوباره بررسی شود."
+            } else {
+                "This server needs IPv6.\n\n1. Open the active APN for your data SIM.\n" +
+                    "2. Set APN protocol to IPv4/IPv6 and save.\n" +
+                    "3. Return to SeyyedVPN to retry the connection."
+            })
+            .setNegativeButton(if (fa) "لغو" else "Cancel", null)
+            .setPositiveButton(if (fa) "باز کردن تنظیمات APN" else "Open APN settings") { _, _ ->
+                pendingApnServerId = serverId
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent(Settings.ACTION_APN_SETTINGS), REQ_APN_SETTINGS)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    pendingApnServerId = null
+                    toast(if (fa) "در تنظیمات گوشی «نام‌های نقطه دسترسی» را جست‌وجو کنید." else
+                        "Search for Access Point Names in your phone settings.")
+                } catch (_: SecurityException) {
+                    pendingApnServerId = null
+                    toast(if (fa) "گوشی اجازهٔ باز کردن تنظیمات APN را نمی‌دهد." else
+                        "This phone doesn't allow opening APN settings.")
+                }
+            }
+            .show()
+        dialog.window?.decorView?.layoutDirection = if (fa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+    }
+
+    private fun startSmartAutoVpn() {
         pendingSmartAutoLaunch = true
         val prepareIntent = VpnService.prepare(this)
         if (prepareIntent != null) {
@@ -5261,6 +5352,18 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_APN_SETTINGS) {
+            val serverId = pendingApnServerId ?: return
+            pendingApnServerId = null
+            if (serverId == SeyyedVpnService.SERVER_ID_SMART_AUTO) {
+                requestAndStartSmartAutoVpn(returningFromApn = true)
+            } else {
+                allProfiles.firstOrNull { it.id == serverId }?.let {
+                    requestAndStartVpn(it, returningFromApn = true)
+                }
+            }
+            return
+        }
         if (requestCode == REQ_VPN_PERMISSION && resultCode == RESULT_OK) {
             if (pendingSmartAutoLaunch) {
                 pendingSmartAutoLaunch = false
