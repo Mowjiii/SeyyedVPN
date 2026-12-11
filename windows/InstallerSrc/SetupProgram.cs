@@ -15,8 +15,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("SeyyedVPN Official Windows Installer")]
 [assembly: AssemblyCompany("SeyyedVPN")]
 [assembly: AssemblyProduct("SeyyedVPN")]
-[assembly: AssemblyVersion("3.6.7.367")]
-[assembly: AssemblyFileVersion("3.6.7.367")]
+[assembly: AssemblyVersion("3.6.8.368")]
+[assembly: AssemblyFileVersion("3.6.8.368")]
 
 namespace SeyyedVpnSetup
 {

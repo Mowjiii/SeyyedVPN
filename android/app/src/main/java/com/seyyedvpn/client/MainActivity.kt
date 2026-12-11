@@ -32,6 +32,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.telephony.SubscriptionManager
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -5273,11 +5274,10 @@ class MainActivity : Activity() {
     }
 
     private fun openApnSettings(serverId: String, phoneSettingsOnly: Boolean) {
-        val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
-        val actions = when {
-            phoneSettingsOnly -> listOf(Settings.ACTION_SETTINGS)
-            samsung -> listOf(Settings.ACTION_DATA_ROAMING_SETTINGS, Settings.ACTION_APN_SETTINGS, Settings.ACTION_SETTINGS)
-            else -> listOf(Settings.ACTION_APN_SETTINGS, Settings.ACTION_DATA_ROAMING_SETTINGS, Settings.ACTION_SETTINGS)
+        val actions = if (phoneSettingsOnly) {
+            listOf(Settings.ACTION_SETTINGS)
+        } else {
+            listOf(Settings.ACTION_APN_SETTINGS, Settings.ACTION_DATA_ROAMING_SETTINGS, Settings.ACTION_SETTINGS)
         }
 
         openingApnSettingsJob?.cancel()
@@ -5287,7 +5287,21 @@ class MainActivity : Activity() {
             for (action in actions) {
                 apnSettingsOpenedAt = android.os.SystemClock.elapsedRealtime()
                 try {
-                    startActivity(Intent(action))
+                    val intent = Intent(action)
+                    if (action == Settings.ACTION_APN_SETTINGS) {
+                        val activeSubId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            SubscriptionManager.getActiveDataSubscriptionId()
+                        } else {
+                            SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                        }
+                        val subId = if (activeSubId >= 0) activeSubId else SubscriptionManager.getDefaultDataSubscriptionId()
+                        if (subId >= 0) {
+                            // AOSP Settings versions use different extras to select the APN's SIM.
+                            intent.putExtra("sub_id", subId)
+                            intent.putExtra("android.telephony.extra.SUBSCRIPTION_ID", subId)
+                        }
+                    }
+                    startActivity(intent)
                 } catch (_: android.content.ActivityNotFoundException) {
                     continue
                 } catch (_: SecurityException) {
