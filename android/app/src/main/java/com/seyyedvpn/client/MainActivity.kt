@@ -130,7 +130,6 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_VPN_PERMISSION = 2001
         private const val REQ_NOTIF_PERMISSION = 2002
-        private const val REQ_APN_SETTINGS = 2003
         private const val STATE_APN_SERVER = "pendingApnServer"
     }
 
@@ -144,6 +143,9 @@ class MainActivity : Activity() {
 
     private var selectedProfile: ServerProfile? = null
     private var pendingApnServerId: String? = null
+    private var openingApnSettingsJob: Job? = null
+    private var apnSettingsLeftApp = false
+    private var apnSettingsOpenedAt = 0L
     private var apnCheckJob: Job? = null
     private var currentScreen = "Home" // "Home", "Servers", "Subs", "Logs"
     private var favFilterOnly = false
@@ -522,6 +524,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingApnServerId = savedInstanceState?.getString(STATE_APN_SERVER)
+        apnSettingsLeftApp = pendingApnServerId != null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { systemSplash ->
                 if (introHasVideoFrame || introPlayedThisSession) {
@@ -654,10 +657,13 @@ class MainActivity : Activity() {
         if (currentScreen == "TunApps" && ::tunAppsContainer.isInitialized) {
             refreshTunAppsSnapshotAsync(fullRebuild = true)
         }
+
+        resumeApnConnection()
     }
 
     override fun onPause() {
         super.onPause()
+        if (pendingApnServerId != null) apnSettingsLeftApp = true
         com.seyyedvpn.client.service.SeyyedVpnWidgetProvider.refreshAll(this)
     }
 
@@ -5206,36 +5212,117 @@ class MainActivity : Activity() {
 
     private fun showApnGuide(serverId: String) {
         val fa = settings.language == "fa"
-        val dialog = AlertDialog.Builder(this, if (settings.isLightTheme) AlertDialog.THEME_DEVICE_DEFAULT_LIGHT
-            else AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle(if (fa) "فعال‌سازی IPv6 سیم‌کارت" else "Enable IPv6 for mobile data")
-            .setMessage(if (fa) {
-                "این سرور به IPv6 نیاز دارد.\n\n۱. APN فعال سیم‌کارت اینترنت را باز کنید.\n" +
-                    "۲. در APN protocol گزینهٔ IPv4/IPv6 را انتخاب و ذخیره کنید.\n" +
-                    "۳. به SeyyedVPN برگردید تا اتصال دوباره بررسی شود."
-            } else {
-                "This server needs IPv6.\n\n1. Open the active APN for your data SIM.\n" +
-                    "2. Set APN protocol to IPv4/IPv6 and save.\n" +
-                    "3. Return to SeyyedVPN to retry the connection."
-            })
-            .setNegativeButton(if (fa) "لغو" else "Cancel", null)
-            .setPositiveButton(if (fa) "باز کردن تنظیمات APN" else "Open APN settings") { _, _ ->
-                pendingApnServerId = serverId
-                try {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(Intent(Settings.ACTION_APN_SETTINGS), REQ_APN_SETTINGS)
-                } catch (_: android.content.ActivityNotFoundException) {
-                    pendingApnServerId = null
-                    toast(if (fa) "در تنظیمات گوشی «نام‌های نقطه دسترسی» را جست‌وجو کنید." else
-                        "Search for Access Point Names in your phone settings.")
-                } catch (_: SecurityException) {
-                    pendingApnServerId = null
-                    toast(if (fa) "گوشی اجازهٔ باز کردن تنظیمات APN را نمی‌دهد." else
-                        "This phone doesn't allow opening APN settings.")
-                }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (fa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCardElevated, borderCol, 22f)
+            setPadding(dp(18f), dp(18f), dp(18f), dp(16f))
+        }
+        card.addView(makeLabel(if (fa) "فعال‌سازی IPv6 سیم‌کارت" else "Enable IPv6 for mobile data",
+            16f, txtPrimary, bold = true))
+
+        val instructions = if (fa) {
+            "در تنظیمات گوشی به اتصالات، سپس شبکه‌های تلفن همراه و «نام‌های نقطه دسترسی» بروید. " +
+                "APN سیم‌کارت اینترنت را باز کنید. " +
+                "گزینهٔ APN protocol را روی IPv4/IPv6 بگذارید، ذخیره کنید و به SeyyedVPN برگردید."
+        } else {
+            "In phone settings, go to Connections, Mobile networks, then Access Point Names. " +
+                "Choose the APN for your data SIM. " +
+                "Set APN protocol to IPv4/IPv6, save it, then return to SeyyedVPN."
+        }
+        card.addView(makeLabel(instructions, 13f, txtSecondary).apply {
+            setLineSpacing(dpF(4f), 1f)
+            setPadding(0, dp(8f), 0, dp(14f))
+        })
+
+        val scroll = ScrollView(this).apply {
+            setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
+            addView(card, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val dialog = AlertDialog.Builder(this).setView(scroll).create()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        val openApn = makeLabel(if (fa) "باز کردن تنظیمات APN" else "Open APN settings",
+            13f, "#FFFFFF", bold = true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(48f)
+            background = makeAccentGradient(13f)
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            setOnClickListener {
+                dialog.dismiss()
+                openApnSettings(serverId, phoneSettingsOnly = false)
             }
-            .show()
-        dialog.window?.decorView?.layoutDirection = if (fa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
+        card.addView(openApn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val openPhone = makeLabel(if (fa) "تنظیمات گوشی" else "Phone settings", 13f, txtPrimary, bold = true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(48f)
+            background = makeRoundedBox(bgInput, borderCol, 13f)
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            setOnClickListener {
+                dialog.dismiss()
+                openApnSettings(serverId, phoneSettingsOnly = true)
+            }
+        }
+        card.addView(openPhone, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8f)
+        })
+        dialog.setOnShowListener { animateDialogCardEntrance(card) }
+        dialog.show()
+    }
+
+    private fun openApnSettings(serverId: String, phoneSettingsOnly: Boolean) {
+        val samsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        val actions = when {
+            phoneSettingsOnly -> listOf(Settings.ACTION_SETTINGS)
+            samsung -> listOf(Settings.ACTION_DATA_ROAMING_SETTINGS, Settings.ACTION_APN_SETTINGS, Settings.ACTION_SETTINGS)
+            else -> listOf(Settings.ACTION_APN_SETTINGS, Settings.ACTION_DATA_ROAMING_SETTINGS, Settings.ACTION_SETTINGS)
+        }
+
+        openingApnSettingsJob?.cancel()
+        openingApnSettingsJob = uiScope.launch {
+            pendingApnServerId = serverId
+            apnSettingsLeftApp = false
+            for (action in actions) {
+                apnSettingsOpenedAt = android.os.SystemClock.elapsedRealtime()
+                try {
+                    startActivity(Intent(action))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    continue
+                } catch (_: SecurityException) {
+                    continue
+                }
+
+                delay(900)
+                // Some Settings handlers accept the intent but immediately close or never appear.
+                if (apnSettingsLeftApp || pendingApnServerId == null) return@launch
+            }
+            pendingApnServerId = null
+            toast(if (settings.language == "fa") {
+                "در تنظیمات گوشی «نام‌های نقطه دسترسی» را جست‌وجو کنید."
+            } else {
+                "Search your phone settings for Access Point Names."
+            })
+            showApnGuide(serverId)
+        }
+    }
+
+    private fun resumeApnConnection() {
+        val serverId = pendingApnServerId ?: return
+        if (!apnSettingsLeftApp) return
+        apnSettingsLeftApp = false
+        if (android.os.SystemClock.elapsedRealtime() - apnSettingsOpenedAt < 650) return
+
+        pendingApnServerId = null
+        openingApnSettingsJob?.cancel()
+        if (serverId == SeyyedVpnService.SERVER_ID_SMART_AUTO) {
+            requestAndStartSmartAutoVpn(returningFromApn = true)
+        } else {
+            allProfiles.firstOrNull { it.id == serverId }?.let {
+                requestAndStartVpn(it, returningFromApn = true)
+            }
+        }
     }
 
     private fun startSmartAutoVpn() {
@@ -5352,18 +5439,6 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_APN_SETTINGS) {
-            val serverId = pendingApnServerId ?: return
-            pendingApnServerId = null
-            if (serverId == SeyyedVpnService.SERVER_ID_SMART_AUTO) {
-                requestAndStartSmartAutoVpn(returningFromApn = true)
-            } else {
-                allProfiles.firstOrNull { it.id == serverId }?.let {
-                    requestAndStartVpn(it, returningFromApn = true)
-                }
-            }
-            return
-        }
         if (requestCode == REQ_VPN_PERMISSION && resultCode == RESULT_OK) {
             if (pendingSmartAutoLaunch) {
                 pendingSmartAutoLaunch = false
