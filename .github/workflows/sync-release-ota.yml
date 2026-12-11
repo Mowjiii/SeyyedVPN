@@ -19,6 +19,11 @@ on:
         description: 'English changelog'
         required: true
         type: string
+      require_backend_deploy:
+        description: 'Require a successful backend deployment before OTA'
+        required: false
+        default: false
+        type: boolean
       is_force:
         description: 'Mandatory update?'
         required: false
@@ -48,6 +53,7 @@ jobs:
           CL_FA: ${{ inputs.changelog_fa }}
           CL_EN: ${{ inputs.changelog_en }}
           IS_FORCE: ${{ inputs.is_force }}
+          REQUIRE_BACKEND_DEPLOY: ${{ inputs.require_backend_deploy }}
         run: |
           set -euo pipefail
           API="${OTA_API_URL:-https://api.itcenter.blog}"
@@ -62,12 +68,13 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq sshpass >/dev/null
             SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=20 -o ServerAliveInterval=10"
 
-            echo "Deploying backend/app.py, backend/admin.html, and 50 country flag PNGs in a single SSH session..."
+            echo "Deploying backend, panel, country flags, and default operator logos..."
             STAGE_DIR=$(mktemp -d)
-            mkdir -p "${STAGE_DIR}/static/flags"
+            mkdir -p "${STAGE_DIR}/static/flags" "${STAGE_DIR}/static/internet_providers"
             cp -f backend/app.py "${STAGE_DIR}/app.py"
             cp -f backend/admin.html "${STAGE_DIR}/admin.html"
             cp -f windows/Assets/Flags/*.png "${STAGE_DIR}/static/flags/"
+            cp windows/Assets/InternetProviders/*.png windows/Assets/InternetProviders/providers.tsv "${STAGE_DIR}/static/internet_providers/"
             TAR_B64=$(tar -czf - -C "${STAGE_DIR}" . | base64 -w0)
             rm -rf "${STAGE_DIR}"
             PEPPER_B64=$(printf '%s' "${SEYYEDVPN_PEPPER}" | base64 -w0)
@@ -94,8 +101,6 @@ jobs:
           sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
 
           mkdir -p /opt/seyyedvpn/static/flags /opt/seyyedvpn/downloads
-          # Keep disk clean: prune old release binaries while preserving the 6 newest files (2 releases x Setup/Portable/APK)
-          ls -1t /opt/seyyedvpn/downloads/SeyyedVPN-* 2>/dev/null | tail -n +7 | xargs -r rm -f || true
           df -h / | tail -n 1
 
           echo '${TAR_B64}' | base64 -d | tar -xzf - -C /opt/seyyedvpn
@@ -158,6 +163,8 @@ jobs:
             sleep 1
           done
           systemctl is-active seyyedvpn-api.service
+          curl -4 -fsS --max-time 10 "http://127.0.0.1:8787/admin" | grep 'id="providerLogosTab"' >/dev/null
+          curl -4 -fsS --max-time 10 "http://127.0.0.1:8787/api/v1/client/internet-providers/pishgaman/logo" >/dev/null
 
           CL_FA_DEC=\$(echo '${CL_FA_B64}' | base64 -d)
           CL_EN_DEC=\$(echo '${CL_EN_B64}' | base64 -d)
@@ -243,6 +250,10 @@ jobs:
           fi
 
           if [ "${SSH_OTA_OK}" -eq 0 ]; then
+            if [ "${REQUIRE_BACKEND_DEPLOY}" = "true" ]; then
+              echo "::error::OTA requires a successful backend deployment."
+              exit 1
+            fi
             echo "Falling back to direct HTTPS OTA registration on ${API}..."
             curl -4 -fsS --retry 2 --max-time 180 -X POST "${API}/api/admin/releases" \
               -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \

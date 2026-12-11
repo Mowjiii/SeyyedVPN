@@ -4,9 +4,14 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.UnknownHostException
 
@@ -79,6 +84,42 @@ internal class InternetProviderLookup(private val context: Context) {
             return null
         }
         return bySimCode[code]
+    }
+
+    fun fetchLogo(provider: InternetProvider): Bitmap? {
+        val maxBytes = 384 * 1024
+        try {
+            val url = "${BackendApi.BASE_URL}/api/v1/client/internet-providers/${provider.id}/logo"
+            val connection = ResilientDnsHttps.openConnection(url, 4500, 4500)
+            try {
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                if (connection.responseCode != HttpURLConnection.HTTP_OK ||
+                    connection.contentType?.substringBefore(';') != "image/png" ||
+                    connection.contentLength > maxBytes) return null
+
+                val bytes = connection.inputStream.use { input ->
+                    val result = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (result.size() + count > maxBytes) return null
+                        result.write(buffer, 0, count)
+                    }
+                    result.toByteArray()
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outMimeType != "image/png" || bounds.outWidth !in 1..256 || bounds.outHeight !in 1..256)
+                    return null
+                return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } finally {
+                connection.disconnect()
+            }
+        } catch (_: IOException) {
+            return null
+        }
     }
 
     fun findByAddress(publicIp: String): InternetProvider? {

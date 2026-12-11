@@ -10,6 +10,9 @@ import secrets
 import hashlib
 import sqlite3
 import urllib.parse
+import struct
+import tempfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -17,7 +20,7 @@ from typing import Optional
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import FastAPI, HTTPException, Header, UploadFile, File, Form, Request
-from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, StreamingResponse, JSONResponse
+from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, StreamingResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -30,6 +33,10 @@ DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = DATA_DIR / "seyyedvpn.db"
+ISP_LOGO_DEFAULTS = STATIC_DIR / "internet_providers"
+ISP_LOGO_OVERRIDES = DATA_DIR / "internet_provider_logos"
+ISP_LOGO_MAX_BYTES = 384 * 1024
+ISP_LOGO_MAX_EDGE = 256
 
 # Environment Config
 PG_BASE_URL = os.getenv("PG_BASE_URL", "https://panel.seyyedmt.pw").rstrip("/")
@@ -2829,6 +2836,132 @@ async def admin_delete_account(acc_id: int, authorization: Optional[str] = Heade
         db.execute("DELETE FROM accounts WHERE id = ?", (acc_id,))
         db.commit()
     return {"ok": True}
+
+def internet_provider_catalog():
+    deployed = ISP_LOGO_DEFAULTS / "providers.tsv"
+    catalog = deployed if deployed.is_file() else BASE_DIR.parent / "windows/Assets/InternetProviders/providers.tsv"
+    if not catalog.is_file():
+        return {}
+    with catalog.open(encoding="utf-8") as file:
+        rows = (line.rstrip("\n").split("\t") for line in file if line.strip() and not line.startswith("#"))
+        return {key: (fa, en) for key, fa, en, *_ in rows if re.fullmatch(r"[a-z0-9]+", key)}
+
+
+def internet_provider_logo_paths(provider: str):
+    if provider not in internet_provider_catalog():
+        raise HTTPException(status_code=404, detail="اپراتور پیدا نشد")
+    override = ISP_LOGO_OVERRIDES / f"{provider}.png"
+    default = ISP_LOGO_DEFAULTS / f"{provider}.png"
+    if not default.is_file():
+        default = BASE_DIR.parent / "windows/Assets/InternetProviders" / default.name
+    return override, default
+
+
+def normalize_logo_png(data: bytes) -> bytes:
+    signature = b"\x89PNG\r\n\x1a\n"
+    if not data.startswith(signature):
+        raise ValueError("Not a PNG")
+
+    offset = len(signature)
+    image_header = b""
+    compressed = bytearray()
+    while offset + 12 <= len(data):
+        size, kind = struct.unpack_from(">I4s", data, offset)
+        end = offset + size + 12
+        if end > len(data):
+            break
+        chunk = data[offset + 8:end - 4]
+        if zlib.crc32(kind + chunk) != struct.unpack_from(">I", data, end - 4)[0]:
+            break
+        if kind == b"IHDR" and offset == len(signature) and size == 13:
+            width, height, depth, color, compression, filtering, interlace = struct.unpack(">IIBBBBB", chunk)
+            if (not 0 < width <= ISP_LOGO_MAX_EDGE or not 0 < height <= ISP_LOGO_MAX_EDGE or
+                    depth != 8 or color not in (2, 6) or compression or filtering or interlace):
+                break
+            image_header = chunk
+            stride = 1 + width * (4 if color == 6 else 3)
+        elif kind == b"IDAT" and image_header:
+            compressed.extend(chunk)
+        elif kind == b"IEND" and size == 0 and end == len(data) and compressed:
+            decoder = zlib.decompressobj()
+            limit = stride * height
+            pixels = decoder.decompress(compressed, limit + 1)
+            if (len(pixels) != limit or not decoder.eof or decoder.unused_data or
+                    any(value > 4 for value in pixels[::stride])):
+                break
+
+            def png_chunk(tag, payload):
+                return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
+
+            return signature + png_chunk(b"IHDR", image_header) + png_chunk(b"IDAT", zlib.compress(pixels)) + png_chunk(b"IEND", b"")
+        elif not (kind[0] & 32):  # Reject unknown critical chunks.
+            break
+        offset = end
+    raise ValueError("Invalid logo PNG")
+
+
+@app.get("/api/v1/client/internet-providers/{provider}/logo")
+def get_internet_provider_logo(provider: str):
+    override, default = internet_provider_logo_paths(provider)
+    try:
+        try:
+            image = override.read_bytes()
+        except FileNotFoundError:
+            image = default.read_bytes()
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="لوگو پیدا نشد")
+    return Response(image, media_type="image/png", headers={
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@app.get("/api/admin/internet-provider-logos")
+def admin_internet_provider_logos(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    return {"providers": [
+        {"id": key, "name_fa": fa, "name_en": en, "custom": (ISP_LOGO_OVERRIDES / f"{key}.png").is_file()}
+        for key, (fa, en) in internet_provider_catalog().items()
+    ]}
+
+
+@app.put("/api/admin/internet-provider-logos/{provider}")
+async def admin_upload_internet_provider_logo(provider: str, request: Request,
+                                            authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    override, _ = internet_provider_logo_paths(provider)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "image/png":
+        raise HTTPException(status_code=415, detail="تصویر باید به صورت PNG ارسال شود")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > ISP_LOGO_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="حجم تصویر بیش از حد مجاز است")
+        data.extend(chunk)
+    try:
+        png = normalize_logo_png(bytes(data))
+    except (ValueError, zlib.error):
+        raise HTTPException(status_code=422, detail="تصویر PNG معتبر نیست")
+
+    ISP_LOGO_OVERRIDES.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=ISP_LOGO_OVERRIDES, delete=False) as temp:
+            temp_path = Path(temp.name)
+            temp.write(png)
+        temp_path.replace(override)
+    finally:
+        if temp_path:
+            temp_path.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.delete("/api/admin/internet-provider-logos/{provider}")
+def admin_reset_internet_provider_logo(provider: str, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    override, _ = internet_provider_logo_paths(provider)
+    override.unlink(missing_ok=True)
+    return {"ok": True}
+
 
 @app.post("/api/admin/releases")
 async def admin_publish_release(

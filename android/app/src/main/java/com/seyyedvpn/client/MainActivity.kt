@@ -233,6 +233,10 @@ class MainActivity : Activity() {
     private var internetProvider: InternetProvider? = null
     private var internetProviderNetwork: Network? = null
     private var internetProviderJob: Job? = null
+    private var providerLogoRequest: Job? = null
+    private var providerLogoTicker: Job? = null
+    private var providerLogoId: String? = null
+    private var providerLogoBitmap: android.graphics.Bitmap? = null
     private var watchingInternetProvider = false
     private val internetProviderCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = scheduleInternetProviderRefresh()
@@ -577,6 +581,13 @@ class MainActivity : Activity() {
         internetProviderLookup.connectivity.registerNetworkCallback(request, internetProviderCallback)
         internetProviderLookup.connectivity.registerDefaultNetworkCallback(internetDefaultNetworkCallback)
         refreshInternetProvider(updatePublicIp = true)
+        refreshProviderLogo()
+        providerLogoTicker = uiScope.launch {
+            while (isActive) {
+                delay(60_000L)
+                if (currentScreen == "Home") refreshProviderLogo()
+            }
+        }
         if (wasStoppedInBackground) {
             wasStoppedInBackground = false
             val closedElapsedMs = System.currentTimeMillis() - lastStoppedAtMs
@@ -591,6 +602,8 @@ class MainActivity : Activity() {
         internetProviderLookup.connectivity.unregisterNetworkCallback(internetProviderCallback)
         internetProviderLookup.connectivity.unregisterNetworkCallback(internetDefaultNetworkCallback)
         internetProviderJob?.cancel()
+        providerLogoTicker?.cancel()
+        providerLogoRequest?.cancel()
         super.onStop()
         if (!isChangingConfigurations) {
             wasStoppedInBackground = true
@@ -8182,10 +8195,28 @@ class MainActivity : Activity() {
         internetProviderLogo.visibility = if (provider == null) View.GONE else View.VISIBLE
         val backgroundColor = if (provider?.id == "hiweb") "#181E2F" else "#FFFFFF"
         internetProviderLogo.background = makeRoundedBox(backgroundColor, backgroundColor, 4f)
-        val bitmap = provider?.let {
+        if (providerLogoId != provider?.id) {
+            providerLogoId = provider?.id
+            providerLogoRequest?.cancel()
+            providerLogoBitmap = null
+            refreshProviderLogo()
+        }
+        val bitmap = providerLogoBitmap ?: provider?.let {
             assets.open(it.logoPath).use(BitmapFactory::decodeStream)
         }
         internetProviderLogo.setImageBitmap(bitmap)
+    }
+
+    private fun refreshProviderLogo() {
+        val provider = internetProvider ?: return
+        if (!watchingInternetProvider || providerLogoRequest?.isActive == true) return
+        providerLogoRequest = uiScope.launch {
+            val bitmap = withContext(Dispatchers.IO) { internetProviderLookup.fetchLogo(provider) }
+            if (bitmap != null && internetProvider?.id == provider.id && watchingInternetProvider) {
+                providerLogoBitmap = bitmap
+                internetProviderLogo.setImageBitmap(bitmap)
+            }
+        }
     }
 
     private fun updateIpText() {

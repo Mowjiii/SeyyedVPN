@@ -1,4 +1,7 @@
+using System.Buffers.Binary;
 using System.IO;
+using System.Net.Http;
+using System.Windows.Media.Imaging;
 using System.Net;
 using System.Net.NetworkInformation;
 using Application = System.Windows.Application;
@@ -16,7 +19,48 @@ internal static class InternetProviderService
 {
     private sealed record AddressRange(byte[] First, byte[] Last, InternetProvider Provider);
 
+    private const int LogoMaxBytes = 384 * 1024;
+    private static readonly HttpClient LogoHttp = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(6));
     private static readonly Lazy<Dictionary<int, AddressRange[]>> Ranges = new(LoadRanges);
+
+    public static async Task<BitmapSource?> FetchLogoAsync(InternetProvider provider, CancellationToken ct)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            string url = $"{BackendApiClient.ApiBaseUrl}/api/v1/client/internet-providers/{provider.Id}/logo";
+            using var response = await LogoHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "image/png" ||
+                response.Content.Headers.ContentLength > LogoMaxBytes)
+                return null;
+
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            using var png = new MemoryStream();
+            var buffer = new byte[8192];
+            int count;
+            while ((count = await stream.ReadAsync(buffer, timeout.Token).ConfigureAwait(false)) > 0)
+            {
+                if (png.Length + count > LogoMaxBytes)
+                    return null;
+                png.Write(buffer, 0, count);
+            }
+            var header = png.GetBuffer();
+            if (png.Length < 33 || !header.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) ||
+                BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(16, 4)) is 0 or > 256 ||
+                BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(20, 4)) is 0 or > 256)
+                return null;
+
+            png.Position = 0;
+            var bitmap = BitmapFrame.Create(png, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            bitmap.Freeze();
+            return bitmap;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or FormatException or NotSupportedException)
+        {
+            return null;
+        }
+    }
 
     public static InternetProvider? FindByAddress(string publicIp)
     {

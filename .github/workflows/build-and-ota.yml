@@ -19,6 +19,11 @@ on:
         required: false
         default: false
         type: boolean
+      defer_ota:
+        description: 'Publish the release and let the backend sync workflow send OTA'
+        required: false
+        default: false
+        type: boolean
       changelog_fa:
         description: 'Persian Changelog shown inside Windows & Android apps'
         required: false
@@ -384,7 +389,7 @@ jobs:
           files: release-assets/*
 
       - name: Push Direct In-App OTA Update to Windows & Android Clients
-        if: ${{ needs.prepare-version.outputs.is_prerelease != 'true' }}
+        if: ${{ needs.prepare-version.outputs.is_prerelease != 'true' && inputs.defer_ota != true }}
         env:
           OTA_API_URL: ${{ secrets.OTA_API_URL }}
           OTA_DEPLOY_TOKEN: ${{ secrets.OTA_DEPLOY_TOKEN }}

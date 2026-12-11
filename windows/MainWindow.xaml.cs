@@ -55,6 +55,9 @@ public partial class MainWindow : Window
     private InternetProvider? _internetProvider;
     private string _internetProviderNetwork = "";
     private System.Threading.CancellationTokenSource? _internetProviderLookup;
+    private readonly DispatcherTimer _providerLogoTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private System.Threading.CancellationTokenSource? _providerLogoRequest;
+    private string? _providerLogoId;
 
     // Auth state machine: "signin" or "signup" (Step 1: credentials -> Step 2: subscription URL)
     private string _loginMode = "signin";
@@ -314,6 +317,12 @@ public partial class MainWindow : Window
         _ = CheckRemoteUpdatesAndAnnouncementsAsync();
 
         NetworkChange.NetworkAddressChanged += InternetProviderNetworkChanged;
+        _providerLogoTimer.Tick += (_, _) =>
+        {
+            if (IsVisible && HomeViewGrid.IsVisible)
+                _ = RefreshProviderLogoAsync();
+        };
+        _providerLogoTimer.Start();
         _ = RefreshInternetProviderAsync(updatePublicIp: true);
 
         bool forceAutoConnect = App.LaunchArgs.Any(a => a.Equals("--autoconnect", StringComparison.OrdinalIgnoreCase));
@@ -3485,10 +3494,36 @@ public partial class MainWindow : Window
             : string.Format(T("InternetProviderConnected"), provider.Name(_settings.Language));
         InternetProviderText.ToolTip = InternetProviderText.Text;
         InternetProviderLogoTile.Visibility = provider is null ? Visibility.Collapsed : Visibility.Visible;
-        InternetProviderLogo.Source = provider is null ? null : new System.Windows.Media.Imaging.BitmapImage(provider.LogoUri);
+        if (_providerLogoId != provider?.Id)
+        {
+            _providerLogoId = provider?.Id;
+            _providerLogoRequest?.Cancel();
+            InternetProviderLogo.Source = provider is null ? null : new System.Windows.Media.Imaging.BitmapImage(provider.LogoUri);
+            _ = RefreshProviderLogoAsync();
+        }
         InternetProviderLogoTile.Background = provider?.Id == "hiweb"
             ? new SolidColorBrush(Color.FromRgb(24, 30, 47))
             : Brushes.White;
+    }
+
+    private async Task RefreshProviderLogoAsync()
+    {
+        if (_internetProvider is not { } provider || _providerLogoRequest is { IsCancellationRequested: false })
+            return;
+        var request = new System.Threading.CancellationTokenSource();
+        _providerLogoRequest = request;
+        try
+        {
+            var logo = await InternetProviderService.FetchLogoAsync(provider, request.Token);
+            if (!request.IsCancellationRequested && _internetProvider?.Id == provider.Id && logo != null)
+                InternetProviderLogo.Source = logo;
+        }
+        finally
+        {
+            if (ReferenceEquals(_providerLogoRequest, request))
+                _providerLogoRequest = null;
+            request.Dispose();
+        }
     }
 
     private void UpdateIpDisplay()
@@ -5367,6 +5402,8 @@ public partial class MainWindow : Window
     {
         NetworkChange.NetworkAddressChanged -= InternetProviderNetworkChanged;
         _internetProviderLookup?.Cancel();
+        _providerLogoTimer.Stop();
+        _providerLogoRequest?.Cancel();
         try
         {
             _uiClockTimer.Stop();

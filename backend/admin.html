@@ -1248,6 +1248,10 @@
           <span id="navCntServers" class="nav-count">—</span>
         </button>
 
+        <button type="button" class="nav-btn" data-tab="providerLogosTab" onclick="showTab('providerLogosTab', this); loadProviderLogos();">
+          <span class="nav-btn-label"><span class="nav-icon">◈</span><span>لوگوی اپراتورها</span></span>
+        </button>
+
         <button type="button" class="nav-btn" data-tab="pgTab" onclick="showTab('pgTab', this)">
           <span class="nav-btn-label"><span class="nav-icon">🔍</span><span>جستجو و صدور دسترسی</span></span>
         </button>
@@ -1437,6 +1441,23 @@
 
           <div style="display:flex;justify-content:flex-end;margin-top:16px;">
             <button type="button" class="btn" onclick="saveAllServers()">💾 ذخیره همه تغییرات و بروزرسانی خودکار اپلیکیشن‌ها</button>
+          </div>
+        </section>
+
+        <section id="providerLogosTab" class="panel-card hidden">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">لوگوی اپراتورهای اینترنت</h2>
+              <p class="section-desc">لوگوی کارت اپراتور در ویندوز و اندروید را تغییر دهید. فرمت‌های PNG، JPG و WebP پذیرفته می‌شوند.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="loadProviderLogos()">↻ تازه‌سازی</button>
+          </div>
+          <div id="providerLogosStatus" class="section-desc" role="status"></div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>اپراتور</th><th>لوگوی فعلی</th><th>انتخاب تصویر</th><th>عملیات</th></tr></thead>
+              <tbody id="providerLogosRows"></tbody>
+            </table>
           </div>
         </section>
 
@@ -1734,6 +1755,7 @@
     usersTab: 'حساب‌های اپلیکیشن، لینک‌های اختصاصی و زیرمجموعه‌ها',
     devicesTab: 'مانیتورینگ کامل دستگاه‌ها، مدل گوشی/سیستم و نسخه اپ',
     serversTab: 'استودیو نام‌گذاری، پرچم کشورها و ترتیب سرورها',
+    providerLogosTab: 'مدیریت لوگوی اپراتورهای اینترنت',
     pgTab: 'جستجوی زنده PasarGuard و صدور لینک اختصاصی',
     updatesTab: 'مدیریت و انتشار آپدیت درون‌برنامه‌ای (Direct OTA)',
     annTab: 'ارسال نوتیفیکیشن و اطلاعیه‌های درون‌برنامه‌ای'
@@ -1786,7 +1808,7 @@
   }
 
   function showTab(id, btn) {
-    ['usersTab','devicesTab','serversTab','pgTab','updatesTab','annTab'].forEach(t => {
+    ['usersTab','devicesTab','serversTab','providerLogosTab','pgTab','updatesTab','annTab'].forEach(t => {
       document.getElementById(t).classList.add('hidden');
     });
     document.getElementById(id).classList.remove('hidden');
@@ -1795,6 +1817,90 @@
     if (targetBtn) targetBtn.classList.add('active');
     document.getElementById('activePageHeading').textContent = TAB_TITLES[id] || 'پنل مدیریت SeyyedVPN';
     closeMobileMenu();
+  }
+
+  async function loadProviderLogos() {
+    const status = document.getElementById('providerLogosStatus');
+    const rows = document.getElementById('providerLogosRows');
+    status.textContent = 'در حال دریافت لوگوها…';
+    try {
+      const {providers} = await api('/api/admin/internet-provider-logos');
+      rows.replaceChildren();
+      for (const provider of providers) {
+        const row = rows.insertRow();
+        row.insertCell().textContent = provider.name_fa;
+        const logoCell = row.insertCell();
+        const logo = new Image(88, 42);
+        logo.alt = provider.name_fa;
+        logo.style.cssText = 'object-fit:contain;display:block;padding:4px;border-radius:6px;background:' +
+          (provider.id === 'hiweb' ? '#181e2f' : '#fff');
+        logo.src = '/api/v1/client/internet-providers/' + encodeURIComponent(provider.id) + '/logo';
+        logoCell.append(logo);
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/png,image/jpeg,image/webp';
+        input.setAttribute('aria-label', 'انتخاب لوگوی ' + provider.name_fa);
+        row.insertCell().append(input);
+        const actions = row.insertCell();
+        const upload = document.createElement('button');
+        const reset = document.createElement('button');
+        upload.type = reset.type = 'button';
+        upload.className = 'btn btn-sm';
+        reset.className = 'btn btn-ghost btn-sm';
+        upload.textContent = 'آپلود';
+        reset.textContent = 'لوگوی پیش‌فرض';
+        reset.disabled = !provider.custom;
+        actions.append(upload, reset);
+        async function saveLogo(method) {
+          if (method === 'PUT' && !input.files.length) {
+            showToast('ابتدا یک تصویر انتخاب کنید.', 'err');
+            return;
+          }
+          upload.disabled = reset.disabled = true;
+          try {
+            const path = '/api/admin/internet-provider-logos/' + encodeURIComponent(provider.id);
+            const options = {method};
+            if (method === 'PUT') {
+              options.headers = {'Content-Type': 'image/png'};
+              options.body = await prepareProviderLogo(input.files[0]);
+            }
+            await api(path, options);
+            logo.src = logo.src.split('?')[0] + '?v=' + Date.now();
+            provider.custom = method === 'PUT';
+            input.value = '';
+            showToast('لوگوی ' + provider.name_fa + ' به‌روزرسانی شد.');
+          } catch (e) {
+            showToast(e.message, 'err');
+          } finally {
+            upload.disabled = false;
+            reset.disabled = !provider.custom;
+          }
+        }
+        upload.onclick = () => saveLogo('PUT');
+        reset.onclick = () => saveLogo('DELETE');
+      }
+      status.textContent = providers.length ? '' : 'فهرست اپراتورها در دسترس نیست.';
+    } catch (e) {
+      status.textContent = e.message;
+    }
+  }
+
+  async function prepareProviderLogo(file) {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+      throw new Error('یک تصویر PNG، JPG یا WebP تا ۵ مگابایت انتخاب کنید.');
+    }
+    const image = await createImageBitmap(file);
+    try {
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 256 / Math.max(image.width, image.height));
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      return await new Promise((resolve, reject) => canvas.toBlob(
+        blob => blob ? resolve(blob) : reject(new Error('تبدیل تصویر ممکن نشد.')), 'image/png'));
+    } finally {
+      image.close();
+    }
   }
 
   function jumpToCreateAccount() {
