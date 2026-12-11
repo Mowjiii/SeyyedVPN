@@ -6,10 +6,10 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_glass_bg"
     android:layoutDirection="ltr"
-    android:paddingLeft="11dp"
-    android:paddingTop="8dp"
-    android:paddingRight="11dp"
-    android:paddingBottom="8dp">
+    android:paddingLeft="12dp"
+    android:paddingTop="10dp"
+    android:paddingRight="12dp"
+    android:paddingBottom="10dp">
 
     <ViewFlipper
         android:id="@+id/widget_flipper"
@@ -168,25 +168,27 @@
                     android:id="@+id/widget_server_selector_row"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="4dp"
                     android:layout_weight="1"
-                    android:background="@drawable/widget_ripple_card"
+                    android:background="@drawable/widget_server_strip_bg"
                     android:gravity="center_vertical"
-                    android:minHeight="34dp"
+                    android:minHeight="40dp"
                     android:orientation="horizontal"
-                    android:paddingLeft="4dp"
-                    android:paddingRight="4dp">
+                    android:paddingLeft="9dp"
+                    android:paddingRight="8dp">
 
                     <ImageView
                         android:id="@+id/widget_flag_img"
-                        android:layout_width="28dp"
-                        android:layout_height="19dp"
+                        android:layout_width="33dp"
+                        android:layout_height="22dp"
                         android:contentDescription="Country Flag"
                         android:scaleType="fitCenter" />
 
                     <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
+                        android:layout_marginStart="9dp"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:orientation="vertical">
@@ -197,38 +199,40 @@
                             android:layout_height="wrap_content"
                             android:ellipsize="end"
                             android:fontFamily="@font/vazirmatn_bold"
+                            android:gravity="left|center_vertical"
                             android:includeFontPadding="false"
                             android:maxLines="1"
                             android:text="انتخاب سرور"
                             android:textColor="#F8FAFC"
-                            android:textSize="13sp"
+                            android:textSize="13.5sp"
                             tools:targetApi="o" />
 
                         <TextView
                             android:id="@+id/widget_server_meta"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="1dp"
+                            android:layout_marginTop="2dp"
                             android:ellipsize="end"
                             android:fontFamily="@font/vazirmatn_regular"
                             android:fontFeatureSettings="tnum"
+                            android:gravity="left|center_vertical"
                             android:includeFontPadding="false"
                             android:maxLines="1"
                             android:text="VLESS • انتخاب از لیست"
                             android:textColor="#94A3B8"
-                            android:textSize="9.5sp"
+                            android:textSize="10sp"
                             tools:targetApi="o" />
                     </LinearLayout>
 
                     <!-- Clean List Trigger Pill -->
                     <LinearLayout
                         android:layout_width="wrap_content"
-                        android:layout_height="22dp"
+                        android:layout_height="24dp"
                         android:background="@drawable/widget_chip_accent"
                         android:gravity="center"
                         android:orientation="horizontal"
-                        android:paddingLeft="7dp"
-                        android:paddingRight="7dp">
+                        android:paddingLeft="8dp"
+                        android:paddingRight="8dp">
 
                         <TextView
                             android:id="@+id/widget_server_list_label"
@@ -238,7 +242,7 @@
                             android:includeFontPadding="false"
                             android:text="سرورها"
                             android:textColor="#C7D2FE"
-                            android:textSize="9.5sp"
+                            android:textSize="10sp"
                             tools:targetApi="o" />
 
                         <ImageView
@@ -253,7 +257,7 @@
                 <!-- ROW 3: Cohesive Smart Quick-Connect Segmented Pill (Best Ping | Best Speed) -->
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="25dp"
+                    android:layout_height="29dp"
                     android:layout_marginTop="3dp"
                     android:background="@drawable/widget_segmented_bg"
                     android:baselineAligned="false"
@@ -363,8 +367,8 @@
 
                     <FrameLayout
                         android:layout_width="match_parent"
-                        android:layout_height="4.5dp"
-                        android:layout_marginTop="3dp">
+                        android:layout_height="6dp"
+                        android:layout_marginTop="4dp">
 
                         <ProgressBar
                             android:id="@+id/widget_quota_progress"
@@ -400,22 +404,22 @@
             <!-- RIGHT ZONE: Fixed-Proportion 1:1 Circular Animated Power Orb (NEVER STRETCHED!) -->
             <LinearLayout
                 android:id="@+id/widget_power_zone"
-                android:layout_width="86dp"
+                android:layout_width="90dp"
                 android:layout_height="match_parent"
                 android:gravity="center"
                 android:orientation="vertical"
                 android:paddingStart="6dp">
 
                 <FrameLayout
-                    android:layout_width="58dp"
-                    android:layout_height="58dp"
+                    android:layout_width="64dp"
+                    android:layout_height="64dp"
                     android:layout_gravity="center_horizontal">
 
                     <ProgressBar
                         android:id="@+id/widget_orb_halo_connected"
                         style="@android:style/Widget.ProgressBar"
-                        android:layout_width="58dp"
-                        android:layout_height="58dp"
+                        android:layout_width="64dp"
+                        android:layout_height="64dp"
                         android:indeterminate="true"
                         android:indeterminateDrawable="@drawable/widget_orb_halo_connected"
                         android:visibility="gone" />
@@ -423,22 +427,22 @@
                     <ProgressBar
                         android:id="@+id/widget_orb_halo_connecting"
                         style="@android:style/Widget.ProgressBar"
-                        android:layout_width="58dp"
-                        android:layout_height="58dp"
+                        android:layout_width="64dp"
+                        android:layout_height="64dp"
                         android:indeterminate="true"
                         android:indeterminateDrawable="@drawable/widget_orb_halo_connecting"
                         android:visibility="gone" />
 
                     <FrameLayout
                         android:id="@+id/widget_orb_btn"
-                        android:layout_width="46dp"
-                        android:layout_height="46dp"
+                        android:layout_width="51dp"
+                        android:layout_height="51dp"
                         android:layout_gravity="center"
                         android:background="@drawable/widget_orb_idle">
 
                         <ImageView
-                            android:layout_width="21dp"
-                            android:layout_height="21dp"
+                            android:layout_width="23dp"
+                            android:layout_height="23dp"
                             android:layout_gravity="center"
                             android:contentDescription="Toggle VPN"
                             android:src="@drawable/ic_widget_power" />
@@ -449,7 +453,7 @@
                     android:id="@+id/widget_power_label"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="5dp"
                     android:ellipsize="end"
                     android:fontFamily="@font/vazirmatn_bold"
                     android:gravity="center"
@@ -457,7 +461,7 @@
                     android:maxLines="1"
                     android:text="اتصال سریع"
                     android:textColor="#E2E8F0"
-                    android:textSize="10.5sp"
+                    android:textSize="11sp"
                     tools:targetApi="o" />
 
                 <TextView
@@ -473,7 +477,7 @@
                     android:maxLines="1"
                     android:text="آماده"
                     android:textColor="#94A3B8"
-                    android:textSize="9sp"
+                    android:textSize="9.5sp"
                     tools:targetApi="o" />
             </LinearLayout>
         </LinearLayout>

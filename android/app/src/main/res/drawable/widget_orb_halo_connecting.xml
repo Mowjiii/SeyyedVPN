@@ -3,12 +3,12 @@
     android:pivotX="50%"
     android:pivotY="50%">
     <shape
-        android:innerRadiusRatio="2.45"
+        android:innerRadiusRatio="2.38"
         android:shape="ring"
-        android:thickness="2.6dp"
+        android:thickness="3.2dp"
         android:useLevel="false">
         <gradient
-            android:centerColor="#88F59E0B"
+            android:centerColor="#AAF59E0B"
             android:endColor="#FFFDE68A"
             android:startColor="#00F59E0B"
             android:type="sweep"

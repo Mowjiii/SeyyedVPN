@@ -34,25 +34,27 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:fontFamily="@font/vazirmatn_bold"
+            android:gravity="left|center_vertical"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="آلمان"
             android:textColor="#F8FAFC"
-            android:textSize="11.5sp"
+            android:textSize="12sp"
             tools:targetApi="o" />
 
         <TextView
             android:id="@+id/widget_row_sub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
+            android:layout_marginTop="1.5dp"
             android:ellipsize="end"
             android:fontFamily="@font/vazirmatn_regular"
+            android:gravity="left|center_vertical"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="VLESS"
             android:textColor="#94A3B8"
-            android:textSize="9sp"
+            android:textSize="9.5sp"
             tools:targetApi="o" />
     </LinearLayout>
 
