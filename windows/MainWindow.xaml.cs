@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -51,6 +52,9 @@ public partial class MainWindow : Window
     private bool _favoritesOnlyTab;
     private bool _ipMasked;
     private string _currentPublicIp = "---.---.---.---";
+    private InternetProvider? _internetProvider;
+    private string _internetProviderNetwork = "";
+    private System.Threading.CancellationTokenSource? _internetProviderLookup;
 
     // Auth state machine: "signin" or "signup" (Step 1: credentials -> Step 2: subscription URL)
     private string _loginMode = "signin";
@@ -307,15 +311,8 @@ public partial class MainWindow : Window
         // Check in-app update & announcements from https://api.itcenter.blog
         _ = CheckRemoteUpdatesAndAnnouncementsAsync();
 
-        _ = Task.Run(async () =>
-        {
-            string ip = await PingService.FetchDirectPublicIpAsync();
-            if (!_isConnected && !_isConnecting)
-            {
-                _currentPublicIp = ip;
-                Dispatcher.Invoke(UpdateIpDisplay);
-            }
-        });
+        NetworkChange.NetworkAddressChanged += InternetProviderNetworkChanged;
+        _ = RefreshInternetProviderAsync(updatePublicIp: true);
 
         bool forceAutoConnect = App.LaunchArgs.Any(a => a.Equals("--autoconnect", StringComparison.OrdinalIgnoreCase));
         bool shouldAutoConnect = (!string.IsNullOrWhiteSpace(_vault.SessionToken) || _externalSubs.Count > 0)
@@ -448,6 +445,7 @@ public partial class MainWindow : Window
         MainFlowGrid.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
         AllLocTitleStack.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
         LangToggleBtn.Content = isFa ? "EN" : "FA";
+        UpdateInternetProviderUi();
 
         CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
         foreach (var p in _allProfiles)
@@ -617,16 +615,45 @@ public partial class MainWindow : Window
 
             _introFinished = false;
             SkipIntroBtn.Content = T("SkipIntro");
-            IntroVideoOverlay.Opacity = 1.0;
+            IntroVideoOverlay.Opacity = 0;
+            IntroVideoOverlay.IsHitTestVisible = false;
             IntroVideoOverlay.Visibility = Visibility.Visible;
 
+            var playbackStage = Stopwatch.StartNew();
+            bool videoVisible = false;
             _introSafetyTimer?.Stop();
-            _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(11.8) };
-            _introSafetyTimer.Tick += (_, _) => FinishIntroVideoSplash(immediate: false);
+            _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+            _introSafetyTimer.Tick += (_, _) =>
+            {
+                if (!videoVisible)
+                {
+                    if (IntroMediaElement.NaturalVideoWidth > 0 && IntroMediaElement.Position.TotalMilliseconds >= 80)
+                    {
+                        videoVisible = true;
+                        IntroVideoOverlay.Opacity = 1;
+                        IntroVideoOverlay.IsHitTestVisible = true;
+                        playbackStage.Restart();
+                    }
+                    else if (playbackStage.Elapsed.TotalSeconds >= 4)
+                    {
+                        FinishIntroVideoSplash(immediate: true);
+                    }
+                }
+                else if (playbackStage.Elapsed.TotalSeconds >= 10)
+                {
+                    FinishIntroVideoSplash(immediate: false);
+                }
+            };
             _introSafetyTimer.Start();
 
             IntroMediaElement.Source = new Uri(introPath, UriKind.Absolute);
-            IntroMediaElement.Play();
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (_introFinished)
+                    return;
+                try { IntroMediaElement.Play(); }
+                catch (InvalidOperationException) { FinishIntroVideoSplash(immediate: true); }
+            }, DispatcherPriority.Background);
         }
         catch
         {
@@ -680,7 +707,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var fade = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(340))
+        var fade = new DoubleAnimation(IntroVideoOverlay.Opacity, 0.0, TimeSpan.FromMilliseconds(340))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
         };
@@ -2736,6 +2763,7 @@ public partial class MainWindow : Window
         }
 
         _storage.SaveSettings(_settings);
+        _ = RefreshInternetProviderAsync();
         foreach (var p in _allProfiles) p.IsActive = false;
 
         DownSpeedText.Text = "0.0 KB/s";
@@ -3384,6 +3412,75 @@ public partial class MainWindow : Window
             : $"🔒 {_selectedProfile.ProtocolBadge}";
         ApplyLivePingCapsuleStyle(HomeLivePingPill, HomeLivePingText, ActiveSignalBars, displayProfile.LatencyMs);
         UpdateConnectedServerCardUi();
+    }
+
+    private void InternetProviderNetworkChanged(object? sender, EventArgs e)
+    {
+        if (!Dispatcher.HasShutdownStarted)
+            _ = Dispatcher.InvokeAsync(() => RefreshInternetProviderAsync(debounce: true));
+    }
+
+    private async Task RefreshInternetProviderAsync(bool updatePublicIp = false, bool debounce = false)
+    {
+        _internetProviderLookup?.Cancel();
+        var lookup = new System.Threading.CancellationTokenSource();
+        _internetProviderLookup = lookup;
+        try
+        {
+            if (debounce)
+                await Task.Delay(450, lookup.Token);
+
+            string network = InternetProviderService.PhysicalNetworkKey();
+            if (network != _internetProviderNetwork)
+            {
+                _internetProviderNetwork = network;
+                _internetProvider = null;
+                UpdateInternetProviderUi();
+            }
+
+            if (network.Length == 0 || !CanProbeInternetProvider() || (_internetProvider != null && !updatePublicIp && !debounce))
+                return;
+
+            string ip = await PingService.FetchDirectPublicIpAsync(lookup.Token);
+            if (lookup.IsCancellationRequested || _internetProviderNetwork != network || !CanProbeInternetProvider())
+                return;
+
+            if (updatePublicIp && !_isConnected && !_isConnecting)
+            {
+                _currentPublicIp = ip;
+                UpdateIpDisplay();
+            }
+
+            _internetProvider = InternetProviderService.FindByAddress(ip);
+            UpdateInternetProviderUi();
+        }
+        catch (OperationCanceledException) when (lookup.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_internetProviderLookup, lookup))
+                _internetProviderLookup = null;
+            lookup.Dispose();
+        }
+    }
+
+    private bool CanProbeInternetProvider() =>
+        !KillSwitchManager.IsLocked && !CoreProcessService.IsTunAdapterActive() &&
+        (!(_isConnected || _isConnecting) || _settings.Mode != ConnectionMode.Tun);
+
+    private void UpdateInternetProviderUi()
+    {
+        var provider = _internetProvider;
+        InternetProviderText.Text = provider is null
+            ? T("InternetProviderUnknown")
+            : string.Format(T("InternetProviderConnected"), provider.Name(_settings.Language));
+        InternetProviderText.ToolTip = InternetProviderText.Text;
+        InternetProviderLogoTile.Visibility = provider is null ? Visibility.Collapsed : Visibility.Visible;
+        InternetProviderLogo.Source = provider is null ? null : new System.Windows.Media.Imaging.BitmapImage(provider.LogoUri);
+        InternetProviderLogoTile.Background = provider?.Id == "hiweb"
+            ? new SolidColorBrush(Color.FromRgb(24, 30, 47))
+            : Brushes.White;
     }
 
     private void UpdateIpDisplay()
@@ -5260,6 +5357,8 @@ public partial class MainWindow : Window
 
     private void CleanupBeforeShutdownSync()
     {
+        NetworkChange.NetworkAddressChanged -= InternetProviderNetworkChanged;
+        _internetProviderLookup?.Cancel();
         try
         {
             _uiClockTimer.Stop();

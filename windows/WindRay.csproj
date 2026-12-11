@@ -12,9 +12,9 @@
     <AssemblyName>SeyyedVPN</AssemblyName>
     <RootNamespace>WindRay</RootNamespace>
     <ApplicationIcon>Assets\seyyedvpn.ico</ApplicationIcon>
-    <Version>3.6.2</Version>
-    <AssemblyVersion>3.6.2.0</AssemblyVersion>
-    <FileVersion>3.6.2.362</FileVersion>
+    <Version>3.6.3</Version>
+    <AssemblyVersion>3.6.3.0</AssemblyVersion>
+    <FileVersion>3.6.3.363</FileVersion>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <Authors>SeyyedVPN</Authors>
     <Product>SeyyedVPN Client</Product>
@@ -29,6 +29,7 @@
     <Resource Include="Assets\seyyedvpn.ico" />
     <Resource Include="Assets\logo_192.png" />
     <Resource Include="Assets\Flags\*.png" />
+    <Resource Include="Assets\InternetProviders\*.png;Assets\InternetProviders\*.tsv" />
     <Resource Include="Assets\Fonts\Vazirmatn-Regular.ttf" />
     <Resource Include="Assets\Fonts\Vazirmatn-Medium.ttf" />
     <Resource Include="Assets\Fonts\Vazirmatn-Bold.ttf" />

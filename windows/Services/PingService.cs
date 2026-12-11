@@ -671,20 +671,28 @@ public static class PingService
         }
     }
 
-    public static async Task<string> FetchDirectPublicIpAsync()
+    public static async Task<string> FetchDirectPublicIpAsync(CancellationToken cancellationToken = default)
     {
-        try
+        using var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+        string[] traceUrls = ["https://1.1.1.1/cdn-cgi/trace", "https://one.one.one.one/cdn-cgi/trace"];
+        foreach (string traceUrl in traceUrls)
         {
-            var handler = new HttpClientHandler { UseProxy = false };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
-            string trace = await client.GetStringAsync("https://1.1.1.1/cdn-cgi/trace");
-            foreach (var line in trace.Split('\n'))
+            cancellationToken.ThrowIfCancellationRequested();
+            try
             {
-                if (line.StartsWith("ip=", StringComparison.OrdinalIgnoreCase))
-                    return line[3..].Trim();
+                string trace = await client.GetStringAsync(traceUrl, cancellationToken);
+                foreach (var line in trace.Split('\n'))
+                {
+                    if (line.StartsWith("ip=", StringComparison.OrdinalIgnoreCase) &&
+                        IPAddress.TryParse(line[3..].Trim(), out var address))
+                        return address.ToString();
+                }
             }
+            catch (HttpRequestException) { }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
         }
-        catch { }
+
         return "Unknown IP";
     }
 

@@ -181,6 +181,9 @@ jobs:
           VER_NAME: ${{ needs.prepare-version.outputs.version_name }}
         run: |
           $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:SEYYEDVPN_PEPPER) -or $env:SEYYEDVPN_PEPPER -eq "OPEN_SOURCE_DEV_PEPPER") {
+            throw "A production SEYYEDVPN_PEPPER is required for a release build."
+          }
           $vc = $env:VER_CODE
           $vn = $env:VER_NAME
 
@@ -299,6 +302,14 @@ jobs:
           python3 - << 'EOF'
           import os, re, base64
 
+          required = ("SIGNING_JKS_BASE64", "SIGNING_STORE_PASSWORD", "SIGNING_KEY_ALIAS",
+                      "SIGNING_KEY_PASSWORD", "SEYYEDVPN_PEPPER")
+          missing = [name for name in required if not os.environ.get(name, "").strip()]
+          if missing:
+              raise SystemExit("Required release secrets are missing: " + ", ".join(missing))
+          if os.environ["SEYYEDVPN_PEPPER"] == "OPEN_SOURCE_DEV_PEPPER":
+              raise SystemExit("A production SEYYEDVPN_PEPPER is required for a release build.")
+
           vc = os.environ["VER_CODE"]
           vn = os.environ["VER_NAME"]
 
@@ -314,15 +325,27 @@ jobs:
           t2 = re.sub(r'CURRENT_VERSION_NAME\s*=\s*"[^"]+"', f'CURRENT_VERSION_NAME = "{vn}"', t2)
           open(p2, "w", encoding="utf-8").write(t2)
 
-          jks_b64 = (os.environ.get("SIGNING_JKS_BASE64") or "").strip()
-          if jks_b64:
-              open("android/app/seyyedvpn-release.jks", "wb").write(base64.b64decode(jks_b64))
+          jks_b64 = "".join(os.environ["SIGNING_JKS_BASE64"].split())
+          with open("android/app/seyyedvpn-release.jks", "wb") as keystore:
+              keystore.write(base64.b64decode(jks_b64, validate=True))
           EOF
 
           export SIGNING_STORE_FILE="seyyedvpn-release.jks"
           chmod +x android/gradlew
           cd android
           ./gradlew assembleRelease --no-daemon
+
+          # Check the public signing certificate used by the existing published app.
+          expected_signer="07956ee393ace2ad70e72de6a383fd9237daf2419d61e95325ab618f0e0937a7"
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          for variant in arm64-v8a universal; do
+            apk="app/build/outputs/apk/release/app-${variant}-release.apk"
+            signing_info=$("$apksigner" verify --print-certs "$apk")
+            if ! grep -Fxq "Signer #1 certificate SHA-256 digest: $expected_signer" <<< "$signing_info"; then
+              echo "::error::Existing SeyyedVPN installs cannot update with the certificate on $apk."
+              exit 1
+            fi
+          done
 
           mkdir -p ../dist-android
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "../dist-android/SeyyedVPN-Android-arm64-v${VER_NAME}-code${VER_CODE}.apk"
@@ -348,6 +371,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare-version.outputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
           name: ${{ needs.prepare-version.outputs.release_title }}
           prerelease: ${{ needs.prepare-version.outputs.is_prerelease == 'true' }}
           body: |

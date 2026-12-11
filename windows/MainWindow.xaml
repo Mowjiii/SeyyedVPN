@@ -256,6 +256,7 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
                             <!-- 1. Centered Distinctive Chronograph HUD Timer & Security Status -->
@@ -296,98 +297,109 @@
                             </StackPanel>
 
                             <!-- 2. Giant Circular Power Button with Concentric Radar Rings -->
-                            <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <Grid x:Name="PowerRingGrid" Width="186" Height="186" HorizontalAlignment="Center" FlowDirection="LeftToRight">
-                                    <!-- Outer Radar Guide Rings -->
-                                    <Ellipse Width="184" Height="184" Stroke="#1F818CF8" StrokeThickness="1"/>
-                                    <Ellipse Width="154" Height="154" Stroke="#2E818CF8" StrokeThickness="1"/>
+                            <Grid Grid.Row="1">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Viewbox HorizontalAlignment="Center"
+                                         VerticalAlignment="Center"
+                                         Stretch="Uniform"
+                                         StretchDirection="DownOnly">
+                                    <Grid x:Name="PowerRingGrid" Width="186" Height="186" HorizontalAlignment="Center" FlowDirection="LeftToRight">
+                                        <!-- Outer Radar Guide Rings -->
+                                        <Ellipse Width="184" Height="184" Stroke="#1F818CF8" StrokeThickness="1"/>
+                                        <Ellipse Width="154" Height="154" Stroke="#2E818CF8" StrokeThickness="1"/>
 
-                                    <!-- Animated Radar Ripple Pulse Ring -->
-                                    <Ellipse x:Name="PulseRing1"
-                                             Width="126" Height="126"
-                                             Stroke="#7C5CFC"
-                                             StrokeThickness="2.4"
-                                             Opacity="0"
-                                             RenderTransformOrigin="0.5,0.5">
-                                        <Ellipse.RenderTransform>
-                                            <ScaleTransform x:Name="PulseScale1" ScaleX="1" ScaleY="1"/>
-                                        </Ellipse.RenderTransform>
-                                    </Ellipse>
+                                        <!-- Animated Radar Ripple Pulse Ring -->
+                                        <Ellipse x:Name="PulseRing1"
+                                                 Width="126" Height="126"
+                                                 Stroke="#7C5CFC"
+                                                 StrokeThickness="2.4"
+                                                 Opacity="0"
+                                                 RenderTransformOrigin="0.5,0.5">
+                                            <Ellipse.RenderTransform>
+                                                <ScaleTransform x:Name="PulseScale1" ScaleX="1" ScaleY="1"/>
+                                            </Ellipse.RenderTransform>
+                                        </Ellipse>
 
-                                    <Ellipse x:Name="PowerOuterRing"
-                                             Width="128" Height="128"
-                                             Stroke="#283B5E"
-                                             StrokeThickness="3"/>
+                                        <Ellipse x:Name="PowerOuterRing"
+                                                 Width="128" Height="128"
+                                                 Stroke="#283B5E"
+                                                 StrokeThickness="3"/>
 
-                                    <!-- Connecting Spinner Arc -->
-                                    <Canvas x:Name="ConnectingSpinner"
-                                            Width="128" Height="128"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"
-                                            Visibility="Collapsed"
-                                            RenderTransformOrigin="0.5,0.5">
-                                        <Canvas.RenderTransform>
-                                            <RotateTransform x:Name="SpinnerRotate" Angle="0"/>
-                                        </Canvas.RenderTransform>
-                                        <Path x:Name="SpinnerArcPath"
-                                              Data="M 64,2 A 62,62 0 0 1 126,64"
-                                              Stroke="#FBBF24"
-                                              StrokeThickness="4"
-                                              StrokeStartLineCap="Round"
-                                              StrokeEndLineCap="Round"/>
-                                    </Canvas>
+                                        <!-- Connecting Spinner Arc -->
+                                        <Canvas x:Name="ConnectingSpinner"
+                                                Width="128" Height="128"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                Visibility="Collapsed"
+                                                RenderTransformOrigin="0.5,0.5">
+                                            <Canvas.RenderTransform>
+                                                <RotateTransform x:Name="SpinnerRotate" Angle="0"/>
+                                            </Canvas.RenderTransform>
+                                            <Path x:Name="SpinnerArcPath"
+                                                  Data="M 64,2 A 62,62 0 0 1 126,64"
+                                                  Stroke="#FBBF24"
+                                                  StrokeThickness="4"
+                                                  StrokeStartLineCap="Round"
+                                                  StrokeEndLineCap="Round"/>
+                                        </Canvas>
 
-                                    <!-- Tactile Glowing Inner Power Circle -->
-                                    <Button x:Name="PowerButton"
-                                            Width="112" Height="112"
-                                            BorderBrush="#44818CF8"
-                                            Foreground="#FFFFFF"
-                                            Cursor="Hand"
-                                            Click="PowerButton_Click">
-                                        <Button.Background>
-                                            <RadialGradientBrush GradientOrigin="0.35,0.3">
-                                                <GradientStop Color="#263859" Offset="0"/>
-                                                <GradientStop Color="#111A2E" Offset="1"/>
-                                            </RadialGradientBrush>
-                                        </Button.Background>
-                                        <Button.Template>
-                                            <ControlTemplate TargetType="Button">
-                                                <Border x:Name="PwrBd"
-                                                        CornerRadius="56"
-                                                        Background="{TemplateBinding Background}"
-                                                        BorderBrush="{TemplateBinding BorderBrush}"
-                                                        BorderThickness="2.2">
-                                                    <Border.Effect>
-                                                        <DropShadowEffect Color="#4F46E5" BlurRadius="24" ShadowDepth="0" Opacity="0.38"/>
-                                                    </Border.Effect>
-                                                    <Grid Width="38" Height="38">
-                                                        <Path Data="M 10,9 A 14,14 0 1 0 28,9"
-                                                              Stroke="{TemplateBinding Foreground}"
-                                                              StrokeThickness="3.2"
-                                                              StrokeStartLineCap="Round"
-                                                              StrokeEndLineCap="Round"/>
-                                                        <Path Data="M 19,4 L 19,18"
-                                                              Stroke="{TemplateBinding Foreground}"
-                                                              StrokeThickness="3.3"
-                                                              StrokeStartLineCap="Round"
-                                                              StrokeEndLineCap="Round"/>
-                                                    </Grid>
-                                                </Border>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="PwrBd" Property="Opacity" Value="0.93"/>
-                                                    </Trigger>
-                                                    <Trigger Property="IsPressed" Value="True">
-                                                        <Setter TargetName="PwrBd" Property="Opacity" Value="0.84"/>
-                                                    </Trigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </Button.Template>
-                                    </Button>
-                                </Grid>
+                                        <!-- Tactile Glowing Inner Power Circle -->
+                                        <Button x:Name="PowerButton"
+                                                Width="112" Height="112"
+                                                BorderBrush="#44818CF8"
+                                                Foreground="#FFFFFF"
+                                                Cursor="Hand"
+                                                Click="PowerButton_Click">
+                                            <Button.Background>
+                                                <RadialGradientBrush GradientOrigin="0.35,0.3">
+                                                    <GradientStop Color="#263859" Offset="0"/>
+                                                    <GradientStop Color="#111A2E" Offset="1"/>
+                                                </RadialGradientBrush>
+                                            </Button.Background>
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="PwrBd"
+                                                            CornerRadius="56"
+                                                            Background="{TemplateBinding Background}"
+                                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                                            BorderThickness="2.2">
+                                                        <Border.Effect>
+                                                            <DropShadowEffect Color="#4F46E5" BlurRadius="24" ShadowDepth="0" Opacity="0.38"/>
+                                                        </Border.Effect>
+                                                        <Grid Width="38" Height="38">
+                                                            <Path Data="M 10,9 A 14,14 0 1 0 28,9"
+                                                                  Stroke="{TemplateBinding Foreground}"
+                                                                  StrokeThickness="3.2"
+                                                                  StrokeStartLineCap="Round"
+                                                                  StrokeEndLineCap="Round"/>
+                                                            <Path Data="M 19,4 L 19,18"
+                                                                  Stroke="{TemplateBinding Foreground}"
+                                                                  StrokeThickness="3.3"
+                                                                  StrokeStartLineCap="Round"
+                                                                  StrokeEndLineCap="Round"/>
+                                                        </Grid>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="PwrBd" Property="Opacity" Value="0.93"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="PwrBd" Property="Opacity" Value="0.84"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                    </Grid>
+                                </Viewbox>
 
                                 <!-- Connected Status & Masked Exit IP directly under Power Circle -->
                                 <TextBlock x:Name="StatusText"
+                                           Grid.Row="1"
                                            Text="قطع شده"
                                            Foreground="{DynamicResource ThemeTextSecondary}"
                                            FontSize="16"
@@ -395,7 +407,8 @@
                                            HorizontalAlignment="Center"
                                            Margin="0,4,0,2"/>
 
-                                <Border HorizontalAlignment="Center"
+                                <Border Grid.Row="2"
+                                        HorizontalAlignment="Center"
                                         Background="Transparent"
                                         Padding="8,2"
                                         Cursor="Hand"
@@ -411,10 +424,42 @@
                                                    FontWeight="SemiBold"/>
                                     </StackPanel>
                                 </Border>
-                            </StackPanel>
+                            </Grid>
+
+                            <Border x:Name="InternetProviderCard"
+                                    Grid.Row="2"
+                                    HorizontalAlignment="Center"
+                                    Margin="8,2,8,0"
+                                    Padding="7,2"
+                                    CornerRadius="8"
+                                    Background="{DynamicResource ThemeBgCard}"
+                                    BorderBrush="{DynamicResource ThemeBorder}"
+                                    BorderThickness="1">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="InternetProviderLogoTile"
+                                            Width="42"
+                                            Height="20"
+                                            Margin="0,0,4,0"
+                                            Padding="2"
+                                            CornerRadius="4"
+                                            Background="#F8FAFC"
+                                            Visibility="Collapsed">
+                                        <Image x:Name="InternetProviderLogo" FlowDirection="LeftToRight" Stretch="Uniform"/>
+                                    </Border>
+                                    <TextBlock x:Name="InternetProviderText"
+                                               MaxWidth="290"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource ThemeTextSecondary}"
+                                               AutomationProperties.LiveSetting="Polite"/>
+                                </StackPanel>
+                            </Border>
 
                             <!-- 3. Symmetric Dual Download / Upload Live Speed Strip -->
-                            <Border Grid.Row="2"
+                            <Border x:Name="HomeSpeedStrip"
+                                    Grid.Row="3"
                                     Background="#66101A2D"
                                     BorderBrush="{DynamicResource ThemeBorder}"
                                     BorderThickness="1"
@@ -454,7 +499,7 @@
                             </Border>
 
                             <!-- 4. Compact Mode (Proxy / TUN) + Symmetric Iran (.ir) Direct Bypass & Firewall Strip -->
-                            <StackPanel x:Name="HomeModeFirewallRow" Grid.Row="3">
+                            <StackPanel x:Name="HomeModeFirewallRow" Grid.Row="4">
                                 <!-- Mode Segmented Pill + Live TUN Process Routing Quick Pill -->
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -646,7 +691,7 @@
 
                             <!-- 5. Cloudflare WARP Chain Bar (Off | Smart WARP | Full WARP) -->
                             <Border x:Name="HomeWarpBar"
-                                    Grid.Row="4"
+                                    Grid.Row="5"
                                     Margin="0,7,0,0"
                                     Background="{DynamicResource ThemeBgCard}"
                                     BorderBrush="{DynamicResource ThemeBorder}"

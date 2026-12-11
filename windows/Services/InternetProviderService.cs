@@ -1,0 +1,107 @@
+using System.IO;
+using System.Net;
+using System.Net.NetworkInformation;
+using Application = System.Windows.Application;
+
+namespace WindRay.Services;
+
+internal sealed record InternetProvider(string Id, string PersianName, string EnglishName)
+{
+    public string Name(string language) => language == "fa" ? PersianName : EnglishName;
+
+    public Uri LogoUri => InternetProviderService.AssetUri($"{Id}.png");
+}
+
+internal static class InternetProviderService
+{
+    private sealed record AddressRange(byte[] First, byte[] Last, InternetProvider Provider);
+
+    private static readonly Lazy<Dictionary<int, AddressRange[]>> Ranges = new(LoadRanges);
+
+    public static InternetProvider? FindByAddress(string publicIp)
+    {
+        if (!IPAddress.TryParse(publicIp, out var address))
+            return null;
+
+        byte[] bytes = (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).GetAddressBytes();
+        if (!Ranges.Value.TryGetValue(bytes.Length, out var ranges))
+            return null;
+
+        int low = 0;
+        int high = ranges.Length - 1;
+        while (low <= high)
+        {
+            int middle = low + (high - low) / 2;
+            var range = ranges[middle];
+            if (bytes.AsSpan().SequenceCompareTo(range.First) < 0)
+                high = middle - 1;
+            else if (bytes.AsSpan().SequenceCompareTo(range.Last) > 0)
+                low = middle + 1;
+            else
+                return range.Provider;
+        }
+
+        return null;
+    }
+
+    // Ignore tunnel adapters so starting a VPN doesn't invalidate the physical connection's result.
+    public static string PhysicalNetworkKey()
+    {
+        try
+        {
+            var adapters = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up &&
+                    adapter.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) &&
+                    !CoreProcessService.IsVirtualOrTunAdapter(adapter))
+                .Select(adapter =>
+                {
+                    var properties = adapter.GetIPProperties();
+                    var gateways = properties.GatewayAddresses.Select(gateway => gateway.Address)
+                        .Where(address => !address.Equals(IPAddress.Any) && !address.Equals(IPAddress.IPv6Any))
+                        .Select(address => address.ToString()).Order(StringComparer.Ordinal).ToArray();
+                    var addresses = properties.UnicastAddresses.Select(item => item.Address)
+                        .Where(address => address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                        .Select(address => address.ToString()).Order(StringComparer.Ordinal);
+                    return gateways.Length == 0
+                        ? ""
+                        : $"{adapter.Id}:{string.Join(",", gateways)}:{string.Join(",", addresses)}";
+                })
+                .Where(key => key.Length != 0);
+            return string.Join("|", adapters.Order(StringComparer.Ordinal));
+        }
+        catch (NetworkInformationException)
+        {
+            return "";
+        }
+    }
+
+    private static Dictionary<int, AddressRange[]> LoadRanges()
+    {
+        var providers = ReadRows("providers.tsv")
+            .ToDictionary(row => row[0], row => new InternetProvider(row[0], row[1], row[2]));
+        return ReadRows("ranges.tsv")
+            .Select(row => new AddressRange(
+                IPAddress.Parse(row[0]).GetAddressBytes(),
+                IPAddress.Parse(row[1]).GetAddressBytes(),
+                providers[row[2]]))
+            .GroupBy(range => range.First.Length)
+            .ToDictionary(group => group.Key, group => group.ToArray());
+    }
+
+    internal static Uri AssetUri(string fileName)
+    {
+        string assembly = typeof(InternetProviderService).Assembly.GetName().Name!;
+        return new Uri($"pack://application:,,,/{assembly};component/Assets/InternetProviders/{fileName}");
+    }
+
+    private static IEnumerable<string[]> ReadRows(string fileName)
+    {
+        using var stream = Application.GetResourceStream(AssetUri(fileName)).Stream;
+        using var reader = new StreamReader(stream);
+        while (reader.ReadLine() is { } line)
+        {
+            if (line.Length > 0 && line[0] != '#')
+                yield return line.Split('\t');
+        }
+    }
+}

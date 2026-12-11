@@ -27,6 +27,8 @@ public static class LocalizationService
         ["WarpFull"] = ("کامل", "Full"),
         ["WarpCustomLabel"] = ("دامنه‌های دلخواه وارپ هوشمند (جدا با کاما)", "Custom Smart WARP Domains (comma-separated)"),
         ["WarpRefreshBtn"] = ("↻ کلید جدید وارپ", "↻ New WARP Key"),
+        ["InternetProviderConnected"] = ("شما با اینترنت {0} متصل شده‌اید", "Connected via {0}"),
+        ["InternetProviderUnknown"] = ("اپراتور اینترنت شناسایی نشد", "Internet provider unavailable"),
         ["Disconnected"] = ("قطع شده", "Disconnected"),
         ["Connecting"] = ("در حال اتصال...", "Connecting..."),
         ["Connected"] = ("متصل شد", "Connected"),

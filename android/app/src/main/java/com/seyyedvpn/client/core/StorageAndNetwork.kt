@@ -869,8 +869,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 362
-    const val CURRENT_VERSION_NAME = "3.6.2"
+    const val CURRENT_VERSION_CODE = 363
+    const val CURRENT_VERSION_NAME = "3.6.3"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -2451,31 +2451,38 @@ object NetworkTester {
         }
     }
 
-    suspend fun fetchPublicIp(viaLocalHttpProxy: Boolean): String = withContext(Dispatchers.IO) {
-        try {
-            val url = URL("https://1.1.1.1/cdn-cgi/trace")
-            val conn = if (viaLocalHttpProxy) {
-                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 10809))
-                url.openConnection(proxy) as HttpURLConnection
-            } else {
-                url.openConnection() as HttpURLConnection
-            }
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
-            try {
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                for (line in text.lines()) {
-                    if (line.startsWith("ip=", ignoreCase = true)) {
-                        return@withContext line.substring(3).trim()
+    suspend fun fetchPublicIp(viaLocalHttpProxy: Boolean, network: android.net.Network? = null): String =
+        withContext(Dispatchers.IO) {
+            val traceUrls = if (network == null) listOf("https://1.1.1.1/cdn-cgi/trace")
+                else listOf("https://1.1.1.1/cdn-cgi/trace", "https://one.one.one.one/cdn-cgi/trace")
+            for (traceUrl in traceUrls) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                try {
+                    val url = URL(traceUrl)
+                    val conn = when {
+                        viaLocalHttpProxy -> {
+                            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 10809))
+                            url.openConnection(proxy) as HttpURLConnection
+                        }
+                        network != null -> network.openConnection(url, Proxy.NO_PROXY) as HttpURLConnection
+                        else -> url.openConnection() as HttpURLConnection
                     }
+                    conn.connectTimeout = 6000
+                    conn.readTimeout = 6000
+                    conn.instanceFollowRedirects = false
+                    try {
+                        val address = conn.inputStream.bufferedReader().useLines { lines ->
+                            lines.firstOrNull { it.startsWith("ip=", ignoreCase = true) }?.substring(3)?.trim()
+                        }
+                        if (!address.isNullOrBlank()) return@withContext address
+                    } finally {
+                        conn.disconnect()
+                    }
+                } catch (_: java.io.IOException) {
                 }
-            } finally {
-                conn.disconnect()
             }
-        } catch (_: Exception) {
+            "---.---.---.---"
         }
-        "---.---.---.---"
-    }
 
     // =========================================================================
     // SMART AUTO-BEST (PING + SPEED) SCORING & NON-INTRUSIVE BACKGROUND PROBES

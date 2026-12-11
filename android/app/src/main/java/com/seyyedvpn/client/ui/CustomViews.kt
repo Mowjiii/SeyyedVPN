@@ -64,6 +64,8 @@ object I18n {
         "ConnectingTime" to ("مدت زمان اتصال" to "Connecting Time"),
         "SecuredConn" to ("🛡 اتصال ایمن و رمزنگاری‌شده" to "🛡 Secured Connection"),
         "ReadyConn" to ("آماده برقراری اتصال ایمن" to "Ready for Secure Tunnel"),
+        "InternetProviderConnected" to ("شما با اینترنت {0} متصل شده‌اید" to "Connected via {0}"),
+        "InternetProviderUnknown" to ("اپراتور اینترنت شناسایی نشد" to "Internet provider unavailable"),
         "Disconnected" to ("قطع شده" to "Disconnected"),
         "Connecting" to ("در حال اتصال..." to "Connecting..."),
         "Connected" to ("متصل شد" to "Connected"),
@@ -1094,6 +1096,7 @@ class PowerRingButtonView(context: Context) : View(context) {
         val cx = w / 2f
         val cy = h / 2f
         val maxR = min(w, h) / 2f - context.dpF(2f)
+        if (maxR <= context.dpF(12f)) return
         val outerR = maxR * 0.72f
         val innerR = outerR - context.dpF(8f)
 

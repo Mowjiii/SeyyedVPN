@@ -668,7 +668,7 @@ public partial class CoreProcessService : IDisposable
         return (null, "8.8.8.8");
     }
 
-    private static bool IsVirtualOrTunAdapter(NetworkInterface ni)
+    internal static bool IsVirtualOrTunAdapter(NetworkInterface ni)
     {
         string n = ni.Name ?? "";
         string d = ni.Description ?? "";

@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.graphics.Canvas
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Matrix
@@ -22,6 +23,10 @@ import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -86,6 +91,8 @@ import com.seyyedvpn.client.ui.AnimatedPullUpOrbView
 import com.seyyedvpn.client.ui.AppFonts
 import com.seyyedvpn.client.ui.CountryFlagView
 import com.seyyedvpn.client.ui.CyberGlobeView
+import com.seyyedvpn.client.core.InternetProvider
+import com.seyyedvpn.client.core.InternetProviderLookup
 import com.seyyedvpn.client.ui.I18n
 import com.seyyedvpn.client.ui.PowerRingButtonView
 import com.seyyedvpn.client.ui.ServerDockShimmerView
@@ -145,6 +152,7 @@ class MainActivity : Activity() {
     private var introPlayedThisSession = false
     private var introOverlay: FrameLayout? = null
     private var introPlayer: MediaPlayer? = null
+    private var introSurface: Surface? = null
     private var introSafetyRunnable: Runnable? = null
 
     // cc_ui_lab (Code Cloude · KINETICS · UI LAB) Obsidian + Cobalt-Violet + Emerald Palette
@@ -217,6 +225,23 @@ class MainActivity : Activity() {
     private lateinit var powerButtonView: PowerRingButtonView
     private lateinit var statusTextView: TextView
     private lateinit var publicIpText: TextView
+    private lateinit var internetProviderText: TextView
+    private lateinit var internetProviderLogo: ImageView
+    private val internetProviderLookup by lazy { InternetProviderLookup(applicationContext) }
+    private var internetProvider: InternetProvider? = null
+    private var internetProviderNetwork: Network? = null
+    private var internetProviderJob: Job? = null
+    private var watchingInternetProvider = false
+    private val internetProviderCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = scheduleInternetProviderRefresh()
+        override fun onLost(network: Network) = scheduleInternetProviderRefresh()
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) =
+            scheduleInternetProviderRefresh()
+    }
+    private val internetDefaultNetworkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = scheduleInternetProviderRefresh()
+        override fun onLost(network: Network) = scheduleInternetProviderRefresh()
+    }
     private lateinit var downSpeedText: TextView
     private lateinit var upSpeedText: TextView
     private lateinit var bypassIrSwitchBg: FrameLayout
@@ -525,14 +550,6 @@ class MainActivity : Activity() {
         if (vault.sessionToken.isNotBlank() || vault.externalSubs.isNotEmpty()) {
             initialSyncJob = uiScope.launch { refreshAllLinksOnAppOpen(forceImmediate = true) }
         }
-
-        uiScope.launch {
-            val ip = NetworkTester.fetchPublicIp(viaLocalHttpProxy = false)
-            if (latestSnapshot.state == TunnelState.DISCONNECTED) {
-                publicIp = ip
-                updateIpText()
-            }
-        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -542,6 +559,14 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        watchingInternetProvider = true
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        internetProviderLookup.connectivity.registerNetworkCallback(request, internetProviderCallback)
+        internetProviderLookup.connectivity.registerDefaultNetworkCallback(internetDefaultNetworkCallback)
+        refreshInternetProvider(updatePublicIp = true)
         if (wasStoppedInBackground) {
             wasStoppedInBackground = false
             val closedElapsedMs = System.currentTimeMillis() - lastStoppedAtMs
@@ -552,6 +577,10 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        watchingInternetProvider = false
+        internetProviderLookup.connectivity.unregisterNetworkCallback(internetProviderCallback)
+        internetProviderLookup.connectivity.unregisterNetworkCallback(internetDefaultNetworkCallback)
+        internetProviderJob?.cancel()
         super.onStop()
         if (!isChangingConfigurations) {
             wasStoppedInBackground = true
@@ -883,6 +912,7 @@ class MainActivity : Activity() {
 
     private fun rebuildEntireScreen(animateCrossFade: Boolean = false) {
         dockFloatAnimator?.cancel()
+        if (!introPlayedThisSession && introOverlay != null) releaseIntroPlayer()
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.parseColor(bgCanvas)
         @Suppress("DEPRECATION")
@@ -1227,14 +1257,14 @@ class MainActivity : Activity() {
         timerBlock.addView(secRow)
         root.addView(timerBlock)
 
-        // Flexible Center Area: Giant Glowing Cyber Power Button + Centered Status + Centered Exit IP
+        // Leave fixed room for status, IP, and provider while the power ring fits the available height.
         val centerArea = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         powerButtonView = PowerRingButtonView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(186f), dp(186f))
+            layoutParams = LinearLayout.LayoutParams(dp(186f), 0, 1f)
             setOnClickListener { onPowerButtonClicked() }
         }
         centerArea.addView(powerButtonView)
@@ -1255,7 +1285,36 @@ class MainActivity : Activity() {
             setOnClickListener { ipMasked = !ipMasked; updateIpText() }
         }
         centerArea.addView(publicIpText)
+
+        val providerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = if (settings.language == "fa") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCard, borderCol, 8f)
+            setPadding(dp(7f), dp(2f), dp(7f), dp(2f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(4f)
+            }
+        }
+        internetProviderLogo = ImageView(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
+            layoutParams = LinearLayout.LayoutParams(dp(42f), dp(20f)).apply { marginEnd = dp(4f) }
+        }
+        internetProviderText = makeLabel("", 11.5f, txtSecondary, bold = true).apply {
+            gravity = Gravity.CENTER
+            maxWidth = dp(270f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        providerRow.addView(internetProviderLogo)
+        providerRow.addView(internetProviderText)
+        updateInternetProviderUi()
         root.addView(centerArea)
+        root.addView(providerRow)
 
         // Symmetric Dual Download / Upload Frosted Card
         val speedCard = LinearLayout(this).apply {
@@ -2396,9 +2455,7 @@ class MainActivity : Activity() {
     // ==================== OPENING INTRO VIDEO SPLASH & 2-MODE / 2-STEP AUTH OVERLAY ====================
 
     private fun releaseIntroPlayer() {
-        introSafetyRunnable?.let { r ->
-            if (::rootStack.isInitialized) rootStack.removeCallbacks(r)
-        }
+        introSafetyRunnable?.let { introOverlay?.removeCallbacks(it) }
         introSafetyRunnable = null
         try {
             introPlayer?.stop()
@@ -2409,6 +2466,8 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
         }
         introPlayer = null
+        introSurface?.release()
+        introSurface = null
     }
 
     private fun dismissIntroOverlay(immediate: Boolean = false) {
@@ -2450,8 +2509,8 @@ class MainActivity : Activity() {
     private fun buildIntroOverlay(): FrameLayout {
         val container = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            isClickable = true
-            isFocusable = true
+            // Keep the texture composited while the first video frame is being prepared.
+            alpha = 0.01f
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -2462,6 +2521,24 @@ class MainActivity : Activity() {
 
         var videoW = 720
         var videoH = 1280
+        var videoVisible = false
+        lateinit var skipBtn: TextView
+
+        fun armIntroTimeout(delayMs: Long) {
+            introSafetyRunnable?.let(container::removeCallbacks)
+            val safety = Runnable { dismissIntroOverlay(immediate = !videoVisible) }
+            introSafetyRunnable = safety
+            container.postDelayed(safety, delayMs)
+        }
+
+        fun revealIntro(player: MediaPlayer) {
+            if (introOverlay !== container || introPlayer !== player || videoVisible) return
+            videoVisible = true
+            container.alpha = 1f
+            container.isClickable = true
+            skipBtn.isEnabled = true
+            armIntroTimeout(10000L)
+        }
 
         fun applyFitCenterTransform(viewW: Int, viewH: Int) {
             if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
@@ -2485,16 +2562,16 @@ class MainActivity : Activity() {
             override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
                 applyFitCenterTransform(width, height)
                 try {
-                    val afd = resources.openRawResourceFd(R.raw.intro)
-                    if (afd == null) {
-                        dismissIntroOverlay(immediate = true)
-                        return
-                    }
                     val mp = MediaPlayer()
                     introPlayer = mp
-                    mp.setSurface(Surface(surfaceTexture))
-                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                    afd.close()
+                    introSurface = Surface(surfaceTexture).also(mp::setSurface)
+                    resources.openRawResourceFd(R.raw.intro).use { afd ->
+                        if (afd == null) {
+                            dismissIntroOverlay(immediate = true)
+                            return
+                        }
+                        mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    }
                     mp.isLooping = false
                     mp.setVolume(0.92f, 0.92f)
                     mp.setOnVideoSizeChangedListener { _, w, h ->
@@ -2507,6 +2584,11 @@ class MainActivity : Activity() {
                     mp.setOnPreparedListener { player ->
                         applyFitCenterTransform(texView.width, texView.height)
                         player.start()
+                    }
+                    mp.setOnInfoListener { player, event, _ ->
+                        if (event != MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) return@setOnInfoListener false
+                        revealIntro(player)
+                        true
                     }
                     mp.setOnCompletionListener {
                         dismissIntroOverlay(immediate = false)
@@ -2526,15 +2608,19 @@ class MainActivity : Activity() {
             }
 
             override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                releaseIntroPlayer()
+                if (introOverlay === container) dismissIntroOverlay(immediate = true)
                 return true
             }
 
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                val player = introPlayer ?: return
+                if (!videoVisible && player.currentPosition >= 80) revealIntro(player)
+            }
         }
         container.addView(texView)
 
-        val skipBtn = TextView(this).apply {
+        skipBtn = TextView(this).apply {
+            isEnabled = false
             text = T("SkipIntro")
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.parseColor("#E2E8F0"))
@@ -2553,9 +2639,7 @@ class MainActivity : Activity() {
         }
         container.addView(skipBtn)
 
-        val safety = Runnable { dismissIntroOverlay(immediate = false) }
-        introSafetyRunnable = safety
-        container.postDelayed(safety, 11800L)
+        armIntroTimeout(4000L)
 
         return container
     }
@@ -8033,6 +8117,58 @@ class MainActivity : Activity() {
             lp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
         }
         bypassIrSwitchKnob.layoutParams = lp
+    }
+
+    private fun scheduleInternetProviderRefresh() {
+        uiScope.launch { refreshInternetProvider() }
+    }
+
+    private fun refreshInternetProvider(updatePublicIp: Boolean = false) {
+        if (!watchingInternetProvider) return
+        val network = internetProviderLookup.physicalNetwork()
+        if (network != internetProviderNetwork) {
+            internetProviderJob?.cancel()
+            internetProviderNetwork = network
+            internetProvider = null
+            updateInternetProviderUi()
+        } else if (internetProviderJob?.isActive == true || (internetProvider != null && !updatePublicIp)) {
+            return
+        }
+        if (network == null) return
+
+        internetProviderJob = uiScope.launch {
+            val mobile = withContext(Dispatchers.IO) { internetProviderLookup.mobileProvider(network) }
+            if (mobile != null) {
+                internetProvider = mobile
+                updateInternetProviderUi()
+            }
+            val showDirectIp = updatePublicIp && latestSnapshot.state == TunnelState.DISCONNECTED
+            if (mobile == null || showDirectIp) {
+                val ip = NetworkTester.fetchPublicIp(viaLocalHttpProxy = false, network = network)
+                if (showDirectIp && latestSnapshot.state == TunnelState.DISCONNECTED) {
+                    publicIp = ip
+                    updateIpText()
+                }
+                if (mobile == null) {
+                    internetProvider = withContext(Dispatchers.IO) { internetProviderLookup.findByAddress(ip) }
+                    updateInternetProviderUi()
+                }
+            }
+        }
+    }
+
+    private fun updateInternetProviderUi() {
+        if (!::internetProviderText.isInitialized) return
+        val provider = internetProvider
+        internetProviderText.text = if (provider == null) T("InternetProviderUnknown")
+            else T("InternetProviderConnected").replace("{0}", provider.name(settings.language))
+        internetProviderLogo.visibility = if (provider == null) View.GONE else View.VISIBLE
+        val backgroundColor = if (provider?.id == "hiweb") "#181E2F" else "#FFFFFF"
+        internetProviderLogo.background = makeRoundedBox(backgroundColor, backgroundColor, 4f)
+        val bitmap = provider?.let {
+            assets.open(it.logoPath).use(BitmapFactory::decodeStream)
+        }
+        internetProviderLogo.setImageBitmap(bitmap)
     }
 
     private fun updateIpText() {
