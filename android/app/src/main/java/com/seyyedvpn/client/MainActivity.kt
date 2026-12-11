@@ -150,6 +150,8 @@ class MainActivity : Activity() {
     private var loginMode = "signin"
     private var signUpStep = 1
     private var introPlayedThisSession = false
+    private var introHasVideoFrame = false
+    private var removeSystemSplash: (() -> Unit)? = null
     private var introOverlay: FrameLayout? = null
     private var introPlayer: MediaPlayer? = null
     private var introSurface: Surface? = null
@@ -509,6 +511,15 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { systemSplash ->
+                if (introHasVideoFrame || introPlayedThisSession) {
+                    systemSplash.remove()
+                } else {
+                    removeSystemSplash = systemSplash::remove
+                }
+            }
+        }
 
         BackendApi.initDeviceContext(this)
         storage = StorageManager(this)
@@ -533,7 +544,6 @@ class MainActivity : Activity() {
         SeyyedVpnService.ensureCoreInitialized(this)
 
         rebuildEntireScreen()
-        requestNotifPermissionIfNeeded()
 
         observeVpnState()
         startClockTicker()
@@ -883,6 +893,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        dismissSystemSplash()
         dockFloatAnimator?.cancel()
         recycleGestureVelocity()
         releaseIntroPlayer()
@@ -968,6 +979,7 @@ class MainActivity : Activity() {
         loginOverlay.visibility = if (vault.sessionToken.isBlank()) View.VISIBLE else View.GONE
 
         if (!introPlayedThisSession) {
+            introHasVideoFrame = false
             @Suppress("DEPRECATION")
             window.statusBarColor = Color.BLACK
             @Suppress("DEPRECATION")
@@ -2454,6 +2466,11 @@ class MainActivity : Activity() {
 
     // ==================== OPENING INTRO VIDEO SPLASH & 2-MODE / 2-STEP AUTH OVERLAY ====================
 
+    private fun dismissSystemSplash() {
+        removeSystemSplash?.invoke()
+        removeSystemSplash = null
+    }
+
     private fun releaseIntroPlayer() {
         introSafetyRunnable?.let { introOverlay?.removeCallbacks(it) }
         introSafetyRunnable = null
@@ -2473,6 +2490,7 @@ class MainActivity : Activity() {
     private fun dismissIntroOverlay(immediate: Boolean = false) {
         if (introPlayedThisSession) return
         introPlayedThisSession = true
+        dismissSystemSplash()
         releaseIntroPlayer()
 
         @Suppress("DEPRECATION")
@@ -2481,7 +2499,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.parseColor(bgCanvas)
 
         val ov = introOverlay
-        val finishCleanup = {
+        val finishCleanup = cleanup@{
             ov?.visibility = View.GONE
             if (ov != null && ::rootStack.isInitialized) {
                 try {
@@ -2490,6 +2508,8 @@ class MainActivity : Activity() {
                 }
             }
             introOverlay = null
+            if (isFinishing || isDestroyed) return@cleanup
+            requestNotifPermissionIfNeeded()
             if (vault.sessionToken.isNotBlank() && !settings.spotlightTourDone && !isTutorialOpen) {
                 showTutorialStep(1)
             }
@@ -2509,8 +2529,7 @@ class MainActivity : Activity() {
     private fun buildIntroOverlay(): FrameLayout {
         val container = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            // Keep the texture composited while the first video frame is being prepared.
-            alpha = 0.01f
+            isClickable = true
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -2521,22 +2540,20 @@ class MainActivity : Activity() {
 
         var videoW = 720
         var videoH = 1280
-        var videoVisible = false
         lateinit var skipBtn: TextView
 
         fun armIntroTimeout(delayMs: Long) {
             introSafetyRunnable?.let(container::removeCallbacks)
-            val safety = Runnable { dismissIntroOverlay(immediate = !videoVisible) }
+            val safety = Runnable { dismissIntroOverlay(immediate = !introHasVideoFrame) }
             introSafetyRunnable = safety
             container.postDelayed(safety, delayMs)
         }
 
         fun revealIntro(player: MediaPlayer) {
-            if (introOverlay !== container || introPlayer !== player || videoVisible) return
-            videoVisible = true
-            container.alpha = 1f
-            container.isClickable = true
-            skipBtn.isEnabled = true
+            if (introOverlay !== container || introPlayer !== player || introHasVideoFrame) return
+            introHasVideoFrame = true
+            dismissSystemSplash()
+            skipBtn.visibility = View.VISIBLE
             armIntroTimeout(10000L)
         }
 
@@ -2614,13 +2631,13 @@ class MainActivity : Activity() {
 
             override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
                 val player = introPlayer ?: return
-                if (!videoVisible && player.currentPosition >= 80) revealIntro(player)
+                if (!introHasVideoFrame && player.currentPosition >= 80) revealIntro(player)
             }
         }
         container.addView(texView)
 
         skipBtn = TextView(this).apply {
-            isEnabled = false
+            visibility = View.INVISIBLE
             text = T("SkipIntro")
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.parseColor("#E2E8F0"))

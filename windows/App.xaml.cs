@@ -85,6 +85,7 @@ public partial class App : Application
         };
 
         var mainWin = new MainWindow();
+        mainWin.HoldWindowForStartupIntro();
         MainWindow = mainWin;
         mainWin.Show();
 

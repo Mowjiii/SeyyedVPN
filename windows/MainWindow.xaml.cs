@@ -274,14 +274,25 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
-        RenderSparkline();
+        Loaded -= MainWindow_Loaded;
 
         bool isRenderShot = App.LaunchArgs.Any(a => a.Equals("--rendershot", StringComparison.OrdinalIgnoreCase));
         if (isRenderShot)
+        {
+            ShowStartupWindow();
+            RenderSparkline();
             return;
+        }
 
         bool isSelfTest = App.LaunchArgs.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase));
         bool skipIntro = isSelfTest || App.LaunchArgs.Any(a => a.Equals("--skipintro", StringComparison.OrdinalIgnoreCase));
+
+        if (skipIntro)
+            FinishIntroVideoSplash(immediate: true);
+        else
+            StartIntroVideoSplash();
+
+        RenderSparkline();
 
         // Handle seyyedvpn://auth/SVPN-XXXX-XXXX protocol deep link on Windows
         string? deepArg = App.LaunchArgs.FirstOrDefault(a => a.StartsWith("seyyedvpn://", StringComparison.OrdinalIgnoreCase));
@@ -297,15 +308,6 @@ public partial class MainWindow : Window
                     : "Subscription link detected! First choose your username & password, then confirm in Step 2.";
                 LoginPromptBanner.Visibility = Visibility.Visible;
             }
-        }
-
-        if (!skipIntro)
-        {
-            StartIntroVideoSplash();
-        }
-        else
-        {
-            FinishIntroVideoSplash(immediate: true);
         }
 
         // Check in-app update & announcements from https://api.itcenter.blog
@@ -602,6 +604,18 @@ public partial class MainWindow : Window
         }
     }
 
+    internal void HoldWindowForStartupIntro()
+    {
+        Opacity = 0;
+        IsHitTestVisible = false;
+    }
+
+    private void ShowStartupWindow()
+    {
+        Opacity = 1;
+        IsHitTestVisible = true;
+    }
+
     private void StartIntroVideoSplash()
     {
         try
@@ -615,8 +629,8 @@ public partial class MainWindow : Window
 
             _introFinished = false;
             SkipIntroBtn.Content = T("SkipIntro");
-            IntroVideoOverlay.Opacity = 0;
-            IntroVideoOverlay.IsHitTestVisible = false;
+            IntroVideoOverlay.Opacity = 1;
+            IntroVideoOverlay.IsHitTestVisible = true;
             IntroVideoOverlay.Visibility = Visibility.Visible;
 
             var playbackStage = Stopwatch.StartNew();
@@ -630,8 +644,7 @@ public partial class MainWindow : Window
                     if (IntroMediaElement.NaturalVideoWidth > 0 && IntroMediaElement.Position.TotalMilliseconds >= 80)
                     {
                         videoVisible = true;
-                        IntroVideoOverlay.Opacity = 1;
-                        IntroVideoOverlay.IsHitTestVisible = true;
+                        ShowStartupWindow();
                         playbackStage.Restart();
                     }
                     else if (playbackStage.Elapsed.TotalSeconds >= 4)
@@ -647,13 +660,7 @@ public partial class MainWindow : Window
             _introSafetyTimer.Start();
 
             IntroMediaElement.Source = new Uri(introPath, UriKind.Absolute);
-            _ = Dispatcher.BeginInvoke(() =>
-            {
-                if (_introFinished)
-                    return;
-                try { IntroMediaElement.Play(); }
-                catch (InvalidOperationException) { FinishIntroVideoSplash(immediate: true); }
-            }, DispatcherPriority.Background);
+            IntroMediaElement.Play();
         }
         catch
         {
@@ -694,6 +701,7 @@ public partial class MainWindow : Window
 
             IntroVideoOverlay.Visibility = Visibility.Collapsed;
             IntroVideoOverlay.Opacity = 1.0;
+            ShowStartupWindow();
 
             if (!string.IsNullOrWhiteSpace(_vault.SessionToken) && !_settings.SpotlightTourDone)
             {
