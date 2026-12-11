@@ -150,6 +150,23 @@ public class SyncResultDto
     [JsonPropertyName("announcements")] public List<AnnouncementDto> Announcements { get; set; } = [];
 }
 
+public sealed class IspHealthBadgeDto
+{
+    [JsonPropertyName("status")] public string Status { get; set; } = "";
+    [JsonPropertyName("avg_ms")] public int AvgMs { get; set; }
+    [JsonPropertyName("success_rate")] public double SuccessRate { get; set; }
+    [JsonPropertyName("samples")] public int Samples { get; set; }
+    [JsonPropertyName("label_fa")] public string LabelFa { get; set; } = "";
+    [JsonPropertyName("label_en")] public string LabelEn { get; set; } = "";
+}
+
+public sealed class IspHealthResponseDto
+{
+    [JsonPropertyName("ok")] public bool Ok { get; set; }
+    [JsonPropertyName("isp_id")] public string IspId { get; set; } = "";
+    [JsonPropertyName("servers")] public Dictionary<string, IspHealthBadgeDto> Servers { get; set; } = new();
+}
+
 public class UpdateCheckDto
 {
     [JsonPropertyName("has_update")] public bool HasUpdate { get; set; }
@@ -1088,6 +1105,8 @@ public class BackendApiClient
             {
                 if (meta is { ValueKind: JsonValueKind.Object } m)
                 {
+                    if (m.TryGetProperty("server_key", out var skEl))
+                        p.ServerKey = (skEl.GetString() ?? "").Trim();
                     if (m.TryGetProperty("country_code", out var ccEl))
                     {
                         string cc = (ccEl.GetString() ?? "").Trim().ToUpperInvariant();
@@ -1115,6 +1134,63 @@ public class BackendApiClient
     public static SyncResultDto DeserializeSync(string rawJson)
         => JsonSerializer.Deserialize<SyncResultDto>(rawJson, JsonOpts)
            ?? throw new InvalidOperationException("Invalid response");
+
+    public async Task<IspHealthResponseDto?> GetIspHealthAsync(string sessionToken, string deviceId, string ispId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionToken) || string.IsNullOrWhiteSpace(ispId))
+            return null;
+        try
+        {
+            string body = await SendWithFallbackAsync(() =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Get, $"{ApiBaseUrl}/api/v1/client/isp-health?isp_id={Uri.EscapeDataString(ispId)}");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+                AttachTelemetryHeaders(req, deviceId);
+                return req;
+            });
+            return JsonSerializer.Deserialize<IspHealthResponseDto>(body, JsonOpts);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<IspHealthResponseDto?> SubmitIspProbesAsync(
+        string sessionToken,
+        string deviceId,
+        string ispId,
+        IEnumerable<(string ServerKey, int LatencyMs)> samples)
+    {
+        if (string.IsNullOrWhiteSpace(sessionToken) || string.IsNullOrWhiteSpace(ispId))
+            return null;
+        var list = samples
+            .Where(s => !string.IsNullOrWhiteSpace(s.ServerKey) && s.LatencyMs >= 0)
+            .Select(s => new { server_key = s.ServerKey, latency_ms = s.LatencyMs })
+            .Take(60)
+            .ToArray();
+        if (list.Length == 0) return null;
+
+        try
+        {
+            string json = JsonSerializer.Serialize(new { isp_id = ispId, samples = list }, JsonOpts);
+            string body = await SendWithFallbackAsync(() =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/isp-probes")
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json")
+                };
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+                AttachTelemetryHeaders(req, deviceId);
+                return req;
+            });
+            return JsonSerializer.Deserialize<IspHealthResponseDto>(body, JsonOpts);
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private static async Task<T> PostJsonAsync<T>(string path, object payload)
     {

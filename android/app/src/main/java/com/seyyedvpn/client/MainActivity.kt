@@ -3179,9 +3179,11 @@ class MainActivity : Activity() {
             .start()
 
         uiScope.launch {
+            refreshIspHealthForProvider()
             val untested = allProfiles.filter { it.latencyMs == -1 }
             if (untested.isNotEmpty()) {
                 NetworkTester.pingAll(untested, settings) { serverAdapter.notifyDataSetChanged(); updateActiveHeroCard() }
+                reportAnonymousIspProbes(untested)
             }
         }
     }
@@ -3263,6 +3265,7 @@ class MainActivity : Activity() {
                             if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
                             updateActiveHeroCard()
                         }
+                        reportAnonymousIspProbes(untested)
                     }
                 }
             }
@@ -3295,6 +3298,7 @@ class MainActivity : Activity() {
         storage.saveVault(vault)
 
         rebuildCombinedProfiles()
+        uiScope.launch { refreshIspHealthForProvider() }
         updateAccountPillUi()
         updateActiveHeroCard()
         updateConnectedHeroCard()
@@ -3322,6 +3326,8 @@ class MainActivity : Activity() {
         storage.saveVault(vault)
         cachedCloudUsage = null
         cachedSubUsersOverview = null
+        ispHealthByServerKey.clear()
+        ispHealthProviderId = ""
         activeSubUserEditorDialog?.dismiss()
         activeSubUserEditorDialog = null
         closeSideNavigationDrawer(animated = false)
@@ -3349,6 +3355,7 @@ class MainActivity : Activity() {
         allProfiles.addAll(vault.accountProfiles)
         allProfiles.addAll(vault.externalProfiles)
         CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
+        applyIspHealthBadgesToProfiles()
 
         selectedProfile = if (prevKey != null) {
             allProfiles.firstOrNull { "${it.address}:${it.port}:${it.protocol}".lowercase() == prevKey }
@@ -5554,6 +5561,7 @@ class MainActivity : Activity() {
         uiScope.launch {
             ensureFreshParsedProfiles()
             NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+            reportAnonymousIspProbes(allProfiles, force = true)
             allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
             refreshVisibleServers()
             updateActiveHeroCard()
@@ -5578,6 +5586,7 @@ class MainActivity : Activity() {
                 toast(if (isFa) "در حال سنجش پینگ جدید تمام سرورها..." else "Measuring fresh latency across all servers...")
 
                 NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+                reportAnonymousIspProbes(allProfiles, force = true)
 
                 allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
                 refreshVisibleServers()
@@ -5633,6 +5642,7 @@ class MainActivity : Activity() {
                 toast(inlineSpeedText.text.toString())
 
                 NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+                reportAnonymousIspProbes(allProfiles, force = true)
                 allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
                 refreshVisibleServers()
 
@@ -8391,8 +8401,92 @@ class MainActivity : Activity() {
             providerLogoRequest?.cancel()
             providerLogo = null
             refreshProviderLogo()
+            uiScope.launch { refreshIspHealthForProvider() }
+        } else if (provider != null && ispHealthProviderId != provider.id) {
+            uiScope.launch { refreshIspHealthForProvider() }
         }
         applyInternetProviderLogo(provider, providerLogo)
+    }
+
+    private var ispHealthByServerKey = HashMap<String, com.seyyedvpn.client.core.IspHealthBadge>()
+    private var ispHealthProviderId: String = ""
+    private var ispHealthLastFetchMs: Long = 0L
+    private var ispProbeLastSubmitMs: Long = 0L
+    private var ispProbeLastIspId: String = ""
+
+    private fun applyIspHealthBadgesToProfiles() {
+        val activeIsp = internetProvider?.id.orEmpty()
+        val hasMap = activeIsp.isNotBlank() &&
+            ispHealthProviderId.equals(activeIsp, ignoreCase = true) &&
+            ispHealthByServerKey.isNotEmpty()
+        for (p in allProfiles) {
+            val h = if (hasMap && p.serverKey.isNotBlank()) ispHealthByServerKey[p.serverKey] else null
+            if (h != null) {
+                p.ispHealthStatus = h.status
+                p.ispHealthLabelFa = h.labelFa
+                p.ispHealthLabelEn = h.labelEn
+                p.ispHealthAvgMs = h.avgMs
+            } else {
+                p.ispHealthStatus = ""
+                p.ispHealthLabelFa = ""
+                p.ispHealthLabelEn = ""
+                p.ispHealthAvgMs = 0
+            }
+        }
+    }
+
+    private suspend fun refreshIspHealthForProvider(force: Boolean = false) {
+        val ispId = internetProvider?.id.orEmpty()
+        if (ispId.isBlank() || vault.sessionToken.isBlank()) {
+            if (ispHealthByServerKey.isNotEmpty()) {
+                ispHealthByServerKey.clear()
+                ispHealthProviderId = ""
+                applyIspHealthBadgesToProfiles()
+                if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+            }
+            return
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && ispHealthProviderId.equals(ispId, ignoreCase = true) && now - ispHealthLastFetchMs < 90_000L) {
+            return
+        }
+        val map = BackendApi.fetchIspHealth(vault.sessionToken, settings.deviceId, ispId) ?: return
+        if (!internetProvider?.id.equals(ispId, ignoreCase = true)) return
+
+        ispHealthProviderId = ispId
+        ispHealthLastFetchMs = android.os.SystemClock.elapsedRealtime()
+        ispHealthByServerKey = HashMap(map)
+        applyIspHealthBadgesToProfiles()
+        if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+    }
+
+    private fun reportAnonymousIspProbes(probed: List<ServerProfile>, force: Boolean = false) {
+        val ispId = internetProvider?.id.orEmpty()
+        if (ispId.isBlank() || vault.sessionToken.isBlank()) return
+        if (latestSnapshot.state != TunnelState.DISCONNECTED) return
+
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && ispProbeLastIspId.equals(ispId, ignoreCase = true) && now - ispProbeLastSubmitMs < 45_000L) {
+            return
+        }
+
+        val samples = probed
+            .filter { it.serverKey.isNotBlank() && it.latencyMs >= 0 }
+            .map { it.serverKey to it.latencyMs }
+        if (samples.isEmpty()) return
+
+        ispProbeLastIspId = ispId
+        ispProbeLastSubmitMs = now
+        uiScope.launch {
+            val map = BackendApi.submitIspProbes(vault.sessionToken, settings.deviceId, ispId, samples)
+            if (map != null && map.isNotEmpty() && internetProvider?.id.equals(ispId, ignoreCase = true)) {
+                ispHealthProviderId = ispId
+                ispHealthLastFetchMs = android.os.SystemClock.elapsedRealtime()
+                ispHealthByServerKey = HashMap(map)
+                applyIspHealthBadgesToProfiles()
+                if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+            }
+        }
     }
 
     private fun applyInternetProviderLogo(provider: InternetProvider?, logo: InternetProviderLogo?) {
@@ -8477,6 +8571,27 @@ class MainActivity : Activity() {
                     topMargin = dp(3f)
                 }
             })
+            val ispBadgeTxt = p.ispHealthBadgeText(settings.language == "fa")
+            if (ispBadgeTxt.isNotBlank()) {
+                val light = settings.isLightTheme
+                val (bBg, bBd, bFg) = when (p.ispHealthStatus) {
+                    "excellent" -> Triple("#1C10B981", "#4410B981", if (light) "#047857" else "#34D399")
+                    "good" -> Triple("#1C38BDF8", "#4438BDF8", if (light) "#0369A1" else "#7DD3FC")
+                    "degraded" -> Triple("#1CF59E0B", "#44F59E0B", if (light) "#B45309" else "#FBBF24")
+                    "outage" -> Triple("#1FF43F5E", "#55F43F5E", if (light) "#BE123C" else "#FB7185")
+                    else -> Triple("#1C10B981", "#4410B981", if (light) "#047857" else "#34D399")
+                }
+                col.addView(makeLabel(ispBadgeTxt, 9.2f, bFg, bold = true).apply {
+                    gravity = Gravity.START
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    background = makeRoundedBox(bBg, bBd, 6f)
+                    setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(3.5f)
+                    }
+                })
+            }
             row.addView(col)
 
             // 4-Bar Cellular Signal Indicator

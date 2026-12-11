@@ -796,6 +796,42 @@
     .bg-info { background: var(--info-soft); color: var(--info); }
     .bg-neutral { background: var(--bg-card-alt); color: var(--text-secondary); border: 1px solid var(--border); }
 
+    .isp-kpi-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .isp-kpi-box {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .isp-kpi-lbl { font-size: 11px; color: var(--text-muted); font-weight: 700; }
+    .isp-kpi-val { font-size: 18px; font-weight: 900; margin-top: 3px; color: var(--text-primary); }
+
+    .isp-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-width: 96px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      text-align: center;
+      gap: 2px;
+    }
+    .isp-cell.excellent { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
+    .isp-cell.good      { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.4); color: #38bdf8; }
+    .isp-cell.degraded  { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
+    .isp-cell.outage    { background: rgba(244, 63, 94, 0.15); border-color: rgba(244, 63, 94, 0.5); color: #fb7185; }
+    .isp-cell.empty     { background: var(--bg-card-alt); color: var(--text-muted); opacity: 0.65; }
+    .isp-cell-st { font-size: 10.8px; font-weight: 800; white-space: nowrap; }
+    .isp-cell-ms { font-size: 10.5px; font-weight: 700; direction: ltr; }
+    .isp-cell-sub { font-size: 9.8px; opacity: 0.85; white-space: nowrap; }
+
     .code-pill {
       font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
       font-size: 11.8px;
@@ -1248,6 +1284,11 @@
           <span id="navCntServers" class="nav-count">—</span>
         </button>
 
+        <button type="button" class="nav-btn" data-tab="ispHealthTab" onclick="showTab('ispHealthTab', this); loadIspHealthMatrix();">
+          <span class="nav-btn-label"><span class="nav-icon">🩺</span><span>سلامت سرور روی اپراتورها</span></span>
+          <span id="navCntIspHealth" class="nav-count">—</span>
+        </button>
+
         <button type="button" class="nav-btn" data-tab="providerLogosTab" onclick="showTab('providerLogosTab', this); loadProviderLogos();">
           <span class="nav-btn-label"><span class="nav-icon">◈</span><span>لوگوی اپراتورها</span></span>
         </button>
@@ -1441,6 +1482,56 @@
 
           <div style="display:flex;justify-content:flex-end;margin-top:16px;">
             <button type="button" class="btn" onclick="saveAllServers()">💾 ذخیره همه تغییرات و بروزرسانی خودکار اپلیکیشن‌ها</button>
+          </div>
+        </section>
+
+        <section id="ispHealthTab" class="panel-card hidden">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">🩺 نقشه زنده سلامت سرورها روی اپراتورهای اینترنت ایران</h2>
+              <p class="section-desc">میانگین پینگ و درصد موفقیت سرورها بر اساس گزارش‌های ناشناس کلاینت‌های ویندوز و اندروید در ۶ ساعت گذشته (بدون ذخیره IP یا اطلاعات کاربر).</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-ghost btn-sm" onclick="loadIspHealthMatrix()">↻ تازه‌سازی زنده</button>
+              <button type="button" class="btn btn-danger-soft btn-sm" onclick="clearIspHealthProbes()">🗑 پاک‌سازی تاریخچه</button>
+            </div>
+          </div>
+
+          <div class="isp-kpi-row">
+            <div class="isp-kpi-box">
+              <div class="isp-kpi-lbl">تعداد تست‌های ۶ ساعت اخیر</div>
+              <div id="ispKpiProbes" class="isp-kpi-val">0</div>
+            </div>
+            <div class="isp-kpi-box">
+              <div class="isp-kpi-lbl">اپراتورهای فعال گزارش‌شده</div>
+              <div id="ispKpiIsps" class="isp-kpi-val">0</div>
+            </div>
+            <div class="isp-kpi-box">
+              <div class="isp-kpi-lbl">مسیرهای ایده‌آل (پیشنهادی)</div>
+              <div id="ispKpiBest" class="isp-kpi-val" style="color:var(--ok);">0</div>
+            </div>
+            <div class="isp-kpi-box">
+              <div class="isp-kpi-lbl">هشدارهای اختلال موقت</div>
+              <div id="ispKpiOutages" class="isp-kpi-val" style="color:var(--danger);">0</div>
+            </div>
+          </div>
+
+          <div class="toolbar-row">
+            <div class="chip-group">
+              <button type="button" class="flt-chip active" data-isp-flt="active" onclick="setIspHealthFilter('active', this)">فقط اپراتورهای دارای داده</button>
+              <button type="button" class="flt-chip" data-isp-flt="all" onclick="setIspHealthFilter('all', this)">نمایش هر ۱۴ اپراتور</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead id="ispHealthThead">
+                <tr><th>سرور / لوکیشن</th><th>در حال بارگذاری...</th></tr>
+              </thead>
+              <tbody id="ispHealthTbody">
+                <tr><td colspan="2" style="text-align:center;padding:28px;color:var(--text-muted);">در حال دریافت ماتریس سلامت اپراتورها...</td></tr>
+              </tbody>
+            </table>
           </div>
         </section>
 
@@ -1755,6 +1846,7 @@
     usersTab: 'حساب‌های اپلیکیشن، لینک‌های اختصاصی و زیرمجموعه‌ها',
     devicesTab: 'مانیتورینگ کامل دستگاه‌ها، مدل گوشی/سیستم و نسخه اپ',
     serversTab: 'استودیو نام‌گذاری، پرچم کشورها و ترتیب سرورها',
+    ispHealthTab: 'پایش زنده سلامت سرورها بر اساس اپراتور اینترنت کاربران',
     providerLogosTab: 'مدیریت لوگوی اپراتورهای اینترنت',
     pgTab: 'جستجوی زنده PasarGuard و صدور لینک اختصاصی',
     updatesTab: 'مدیریت و انتشار آپدیت درون‌برنامه‌ای (Direct OTA)',
@@ -1808,7 +1900,7 @@
   }
 
   function showTab(id, btn) {
-    ['usersTab','devicesTab','serversTab','providerLogosTab','pgTab','updatesTab','annTab'].forEach(t => {
+    ['usersTab','devicesTab','serversTab','ispHealthTab','providerLogosTab','pgTab','updatesTab','annTab'].forEach(t => {
       document.getElementById(t).classList.add('hidden');
     });
     document.getElementById(id).classList.remove('hidden');
@@ -1817,6 +1909,113 @@
     if (targetBtn) targetBtn.classList.add('active');
     document.getElementById('activePageHeading').textContent = TAB_TITLES[id] || 'پنل مدیریت SeyyedVPN';
     closeMobileMenu();
+  }
+
+  let ispHealthData = null;
+  let ispHealthFilter = 'active';
+
+  function setIspHealthFilter(mode, btn) {
+    ispHealthFilter = mode;
+    document.querySelectorAll('[data-isp-flt]').forEach(c => c.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    renderIspHealthMatrix();
+  }
+
+  async function loadIspHealthMatrix() {
+    try {
+      const data = await api('/api/admin/isp-health');
+      ispHealthData = data;
+      const sum = data.summary || {};
+      document.getElementById('ispKpiProbes').textContent = sum.total_probes ?? 0;
+      document.getElementById('ispKpiIsps').textContent = sum.active_isps ?? 0;
+      document.getElementById('ispKpiBest').textContent = sum.best_pairs ?? 0;
+      document.getElementById('ispKpiOutages').textContent = sum.outage_pairs ?? 0;
+      document.getElementById('navCntIspHealth').textContent = sum.total_probes ?? 0;
+      renderIspHealthMatrix();
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  function renderIspHealthMatrix() {
+    const thead = document.getElementById('ispHealthThead');
+    const tbody = document.getElementById('ispHealthTbody');
+    if (!thead || !tbody) return;
+    if (!ispHealthData || !ispHealthData.servers || !ispHealthData.servers.length) {
+      thead.innerHTML = '<tr><th>سرور / لوکیشن</th><th>وضعیت اپراتورها</th></tr>';
+      tbody.innerHTML = '<tr><td colspan="2" style="text-align:center;padding:28px;color:var(--text-muted);">هنوز سروری در کاتالوگ ثبت نشده است.</td></tr>';
+      return;
+    }
+
+    const allIsps = ispHealthData.isps || [];
+    let isps = ispHealthFilter === 'active'
+      ? allIsps.filter(x => (x.total_samples || 0) > 0)
+      : allIsps;
+    if (!isps.length) {
+      isps = allIsps.slice(0, 6);
+    }
+
+    thead.innerHTML = '<tr><th style="min-width:190px;">سرور / کشور</th>' + isps.map(isp => `
+      <th style="text-align:center;min-width:112px;">
+        <div style="font-weight:800;color:var(--text-primary);">${escHtml(isp.name_fa)}</div>
+        <div style="font-size:10px;color:var(--text-muted);margin-top:2px;">${isp.total_samples > 0 ? `${isp.total_samples} تست • ${isp.success_rate}%` : 'بدون داده'}</div>
+      </th>
+    `).join('') + '</tr>';
+
+    const matrix = ispHealthData.matrix || {};
+    const statusMap = {
+      excellent: 'پیشنهادی',
+      good: 'پایدار',
+      degraded: 'کند',
+      outage: 'اختلال موقت'
+    };
+
+    tbody.innerHTML = ispHealthData.servers.map(srv => {
+      const rowCells = matrix[srv.server_key] || {};
+      const colsHtml = isps.map(isp => {
+        const c = rowCells[isp.id];
+        if (!c) {
+          return '<td><div class="isp-cell empty"><span class="isp-cell-st">—</span><span class="isp-cell-sub">بدون گزارش</span></div></td>';
+        }
+        const stText = statusMap[c.status] || 'پایدار';
+        const msText = c.avg_ms > 0 ? `${c.avg_ms} ms` : 'Timeout';
+        return `
+          <td>
+            <div class="isp-cell ${escHtml(c.status)}" title="${escHtml(c.label_fa || stText)}">
+              <span class="isp-cell-st">${stText}</span>
+              <span class="isp-cell-ms">${msText}</span>
+              <span class="isp-cell-sub">${c.success_rate}% (${c.samples})</span>
+            </div>
+          </td>
+        `;
+      }).join('');
+
+      return `
+        <tr>
+          <td>
+            <div style="display:flex;align-items:center;gap:9px;">
+              <img class="flag-preview" src="${flagImgUrl(srv.country_code)}" alt="${escHtml(srv.country_code)}" onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
+              <div>
+                <div style="font-weight:800;color:var(--text-primary);">${escHtml(srv.name_fa)}</div>
+                <div class="srv-meta-pill">${escHtml((srv.protocol || 'vless').toUpperCase())} • ${escHtml(srv.host)}:${srv.port}</div>
+              </div>
+            </div>
+          </td>
+          ${colsHtml}
+        </tr>
+      `;
+    }).join('');
+  }
+
+  async function clearIspHealthProbes() {
+    if (!confirm('تمام گزارش‌های ۶ ساعت گذشته پایش اپراتورها پاک شود؟')) return;
+    try {
+      await api('/api/admin/isp-health', { method: 'DELETE' });
+      showToast('تاریخچه پایش اپراتورها پاک شد.');
+      await loadIspHealthMatrix();
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
   }
 
   async function loadProviderLogos() {

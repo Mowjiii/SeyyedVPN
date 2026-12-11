@@ -62,6 +62,7 @@ public class ServerProfile : INotifyPropertyChanged
 
     // Locked mode: RawUri is wiped, address/UUID never displayed in UI
     public string RawUri { get; set; } = "";
+    public string ServerKey { get; set; } = "";
     public string SubscriptionId { get; set; } = "";
     public string GroupName { get; set; } = "SeyyedVPN";
     public bool IsLocked { get; set; } = true;
@@ -244,6 +245,47 @@ public class ServerProfile : INotifyPropertyChanged
         _ => UiDigitLocalizer.Digits($"{LatencyMs} ms")
     };
 
+    private string _ispHealthStatus = "";
+    [JsonIgnore]
+    public string IspHealthStatus
+    {
+        get => _ispHealthStatus;
+        set
+        {
+            _ispHealthStatus = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasIspHealth));
+        }
+    }
+
+    private string _ispHealthBadgeText = "";
+    [JsonIgnore]
+    public string IspHealthBadgeText
+    {
+        get => _ispHealthBadgeText;
+        set
+        {
+            _ispHealthBadgeText = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasIspHealth));
+        }
+    }
+
+    private int _ispHealthAvgMs;
+    [JsonIgnore]
+    public int IspHealthAvgMs
+    {
+        get => _ispHealthAvgMs;
+        set
+        {
+            _ispHealthAvgMs = value;
+            OnPropertyChanged();
+        }
+    }
+
+    [JsonIgnore]
+    public bool HasIspHealth => !string.IsNullOrWhiteSpace(IspHealthBadgeText);
+
     public void RefreshLocalizedBindings()
     {
         OnPropertyChanged(nameof(Name));
@@ -251,6 +293,8 @@ public class ServerProfile : INotifyPropertyChanged
         OnPropertyChanged(nameof(JitterText));
         OnPropertyChanged(nameof(SpeedBadgeText));
         OnPropertyChanged(nameof(PingDisplayLine));
+        OnPropertyChanged(nameof(IspHealthBadgeText));
+        OnPropertyChanged(nameof(HasIspHealth));
     }
 
     [JsonIgnore]

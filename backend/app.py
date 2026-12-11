@@ -193,6 +193,17 @@ def init_db():
             UNIQUE(account_id, day_key, platform),
             FOREIGN KEY(account_id) REFERENCES accounts(id) ON DELETE CASCADE
         );
+
+        CREATE TABLE IF NOT EXISTS isp_server_probes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            server_key TEXT NOT NULL,
+            isp_id TEXT NOT NULL,
+            latency_ms INTEGER NOT NULL,
+            is_ok INTEGER NOT NULL,
+            reported_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_isp_probes_lookup
+            ON isp_server_probes(server_key, isp_id, reported_at);
         """)
 
         # Backfill deterministic legacy device codes & timestamps for any pre-v3.4.3 active sessions
@@ -1213,6 +1224,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
             rewritten = rewrite_share_link_remark(lnk, f"{iso_to_flag_emoji(cc)} {fallback_label}")
 
             meta = {
+                "server_key": cat_row["server_key"],
                 "host": info["host"],
                 "port": info["port"],
                 "protocol": info["protocol"],
@@ -2963,6 +2975,294 @@ def admin_reset_internet_provider_logo(provider: str, authorization: Optional[st
     verify_admin_header(authorization)
     override, _ = internet_provider_logo_paths(provider)
     override.unlink(missing_ok=True)
+    return {"ok": True}
+
+
+# ==================== ANONYMOUS CROWD ISP SERVER HEALTH MONITORING ====================
+
+ISP_HEALTH_WINDOW_SECONDS = 6 * 3600
+ISP_HEALTH_RETENTION_SECONDS = 48 * 3600
+
+
+class IspProbeSample(BaseModel):
+    server_key: str
+    latency_ms: int
+
+
+class IspProbesSubmitReq(BaseModel):
+    isp_id: str
+    samples: list[IspProbeSample]
+
+
+def _classify_isp_health(ok_count: int, total_count: int, avg_ms: int, isp_fa: str, isp_en: str) -> dict:
+    total = max(1, int(total_count))
+    ok = max(0, int(ok_count))
+    pct = round((ok * 100.0) / total, 1)
+    ms_val = max(0, int(avg_ms or 0)) if ok > 0 else 0
+
+    if pct < 45.0 and total >= 2:
+        status = "outage"
+        label_fa = f"اختلال موقت روی {isp_fa}"
+        label_en = f"Outage on {isp_en}"
+        short_fa = f"اختلال {isp_fa}"
+        short_en = f"{isp_en} Outage"
+    elif ok == 0:
+        status = "degraded"
+        label_fa = f"ناپایدار روی {isp_fa}"
+        label_en = f"Unstable on {isp_en}"
+        short_fa = f"ناپایدار {isp_fa}"
+        short_en = f"{isp_en} Slow"
+    elif pct < 75.0 or ms_val > 340:
+        status = "degraded"
+        label_fa = f"کند روی {isp_fa}"
+        label_en = f"Slow on {isp_en}"
+        short_fa = f"کند {isp_fa}"
+        short_en = f"{isp_en} Slow"
+    elif pct >= 88.0 and 0 < ms_val <= 170:
+        status = "excellent"
+        label_fa = f"پیشنهادی روی {isp_fa}"
+        label_en = f"Best on {isp_en}"
+        short_fa = f"پیشنهادی {isp_fa}"
+        short_en = f"Best {isp_en}"
+    else:
+        status = "good"
+        label_fa = f"پایدار روی {isp_fa}"
+        label_en = f"Stable on {isp_en}"
+        short_fa = f"پایدار {isp_fa}"
+        short_en = f"Stable {isp_en}"
+
+    return {
+        "status": status,
+        "avg_ms": ms_val,
+        "success_rate": pct,
+        "samples": total,
+        "ok_samples": ok,
+        "label_fa": label_fa,
+        "label_en": label_en,
+        "short_fa": short_fa,
+        "short_en": short_en,
+    }
+
+
+def _query_client_isp_health(db: sqlite3.Connection, isp_id: str) -> dict:
+    catalog = internet_provider_catalog()
+    clean_isp = (isp_id or "").strip().lower()
+    if clean_isp not in catalog:
+        return {}
+    isp_fa, isp_en = catalog[clean_isp]
+    cutoff = int(time.time()) - ISP_HEALTH_WINDOW_SECONDS
+    rows = db.execute(
+        """SELECT server_key,
+                  COUNT(*) AS total_cnt,
+                  SUM(is_ok) AS ok_cnt,
+                  COALESCE(AVG(CASE WHEN is_ok = 1 THEN latency_ms END), 0) AS avg_ok_ms,
+                  MAX(reported_at) AS last_at
+           FROM isp_server_probes
+           WHERE isp_id = ? AND reported_at >= ?
+           GROUP BY server_key""",
+        (clean_isp, cutoff),
+    ).fetchall()
+
+    out = {}
+    for r in rows:
+        item = _classify_isp_health(r["ok_cnt"], r["total_cnt"], int(round(r["avg_ok_ms"] or 0)), isp_fa, isp_en)
+        item["last_at"] = int(r["last_at"] or 0)
+        out[r["server_key"]] = item
+    return out
+
+
+@app.post("/api/v1/client/isp-probes")
+async def client_submit_isp_probes(
+    req: IspProbesSubmitReq,
+    authorization: Optional[str] = Header(default=None),
+):
+    isp_id = (req.isp_id or "").strip().lower()
+    catalog = internet_provider_catalog()
+    if isp_id not in catalog:
+        raise HTTPException(status_code=400, detail="شناسه اپراتور معتبر نیست / Unknown ISP id")
+    if not req.samples:
+        return {"ok": True, "accepted": 0, "servers": {}}
+
+    now = int(time.time())
+    retention_cutoff = now - ISP_HEALTH_RETENTION_SECONDS
+    with get_db() as db:
+        _require_authenticated_account(db, authorization)
+        valid_keys = {r["server_key"] for r in db.execute("SELECT server_key FROM server_catalog").fetchall()}
+
+        inserts = []
+        seen_keys = set()
+        for sample in req.samples[:60]:
+            skey = (sample.server_key or "").strip()
+            if not skey or skey not in valid_keys or skey in seen_keys:
+                continue
+            ms = int(sample.latency_ms)
+            if ms < 0 or ms > 15000:
+                continue
+            seen_keys.add(skey)
+            inserts.append((skey, isp_id, ms, 1 if ms > 0 else 0, now))
+
+        if inserts:
+            db.executemany(
+                "INSERT INTO isp_server_probes (server_key, isp_id, latency_ms, is_ok, reported_at) VALUES (?, ?, ?, ?, ?)",
+                inserts,
+            )
+            db.execute("DELETE FROM isp_server_probes WHERE reported_at < ?", (retention_cutoff,))
+            db.commit()
+
+        servers_health = _query_client_isp_health(db, isp_id)
+    isp_fa, isp_en = catalog[isp_id]
+    return {
+        "ok": True,
+        "accepted": len(inserts),
+        "isp_id": isp_id,
+        "isp_name_fa": isp_fa,
+        "isp_name_en": isp_en,
+        "window_hours": 6,
+        "servers": servers_health,
+    }
+
+
+@app.get("/api/v1/client/isp-health")
+async def client_get_isp_health(
+    isp_id: str = "",
+    authorization: Optional[str] = Header(default=None),
+):
+    clean_isp = (isp_id or "").strip().lower()
+    catalog = internet_provider_catalog()
+    if clean_isp not in catalog:
+        return {"ok": True, "isp_id": clean_isp, "window_hours": 6, "servers": {}}
+
+    with get_db() as db:
+        _require_authenticated_account(db, authorization)
+        servers_health = _query_client_isp_health(db, clean_isp)
+
+    isp_fa, isp_en = catalog[clean_isp]
+    return {
+        "ok": True,
+        "isp_id": clean_isp,
+        "isp_name_fa": isp_fa,
+        "isp_name_en": isp_en,
+        "window_hours": 6,
+        "servers": servers_health,
+    }
+
+
+@app.get("/api/admin/isp-health")
+async def admin_isp_health(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    catalog = internet_provider_catalog()
+    now = int(time.time())
+    cutoff = now - ISP_HEALTH_WINDOW_SECONDS
+
+    with get_db() as db:
+        srv_rows = db.execute(
+            "SELECT * FROM server_catalog WHERE is_enabled = 1 ORDER BY sort_order ASC, id ASC"
+        ).fetchall()
+        probe_rows = db.execute(
+            """SELECT server_key, isp_id,
+                      COUNT(*) AS total_cnt,
+                      SUM(is_ok) AS ok_cnt,
+                      COALESCE(AVG(CASE WHEN is_ok = 1 THEN latency_ms END), 0) AS avg_ok_ms,
+                      MAX(reported_at) AS last_at
+               FROM isp_server_probes
+               WHERE reported_at >= ?
+               GROUP BY server_key, isp_id""",
+            (cutoff,),
+        ).fetchall()
+
+    matrix: dict[str, dict[str, dict]] = {}
+    isp_totals: dict[str, dict] = {
+        k: {"total": 0, "ok": 0, "weighted_ms": 0}
+        for k in catalog
+    }
+    total_probes = 0
+    outage_pairs = 0
+    best_pairs = 0
+    active_server_keys = set()
+
+    for r in probe_rows:
+        skey = r["server_key"]
+        isp_id = r["isp_id"]
+        if isp_id not in catalog:
+            continue
+        isp_fa, isp_en = catalog[isp_id]
+        tot = int(r["total_cnt"] or 0)
+        ok = int(r["ok_cnt"] or 0)
+        avg_ms = int(round(r["avg_ok_ms"] or 0))
+        cell = _classify_isp_health(ok, tot, avg_ms, isp_fa, isp_en)
+        cell["last_at"] = int(r["last_at"] or 0)
+        matrix.setdefault(skey, {})[isp_id] = cell
+
+        active_server_keys.add(skey)
+        total_probes += tot
+        if cell["status"] == "outage":
+            outage_pairs += 1
+        elif cell["status"] == "excellent":
+            best_pairs += 1
+
+        st = isp_totals[isp_id]
+        st["total"] += tot
+        st["ok"] += ok
+        if ok > 0 and avg_ms > 0:
+            st["weighted_ms"] += avg_ms * ok
+
+    isps_list = []
+    active_isps = 0
+    for isp_id, (fa, en) in catalog.items():
+        st = isp_totals[isp_id]
+        tot = st["total"]
+        ok = st["ok"]
+        if tot > 0:
+            active_isps += 1
+        isps_list.append({
+            "id": isp_id,
+            "name_fa": fa,
+            "name_en": en,
+            "total_samples": tot,
+            "success_rate": round((ok * 100.0) / tot, 1) if tot > 0 else 0.0,
+            "avg_ms": int(round(st["weighted_ms"] / ok)) if ok > 0 else 0,
+        })
+
+    servers_list = []
+    for s in srv_rows:
+        cc = (s["country_code"] or "GL").upper()
+        fa_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["fa"]
+        en_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["en"]
+        servers_list.append({
+            "id": s["id"],
+            "server_key": s["server_key"],
+            "country_code": cc,
+            "name_fa": (s["custom_name_fa"] or "").strip() or fa_def,
+            "name_en": (s["custom_name_en"] or "").strip() or en_def,
+            "raw_remark": s["raw_remark"] or "",
+            "protocol": s["protocol"] or "vless",
+            "host": s["host"] or "",
+            "port": s["port"] or 443,
+        })
+
+    return {
+        "ok": True,
+        "window_hours": 6,
+        "generated_at": now,
+        "summary": {
+            "total_probes": total_probes,
+            "active_isps": active_isps,
+            "active_servers": len(active_server_keys),
+            "outage_pairs": outage_pairs,
+            "best_pairs": best_pairs,
+        },
+        "isps": isps_list,
+        "servers": servers_list,
+        "matrix": matrix,
+    }
+
+
+@app.delete("/api/admin/isp-health")
+async def admin_clear_isp_health(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("DELETE FROM isp_server_probes")
+        db.commit()
     return {"ok": True}
 
 

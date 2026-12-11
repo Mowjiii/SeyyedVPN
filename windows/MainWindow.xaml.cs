@@ -459,6 +459,7 @@ public partial class MainWindow : Window
         UpdateInternetProviderUi();
 
         CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
+        ApplyIspHealthBadgesToProfiles();
         foreach (var p in _allProfiles)
             p.RefreshLocalizedBindings();
 
@@ -946,7 +947,17 @@ public partial class MainWindow : Window
             _ = Dispatcher.BeginInvoke(() => ShowTutorialStep(1), DispatcherPriority.Loaded);
 
         ShowToast(_settings.Language == "fa" ? "خوش آمدید! سرورهای شما رمزگشایی و بارگذاری شدند." : "Welcome! Encrypted servers loaded.");
-        _ = Task.Run(async () => await PingService.PingAllAsync(_allProfiles.Where(p => p.LatencyMs == -1)));
+        _ = FetchIspHealthForCurrentProviderAsync();
+        _ = Task.Run(async () =>
+        {
+            var untested = _allProfiles.Where(p => p.LatencyMs == -1).ToList();
+            if (untested.Count > 0)
+            {
+                await PingService.PingAllAsync(untested);
+                _ = Dispatcher.BeginInvoke(() => RefreshServerList());
+                await ReportAnonymousIspProbesAsync(untested);
+            }
+        });
     }
 
     private async void SyncAccount_Click(object sender, RoutedEventArgs e)
@@ -1011,6 +1022,7 @@ public partial class MainWindow : Window
                         RefreshServerList();
                         UpdateActiveServerHeroUi();
                     });
+                    await ReportAnonymousIspProbesAsync(untested);
                 });
             }
         }
@@ -1061,6 +1073,8 @@ public partial class MainWindow : Window
         _storage.SaveVault(_vault);
 
         RebuildCombinedProfiles();
+        ApplyIspHealthBadgesToProfiles();
+        _ = FetchIspHealthForCurrentProviderAsync();
         UpdateAccountQuotaUi();
         UpdateActiveServerHeroUi();
         RefreshServerList();
@@ -1124,6 +1138,8 @@ public partial class MainWindow : Window
         _storage.SaveVault(_vault);
         _cachedCloudUsage = null;
         _cachedSubUsersOverview = null;
+        _ispHealthByServerKey.Clear();
+        _ispHealthProviderId = "";
 
         RebuildCombinedProfiles();
         RefreshServerList();
@@ -3470,6 +3486,7 @@ public partial class MainWindow : Window
 
             _internetProvider = InternetProviderService.FindByAddress(ip);
             UpdateInternetProviderUi();
+            _ = FetchIspHealthForCurrentProviderAsync();
         }
         catch (OperationCanceledException) when (lookup.IsCancellationRequested)
         {
@@ -3501,6 +3518,118 @@ public partial class MainWindow : Window
             InternetProviderLogo.Source = provider is null ? null : new System.Windows.Media.Imaging.BitmapImage(provider.LogoUri);
             ApplyProviderLogoFrame(provider?.Id, isCustom: false);
             _ = RefreshProviderLogoAsync();
+            _ = FetchIspHealthForCurrentProviderAsync();
+        }
+    }
+
+    private Dictionary<string, IspHealthBadgeDto> _ispHealthByServerKey = new(StringComparer.OrdinalIgnoreCase);
+    private string _ispHealthProviderId = "";
+    private DateTime _ispHealthLastFetchUtc = DateTime.MinValue;
+    private DateTime _ispProbeLastSubmitUtc = DateTime.MinValue;
+    private string _ispProbeLastIspId = "";
+
+    private void ApplyIspHealthBadgesToProfiles()
+    {
+        bool fa = _settings.Language == "fa";
+        string activeIsp = _internetProvider?.Id ?? "";
+        bool hasMap = !string.IsNullOrWhiteSpace(activeIsp) &&
+                      string.Equals(_ispHealthProviderId, activeIsp, StringComparison.OrdinalIgnoreCase) &&
+                      _ispHealthByServerKey.Count > 0;
+
+        foreach (var p in _allProfiles)
+        {
+            if (hasMap && !string.IsNullOrWhiteSpace(p.ServerKey) && _ispHealthByServerKey.TryGetValue(p.ServerKey, out var h))
+            {
+                p.IspHealthStatus = h.Status ?? "";
+                p.IspHealthAvgMs = h.AvgMs;
+                string txt = fa ? (h.LabelFa ?? "") : (h.LabelEn ?? "");
+                if (string.IsNullOrWhiteSpace(txt))
+                    txt = fa ? (h.LabelEn ?? "") : (h.LabelFa ?? "");
+                p.IspHealthBadgeText = txt;
+            }
+            else
+            {
+                p.IspHealthStatus = "";
+                p.IspHealthAvgMs = 0;
+                p.IspHealthBadgeText = "";
+            }
+        }
+    }
+
+    private async Task FetchIspHealthForCurrentProviderAsync(bool force = false)
+    {
+        string? ispId = _internetProvider?.Id;
+        if (string.IsNullOrWhiteSpace(ispId) || string.IsNullOrWhiteSpace(_vault.SessionToken))
+        {
+            if (_ispHealthByServerKey.Count > 0)
+            {
+                _ispHealthByServerKey.Clear();
+                _ispHealthProviderId = "";
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    ApplyIspHealthBadgesToProfiles();
+                    RefreshServerList();
+                });
+            }
+            return;
+        }
+
+        if (!force &&
+            string.Equals(_ispHealthProviderId, ispId, StringComparison.OrdinalIgnoreCase) &&
+            (DateTime.UtcNow - _ispHealthLastFetchUtc).TotalSeconds < 90.0)
+        {
+            return;
+        }
+
+        var res = await _apiClient.GetIspHealthAsync(_vault.SessionToken, _settings.DeviceId, ispId);
+        if (res == null || !res.Ok) return;
+        if (!string.Equals(_internetProvider?.Id, ispId, StringComparison.OrdinalIgnoreCase)) return;
+
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            _ispHealthProviderId = ispId;
+            _ispHealthLastFetchUtc = DateTime.UtcNow;
+            _ispHealthByServerKey = new Dictionary<string, IspHealthBadgeDto>(res.Servers, StringComparer.OrdinalIgnoreCase);
+            ApplyIspHealthBadgesToProfiles();
+            RefreshServerList();
+        });
+    }
+
+    private async Task ReportAnonymousIspProbesAsync(IEnumerable<ServerProfile> probed, bool force = false)
+    {
+        string? ispId = _internetProvider?.Id;
+        if (string.IsNullOrWhiteSpace(ispId) || string.IsNullOrWhiteSpace(_vault.SessionToken))
+            return;
+        if (_isConnected || _isConnecting || CoreProcessService.IsTunAdapterActive())
+            return;
+
+        if (!force &&
+            string.Equals(_ispProbeLastIspId, ispId, StringComparison.OrdinalIgnoreCase) &&
+            (DateTime.UtcNow - _ispProbeLastSubmitUtc).TotalSeconds < 45.0)
+        {
+            return;
+        }
+
+        var samples = probed
+            .Where(p => !string.IsNullOrWhiteSpace(p.ServerKey) && p.LatencyMs >= 0)
+            .Select(p => (p.ServerKey, p.LatencyMs))
+            .ToList();
+        if (samples.Count == 0) return;
+
+        _ispProbeLastIspId = ispId;
+        _ispProbeLastSubmitUtc = DateTime.UtcNow;
+
+        var res = await _apiClient.SubmitIspProbesAsync(_vault.SessionToken, _settings.DeviceId, ispId, samples);
+        if (res != null && res.Ok && res.Servers.Count > 0 && string.Equals(_internetProvider?.Id, ispId, StringComparison.OrdinalIgnoreCase))
+        {
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                _ispHealthProviderId = ispId;
+                _ispHealthLastFetchUtc = DateTime.UtcNow;
+                _ispHealthByServerKey = new Dictionary<string, IspHealthBadgeDto>(res.Servers, StringComparer.OrdinalIgnoreCase);
+                ApplyIspHealthBadgesToProfiles();
+                RefreshServerList();
+            });
         }
     }
 
@@ -4867,6 +4996,7 @@ public partial class MainWindow : Window
 
             ShowToast(isFa ? "در حال سنجش پینگ جدید تمام سرورها..." : "Measuring fresh latency across all servers...");
             await PingService.PingAllAsync(_allProfiles);
+            _ = ReportAnonymousIspProbesAsync(_allProfiles, force: true);
 
             _allProfiles.Sort((a, b) =>
             {
@@ -4934,6 +5064,7 @@ public partial class MainWindow : Window
             ShowToast(InlineSpeedStatusText.Text);
 
             await PingService.PingAllAsync(_allProfiles);
+            _ = ReportAnonymousIspProbesAsync(_allProfiles, force: true);
             _allProfiles.Sort((a, b) =>
             {
                 int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
@@ -5248,6 +5379,7 @@ public partial class MainWindow : Window
             }
 
             await PingService.PingAllAsync(_allProfiles);
+            _ = ReportAnonymousIspProbesAsync(_allProfiles, force: true);
             _allProfiles.Sort((a, b) =>
             {
                 int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;

@@ -245,13 +245,22 @@ data class ServerProfile(
     var customNameFa: String = "",
     var customNameEn: String = "",
     var adminCountryCode: String = "",
+    var serverKey: String = "",
     var isFavorite: Boolean = false,
     var latencyMs: Int = -1,
     var jitterMs: Int = -1,
     var downMBps: Double = 0.0,
     var upMBps: Double = 0.0,
-    var isSpeedTesting: Boolean = false
+    var isSpeedTesting: Boolean = false,
+    var ispHealthStatus: String = "",
+    var ispHealthLabelFa: String = "",
+    var ispHealthLabelEn: String = "",
+    var ispHealthAvgMs: Int = 0
 ) {
+    fun ispHealthBadgeText(isFa: Boolean): String {
+        val txt = if (isFa) ispHealthLabelFa else ispHealthLabelEn
+        return txt.ifBlank { if (isFa) ispHealthLabelEn else ispHealthLabelFa }
+    }
     val jitterText: String
         get() = if (jitterMs >= 0) UiDigitLocalizer.digits("$jitterMs ms") else "—"
 

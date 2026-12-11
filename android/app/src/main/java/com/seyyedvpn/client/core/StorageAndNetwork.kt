@@ -399,6 +399,7 @@ class StorageManager(private val context: Context) {
                     .put("customNameFa", p.customNameFa)
                     .put("customNameEn", p.customNameEn)
                     .put("adminCountryCode", p.adminCountryCode)
+                    .put("serverKey", p.serverKey)
                     .put("isFavorite", p.isFavorite)
             )
         }
@@ -443,6 +444,7 @@ class StorageManager(private val context: Context) {
                     customNameFa = o.optString("customNameFa"),
                     customNameEn = o.optString("customNameEn"),
                     adminCountryCode = o.optString("adminCountryCode"),
+                    serverKey = o.optString("serverKey"),
                     isFavorite = o.optBoolean("isFavorite", false)
                 )
             )
@@ -506,6 +508,15 @@ data class HeartbeatResult(
     val reasonEn: String = "",
     val serversRev: Long = 0L,
     val flushedBytes: Long = 0L
+)
+
+data class IspHealthBadge(
+    val status: String = "",
+    val avgMs: Int = 0,
+    val successRate: Double = 0.0,
+    val samples: Int = 0,
+    val labelFa: String = "",
+    val labelEn: String = ""
 )
 
 /**
@@ -872,8 +883,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 368
-    const val CURRENT_VERSION_NAME = "3.6.8"
+    const val CURRENT_VERSION_CODE = 369
+    const val CURRENT_VERSION_NAME = "3.6.9"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -1321,6 +1332,58 @@ object BackendApi {
                 myDevices = myDevs,
                 subUsersUsage = subUsageList
             )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseIspHealthMap(o: JSONObject?): Map<String, com.seyyedvpn.client.core.IspHealthBadge> {
+        val srvObj = o?.optJSONObject("servers") ?: return emptyMap()
+        val out = LinkedHashMap<String, com.seyyedvpn.client.core.IspHealthBadge>()
+        val keys = srvObj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val item = srvObj.optJSONObject(k) ?: continue
+            out[k] = com.seyyedvpn.client.core.IspHealthBadge(
+                status = item.optString("status"),
+                avgMs = item.optInt("avg_ms", 0),
+                successRate = item.optDouble("success_rate", 0.0),
+                samples = item.optInt("samples", 0),
+                labelFa = item.optString("label_fa"),
+                labelEn = item.optString("label_en")
+            )
+        }
+        return out
+    }
+
+    suspend fun fetchIspHealth(sessionToken: String, deviceId: String, ispId: String): Map<String, com.seyyedvpn.client.core.IspHealthBadge>? = withContext(Dispatchers.IO) {
+        if (sessionToken.isBlank() || ispId.isBlank()) return@withContext null
+        try {
+            val encoded = java.net.URLEncoder.encode(ispId, "UTF-8")
+            val o = requestAuthedJson("GET", "/api/v1/client/isp-health?isp_id=$encoded", sessionToken, deviceId)
+            parseIspHealthMap(o)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun submitIspProbes(
+        sessionToken: String,
+        deviceId: String,
+        ispId: String,
+        samples: List<Pair<String, Int>>
+    ): Map<String, com.seyyedvpn.client.core.IspHealthBadge>? = withContext(Dispatchers.IO) {
+        if (sessionToken.isBlank() || ispId.isBlank() || samples.isEmpty()) return@withContext null
+        try {
+            val arr = JSONArray()
+            for ((k, ms) in samples.take(60)) {
+                if (k.isBlank() || ms < 0) continue
+                arr.put(JSONObject().put("server_key", k).put("latency_ms", ms))
+            }
+            if (arr.length() == 0) return@withContext null
+            val payload = JSONObject().put("isp_id", ispId).put("samples", arr)
+            val o = requestAuthedJson("POST", "/api/v1/client/isp-probes", sessionToken, deviceId, payload)
+            parseIspHealthMap(o)
         } catch (_: Exception) {
             null
         }
@@ -1776,6 +1839,8 @@ object BackendApi {
             val parsed = V2RayLinkParser.parseInput(lnk, "SeyyedVPN", "MAIN_ACCOUNT")
             for (p in parsed.profiles) {
                 if (meta != null) {
+                    val sk = meta.optString("server_key").trim()
+                    if (sk.isNotEmpty()) p.serverKey = sk
                     val cc = meta.optString("country_code").trim().uppercase()
                     if (cc.isNotEmpty()) {
                         p.adminCountryCode = cc
