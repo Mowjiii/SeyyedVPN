@@ -2,6 +2,7 @@ package com.seyyedvpn.client.core
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import com.seyyedvpn.client.BuildConfig
@@ -39,7 +40,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
@@ -49,10 +50,12 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -869,8 +872,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 364
-    const val CURRENT_VERSION_NAME = "3.6.4"
+    const val CURRENT_VERSION_CODE = 365
+    const val CURRENT_VERSION_NAME = "3.6.5"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -1883,7 +1886,14 @@ object SubscriptionFetcher {
 }
 
 object NetworkTester {
-    private const val REAL_DELAY_URL = "https://www.gstatic.com/generate_204"
+    private val pingReferences = PingReferenceSelector()
+    @Volatile private var networkLookup: InternetProviderLookup? = null
+
+    internal fun initializeNetwork(context: Context) {
+        if (networkLookup == null) networkLookup = InternetProviderLookup(context.applicationContext)
+    }
+
+    private fun physicalNetworkKey(): Long? = networkLookup?.physicalNetwork()?.networkHandle
     private const val CF_DOWN_URL = "https://speed.cloudflare.com/__down?bytes=16000000"
     private const val CF_UP_URL = "https://speed.cloudflare.com/__up"
 
@@ -1940,45 +1950,45 @@ object NetworkTester {
                     startedBatch = ctrl.isRunning && waitForLocalPort(items[0].second, 1100L)
 
                     if (startedBatch) {
-                        // Two-Stage Batch Real Ping (identical to Windows & v2rayN!):
-                        // Stage 1: Warm up DNS + TCP + REALITY/TLS/ML-KEM + TLS tunnels in parallel
-                        val warmSessions = coroutineScope {
-                            val warmSem = Semaphore(6)
-                            items.map { (p, port) ->
-                                async(Dispatchers.IO) {
-                                    warmSem.withPermit {
-                                        val sess = openWarmSslTunnelSession(p, port, 5600)
-                                        if (sess == null) {
-                                            p.latencyMs = 0
-                                            withContext(Dispatchers.Main) { onEachDone(p) }
-                                        }
-                                        sess
-                                    }
-                                }
-                            }.awaitAll()
-                        }
-
-                        // Stage 2: Measure pure 1-RTT HTTP 204 round-trips on the quiet line (zero handshake contention!)
+                        // Warm up connections in parallel, then sample the same references with less contention.
+                        val network = physicalNetworkKey()
+                        val warmSessions = ConcurrentLinkedQueue<WarmSslTunnelSession>()
                         try {
                             coroutineScope {
+                                val warmSem = Semaphore(6)
+                                items.map { (profile, port) ->
+                                    async(Dispatchers.IO) {
+                                        warmSem.withPermit {
+                                            val session = openWarmSslTunnelSession(profile, port, 5600, network)
+                                            if (session != null) {
+                                                warmSessions.add(session)
+                                            } else {
+                                                profile.latencyMs = 0
+                                                withContext(Dispatchers.Main) { onEachDone(profile) }
+                                            }
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+
+                            coroutineScope {
                                 val probeSem = Semaphore(2)
-                                warmSessions.filterNotNull().map { sess ->
+                                warmSessions.map { session ->
                                     async(Dispatchers.IO) {
                                         probeSem.withPermit {
                                             try {
-                                                val rtts = probeRttsOnOpenSession(sess.sslSock, sampleCount = 3)
-                                                val ms = rtts.minOrNull() ?: 0
-                                                sess.profile.latencyMs = ms
-                                                withContext(Dispatchers.Main) { onEachDone(sess.profile) }
+                                                val rtts = probeRttsOnOpenSession(session, sampleCount = 3)
+                                                session.profile.latencyMs = rtts.minOrNull() ?: session.warmMs
+                                                withContext(Dispatchers.Main) { onEachDone(session.profile) }
                                             } finally {
-                                                sess.close()
+                                                session.close()
                                             }
                                         }
                                     }
                                 }.awaitAll()
                             }
                         } finally {
-                            warmSessions.forEach { it?.close() }
+                            warmSessions.forEach { it.close() }
                         }
                     } else {
                         // Graceful per-profile fallback if one external link had invalid syntax in batch
@@ -2051,107 +2061,98 @@ object NetworkTester {
 
     private class WarmSslTunnelSession(
         val profile: ServerProfile,
-        val rawSock: Socket,
-        val sslSock: SSLSocket
+        val socket: SSLSocket,
+        val request: ByteArray,
+        val warmMs: Int
     ) {
         fun close() {
-            try { sslSock.close() } catch (_: Exception) {}
-            try { rawSock.close() } catch (_: Exception) {}
+            try { socket.close() } catch (_: IOException) {}
         }
     }
 
-    private fun openWarmSslTunnelSession(profile: ServerProfile, proxyPort: Int, timeoutMs: Int): WarmSslTunnelSession? {
-        val targetHost = "www.gstatic.com"
-        val rawSock = Socket()
+    private fun openWarmSslTunnelSession(
+        profile: ServerProfile, proxyPort: Int, timeoutMs: Int, network: Long? = physicalNetworkKey()
+    ): WarmSslTunnelSession? = pingReferences.find(network, timeoutMs) { reference, budget ->
+        tryWarmReference(profile, proxyPort, URL(reference), budget)
+    }
+
+    private fun tryWarmReference(
+        profile: ServerProfile, proxyPort: Int, reference: URL, budget: Int
+    ): WarmSslTunnelSession? {
+        val host = reference.host
+        val started = SystemClock.elapsedRealtime()
+        val deadline = started + budget
+        fun remaining(): Int {
+            val left = deadline - SystemClock.elapsedRealtime()
+            if (left <= 0) throw SocketTimeoutException()
+            return left.toInt()
+        }
+
+        val raw = Socket()
+        var ssl: SSLSocket? = null
+        var keepSocket = false
         try {
-            rawSock.tcpNoDelay = true
-            rawSock.soTimeout = timeoutMs
-            rawSock.connect(InetSocketAddress("127.0.0.1", proxyPort), timeoutMs)
-
-            val connectReq = (
-                "CONNECT $targetHost:443 HTTP/1.1\r\n" +
-                    "Host: $targetHost:443\r\n" +
-                    "Proxy-Connection: keep-alive\r\n\r\n"
-                ).toByteArray(Charsets.US_ASCII)
-            rawSock.getOutputStream().write(connectReq)
-            rawSock.getOutputStream().flush()
-
-            val (proxyCode, _) = readHttpHeaderBlock(rawSock.getInputStream())
-            if (proxyCode !in 200..299) {
-                try { rawSock.close() } catch (_: Exception) {}
-                return null
+            raw.tcpNoDelay = true
+            raw.connect(InetSocketAddress("127.0.0.1", proxyPort), remaining())
+            raw.soTimeout = remaining()
+            val connect = "CONNECT $host:443 HTTP/1.1\r\nHost: $host:443\r\nProxy-Connection: keep-alive\r\n\r\n"
+            raw.getOutputStream().apply {
+                write(connect.toByteArray(Charsets.US_ASCII))
+                flush()
             }
+            if (readHttpStatus(raw, deadline) !in 200..299) return null
 
-            val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
-            val sslSock = sslFactory.createSocket(rawSock, targetHost, 443, true) as SSLSocket
-            sslSock.tcpNoDelay = true
-            sslSock.soTimeout = timeoutMs
-            sslSock.startHandshake()
-            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(targetHost, sslSock.session)) {
-                try { sslSock.close() } catch (_: Exception) {}
-                try { rawSock.close() } catch (_: Exception) {}
-                return null
+            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val tunnel = factory.createSocket(raw, host, 443, true) as SSLSocket
+            ssl = tunnel
+            tunnel.soTimeout = remaining()
+            tunnel.startHandshake()
+            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, tunnel.session)) return null
+
+            val request = ("GET ${reference.file} HTTP/1.1\r\nHost: $host\r\n" +
+                "Connection: keep-alive\r\n\r\n").toByteArray(Charsets.US_ASCII)
+            tunnel.getOutputStream().apply {
+                write(request)
+                flush()
             }
+            if (readHttpStatus(tunnel, deadline) != HttpURLConnection.HTTP_NO_CONTENT) return null
 
-            // Send 1 warm-up HTTP 204 GET so Google's HTTP/1.1 edge pipe is 100% warm before RTT sampling!
-            val warmGet = (
-                "GET /generate_204 HTTP/1.1\r\n" +
-                    "Host: $targetHost\r\n" +
-                    "User-Agent: Mozilla/5.0\r\n" +
-                    "Connection: keep-alive\r\n\r\n"
-                ).toByteArray(Charsets.US_ASCII)
-            sslSock.getOutputStream().write(warmGet)
-            sslSock.getOutputStream().flush()
-            val (warmStatus, warmLen) = readHttpHeaderBlock(sslSock.getInputStream())
-            if (warmStatus !in 200..399) {
-                try { sslSock.close() } catch (_: Exception) {}
-                try { rawSock.close() } catch (_: Exception) {}
-                return null
-            }
-            if (warmLen > 0) drainExactBytes(sslSock.getInputStream(), warmLen)
-
-            return WarmSslTunnelSession(profile, rawSock, sslSock)
-        } catch (_: Exception) {
-            try { rawSock.close() } catch (_: Exception) {}
+            keepSocket = true
+            val warmMs = (SystemClock.elapsedRealtime() - started).toInt().coerceAtLeast(1)
+            return WarmSslTunnelSession(profile, tunnel, request, warmMs)
+        } catch (_: IOException) {
             return null
+        } finally {
+            if (!keepSocket) {
+                try { ssl?.close() } catch (_: IOException) {}
+                try { raw.close() } catch (_: IOException) {}
+            }
         }
     }
 
-    private fun probeRttsOnOpenSession(ssl: SSLSocket, sampleCount: Int): List<Int> {
-        val targetHost = "www.gstatic.com"
+    private fun probeRttsOnOpenSession(session: WarmSslTunnelSession, sampleCount: Int): List<Int> {
         val results = mutableListOf<Int>()
         try {
-            val getBytes = (
-                "GET /generate_204 HTTP/1.1\r\n" +
-                    "Host: $targetHost\r\n" +
-                    "User-Agent: Mozilla/5.0\r\n" +
-                    "Connection: keep-alive\r\n\r\n"
-                ).toByteArray(Charsets.US_ASCII)
-            val out = ssl.getOutputStream()
-            val input = ssl.getInputStream()
-            ssl.soTimeout = 2800
-
+            val socket = session.socket
+            val out = socket.getOutputStream()
             for (i in 0 until sampleCount) {
-                val t0 = System.nanoTime()
-                out.write(getBytes)
+                val started = SystemClock.elapsedRealtime()
+                out.write(session.request)
                 out.flush()
-                val (status, contentLen) = readHttpHeaderBlock(input)
-                val rttMs = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
-                if (status !in 200..399) break
-                if (contentLen > 0) drainExactBytes(input, contentLen)
-                results.add(rttMs)
+                if (readHttpStatus(socket, started + 2600) != HttpURLConnection.HTTP_NO_CONTENT) break
+                results.add((SystemClock.elapsedRealtime() - started).toInt().coerceAtLeast(1))
             }
-        } catch (_: Exception) {
+        } catch (_: IOException) {
         }
         return results
     }
 
     fun sampleWarmHttp204ViaLocalProxy(proxyPort: Int, sampleCount: Int = 2, timeoutMs: Int = 5600): List<Int> {
-        val sess = openWarmSslTunnelSession(ServerProfile(), proxyPort, timeoutMs) ?: return emptyList()
+        val session = openWarmSslTunnelSession(ServerProfile(), proxyPort, timeoutMs) ?: return emptyList()
         return try {
-            probeRttsOnOpenSession(sess.sslSock, sampleCount)
+            probeRttsOnOpenSession(session, sampleCount).ifEmpty { listOf(session.warmMs) }
         } finally {
-            sess.close()
+            session.close()
         }
     }
 
@@ -2160,10 +2161,18 @@ object NetworkTester {
         return samples.minOrNull() ?: 0
     }
 
-    private fun readHttpHeaderBlock(input: InputStream): Pair<Int, Int> {
+    private fun readHttpStatus(socket: Socket, deadline: Long): Int {
+        val input = socket.getInputStream()
         val sb = StringBuilder(160)
         var state = 0
+        var lastTimeout = 0
         while (sb.length < 8192) {
+            val left = deadline - SystemClock.elapsedRealtime()
+            if (left <= 0) throw SocketTimeoutException()
+            if (lastTimeout == 0 || lastTimeout - left >= 25) {
+                lastTimeout = left.toInt()
+                socket.soTimeout = lastTimeout
+            }
             val b = input.read()
             if (b < 0) break
             val ch = b.toChar()
@@ -2178,27 +2187,8 @@ object NetworkTester {
             }
             if (state == 4) break
         }
-        if (sb.isEmpty()) return (0 to 0)
-        val lines = sb.toString().split("\r\n")
-        val statusParts = lines.firstOrNull()?.split(' ') ?: return (0 to 0)
-        val code = statusParts.getOrNull(1)?.toIntOrNull() ?: 0
-        var contentLen = 0
-        for (line in lines) {
-            if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                contentLen = line.substringAfter(':').trim().toIntOrNull() ?: 0
-            }
-        }
-        return (code to contentLen)
-    }
-
-    private fun drainExactBytes(input: InputStream, count: Int) {
-        var rem = count
-        val buf = ByteArray(minOf(rem, 2048))
-        while (rem > 0) {
-            val r = input.read(buf, 0, minOf(rem, buf.size))
-            if (r <= 0) break
-            rem -= r
-        }
+        if (state != 4) return 0
+        return sb.toString().substringBefore("\r\n").split(' ').getOrNull(1)?.toIntOrNull() ?: 0
     }
 
     /**
@@ -2478,7 +2468,7 @@ object NetworkTester {
                     } finally {
                         conn.disconnect()
                     }
-                } catch (_: java.io.IOException) {
+                } catch (_: IOException) {
                 }
             }
             "---.---.---.---"

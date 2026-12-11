@@ -107,6 +107,7 @@ class SeyyedVpnService : VpnService() {
 
         fun ensureCoreInitialized(context: Context) {
             BackendApi.initDeviceContext(context)
+            NetworkTester.initializeNetwork(context)
             ensureIranGeoAssetsExtracted(context)
             if (coreEnvInitialized.compareAndSet(false, true)) {
                 try {
@@ -135,8 +136,7 @@ class SeyyedVpnService : VpnService() {
             val ctrl = activeController ?: return -1L
             if (!ctrl.isRunning) return -1L
             return try {
-                val warm = com.seyyedvpn.client.core.NetworkTester.measureWarmTunnelHttp204(10809, 5500)
-                if (warm > 0) warm.toLong() else ctrl.measureDelay("https://www.gstatic.com/generate_204")
+                NetworkTester.measureWarmTunnelHttp204(10809, 5500).toLong()
             } catch (_: Exception) {
                 -1L
             }

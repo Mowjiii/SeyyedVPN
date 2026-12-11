@@ -309,14 +309,32 @@ public static class SingBoxConfigBuilder
         };
     }
 
-    public static string BuildBatchDelayTestConfig(IReadOnlyList<ServerProfile> profiles, int clashApiPort)
+    public static string BuildBatchDelayTestConfig(IReadOnlyList<(ServerProfile Profile, int Port)> items)
     {
+        var inbounds = new JsonArray();
         var outbounds = new JsonArray();
-        for (int i = 0; i < profiles.Count; i++)
+        var rules = new JsonArray();
+        for (int i = 0; i < items.Count; i++)
         {
-            var ob = BuildProxyOutbound(profiles[i]);
-            ob["tag"] = $"node_{i}";
+            var (profile, port) = items[i];
+            string inbound = $"ping_{i}";
+            string outbound = $"node_{i}";
+            inbounds.Add(new JsonObject
+            {
+                ["type"] = "mixed",
+                ["tag"] = inbound,
+                ["listen"] = "127.0.0.1",
+                ["listen_port"] = port
+            });
+            var ob = BuildProxyOutbound(profile);
+            ob["tag"] = outbound;
             outbounds.Add(ob);
+            rules.Add(new JsonObject
+            {
+                ["inbound"] = new JsonArray(inbound),
+                ["action"] = "route",
+                ["outbound"] = outbound
+            });
         }
         outbounds.Add(new JsonObject
         {
@@ -335,19 +353,14 @@ public static class SingBoxConfigBuilder
                 },
                 ["final"] = "dns-direct"
             },
+            ["inbounds"] = inbounds,
             ["outbounds"] = outbounds,
             ["route"] = new JsonObject
             {
                 ["default_domain_resolver"] = "dns-direct",
                 ["auto_detect_interface"] = true,
+                ["rules"] = rules,
                 ["final"] = "direct"
-            },
-            ["experimental"] = new JsonObject
-            {
-                ["clash_api"] = new JsonObject
-                {
-                    ["external_controller"] = $"127.0.0.1:{clashApiPort}"
-                }
             }
         };
 

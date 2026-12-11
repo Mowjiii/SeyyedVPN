@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -5,22 +6,17 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
-using System.Text.Json;
 using WindRay.Models;
 
 namespace WindRay.Services;
 
 public static class PingService
 {
-    private const string RealDelayTestUrl = "https://www.gstatic.com/generate_204";
+    private static readonly PingReferenceSelector PingReferences = new();
     private const string CfDownUrl = "https://speed.cloudflare.com/__down?bytes=16000000";
     private const string CfUpUrl = "https://speed.cloudflare.com/__up";
 
     private static readonly UTF8Encoding Utf8NoBom = new(false);
-    private static readonly HttpClient ClashHttp = new()
-    {
-        Timeout = TimeSpan.FromSeconds(7)
-    };
 
     /// <summary>
     /// Measures TRUE end-to-end V2Ray protocol latency (Real Delay HTTP 204) for all servers concurrently
@@ -110,46 +106,46 @@ public static class PingService
                 return;
             }
 
-            // Two-Stage Batch Real Ping (matches v2rayN 1-to-1!):
-            // Stage 1: Warm up DNS + TCP + REALITY/TLS/ML-KEM + HTTPS keep-alive tunnels in parallel
-            using var warmSem = new SemaphoreSlim(Math.Max(1, Math.Min(6, maxConcurrency)));
-            var warmSessions = await Task.WhenAll(items.Select(async item =>
-            {
-                await warmSem.WaitAsync(ct);
-                try
-                {
-                    return await OpenWarmHttp204SessionAsync(item.Profile, item.Port, 5600, ct);
-                }
-                finally
-                {
-                    warmSem.Release();
-                }
-            }));
-
-            // Stage 2: Measure pure 1-RTT HTTP 204 round-trips on the quiet line (max 2 light probes at once)
-            using var probeSem = new SemaphoreSlim(2);
+            // Warm up connections in parallel, then sample the same references with less contention.
+            string network = InternetProviderService.PhysicalNetworkKey();
+            var warmSessions = new ConcurrentBag<WarmHttp204Session>();
             try
             {
-                await Task.WhenAll(warmSessions.Select(async sess =>
+                using var warmSem = new SemaphoreSlim(Math.Max(1, Math.Min(6, maxConcurrency)));
+                await Task.WhenAll(items.Select(async item =>
                 {
-                    if (sess == null) return;
-                    await probeSem.WaitAsync(ct);
+                    await warmSem.WaitAsync(ct);
                     try
                     {
-                        int ms = await MeasureRttOnWarmSessionAsync(sess, ct);
-                        sess.Profile.LatencyMs = ms > 0 ? ms : 0;
+                        var session = await OpenWarmHttp204SessionAsync(item.Profile, item.Port, 5600, ct, network);
+                        if (session != null)
+                            warmSessions.Add(session);
                     }
                     finally
                     {
-                        sess.Dispose();
+                        warmSem.Release();
+                    }
+                }));
+
+                using var probeSem = new SemaphoreSlim(2);
+                await Task.WhenAll(warmSessions.Select(async session =>
+                {
+                    await probeSem.WaitAsync(ct);
+                    try
+                    {
+                        session.Profile.LatencyMs = await MeasureRttOnWarmSessionAsync(session, ct);
+                    }
+                    finally
+                    {
+                        session.Dispose();
                         probeSem.Release();
                     }
                 }));
             }
             finally
             {
-                foreach (var s in warmSessions)
-                    s?.Dispose();
+                foreach (var session in warmSessions)
+                    session.Dispose();
             }
             foreach (var item in items.Where(i => i.Profile.LatencyMs == -2))
                 item.Profile.LatencyMs = 0;
@@ -226,10 +222,11 @@ public static class PingService
         await Task.WhenAll(tasks);
     }
 
-    private sealed class WarmHttp204Session(ServerProfile profile, SocketsHttpHandler handler, HttpClient client, int warmMs) : IDisposable
+    private sealed class WarmHttp204Session(ServerProfile profile, HttpClient client, string reference, int warmMs) : IDisposable
     {
         public ServerProfile Profile { get; } = profile;
         public HttpClient Client { get; } = client;
+        public string Reference { get; } = reference;
         public int WarmMs { get; } = warmMs;
         private int _disposed;
 
@@ -237,90 +234,84 @@ public static class PingService
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
-                try { Client.Dispose(); } catch { }
-                try { handler.Dispose(); } catch { }
+                Client.Dispose();
             }
         }
     }
 
-    private static async Task<WarmHttp204Session?> OpenWarmHttp204SessionAsync(
-        ServerProfile profile,
-        int proxyPort,
-        int timeoutMs,
-        CancellationToken ct)
+    private static Task<WarmHttp204Session?> OpenWarmHttp204SessionAsync(
+        ServerProfile profile, int proxyPort, int timeoutMs, CancellationToken ct, string? network = null) =>
+        PingReferences.FindAsync(network ?? InternetProviderService.PhysicalNetworkKey(), timeoutMs,
+            (url, budget, token) => TryWarmReferenceAsync(profile, proxyPort, url, budget, token), ct);
+
+    private static async Task<WarmHttp204Session?> TryWarmReferenceAsync(
+        ServerProfile profile, int proxyPort, string reference, int budget, CancellationToken ct)
     {
-        SocketsHttpHandler? handler = null;
-        HttpClient? client = null;
+        var client = new HttpClient(new SocketsHttpHandler
+        {
+            Proxy = new WebProxy($"http://127.0.0.1:{proxyPort}"),
+            UseProxy = true,
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromSeconds(30),
+            AutomaticDecompression = DecompressionMethods.None
+        });
+        bool keepClient = false;
         try
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(timeoutMs);
-
-            handler = new SocketsHttpHandler
-            {
-                Proxy = new WebProxy($"http://127.0.0.1:{proxyPort}"),
-                UseProxy = true,
-                PooledConnectionLifetime = TimeSpan.FromSeconds(30),
-                ConnectTimeout = TimeSpan.FromMilliseconds(timeoutMs),
-                AutomaticDecompression = DecompressionMethods.None
-            };
-            client = new HttpClient(handler, disposeHandler: false)
-            {
-                Timeout = TimeSpan.FromMilliseconds(timeoutMs)
-            };
-            client.DefaultRequestHeaders.ConnectionClose = false;
-
             var sw = Stopwatch.StartNew();
-            using var warmResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            sw.Stop();
-            int code = (int)warmResp.StatusCode;
-            if (code is >= 200 and < 400)
-            {
-                return new WarmHttp204Session(profile, handler, client, Math.Max(1, (int)sw.ElapsedMilliseconds));
-            }
-        }
-        catch { }
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(budget);
+            using var response = await client.GetAsync(reference, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            if (response.StatusCode != HttpStatusCode.NoContent)
+                return null;
 
-        try { client?.Dispose(); } catch { }
-        try { handler?.Dispose(); } catch { }
-        profile.LatencyMs = 0;
-        return null;
+            keepClient = true;
+            return new WarmHttp204Session(profile, client, reference, Math.Max(1, (int)sw.ElapsedMilliseconds));
+        }
+        catch (HttpRequestException) { return null; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
+        finally
+        {
+            if (!keepClient)
+                client.Dispose();
+        }
     }
 
-    private static async Task<int> MeasureRttOnWarmSessionAsync(WarmHttp204Session sess, CancellationToken ct)
+    private static async Task<List<int>> SampleWarmReferenceAsync(
+        WarmHttp204Session session, int sampleCount, CancellationToken ct)
     {
-        int bestMs = int.MaxValue;
-        var sw = new Stopwatch();
-        for (int sample = 0; sample < 3; sample++)
+        var samples = new List<int>(sampleCount);
+        for (int sample = 0; sample < sampleCount; sample++)
         {
+            ct.ThrowIfCancellationRequested();
             try
             {
                 using var sampleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 sampleCts.CancelAfter(2600);
-                sw.Restart();
-                using var resp = await sess.Client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, sampleCts.Token);
-                sw.Stop();
-                int code = (int)resp.StatusCode;
-                if (code is >= 200 and < 400)
-                {
-                    int ms = Math.Max(1, (int)sw.ElapsedMilliseconds);
-                    if (ms < bestMs) bestMs = ms;
-                }
+                var sw = Stopwatch.StartNew();
+                using var response = await session.Client.GetAsync(
+                    session.Reference, HttpCompletionOption.ResponseHeadersRead, sampleCts.Token);
+                if (response.StatusCode != HttpStatusCode.NoContent)
+                    break;
+                samples.Add(Math.Max(1, (int)sw.ElapsedMilliseconds));
             }
-            catch
-            {
-                break;
-            }
+            catch (HttpRequestException) { break; }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { break; }
         }
-        return bestMs != int.MaxValue ? bestMs : sess.WarmMs;
+        return samples;
     }
 
-    private static async Task<int> MeasureHttp204ViaLocalProxyAsync(int proxyPort, int timeoutMs, CancellationToken ct)
+    private static async Task<int> MeasureRttOnWarmSessionAsync(WarmHttp204Session session, CancellationToken ct)
     {
-        var dummy = new ServerProfile();
-        using var sess = await OpenWarmHttp204SessionAsync(dummy, proxyPort, timeoutMs, ct);
-        if (sess == null) return 0;
-        return await MeasureRttOnWarmSessionAsync(sess, ct);
+        var samples = await SampleWarmReferenceAsync(session, 3, ct);
+        return samples.Count == 0 ? session.WarmMs : samples.Min();
+    }
+
+    private static async Task<int> MeasureHttp204ViaLocalProxyAsync(
+        int proxyPort, int timeoutMs, CancellationToken ct, string? network = null)
+    {
+        using var session = await OpenWarmHttp204SessionAsync(new ServerProfile(), proxyPort, timeoutMs, ct, network);
+        return session is null ? 0 : await MeasureRttOnWarmSessionAsync(session, ct);
     }
 
     private static async Task PingSingBoxBatchAsync(
@@ -337,13 +328,13 @@ public static class PingService
             return;
         }
 
-        int apiPort = AllocateFreeLoopbackPort();
+        var items = profiles.Select(profile => (Profile: profile, Port: AllocateFreeLoopbackPort())).ToList();
         string tmpCfg = Path.Combine(Path.GetTempPath(), $"~svpn_rd_{Guid.NewGuid():N}.tmp");
         Process? proc = null;
 
         try
         {
-            string cfgJson = SingBoxConfigBuilder.BuildBatchDelayTestConfig(profiles, apiPort);
+            string cfgJson = SingBoxConfigBuilder.BuildBatchDelayTestConfig(items);
             await File.WriteAllTextAsync(tmpCfg, cfgJson, Utf8NoBom, ct);
 
             proc = Process.Start(new ProcessStartInfo
@@ -363,7 +354,7 @@ public static class PingService
                 return;
             }
 
-            await WaitPortReadyAsync(apiPort, proc, ct);
+            await WaitPortReadyAsync(items[0].Port, proc, ct);
             SecureWipeTempFile(tmpCfg);
 
             if (proc.HasExited)
@@ -372,24 +363,15 @@ public static class PingService
                 return;
             }
 
-            string encodedUrl = Uri.EscapeDataString(RealDelayTestUrl);
-            using var sem = new SemaphoreSlim(Math.Max(1, maxConcurrency));
+            string network = InternetProviderService.PhysicalNetworkKey();
+            using var sem = new SemaphoreSlim(Math.Max(1, Math.Min(6, maxConcurrency)));
 
-            var tasks = profiles.Select(async (profile, idx) =>
+            var tasks = items.Select(async item =>
             {
                 await sem.WaitAsync(ct);
                 try
                 {
-                    int warm = await QueryClashNodeDelayAsync(apiPort, $"node_{idx}", encodedUrl, 5000, ct);
-                    if (warm > 0)
-                    {
-                        int second = await QueryClashNodeDelayAsync(apiPort, $"node_{idx}", encodedUrl, 3000, ct);
-                        profile.LatencyMs = second > 0 ? Math.Min(warm, second) : warm;
-                    }
-                    else
-                    {
-                        profile.LatencyMs = 0;
-                    }
+                    item.Profile.LatencyMs = await MeasureHttp204ViaLocalProxyAsync(item.Port, 5600, ct, network);
                 }
                 finally
                 {
@@ -422,7 +404,7 @@ public static class PingService
         CancellationToken ct)
     {
         using var sem = new SemaphoreSlim(Math.Min(4, Math.Max(1, maxConcurrency)));
-        string encodedUrl = Uri.EscapeDataString(RealDelayTestUrl);
+        string network = InternetProviderService.PhysicalNetworkKey();
 
         var tasks = profiles.Select(async p =>
         {
@@ -432,7 +414,7 @@ public static class PingService
             Process? singleProc = null;
             try
             {
-                string cfg = SingBoxConfigBuilder.BuildBatchDelayTestConfig([p], port);
+                string cfg = SingBoxConfigBuilder.BuildBatchDelayTestConfig([(p, port)]);
                 await File.WriteAllTextAsync(tmp, cfg, Utf8NoBom, ct);
                 singleProc = Process.Start(new ProcessStartInfo
                 {
@@ -446,8 +428,7 @@ public static class PingService
                 SecureWipeTempFile(tmp);
                 if (singleProc.HasExited) { p.LatencyMs = 0; return; }
 
-                int ms = await QueryClashNodeDelayAsync(port, "node_0", encodedUrl, 5000, ct);
-                p.LatencyMs = ms > 0 ? ms : 0;
+                p.LatencyMs = await MeasureHttp204ViaLocalProxyAsync(port, 5600, ct, network);
             }
             catch
             {
@@ -484,28 +465,6 @@ public static class PingService
                 await Task.Delay(60, ct);
             }
         }
-    }
-
-    private static async Task<int> QueryClashNodeDelayAsync(
-        int apiPort,
-        string tag,
-        string encodedUrl,
-        int timeoutMs,
-        CancellationToken ct)
-    {
-        try
-        {
-            string endpoint = $"http://127.0.0.1:{apiPort}/proxies/{Uri.EscapeDataString(tag)}/delay?url={encodedUrl}&timeout={timeoutMs}";
-            using var resp = await ClashHttp.GetAsync(endpoint, ct);
-            if (!resp.IsSuccessStatusCode) return 0;
-
-            string json = await resp.Content.ReadAsStringAsync(ct);
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("delay", out var d) && d.TryGetInt32(out int ms) && ms > 0)
-                return ms;
-        }
-        catch { }
-        return 0;
     }
 
     private static string? LocateXrayBinary()
@@ -569,43 +528,11 @@ public static class PingService
     /// </summary>
     public static async Task<int> MeasureTunnelDelayViaProxyAsync(int mixedPort, CancellationToken ct = default)
     {
-        try
-        {
-            using var handler = new SocketsHttpHandler
-            {
-                Proxy = new WebProxy($"http://127.0.0.1:{mixedPort}"),
-                UseProxy = true,
-                PooledConnectionLifetime = TimeSpan.FromSeconds(20),
-                ConnectTimeout = TimeSpan.FromSeconds(4.2)
-            };
-            using var client = new HttpClient(handler)
-            {
-                Timeout = TimeSpan.FromSeconds(4.8)
-            };
-
-            var sw = Stopwatch.StartNew();
-            using var warmResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-            sw.Stop();
-            if ((int)warmResp.StatusCode is < 200 or >= 400)
-                return 0;
-
-            int delay = Math.Max(1, (int)sw.ElapsedMilliseconds);
-            try
-            {
-                sw.Restart();
-                using var rttResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-                sw.Stop();
-                if ((int)rttResp.StatusCode is >= 200 and < 400)
-                    delay = Math.Min(delay, Math.Max(1, (int)sw.ElapsedMilliseconds));
-            }
-            catch { }
-
-            return delay;
-        }
-        catch
-        {
+        using var session = await OpenWarmHttp204SessionAsync(new ServerProfile(), mixedPort, 5500, ct);
+        if (session is null)
             return 0;
-        }
+        var samples = await SampleWarmReferenceAsync(session, 2, ct);
+        return samples.Count == 0 ? session.WarmMs : samples.Min();
     }
 
     /// <summary>
@@ -615,40 +542,18 @@ public static class PingService
     {
         try
         {
-            using var handler = new SocketsHttpHandler
-            {
-                Proxy = new WebProxy($"http://127.0.0.1:{mixedPort}"),
-                UseProxy = true,
-                PooledConnectionLifetime = TimeSpan.FromSeconds(30),
-                ConnectTimeout = TimeSpan.FromSeconds(6)
-            };
-
-            using var client = new HttpClient(handler)
-            {
-                Timeout = TimeSpan.FromSeconds(8)
-            };
-
-            var sw = Stopwatch.StartNew();
-            using var warmResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-            sw.Stop();
-            if (!warmResp.IsSuccessStatusCode)
+            using var session = await OpenWarmHttp204SessionAsync(new ServerProfile(), mixedPort, 6000, ct);
+            if (session is null)
                 return (false, 0, "");
-
-            int delay = Math.Max(1, (int)sw.ElapsedMilliseconds);
-            try
-            {
-                sw.Restart();
-                using var rttResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-                sw.Stop();
-                if (rttResp.IsSuccessStatusCode)
-                    delay = Math.Min(delay, Math.Max(1, (int)sw.ElapsedMilliseconds));
-            }
-            catch { }
+            var samples = await SampleWarmReferenceAsync(session, 2, ct);
+            int delay = samples.Count == 0 ? session.WarmMs : samples.Min();
+            using var ipCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            ipCts.CancelAfter(5000);
 
             string ip = "";
             try
             {
-                string trace = await client.GetStringAsync("https://1.1.1.1/cdn-cgi/trace", ct);
+                string trace = await session.Client.GetStringAsync("https://1.1.1.1/cdn-cgi/trace", ipCts.Token);
                 foreach (var line in trace.Split('\n'))
                 {
                     if (line.StartsWith("ip=", StringComparison.OrdinalIgnoreCase))
@@ -660,7 +565,7 @@ public static class PingService
             }
             catch
             {
-                try { ip = (await client.GetStringAsync("https://api.ipify.org", ct)).Trim(); } catch { }
+                try { ip = (await session.Client.GetStringAsync("https://api.ipify.org", ipCts.Token)).Trim(); } catch { }
             }
 
             return (true, delay, ip);
@@ -795,51 +700,15 @@ public static class PingService
             // PHASE 1: REAL PING & JITTER (Warm-up + 5 keep-alive HTTP 204 RTT samples)
             // =========================================================================
             onProgress?.Invoke("ping", 0, 0);
-            int warmMs = 0;
-            try
-            {
-                using var warmCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                warmCts.CancelAfter(TimeSpan.FromSeconds(6));
-                var swWarm = Stopwatch.StartNew();
-                using var warmResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, warmCts.Token);
-                swWarm.Stop();
-                if ((int)warmResp.StatusCode is < 200 or >= 400)
-                {
-                    profile.LatencyMs = 0;
-                    return (0, 0);
-                }
-                warmMs = Math.Max(1, (int)swWarm.ElapsedMilliseconds);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch
+            using var pingSession = await OpenWarmHttp204SessionAsync(profile, proxyPort, 6000, ct);
+            if (pingSession is null)
             {
                 profile.LatencyMs = 0;
                 return (0, 0);
             }
-
-            var rttSamples = new List<int>(5);
-            for (int s = 0; s < 5; s++)
-            {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    using var sampleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    sampleCts.CancelAfter(TimeSpan.FromMilliseconds(2600));
-                    var swS = Stopwatch.StartNew();
-                    using var sResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, sampleCts.Token);
-                    swS.Stop();
-                    if ((int)sResp.StatusCode is >= 200 and < 400)
-                        rttSamples.Add(Math.Max(1, (int)swS.ElapsedMilliseconds));
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch { }
-            }
+            int warmMs = pingSession.WarmMs;
+            var rttSamples = await SampleWarmReferenceAsync(pingSession, 5, ct);
+            pingSession.Dispose();
 
             if (rttSamples.Count >= 2)
             {
@@ -1194,35 +1063,12 @@ public static class PingService
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) SeyyedVPN/3.2");
 
             // 1) Warm-up + 2 quick 1-RTT HTTP 204 latency samples
-            using (var warmCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
-            {
-                warmCts.CancelAfter(TimeSpan.FromSeconds(4.5));
-                using var warmResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, warmCts.Token);
-                if ((int)warmResp.StatusCode is < 200 or >= 400)
-                    return (0, 0);
-            }
-
-            int bestRtt = 0;
-            for (int i = 0; i < 2; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    using var rttCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    rttCts.CancelAfter(TimeSpan.FromMilliseconds(2400));
-                    var swRtt = Stopwatch.StartNew();
-                    using var rResp = await client.GetAsync(RealDelayTestUrl, HttpCompletionOption.ResponseHeadersRead, rttCts.Token);
-                    swRtt.Stop();
-                    if ((int)rResp.StatusCode is >= 200 and < 400)
-                    {
-                        int ms = Math.Max(1, (int)swRtt.ElapsedMilliseconds);
-                        if (bestRtt == 0 || ms < bestRtt) bestRtt = ms;
-                    }
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch { }
-            }
-            if (bestRtt <= 0) return (0, 0);
+            using var pingSession = await OpenWarmHttp204SessionAsync(profile, proxyPort, 4600, ct);
+            if (pingSession is null)
+                return (0, 0);
+            var samples = await SampleWarmReferenceAsync(pingSession, 2, ct);
+            int bestRtt = samples.Count == 0 ? pingSession.WarmMs : samples.Min();
+            pingSession.Dispose();
 
             // 2) Compact micro-burst download throughput check (low quota usage, ~1.2s max)
             double downMBps = 0;
