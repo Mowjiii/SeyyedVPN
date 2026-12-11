@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -19,7 +18,7 @@
         android:outAnimation="@anim/widget_deck_out">
 
         <!-- ================================================================ -->
-        <!-- CHILD 0: 5-COLUMN ARCHITECTURAL COCKPIT                          -->
+        <!-- CHILD 0: 5-COLUMN CYBER-GLASS COCKPIT (100% VAZIRMATN FONT)      -->
         <!-- ================================================================ -->
         <LinearLayout
             android:id="@+id/widget_panel_main"
@@ -29,7 +28,7 @@
             android:layoutDirection="ltr"
             android:orientation="horizontal">
 
-            <!-- LEFT WORKSPACE (Flexible width, cleanly proportioned) -->
+            <!-- LEFT WORKSPACE -->
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
@@ -38,10 +37,10 @@
                 android:orientation="vertical"
                 android:paddingRight="10dp">
 
-                <!-- ROW 1: Brand + Live Status Chip + Quota Refresh Action (24dp) -->
+                <!-- ROW 1: Brand + Live Status Chip + Refresh Button -->
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="24dp"
+                    android:layout_height="26dp"
                     android:gravity="center_vertical"
                     android:layoutDirection="ltr"
                     android:orientation="horizontal">
@@ -51,48 +50,35 @@
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
                         android:layout_weight="1"
-                        android:gravity="center_vertical"
+                        android:gravity="center_vertical|left"
                         android:orientation="horizontal">
 
                         <ImageView
-                            android:layout_width="18dp"
-                            android:layout_height="18dp"
+                            android:layout_width="19dp"
+                            android:layout_height="19dp"
                             android:contentDescription="SeyyedVPN"
                             android:scaleType="fitCenter"
                             android:src="@drawable/seyyed_logo" />
 
-                        <TextView
+                        <ImageView
+                            android:id="@+id/widget_brand_img"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="6dp"
-                            android:fontFamily="@font/vazirmatn_bold"
-                            android:includeFontPadding="false"
-                            android:text="SEYYED"
-                            android:textColor="#F8FAFC"
-                            android:textSize="11.5sp"
-                            tools:targetApi="o" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:fontFamily="@font/vazirmatn_bold"
-                            android:includeFontPadding="false"
-                            android:text="VPN"
-                            android:textColor="#818CF8"
-                            android:textSize="11.5sp"
-                            tools:targetApi="o" />
+                            android:contentDescription="SEYYEDVPN"
+                            android:scaleType="centerInside" />
                     </LinearLayout>
 
                     <!-- Status Pill -->
                     <LinearLayout
                         android:id="@+id/widget_status_pill"
                         android:layout_width="wrap_content"
-                        android:layout_height="20dp"
+                        android:layout_height="22dp"
                         android:background="@drawable/widget_pill_idle"
                         android:gravity="center_vertical"
                         android:orientation="horizontal"
-                        android:paddingLeft="7dp"
-                        android:paddingRight="8dp">
+                        android:paddingLeft="8dp"
+                        android:paddingRight="9dp">
 
                         <ImageView
                             android:id="@+id/widget_status_dot"
@@ -110,27 +96,20 @@
                             android:indeterminateDrawable="@drawable/widget_sync_spin"
                             android:visibility="gone" />
 
-                        <TextView
-                            android:id="@+id/widget_status_text"
+                        <ImageView
+                            android:id="@+id/widget_status_text_img"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="5dp"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/vazirmatn_bold"
-                            android:fontFeatureSettings="tnum"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="آماده"
-                            android:textColor="#CBD5E1"
-                            android:textSize="9.5sp"
-                            tools:targetApi="o" />
+                            android:contentDescription="Status"
+                            android:scaleType="centerInside" />
                     </LinearLayout>
 
                     <!-- Refresh Live Quota Button -->
                     <FrameLayout
                         android:id="@+id/widget_btn_refresh_quota"
-                        android:layout_width="24dp"
-                        android:layout_height="24dp"
+                        android:layout_width="25dp"
+                        android:layout_height="25dp"
                         android:layout_marginStart="5dp"
                         android:background="@drawable/widget_ripple_circle">
 
@@ -154,22 +133,13 @@
                     </FrameLayout>
                 </LinearLayout>
 
-                <!-- 1dp Hairline Divider -->
-                <ImageView
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="3dp"
-                    android:layout_marginBottom="2dp"
-                    android:background="#1D2C4B"
-                    android:contentDescription="@null" />
-
-                <!-- ROW 2: Server Selector Strip (Opens Animated Scrollable Server List) -->
+                <!-- ROW 2: Server Selector Card (Anchored Cleanly Next to Flag!) -->
                 <LinearLayout
                     android:id="@+id/widget_server_selector_row"
                     android:layout_width="match_parent"
                     android:layout_height="0dp"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginBottom="4dp"
+                    android:layout_marginTop="5dp"
+                    android:layout_marginBottom="5dp"
                     android:layout_weight="1"
                     android:background="@drawable/widget_server_strip_bg"
                     android:gravity="center_vertical"
@@ -191,37 +161,23 @@
                         android:layout_marginStart="9dp"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
+                        android:gravity="left|center_vertical"
                         android:orientation="vertical">
 
-                        <TextView
-                            android:id="@+id/widget_server_name"
-                            android:layout_width="match_parent"
+                        <ImageView
+                            android:id="@+id/widget_server_name_img"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/vazirmatn_bold"
-                            android:gravity="left|center_vertical"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="انتخاب سرور"
-                            android:textColor="#F8FAFC"
-                            android:textSize="13.5sp"
-                            tools:targetApi="o" />
+                            android:contentDescription="Server Name"
+                            android:scaleType="centerInside" />
 
-                        <TextView
-                            android:id="@+id/widget_server_meta"
-                            android:layout_width="match_parent"
+                        <ImageView
+                            android:id="@+id/widget_server_meta_img"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/vazirmatn_regular"
-                            android:fontFeatureSettings="tnum"
-                            android:gravity="left|center_vertical"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="VLESS • انتخاب از لیست"
-                            android:textColor="#94A3B8"
-                            android:textSize="10sp"
-                            tools:targetApi="o" />
+                            android:contentDescription="Server Info"
+                            android:scaleType="centerInside" />
                     </LinearLayout>
 
                     <!-- Clean List Trigger Pill -->
@@ -232,18 +188,14 @@
                         android:gravity="center"
                         android:orientation="horizontal"
                         android:paddingLeft="8dp"
-                        android:paddingRight="8dp">
+                        android:paddingRight="7dp">
 
-                        <TextView
-                            android:id="@+id/widget_server_list_label"
+                        <ImageView
+                            android:id="@+id/widget_server_list_label_img"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:fontFamily="@font/vazirmatn_bold"
-                            android:includeFontPadding="false"
-                            android:text="سرورها"
-                            android:textColor="#C7D2FE"
-                            android:textSize="10sp"
-                            tools:targetApi="o" />
+                            android:contentDescription="Servers"
+                            android:scaleType="centerInside" />
 
                         <ImageView
                             android:layout_width="11dp"
@@ -254,12 +206,10 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- ROW 3: Cohesive Smart Quick-Connect Segmented Pill (Best Ping | Best Speed) -->
+                <!-- ROW 3: Twin Cyber-Glass Smart Connect Buttons (Best Ping & Best Speed) -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="29dp"
-                    android:layout_marginTop="3dp"
-                    android:background="@drawable/widget_segmented_bg"
                     android:baselineAligned="false"
                     android:layoutDirection="ltr"
                     android:orientation="horizontal">
@@ -268,58 +218,44 @@
                         android:id="@+id/widget_btn_best_ping"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
+                        android:layout_marginEnd="3dp"
                         android:layout_weight="1"
-                        android:background="@drawable/widget_segment_left_ripple"
+                        android:background="@drawable/widget_pill_best_ping"
                         android:gravity="center"
-                        android:orientation="horizontal">
+                        android:orientation="horizontal"
+                        android:paddingLeft="4dp"
+                        android:paddingRight="4dp">
 
-                        <TextView
-                            android:id="@+id/widget_txt_best_ping"
+                        <ImageView
+                            android:id="@+id/widget_txt_best_ping_img"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/vazirmatn_bold"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="⚡ بهترین پینگ"
-                            android:textColor="#C7D2FE"
-                            android:textSize="10sp"
-                            tools:targetApi="o" />
+                            android:contentDescription="Best Ping"
+                            android:scaleType="centerInside" />
                     </LinearLayout>
-
-                    <ImageView
-                        android:layout_width="1dp"
-                        android:layout_height="match_parent"
-                        android:layout_marginTop="4dp"
-                        android:layout_marginBottom="4dp"
-                        android:background="#2B3D63"
-                        android:contentDescription="@null" />
 
                     <LinearLayout
                         android:id="@+id/widget_btn_best_speed"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
+                        android:layout_marginStart="3dp"
                         android:layout_weight="1"
-                        android:background="@drawable/widget_segment_right_ripple"
+                        android:background="@drawable/widget_pill_best_speed"
                         android:gravity="center"
-                        android:orientation="horizontal">
+                        android:orientation="horizontal"
+                        android:paddingLeft="4dp"
+                        android:paddingRight="4dp">
 
-                        <TextView
-                            android:id="@+id/widget_txt_best_speed"
+                        <ImageView
+                            android:id="@+id/widget_txt_best_speed_img"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/vazirmatn_bold"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="🚀 بهترین سرعت"
-                            android:textColor="#A5F3FC"
-                            android:textSize="10sp"
-                            tools:targetApi="o" />
+                            android:contentDescription="Best Speed"
+                            android:scaleType="centerInside" />
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- ROW 4: Live Quota & Days Remaining + Smooth Progress Track -->
+                <!-- ROW 4: Live Quota & Days Remaining + Gradient Progress Bar -->
                 <LinearLayout
                     android:id="@+id/widget_quota_zone"
                     android:layout_width="match_parent"
@@ -334,41 +270,34 @@
                         android:layoutDirection="ltr"
                         android:orientation="horizontal">
 
-                        <TextView
-                            android:id="@+id/widget_quota_text"
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/vazirmatn_bold"
-                            android:fontFeatureSettings="tnum"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="0.00 GB / ∞"
-                            android:textColor="#E2E8F0"
-                            android:textSize="10.5sp"
-                            tools:targetApi="o" />
+                            android:gravity="left|center_vertical"
+                            android:orientation="horizontal">
 
-                        <TextView
-                            android:id="@+id/widget_days_text"
+                            <ImageView
+                                android:id="@+id/widget_quota_text_img"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:contentDescription="Quota"
+                                android:scaleType="centerInside" />
+                        </LinearLayout>
+
+                        <ImageView
+                            android:id="@+id/widget_days_text_img"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="6dp"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/vazirmatn_bold"
-                            android:fontFeatureSettings="tnum"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="—"
-                            android:textColor="#34D399"
-                            android:textSize="10sp"
-                            tools:targetApi="o" />
+                            android:contentDescription="Days"
+                            android:scaleType="centerInside" />
                     </LinearLayout>
 
                     <FrameLayout
                         android:layout_width="match_parent"
-                        android:layout_height="6dp"
-                        android:layout_marginTop="4dp">
+                        android:layout_height="5.5dp"
+                        android:layout_marginTop="3dp">
 
                         <ProgressBar
                             android:id="@+id/widget_quota_progress"
@@ -392,16 +321,16 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Vertical Architectural Hairline Divider -->
+            <!-- Vertical Divider -->
             <ImageView
                 android:layout_width="1dp"
                 android:layout_height="match_parent"
                 android:layout_marginTop="6dp"
                 android:layout_marginBottom="6dp"
-                android:background="#1E2E4E"
+                android:background="#223559"
                 android:contentDescription="@null" />
 
-            <!-- RIGHT ZONE: Fixed-Proportion 1:1 Circular Animated Power Orb (NEVER STRETCHED!) -->
+            <!-- RIGHT ZONE: Fixed 1:1 Circular Animated Power Orb -->
             <LinearLayout
                 android:id="@+id/widget_power_zone"
                 android:layout_width="90dp"
@@ -449,41 +378,28 @@
                     </FrameLayout>
                 </FrameLayout>
 
-                <TextView
-                    android:id="@+id/widget_power_label"
-                    android:layout_width="match_parent"
+                <ImageView
+                    android:id="@+id/widget_power_label_img"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
                     android:layout_marginTop="5dp"
-                    android:ellipsize="end"
-                    android:fontFamily="@font/vazirmatn_bold"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="اتصال سریع"
-                    android:textColor="#E2E8F0"
-                    android:textSize="11sp"
-                    tools:targetApi="o" />
+                    android:contentDescription="Power Action"
+                    android:scaleType="centerInside" />
 
-                <TextView
-                    android:id="@+id/widget_power_sub"
-                    android:layout_width="match_parent"
+                <ImageView
+                    android:id="@+id/widget_power_sub_img"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
                     android:layout_marginTop="2dp"
-                    android:ellipsize="end"
-                    android:fontFamily="@font/vazirmatn_bold"
-                    android:fontFeatureSettings="tnum"
-                    android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="آماده"
-                    android:textColor="#94A3B8"
-                    android:textSize="9.5sp"
-                    tools:targetApi="o" />
+                    android:contentDescription="Speed or Status"
+                    android:scaleType="centerInside" />
             </LinearLayout>
         </LinearLayout>
 
         <!-- ================================================================ -->
-        <!-- CHILD 1: ANIMATED IN-WIDGET SCROLLABLE SERVER SELECTOR DRAWER    -->
+        <!-- CHILD 1: ANIMATED SCROLLABLE SERVER PICKER DRAWER                -->
         <!-- ================================================================ -->
         <LinearLayout
             android:id="@+id/widget_panel_picker"
@@ -516,55 +432,46 @@
                         android:contentDescription="@null"
                         android:src="@drawable/ic_widget_back" />
 
-                    <TextView
-                        android:id="@+id/widget_picker_back_txt"
+                    <ImageView
+                        android:id="@+id/widget_picker_back_img"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="3dp"
-                        android:fontFamily="@font/vazirmatn_bold"
-                        android:includeFontPadding="false"
-                        android:text="بازگشت"
-                        android:textColor="#E2E8F0"
-                        android:textSize="10sp"
-                        tools:targetApi="o" />
+                        android:layout_marginStart="4dp"
+                        android:contentDescription="Back"
+                        android:scaleType="centerInside" />
                 </LinearLayout>
 
-                <TextView
-                    android:id="@+id/widget_picker_title"
+                <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:fontFamily="@font/vazirmatn_bold"
-                    android:fontFeatureSettings="tnum"
                     android:gravity="center"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="انتخاب سرور"
-                    android:textColor="#F8FAFC"
-                    android:textSize="11.5sp"
-                    tools:targetApi="o" />
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:id="@+id/widget_picker_title_img"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:contentDescription="Select Server"
+                        android:scaleType="centerInside" />
+                </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/widget_picker_best_ping"
                     android:layout_width="wrap_content"
                     android:layout_height="24dp"
-                    android:background="@drawable/widget_chip_accent"
+                    android:background="@drawable/widget_pill_best_ping"
                     android:gravity="center"
                     android:orientation="horizontal"
                     android:paddingLeft="8dp"
                     android:paddingRight="8dp">
 
-                    <TextView
-                        android:id="@+id/widget_picker_best_txt"
+                    <ImageView
+                        android:id="@+id/widget_picker_best_img"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:fontFamily="@font/vazirmatn_bold"
-                        android:includeFontPadding="false"
-                        android:text="⚡ بهترین پینگ"
-                        android:textColor="#C7D2FE"
-                        android:textSize="9.5sp"
-                        tools:targetApi="o" />
+                        android:contentDescription="Best Ping"
+                        android:scaleType="centerInside" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -573,7 +480,7 @@
                 android:layout_height="1dp"
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="3dp"
-                android:background="#1D2C4B"
+                android:background="#223559"
                 android:contentDescription="@null" />
 
             <FrameLayout
@@ -594,12 +501,10 @@
                     android:id="@+id/widget_server_empty"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:fontFamily="@font/vazirmatn_bold"
                     android:gravity="center"
                     android:text="سروری برای نمایش موجود نیست"
                     android:textColor="#94A3B8"
-                    android:textSize="11.5sp"
-                    tools:targetApi="o" />
+                    android:textSize="11.5sp" />
             </FrameLayout>
         </LinearLayout>
 

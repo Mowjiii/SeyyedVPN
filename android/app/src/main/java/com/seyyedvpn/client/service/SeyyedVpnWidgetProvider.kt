@@ -6,7 +6,6 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -236,6 +235,13 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                 pickerOpen = false
             }
 
+            val opts = try { mgr.getAppWidgetOptions(widgetId) } catch (_: Exception) { null }
+            val minW = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 340)?.takeIf { it > 160 } ?: 340
+            val wDp = minW.coerceIn(290, 520).toFloat()
+            val leftW = (wDp - 126f).coerceAtLeast(175f)
+            val srvTextMaxW = (leftW - 118f).coerceAtLeast(82f)
+            val segMaxW = ((leftW - 16f) * 0.5f).coerceAtLeast(72f)
+
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
@@ -248,14 +254,16 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
 
             val views = RemoteViews(context.packageName, R.layout.widget_seyyedvpn)
 
-            // 1. Surface Theme + Power Orb State & Animated Halos
+            // 1. Surface Theme + Bi-color Vazirmatn Brand
             val bgRes = when (snap.state) {
                 TunnelState.CONNECTED -> R.drawable.widget_glass_bg_connected
                 TunnelState.CONNECTING -> R.drawable.widget_glass_bg_connecting
                 else -> R.drawable.widget_glass_bg
             }
             views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
+            views.setImageViewBitmap(R.id.widget_brand_img, WidgetTextRenderer.renderBrand(context, 11.8f))
 
+            // 2. Power Orb & Live Status Pill (100% Vazirmatn Font)
             when (snap.state) {
                 TunnelState.CONNECTED -> {
                     views.setInt(R.id.widget_orb_btn, "setBackgroundResource", R.drawable.widget_orb_connected)
@@ -265,18 +273,24 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                     views.setImageViewResource(R.id.widget_status_dot, R.drawable.ic_widget_dot)
                     views.setViewVisibility(R.id.widget_status_dot, View.VISIBLE)
                     views.setViewVisibility(R.id.widget_status_spinner, View.GONE)
-                    views.setTextViewText(R.id.widget_status_text, if (isFa) "متصل" else "LIVE")
-                    views.setTextColor(R.id.widget_status_text, Color.parseColor("#6EE7B7"))
 
-                    views.setTextViewText(R.id.widget_power_label, if (isFa) "قطع اتصال" else "Disconnect")
-                    views.setTextColor(R.id.widget_power_label, Color.parseColor("#A7F3D0"))
+                    views.setImageViewBitmap(
+                        R.id.widget_status_text_img,
+                        WidgetTextRenderer.render(context, if (isFa) "متصل" else "LIVE", 9.6f, "#6EE7B7", true, 75f)
+                    )
+                    views.setImageViewBitmap(
+                        R.id.widget_power_label_img,
+                        WidgetTextRenderer.render(context, if (isFa) "قطع اتصال" else "Disconnect", 10.8f, "#A7F3D0", true, 84f)
+                    )
                     val speedStr = if (snap.downBps > 0L) {
                         "↓ ${SubscriptionItem.formatBytes(snap.downBps)}/s"
                     } else {
                         formatElapsed(snap.connectedSinceMs)
                     }
-                    views.setTextViewText(R.id.widget_power_sub, speedStr)
-                    views.setTextColor(R.id.widget_power_sub, Color.parseColor("#6EE7B7"))
+                    views.setImageViewBitmap(
+                        R.id.widget_power_sub_img,
+                        WidgetTextRenderer.render(context, speedStr, 9.4f, "#6EE7B7", true, 84f, forceLtr = true)
+                    )
                 }
                 TunnelState.CONNECTING -> {
                     views.setInt(R.id.widget_orb_btn, "setBackgroundResource", R.drawable.widget_orb_connecting)
@@ -285,14 +299,20 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                     views.setInt(R.id.widget_status_pill, "setBackgroundResource", R.drawable.widget_pill_connecting)
                     views.setViewVisibility(R.id.widget_status_dot, View.GONE)
                     views.setViewVisibility(R.id.widget_status_spinner, View.VISIBLE)
-                    views.setTextViewText(R.id.widget_status_text, if (isFa) "در حال اتصال" else "CONNECTING")
-                    views.setTextColor(R.id.widget_status_text, Color.parseColor("#FDE68A"))
 
-                    views.setTextViewText(R.id.widget_power_label, if (isFa) "لغو اتصال" else "Cancel")
-                    views.setTextColor(R.id.widget_power_label, Color.parseColor("#FDE68A"))
+                    views.setImageViewBitmap(
+                        R.id.widget_status_text_img,
+                        WidgetTextRenderer.render(context, if (isFa) "در حال اتصال" else "CONNECTING", 9.5f, "#FDE68A", true, 82f)
+                    )
+                    views.setImageViewBitmap(
+                        R.id.widget_power_label_img,
+                        WidgetTextRenderer.render(context, if (isFa) "لغو اتصال" else "Cancel", 10.8f, "#FDE68A", true, 84f)
+                    )
                     val hintShort = snap.connectingHint.ifBlank { if (isFa) "در حال برقراری..." else "Connecting..." }
-                    views.setTextViewText(R.id.widget_power_sub, hintShort)
-                    views.setTextColor(R.id.widget_power_sub, Color.parseColor("#FCD34D"))
+                    views.setImageViewBitmap(
+                        R.id.widget_power_sub_img,
+                        WidgetTextRenderer.render(context, hintShort, 9.0f, "#FCD34D", true, 84f)
+                    )
                 }
                 else -> {
                     views.setInt(R.id.widget_orb_btn, "setBackgroundResource", R.drawable.widget_orb_idle)
@@ -301,18 +321,25 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                     views.setInt(R.id.widget_status_pill, "setBackgroundResource", R.drawable.widget_pill_idle)
                     views.setViewVisibility(R.id.widget_status_spinner, View.GONE)
                     views.setViewVisibility(R.id.widget_status_dot, View.VISIBLE)
+
                     if (snap.state == TunnelState.ERROR) {
                         views.setImageViewResource(R.id.widget_status_dot, R.drawable.ic_widget_dot_rose)
-                        views.setTextViewText(R.id.widget_status_text, if (isFa) "خطای اتصال" else "RETRY")
-                        views.setTextColor(R.id.widget_status_text, Color.parseColor("#FDA4AF"))
+                        views.setImageViewBitmap(
+                            R.id.widget_status_text_img,
+                            WidgetTextRenderer.render(context, if (isFa) "خطای اتصال" else "RETRY", 9.6f, "#FDA4AF", true, 80f)
+                        )
                     } else {
                         views.setImageViewResource(R.id.widget_status_dot, R.drawable.ic_widget_dot_slate)
-                        views.setTextViewText(R.id.widget_status_text, if (isFa) "آماده" else "READY")
-                        views.setTextColor(R.id.widget_status_text, Color.parseColor("#CBD5E1"))
+                        views.setImageViewBitmap(
+                            R.id.widget_status_text_img,
+                            WidgetTextRenderer.render(context, if (isFa) "آماده" else "READY", 9.6f, "#CBD5E1", true, 75f)
+                        )
                     }
 
-                    views.setTextViewText(R.id.widget_power_label, if (isFa) "اتصال سریع" else "Connect")
-                    views.setTextColor(R.id.widget_power_label, Color.parseColor("#E2E8F0"))
+                    views.setImageViewBitmap(
+                        R.id.widget_power_label_img,
+                        WidgetTextRenderer.render(context, if (isFa) "اتصال سریع" else "Connect", 10.8f, "#E2E8F0", true, 84f)
+                    )
                     val idleSub = if (settings.smartAutoBest) {
                         if (isFa) "⚡ انتخاب هوشمند" else "⚡ Smart Auto"
                     } else if ((activeProfile?.latencyMs ?: 0) > 0) {
@@ -320,17 +347,27 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                     } else {
                         if (isFa) "آماده اتصال" else "Tap Orb"
                     }
-                    views.setTextViewText(R.id.widget_power_sub, idleSub)
-                    views.setTextColor(R.id.widget_power_sub, Color.parseColor("#94A3B8"))
+                    views.setImageViewBitmap(
+                        R.id.widget_power_sub_img,
+                        WidgetTextRenderer.render(
+                            context,
+                            idleSub,
+                            9.3f,
+                            "#94A3B8",
+                            true,
+                            84f,
+                            forceLtr = (activeProfile?.latencyMs ?: 0) > 0 && !settings.smartAutoBest
+                        )
+                    )
                 }
             }
 
-            // 2. Refresh Quota Spinner State
+            // 3. Refresh Quota Spinner State
             val syncing = quotaSyncBusy.get()
             views.setViewVisibility(R.id.widget_refresh_icon, if (syncing) View.GONE else View.VISIBLE)
             views.setViewVisibility(R.id.widget_refresh_spinner, if (syncing) View.VISIBLE else View.GONE)
 
-            // 3. Selected Server Strip + Crisp Rounded Flag + ISP Health Subtitle
+            // 4. Selected Server Strip + Crisp Rounded Flag + ISP Health Subtitle (Vazirmatn!)
             val cc = activeProfile?.countryCode ?: "GL"
             views.setImageViewBitmap(R.id.widget_flag_img, WidgetFlagCache.getRoundedFlag(context, cc))
             val srvName = (if (snap.state == TunnelState.CONNECTED && snap.activeServerName.isNotBlank()) {
@@ -338,7 +375,11 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
             } else {
                 activeProfile?.name
             }) ?: (if (isFa) "انتخاب سرور" else "Select Server")
-            views.setTextViewText(R.id.widget_server_name, srvName)
+
+            views.setImageViewBitmap(
+                R.id.widget_server_name_img,
+                WidgetTextRenderer.render(context, srvName, 13.0f, "#F8FAFC", true, srvTextMaxW)
+            )
 
             val ispBadge = activeProfile?.serverKey?.takeIf { it.isNotBlank() }?.let {
                 BackendApi.cachedIspHealthMap[it]
@@ -362,18 +403,26 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                 (activeProfile?.latencyMs ?: 0) in 1..200 -> "#34D399"
                 else -> "#94A3B8"
             }
-            views.setTextViewText(R.id.widget_server_meta, metaText)
-            views.setTextColor(R.id.widget_server_meta, Color.parseColor(metaColor))
-            views.setTextViewText(
-                R.id.widget_server_list_label,
-                if (isFa) "سرورها" else "Servers"
+            views.setImageViewBitmap(
+                R.id.widget_server_meta_img,
+                WidgetTextRenderer.render(context, metaText, 9.7f, metaColor, false, srvTextMaxW)
+            )
+            views.setImageViewBitmap(
+                R.id.widget_server_list_label_img,
+                WidgetTextRenderer.render(context, if (isFa) "سرورها" else "Servers", 9.6f, "#C7D2FE", true, 64f)
             )
 
-            // 4. Smart Quick-Connect Segmented Controls Localization
-            views.setTextViewText(R.id.widget_txt_best_ping, if (isFa) "⚡ بهترین پینگ" else "⚡ Best Ping")
-            views.setTextViewText(R.id.widget_txt_best_speed, if (isFa) "🚀 بهترین سرعت" else "🚀 Best Speed")
+            // 5. Twin Smart Quick-Connect Buttons (Vazirmatn Bold)
+            views.setImageViewBitmap(
+                R.id.widget_txt_best_ping_img,
+                WidgetTextRenderer.render(context, if (isFa) "⚡ بهترین پینگ" else "⚡ Best Ping", 10.0f, "#C7D2FE", true, segMaxW)
+            )
+            views.setImageViewBitmap(
+                R.id.widget_txt_best_speed_img,
+                WidgetTextRenderer.render(context, if (isFa) "🚀 بهترین سرعت" else "🚀 Best Speed", 10.0f, "#A5F3FC", true, segMaxW)
+            )
 
-            // 5. Live Quota Display (Server Quota + Unsynced Session Traffic Delta)
+            // 6. Live Quota Display (Vazirmatn Bold, tabular-nums)
             val account = vault.account
             if (account != null) {
                 val isTunnelLive = snap.state == TunnelState.CONNECTED || snap.state == TunnelState.CONNECTING
@@ -410,9 +459,14 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                     daysLine
                 }
 
-                views.setTextViewText(R.id.widget_quota_text, quotaLine)
-                views.setTextViewText(R.id.widget_days_text, rightSummary)
-                views.setTextColor(R.id.widget_days_text, Color.parseColor(if (syncing) "#818CF8" else daysColor))
+                views.setImageViewBitmap(
+                    R.id.widget_quota_text_img,
+                    WidgetTextRenderer.render(context, quotaLine, 10.5f, "#E2E8F0", true, (leftW - 58f).coerceAtLeast(95f), forceLtr = true)
+                )
+                views.setImageViewBitmap(
+                    R.id.widget_days_text_img,
+                    WidgetTextRenderer.render(context, rightSummary, 10.0f, if (syncing) "#818CF8" else daysColor, true, 76f)
+                )
 
                 val isCrit = account.totalBytes > 0L && pctMilli >= 800
                 if (isCrit) {
@@ -425,30 +479,43 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                     views.setProgressBar(R.id.widget_quota_progress, 1000, pctMilli, false)
                 }
             } else {
-                views.setTextViewText(
-                    R.id.widget_quota_text,
-                    if (isFa) "برای ورود کلیک کنید" else "Tap to sign in"
+                views.setImageViewBitmap(
+                    R.id.widget_quota_text_img,
+                    WidgetTextRenderer.render(context, if (isFa) "برای ورود کلیک کنید" else "Tap to sign in", 10.4f, "#E2E8F0", true, 150f)
                 )
-                views.setTextViewText(R.id.widget_days_text, "—")
-                views.setTextColor(R.id.widget_days_text, Color.parseColor("#94A3B8"))
+                views.setImageViewBitmap(
+                    R.id.widget_days_text_img,
+                    WidgetTextRenderer.render(context, "—", 10.0f, "#94A3B8", true, 40f)
+                )
                 views.setViewVisibility(R.id.widget_quota_progress, View.VISIBLE)
                 views.setViewVisibility(R.id.widget_quota_progress_crit, View.GONE)
                 views.setProgressBar(R.id.widget_quota_progress, 1000, 30, false)
             }
 
-            // 6. Picker Header Localization
-            views.setTextViewText(R.id.widget_picker_back_txt, if (isFa) "بازگشت" else "Back")
-            views.setTextViewText(
-                R.id.widget_picker_title,
-                if (isFa) UiDigitLocalizer.digits("انتخاب سرور (${profiles.size})") else "Select Server (${profiles.size})"
+            // 7. Picker Header Labels (Vazirmatn Bold)
+            views.setImageViewBitmap(
+                R.id.widget_picker_back_img,
+                WidgetTextRenderer.render(context, if (isFa) "بازگشت" else "Back", 10.0f, "#E2E8F0", true, 64f)
             )
-            views.setTextViewText(R.id.widget_picker_best_txt, if (isFa) "⚡ بهترین پینگ" else "⚡ Best Ping")
+            val pickerTitle = if (isFa) {
+                UiDigitLocalizer.digits("انتخاب سرور (${profiles.size})")
+            } else {
+                "Select Server (${profiles.size})"
+            }
+            views.setImageViewBitmap(
+                R.id.widget_picker_title_img,
+                WidgetTextRenderer.render(context, pickerTitle, 11.4f, "#F8FAFC", true, (wDp - 175f).coerceAtLeast(110f))
+            )
+            views.setImageViewBitmap(
+                R.id.widget_picker_best_img,
+                WidgetTextRenderer.render(context, if (isFa) "⚡ بهترین پینگ" else "⚡ Best Ping", 9.6f, "#C7D2FE", true, 96f)
+            )
             views.setTextViewText(
                 R.id.widget_server_empty,
                 if (isFa) "سروری برای نمایش موجود نیست" else "No servers available"
             )
 
-            // 7. Click PendingIntents & RemoteViews Adapter
+            // 8. Click PendingIntents & RemoteViews Adapter
             views.setOnClickPendingIntent(R.id.widget_brand_zone, openAppPi)
             views.setOnClickPendingIntent(R.id.widget_quota_zone, openAppPi)
 

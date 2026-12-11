@@ -152,10 +152,17 @@ private class WidgetServerListFactory(private val context: Context) : RemoteView
         val isSelected = item.id == activeId
         val flagBmp = WidgetFlagCache.getRoundedFlag(context, item.countryCode)
         views.setImageViewBitmap(R.id.widget_row_flag, flagBmp)
-        views.setTextViewText(R.id.widget_row_name, item.name)
-        views.setTextColor(
-            R.id.widget_row_name,
-            Color.parseColor(if (isSelected) "#FFFFFF" else "#E2E8F0")
+
+        views.setImageViewBitmap(
+            R.id.widget_row_name_img,
+            WidgetTextRenderer.render(
+                context = context,
+                text = item.name,
+                sp = 11.8f,
+                colorHex = if (isSelected) "#FFFFFF" else "#E2E8F0",
+                bold = true,
+                maxDpWidth = 175f
+            )
         )
 
         val ispBadge = if (item.serverKey.isNotBlank()) {
@@ -175,13 +182,22 @@ private class WidgetServerListFactory(private val context: Context) : RemoteView
             "outage" -> "#FB7185"
             else -> "#94A3B8"
         }
-        views.setTextViewText(R.id.widget_row_sub, subText)
-        views.setTextColor(R.id.widget_row_sub, Color.parseColor(subColor))
+        views.setImageViewBitmap(
+            R.id.widget_row_sub_img,
+            WidgetTextRenderer.render(
+                context = context,
+                text = subText,
+                sp = 9.3f,
+                colorHex = subColor,
+                bold = false,
+                maxDpWidth = 175f
+            )
+        )
 
         val pingStr = if (item.latencyMs > 0) {
-            "\u200E" + UiDigitLocalizer.digits("${item.latencyMs} ms")
+            UiDigitLocalizer.digits("${item.latencyMs} ms")
         } else if (ispBadge != null && ispBadge.avgMs > 0) {
-            "\u200E" + UiDigitLocalizer.digits("~${ispBadge.avgMs} ms")
+            UiDigitLocalizer.digits("~${ispBadge.avgMs} ms")
         } else {
             item.protocolBadge
         }
@@ -193,8 +209,18 @@ private class WidgetServerListFactory(private val context: Context) : RemoteView
             ispBadge?.status == "outage" -> "#FB7185"
             else -> "#94A3B8"
         }
-        views.setTextViewText(R.id.widget_row_ping, pingStr)
-        views.setTextColor(R.id.widget_row_ping, Color.parseColor(pingColor))
+        views.setImageViewBitmap(
+            R.id.widget_row_ping_img,
+            WidgetTextRenderer.render(
+                context = context,
+                text = pingStr,
+                sp = 10.5f,
+                colorHex = pingColor,
+                bold = true,
+                maxDpWidth = 72f,
+                forceLtr = true
+            )
+        )
 
         if (isSelected) {
             views.setInt(R.id.widget_row_root, "setBackgroundResource", R.drawable.widget_row_active_bg)
