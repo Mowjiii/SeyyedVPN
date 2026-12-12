@@ -490,11 +490,31 @@ public partial class CoreProcessService : IDisposable
             sProc.BeginOutputReadLine();
             sProc.BeginErrorReadLine();
             _xrayProcess = sProc;
-            await Task.Delay(320, ct);
+            var waitStart = Environment.TickCount64;
+            bool bridgeReady = false;
+            while (!sProc.HasExited && Environment.TickCount64 - waitStart < 3500)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    using var tcp = new TcpClient();
+                    await tcp.ConnectAsync(IPAddress.Loopback, xrayBridgePort, ct).WaitAsync(TimeSpan.FromMilliseconds(220), ct);
+                    bridgeReady = true;
+                    break;
+                }
+                catch
+                {
+                    await Task.Delay(90, ct);
+                }
+            }
             if (sProc.HasExited)
             {
                 SecureWipeFile(ephemeralCfg);
                 return (false, $"Sudoku core exited early (code {sProc.ExitCode}).");
+            }
+            if (!bridgeReady)
+            {
+                EmitLog($"[SUDOKU] Warning: local bridge port {xrayBridgePort} not ready after 3.5s");
             }
         }
         else if (xrayBridgePort > 0 && !string.IsNullOrEmpty(ephemeralXrayCfg))
