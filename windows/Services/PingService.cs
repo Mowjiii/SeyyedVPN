@@ -78,8 +78,8 @@ public static class PingService
                     WorkingDirectory = Path.GetDirectoryName(sudokuExe) ?? "",
                     CreateNoWindow = true,
                     UseShellExecute = false,
-                    RedirectStandardError = true,
-                    RedirectStandardOutput = true
+                    RedirectStandardError = false,
+                    RedirectStandardOutput = false
                 });
                 if (proc == null)
                 {
@@ -152,8 +152,8 @@ public static class PingService
                 WorkingDirectory = Path.GetDirectoryName(xrayExe) ?? "",
                 CreateNoWindow = true,
                 UseShellExecute = false,
-                RedirectStandardError = true,
-                RedirectStandardOutput = true
+                RedirectStandardError = false,
+                RedirectStandardOutput = false
             });
 
             if (proc == null)
@@ -409,8 +409,8 @@ public static class PingService
                 WorkingDirectory = Path.GetDirectoryName(singBoxExe) ?? "",
                 CreateNoWindow = true,
                 UseShellExecute = false,
-                RedirectStandardError = true,
-                RedirectStandardOutput = true
+                RedirectStandardError = false,
+                RedirectStandardOutput = false
             });
 
             if (proc == null)
