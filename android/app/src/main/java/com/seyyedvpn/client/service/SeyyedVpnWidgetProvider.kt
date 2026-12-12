@@ -38,6 +38,9 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
         private const val ACTION_REFRESH_QUOTA = "com.seyyedvpn.client.WIDGET_REFRESH_QUOTA"
         private const val ACTION_BEST_PING = "com.seyyedvpn.client.WIDGET_BEST_PING"
         private const val ACTION_BEST_SPEED = "com.seyyedvpn.client.WIDGET_BEST_SPEED"
+        private const val ACTION_TOGGLE_VPN = "com.seyyedvpn.client.WIDGET_TOGGLE_VPN"
+
+        fun updateAllWidgets(context: Context) = refreshAll(context)
 
         const val EXTRA_WIDGET_ID = "extra_widget_id"
         const val EXTRA_TARGET_SERVER_ID = "extra_target_server_id"
@@ -558,35 +561,18 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                 views.setOnClickPendingIntent(R.id.widget_picker_best_ping, openAppPi)
             }
 
-            when (snap.state) {
-                TunnelState.CONNECTED, TunnelState.CONNECTING -> {
-                    val stopIntent = Intent(context, SeyyedVpnService::class.java).apply {
-                        action = SeyyedVpnService.ACTION_DISCONNECT
-                    }
-                    val stopPi = PendingIntent.getService(
-                        context,
-                        reqCode(widgetId, 2),
-                        stopIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
-                    views.setOnClickPendingIntent(R.id.widget_orb_btn, stopPi)
-                }
-                else -> {
-                    if (vpnReady && canPickInWidget) {
-                        val targetId = if (settings.smartAutoBest) {
-                            SeyyedVpnService.SERVER_ID_SMART_AUTO
-                        } else {
-                            settings.selectedServerId.ifBlank { profiles.first().id }
-                        }
-                        views.setOnClickPendingIntent(
-                            R.id.widget_orb_btn,
-                            makeVpnConnectServicePi(context, reqCode(widgetId, 3), targetId)
-                        )
-                    } else {
-                        views.setOnClickPendingIntent(R.id.widget_orb_btn, openAppPi)
-                    }
-                }
+            // Always use a live toggle broadcast so the widget NEVER has an inverted Connect/Disconnect PendingIntent!
+            val toggleIntent = Intent(context, SeyyedVpnWidgetProvider::class.java).apply {
+                action = ACTION_TOGGLE_VPN
+                putExtra(EXTRA_WIDGET_ID, widgetId)
             }
+            val togglePi = PendingIntent.getBroadcast(
+                context,
+                reqCode(widgetId, 2),
+                toggleIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            views.setOnClickPendingIntent(R.id.widget_orb_btn, togglePi)
 
             val showPicker = if (flipToChild != null) flipToChild == 1 else pickerOpen
             views.setViewVisibility(R.id.widget_panel_main, if (showPicker) View.GONE else View.VISIBLE)
@@ -662,6 +648,51 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                     applyWidgetServerSelection(appCtx, targetId)
                 }
                 refreshAll(appCtx)
+                return
+            }
+            ACTION_TOGGLE_VPN -> {
+                val snap = VpnStateBus.snapshot.value
+                val storage = StorageManager(appCtx)
+                val settings = storage.loadSettings()
+                val vault = storage.loadVault()
+                val profiles = vault.accountProfiles + vault.externalProfiles
+                if (snap.state == TunnelState.CONNECTED || snap.state == TunnelState.CONNECTING) {
+                    VpnStateBus.update {
+                        it.copy(
+                            state = TunnelState.DISCONNECTED,
+                            downBps = 0L,
+                            upBps = 0L,
+                            lastError = ""
+                        )
+                    }
+                    refreshLiveTelemetry(appCtx)
+                    val stopIntent = Intent(appCtx, SeyyedVpnService::class.java).apply {
+                        this.action = SeyyedVpnService.ACTION_DISCONNECT
+                    }
+                    try { appCtx.startService(stopIntent) } catch (_: Exception) {}
+                } else {
+                    val vpnReady = try { VpnService.prepare(appCtx) == null } catch (_: Exception) { false }
+                    if (vpnReady && vault.sessionToken.isNotBlank() && profiles.isNotEmpty()) {
+                        val targetId = if (settings.smartAutoBest) {
+                            SeyyedVpnService.SERVER_ID_SMART_AUTO
+                        } else {
+                            settings.selectedServerId.ifBlank { profiles.first().id }
+                        }
+                        VpnStateBus.update {
+                            it.copy(
+                                state = TunnelState.CONNECTING,
+                                lastError = ""
+                            )
+                        }
+                        refreshLiveTelemetry(appCtx)
+                        startVpnServiceCompat(appCtx, targetId)
+                    } else {
+                        val i = Intent(appCtx, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        }
+                        appCtx.startActivity(i)
+                    }
+                }
                 return
             }
             ACTION_BEST_PING -> {

@@ -255,16 +255,8 @@ public partial class CoreProcessService : IDisposable
             if (!launched)
                 return (false, launchErr);
 
-            statusCallback?.Invoke(settings.Language == "fa" ? "بررسی ارتباط تونل..." : "VERIFYING TUNNEL...");
-            bool tunnelAlive = await WarpService.ProbeWarpTunnelAsync(settings.MixedPort, 3800, ct)
-                               || (await PingService.MeasureTunnelDelayViaProxyAsync(settings.MixedPort, ct)) > 0;
-            if (!tunnelAlive)
-            {
-                await StopAsync();
-                return (false, settings.Language == "fa"
-                    ? $"سرور «{profile.Name}» پاسخ نداد یا در دسترس نیست."
-                    : $"Server '{profile.Name}' did not respond or is unreachable.");
-            }
+            // Instant connect (matching v2rayN): core is running & local port is ready;
+            // live background health watchdog verifies traffic & auto-reconnects if needed.
             return (true, "");
         }
 

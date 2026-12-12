@@ -6529,23 +6529,61 @@ public partial class MainWindow : Window
                             bool isFa = _settings.Language == "fa";
                             string fName = failed?.Name ?? "";
 
-                            // Always tear down dead tunnel & turn UI VIVID RED immediately so user sees it dropped!
-                            await DisconnectAsync(userInitiated: false);
-                            _hasConnectionError = true;
-                            _connectionErrorText = _settings.SmartAutoBestEnabled
-                                ? (isFa ? $"✕ قطعی لینک «{fName}» — سوییچ خودکار..." : $"✕ '{fName}' dropped — auto-switching...")
-                                : (isFa ? $"✕ ارتباط با «{fName}» قطع شد!" : $"✕ Connection to '{fName}' dropped!");
-                            UpdateHeroConnectionStateUi();
-                            UpdateTrayStatus();
-                            AppendLog($"[HEALTH] Active tunnel '{fName}' stopped passing traffic.");
-
                             if (_settings.SmartAutoBestEnabled)
                             {
+                                await DisconnectAsync(userInitiated: false);
+                                _hasConnectionError = true;
+                                _connectionErrorText = isFa ? $"✕ قطعی لینک «{fName}» — سوییچ خودکار..." : $"✕ '{fName}' dropped — auto-switching...";
+                                UpdateHeroConnectionStateUi();
+                                UpdateTrayStatus();
+                                AppendLog($"[HEALTH] Active tunnel '{fName}' stopped passing traffic.");
                                 await Task.Delay(950);
                                 await TriggerSmartFailoverAsync(failed);
                             }
+                            else if (failed != null)
+                            {
+                                // Auto-reconnect: wait 2 seconds and retry up to 3 times before turning RED!
+                                await DisconnectAsync(userInitiated: false);
+                                AppendLog($"[HEALTH] Active tunnel '{fName}' dropped; starting auto-reconnect (up to 3 attempts)...");
+                                bool reconnected = false;
+                                for (int attempt = 1; attempt <= 3; attempt++)
+                                {
+                                    if (_userManuallyDisconnected) break;
+                                    _isConnecting = true;
+                                    _hasConnectionError = false;
+                                    UpdateHeroConnectionStateUi();
+                                    StatusText.Text = isFa
+                                        ? $"تلاش مجدد برای اتصال ({attempt}/3)..."
+                                        : $"Reconnecting ({attempt}/3)...";
+                                    await Task.Delay(2000);
+                                    if (_userManuallyDisconnected) break;
+
+                                    await ConnectAsync(failed, allowInterruptConnecting: true);
+                                    if (_isConnected)
+                                    {
+                                        reconnected = true;
+                                        AppendLog($"[HEALTH] Auto-reconnected to '{fName}' on attempt {attempt}/3.");
+                                        break;
+                                    }
+                                }
+                                if (!reconnected && !_userManuallyDisconnected)
+                                {
+                                    _isConnecting = false;
+                                    _isConnected = false;
+                                    _hasConnectionError = true;
+                                    _connectionErrorText = isFa ? $"✕ ارتباط با «{fName}» قطع شد!" : $"✕ Connection to '{fName}' dropped!";
+                                    UpdateHeroConnectionStateUi();
+                                    UpdateTrayStatus();
+                                    ShowToast(_connectionErrorText);
+                                }
+                            }
                             else
                             {
+                                await DisconnectAsync(userInitiated: false);
+                                _hasConnectionError = true;
+                                _connectionErrorText = isFa ? $"✕ ارتباط با «{fName}» قطع شد!" : $"✕ Connection to '{fName}' dropped!";
+                                UpdateHeroConnectionStateUi();
+                                UpdateTrayStatus();
                                 ShowToast(_connectionErrorText);
                             }
                         });

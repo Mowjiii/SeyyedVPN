@@ -1039,19 +1039,52 @@ class SeyyedVpnService : VpnService() {
                             performSmartFailoverInService(snap.activeServerId)
                             continue
                         } else {
-                            val dropMsg = if (isFa) "✕ ارتباط با «$fName» قطع شد!" else "✕ Connection to '$fName' dropped!"
+                            // Auto-reconnect: wait 2 seconds and retry up to 3 times before turning RED!
+                            val targetServerId = snap.activeServerId
                             stopCoreAndInterfaceOnly()
-                            VpnStateBus.update {
-                                it.copy(
-                                    state = TunnelState.ERROR,
-                                    downBps = 0L,
-                                    upBps = 0L,
-                                    lastError = dropMsg,
-                                    smartSwitchNotice = dropMsg
-                                )
+                            var reconnected = false
+                            for (attempt in 1..3) {
+                                if (userDisconnectedExplicitly) break
+                                val retryMsg = if (isFa) "تلاش مجدد برای اتصال ($attempt/3)..." else "Reconnecting ($attempt/3)..."
+                                VpnStateBus.update {
+                                    it.copy(
+                                        state = TunnelState.CONNECTING,
+                                        downBps = 0L,
+                                        upBps = 0L,
+                                        lastError = "",
+                                        smartSwitchNotice = retryMsg
+                                    )
+                                }
+                                SeyyedVpnWidgetProvider.updateAllWidgets(applicationContext)
+                                delay(2000L)
+                                if (userDisconnectedExplicitly) break
+                                startTunnelInternal(targetServerId)
+                                delay(1800L)
+                                if (VpnStateBus.snapshot.value.state == TunnelState.CONNECTED && coreController?.isRunning == true) {
+                                    reconnected = true
+                                    VpnStateBus.appendLog("[HEALTH] Auto-reconnected to '$fName' on attempt $attempt/3.")
+                                    break
+                                }
                             }
-                            stopForegroundCompat()
-                            stopSelf()
+                            if (reconnected) {
+                                continue
+                            }
+                            if (!userDisconnectedExplicitly) {
+                                val dropMsg = if (isFa) "✕ ارتباط با «$fName» قطع شد!" else "✕ Connection to '$fName' dropped!"
+                                stopCoreAndInterfaceOnly()
+                                VpnStateBus.update {
+                                    it.copy(
+                                        state = TunnelState.ERROR,
+                                        downBps = 0L,
+                                        upBps = 0L,
+                                        lastError = dropMsg,
+                                        smartSwitchNotice = dropMsg
+                                    )
+                                }
+                                SeyyedVpnWidgetProvider.updateAllWidgets(applicationContext)
+                                stopForegroundCompat()
+                                stopSelf()
+                            }
                             break
                         }
                     }
