@@ -498,7 +498,7 @@ public partial class CoreProcessService : IDisposable
                 try
                 {
                     using var tcp = new TcpClient();
-                    await tcp.ConnectAsync(IPAddress.Loopback, xrayBridgePort, ct).WaitAsync(TimeSpan.FromMilliseconds(220), ct);
+                    await tcp.ConnectAsync(IPAddress.Loopback, xrayBridgePort, ct).AsTask().WaitAsync(TimeSpan.FromMilliseconds(220), ct);
                     bridgeReady = true;
                     break;
                 }
