@@ -588,6 +588,10 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                 }
             }
 
+            val showPicker = if (flipToChild != null) flipToChild == 1 else pickerOpen
+            views.setViewVisibility(R.id.widget_panel_main, if (showPicker) View.GONE else View.VISIBLE)
+            views.setViewVisibility(R.id.widget_panel_picker, if (showPicker) View.VISIBLE else View.GONE)
+
             if (fullBind) {
                 val svcIntent = Intent(context, SeyyedVpnWidgetListService::class.java).apply {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
@@ -613,15 +617,9 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                 )
                 views.setPendingIntentTemplate(R.id.widget_server_listview, pickTemplatePi)
 
-                if (pickerOpen) {
-                    views.setDisplayedChild(R.id.widget_flipper, 1)
-                }
                 initializedWidgetIds[widgetId] = true
                 mgr.updateAppWidget(widgetId, views)
             } else {
-                if (flipToChild != null) {
-                    views.setDisplayedChild(R.id.widget_flipper, flipToChild)
-                }
                 mgr.partiallyUpdateAppWidget(widgetId, views)
             }
         }

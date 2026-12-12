@@ -924,9 +924,8 @@ class SeyyedVpnService : VpnService() {
                         "↓ ${SubscriptionItem.formatBytes(downDelta)}/s   ↑ ${SubscriptionItem.formatBytes(upDelta)}/s   •   ${SubscriptionItem.formatBytes(snap.sessionBytes)}"
                     )
                 }
-                if (notifTick % 3 == 0) {
-                    SeyyedVpnWidgetProvider.refreshLiveTelemetry(this@SeyyedVpnService)
-                }
+                // Avoid spamming widget RemoteViews every 3s (causes launcher flicker);
+                // widget updates on state changes, manual Refresh button, and 60s background quota sync.
 
                 // Live Server Block / Device Revoke Heartbeat Check (Instant Disconnect within 5 seconds)
                 if (notifTick % 5 == 0 && heartbeatBusy.compareAndSet(false, true)) {
@@ -952,7 +951,7 @@ class SeyyedVpnService : VpnService() {
                                     VpnStateBus.appendLog("[SECURITY] Live session revoked by server: $reason")
                                     VpnStateBus.update { it.copy(kickedReason = reason) }
                                     disconnectTunnel()
-                                } else if (notifTick % 30 == 0) {
+                                } else if (notifTick % 60 == 0) {
                                     // Background live quota sync every 30s while actively connected
                                     try {
                                         val res = BackendApi.syncSession(v.sessionToken, devId, forceFresh = false)

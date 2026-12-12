@@ -10,12 +10,10 @@
     android:paddingRight="12dp"
     android:paddingBottom="10dp">
 
-    <ViewFlipper
+    <FrameLayout
         android:id="@+id/widget_flipper"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:inAnimation="@anim/widget_deck_in"
-        android:outAnimation="@anim/widget_deck_out">
+        android:layout_height="match_parent">
 
         <!-- ================================================================ -->
         <!-- CHILD 0: 5-COLUMN CYBER-GLASS COCKPIT (100% VAZIRMATN FONT)      -->
@@ -406,7 +404,8 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:layoutDirection="ltr"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:visibility="gone">
 
             <!-- Picker Header -->
             <LinearLayout
@@ -508,5 +507,5 @@
             </FrameLayout>
         </LinearLayout>
 
-    </ViewFlipper>
+    </FrameLayout>
 </FrameLayout>
