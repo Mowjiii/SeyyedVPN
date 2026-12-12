@@ -12,9 +12,9 @@
     <AssemblyName>SeyyedVPN</AssemblyName>
     <RootNamespace>WindRay</RootNamespace>
     <ApplicationIcon>Assets\seyyedvpn.ico</ApplicationIcon>
-    <Version>3.7.6</Version>
-    <AssemblyVersion>3.7.6.0</AssemblyVersion>
-    <FileVersion>3.7.6.376</FileVersion>
+    <Version>3.7.7</Version>
+    <AssemblyVersion>3.7.7.0</AssemblyVersion>
+    <FileVersion>3.7.7.377</FileVersion>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <Authors>SeyyedVPN</Authors>
     <Product>SeyyedVPN Client</Product>
@@ -40,8 +40,10 @@
     <EmbeddedResource Include="Assets\geoip-ir-v4.bin" Condition="Exists('Assets\geoip-ir-v4.bin')" />
     <EmbeddedResource Include="Assets\sing-box.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\sing-box.gz')" />
     <EmbeddedResource Include="Assets\xray.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\xray.gz')" />
+    <EmbeddedResource Include="Assets\sudoku.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\sudoku.gz')" />
     <None Include="core\sing-box.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\sing-box.exe')" />
     <None Include="core\xray.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\xray.exe')" />
+    <None Include="core\sudoku.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\sudoku.exe')" />
   </ItemGroup>
 
 </Project>

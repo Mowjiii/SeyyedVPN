@@ -598,6 +598,14 @@ object XrayConfigBuilder {
             .put("protocol", p.protocol.lowercase())
 
         when (p.protocol.lowercase()) {
+            "sudoku" -> {
+                ob.put("protocol", "socks")
+                val srv = JSONObject()
+                    .put("address", "127.0.0.1")
+                    .put("port", 10818)
+                ob.put("settings", JSONObject().put("servers", JSONArray().put(srv)))
+            }
+
             "vless" -> {
                 val enc = if (p.method.isBlank() || p.method.equals("auto", ignoreCase = true)) {
                     "none"

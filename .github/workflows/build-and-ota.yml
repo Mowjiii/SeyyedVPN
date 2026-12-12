@@ -169,8 +169,16 @@ jobs:
           $sbExe = Get-ChildItem "$env:TEMP\sb_ext" -Filter "sing-box.exe" -Recurse | Select-Object -First 1
           Copy-Item $sbExe.FullName "windows/core/sing-box.exe" -Force
 
+          # 2b. Latest SUDOKU windows-amd64
+          $suRel = Invoke-RestMethod "https://api.github.com/repos/SUDOKU-ASCII/sudoku/releases/latest"
+          $suAsset = $suRel.assets | Where-Object { $_.name -eq "sudoku-windows-amd64.zip" } | Select-Object -First 1
+          Invoke-WebRequest $suAsset.browser_download_url -OutFile "$env:TEMP\sudoku.zip"
+          Expand-Archive "$env:TEMP\sudoku.zip" -DestinationPath "$env:TEMP\sudoku_ext" -Force
+          $suExe = Get-ChildItem "$env:TEMP\sudoku_ext" -Filter "sudoku.exe" -Recurse | Select-Object -First 1
+          Copy-Item $suExe.FullName "windows/core/sudoku.exe" -Force
+
           # 3. Compress cores for Single-File Portable embedding
-          foreach ($pair in @(@("windows/core/sing-box.exe","windows/Assets/sing-box.gz"), @("windows/core/xray.exe","windows/Assets/xray.gz"))) {
+          foreach ($pair in @(@("windows/core/sing-box.exe","windows/Assets/sing-box.gz"), @("windows/core/xray.exe","windows/Assets/xray.gz"), @("windows/core/sudoku.exe","windows/Assets/sudoku.gz"))) {
               $inStream = [IO.File]::OpenRead((Resolve-Path $pair[0]))
               $outStream = [IO.File]::Create((Join-Path $PWD $pair[1]))
               $gzip = New-Object IO.Compression.GZipStream($outStream, [IO.Compression.CompressionLevel]::Optimal)
@@ -288,11 +296,18 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-      - name: Fetch Official AndroidLibXrayLite (Xray 26)
+      - name: Fetch Official AndroidLibXrayLite (Xray 26) & SUDOKU Android Core
         run: |
-          mkdir -p android/app/libs
+          mkdir -p android/app/libs android/app/src/main/jniLibs/arm64-v8a
           curl -fL "https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libv2ray.aar" \
             -o android/app/libs/libv2ray.aar
+          curl -fL "https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-android-arm64.tar.gz" \
+            -o /tmp/sudoku-android.tar.gz
+          mkdir -p /tmp/sudoku_and_ext
+          tar -xzf /tmp/sudoku-android.tar.gz -C /tmp/sudoku_and_ext
+          SU_BIN=$(find /tmp/sudoku_and_ext -type f \( -name "sudoku" -o -name "sudoku-android*" \) | head -n 1)
+          cp "$SU_BIN" android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
+          chmod +x android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
 
       - name: Restore Release Keystore, Stamp Version & Build APKs
         env:

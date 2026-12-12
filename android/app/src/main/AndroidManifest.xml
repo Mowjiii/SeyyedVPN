@@ -30,6 +30,7 @@
 
     <application
         android:allowBackup="false"
+        android:extractNativeLibs="true"
         android:icon="@drawable/seyyed_logo"
         android:roundIcon="@drawable/seyyed_logo"
         android:label="SeyyedVPN"

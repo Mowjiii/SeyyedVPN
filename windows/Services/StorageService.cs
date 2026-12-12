@@ -47,6 +47,7 @@ public class StorageService
         Directory.CreateDirectory(BaseDataDir);
         _ = ResolveAndEnsureSingBoxBinary();
         _ = ResolveAndEnsureXrayBinary();
+        _ = ResolveAndEnsureSudokuBinary();
 
         // Clean up any old unencrypted v1 files so no raw links ever stay on disk
         TryDeleteLegacyPlaintext("profiles.json");
@@ -193,6 +194,7 @@ public class StorageService
     public static string ResolveAndEnsureSingBoxBinary() => ResolveAndEnsureCoreBinary("sing-box.exe", "sing-box.gz");
 
     public static string ResolveAndEnsureXrayBinary() => ResolveAndEnsureCoreBinary("xray.exe", "xray.gz");
+    public static string ResolveAndEnsureSudokuBinary() => ResolveAndEnsureCoreBinary("sudoku.exe", "sudoku.gz");
 
     private static IReadOnlyList<(uint Start, uint End)>? _cachedIranV4Intervals;
     private static readonly object IranRuleLock = new();

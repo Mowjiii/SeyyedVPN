@@ -34,16 +34,81 @@ public static class PingService
         foreach (var p in profiles)
             p.LatencyMs = -2; // "..." testing state
 
-        var xrayList = profiles.Where(XrayWinConfigBuilder.IsXrayProtocol).ToList();
-        var sbList = profiles.Where(p => !XrayWinConfigBuilder.IsXrayProtocol(p)).ToList();
+        var sudokuList = profiles.Where(p => p.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase)).ToList();
+        var xrayList = profiles.Where(p => !p.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase) && XrayWinConfigBuilder.IsXrayProtocol(p)).ToList();
+        var sbList = profiles.Where(p => !p.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase) && !XrayWinConfigBuilder.IsXrayProtocol(p)).ToList();
 
-        var jobs = new List<Task>(2);
+        var jobs = new List<Task>(3);
+        if (sudokuList.Count > 0)
+            jobs.Add(PingSudokuBatchAsync(sudokuList, maxConcurrency, ct));
         if (xrayList.Count > 0)
             jobs.Add(PingXrayBatchAsync(xrayList, maxConcurrency, ct));
         if (sbList.Count > 0)
             jobs.Add(PingSingBoxBatchAsync(sbList, maxConcurrency, ct));
 
         await Task.WhenAll(jobs);
+    }
+
+    private static async Task PingSudokuBatchAsync(
+        List<ServerProfile> profiles,
+        int maxConcurrency,
+        CancellationToken ct)
+    {
+        string sudokuExe = StorageService.ResolveAndEnsureSudokuBinary();
+        if (string.IsNullOrWhiteSpace(sudokuExe) || !File.Exists(sudokuExe))
+        {
+            foreach (var p in profiles) p.LatencyMs = 0;
+            return;
+        }
+
+        string network = InternetProviderService.PhysicalNetworkKey();
+        using var sem = new SemaphoreSlim(Math.Max(1, Math.Min(4, maxConcurrency)));
+        var tasks = profiles.Select(async p =>
+        {
+            await sem.WaitAsync(ct);
+            int port = AllocateFreeLoopbackPort();
+            Process? proc = null;
+            try
+            {
+                string uri = V2RayLinkParser.BuildSudokuLinkWithPort(p.UuidOrPassword, port);
+                proc = Process.Start(new ProcessStartInfo
+                {
+                    FileName = sudokuExe,
+                    Arguments = $"-link \"{uri}\"",
+                    WorkingDirectory = Path.GetDirectoryName(sudokuExe) ?? "",
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardError = true,
+                    RedirectStandardOutput = true
+                });
+                if (proc == null)
+                {
+                    p.LatencyMs = 0;
+                    return;
+                }
+                await WaitPortReadyAsync(port, proc, ct);
+                if (proc.HasExited)
+                {
+                    p.LatencyMs = 0;
+                    return;
+                }
+                p.LatencyMs = await MeasureHttp204ViaLocalProxyAsync(port, 5600, ct, network);
+            }
+            catch
+            {
+                p.LatencyMs = 0;
+            }
+            finally
+            {
+                if (proc != null)
+                {
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                    proc.Dispose();
+                }
+                sem.Release();
+            }
+        });
+        await Task.WhenAll(tasks);
     }
 
     public static async Task<int> PingServerAsync(ServerProfile profile, int timeoutMs = 5200, CancellationToken ct = default)

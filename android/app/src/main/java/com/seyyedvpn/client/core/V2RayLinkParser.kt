@@ -8,7 +8,7 @@ import java.util.TreeMap
 
 object V2RayLinkParser {
 
-    private val schemes = listOf("vless://", "vmess://", "trojan://", "ss://")
+    private val schemes = listOf("vless://", "vmess://", "trojan://", "ss://", "sudoku://")
 
     data class ParseResult(
         val profiles: List<ServerProfile>,
@@ -61,10 +61,57 @@ object V2RayLinkParser {
                 link.startsWith("vless://", true) -> parseVlessOrTrojan(link, "vless", groupName, subscriptionId)
                 link.startsWith("trojan://", true) -> parseVlessOrTrojan(link, "trojan", groupName, subscriptionId)
                 link.startsWith("ss://", true) -> parseShadowsocks(link, groupName, subscriptionId)
+                link.startsWith("sudoku://", true) -> parseSudoku(link, groupName, subscriptionId)
                 else -> null
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun parseSudoku(link: String, groupName: String, subscriptionId: String): ServerProfile? {
+        var body = link.substring("sudoku://".length).trim()
+        var extRemark = ""
+        val hashIdx = body.indexOf('#')
+        if (hashIdx >= 0) {
+            extRemark = safeUnescape(body.substring(hashIdx + 1))
+            body = body.substring(0, hashIdx).trim()
+        }
+        if (body.isBlank()) return null
+        val json = tryDecodeBase64(body) ?: return null
+        val obj = JSONObject(json)
+        val host = obj.optString("h", "").trim()
+        val port = obj.optInt("p", 0)
+        if (host.isBlank() || port <= 0) return null
+        val rawRemark = extRemark.ifBlank { "Sudoku ($host)" }
+        val (country, cleanName) = CountryDetector.detectAndClean(rawRemark, host)
+        return ServerProfile(
+            protocol = "sudoku",
+            name = cleanName,
+            countryCode = country,
+            address = host,
+            port = port,
+            uuidOrPassword = body,
+            network = "ascii",
+            security = "sudoku",
+            rawUri = link,
+            groupName = groupName,
+            subscriptionId = subscriptionId
+        )
+    }
+
+    fun buildSudokuLinkWithPort(base64Payload: String, localMixedPort: Int): String {
+        val json = tryDecodeBase64(base64Payload) ?: return "sudoku://$base64Payload"
+        return try {
+            val obj = JSONObject(json)
+            obj.put("m", localMixedPort)
+            val b64 = Base64.encodeToString(
+                obj.toString().toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+            )
+            "sudoku://$b64"
+        } catch (_: Exception) {
+            "sudoku://$base64Payload"
         }
     }
 

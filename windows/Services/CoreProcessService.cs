@@ -31,6 +31,7 @@ public partial class CoreProcessService : IDisposable
     public string CoreDir { get; }
     public string SingBoxExePath => Path.Combine(CoreDir, "sing-box.exe");
     public string XrayExePath => StorageService.ResolveAndEnsureXrayBinary();
+    public string SudokuExePath => StorageService.ResolveAndEnsureSudokuBinary();
     public string ActiveConfigPath { get; }
 
     public bool IsRunning => _process is { HasExited: false };
@@ -381,12 +382,24 @@ public partial class CoreProcessService : IDisposable
         int xrayBridgePort = 0;
         int xrayWarpPort = 0;
         string ephemeralXrayCfg = "";
-        bool useXrayDualWarp = warpAccount is { IsValid: true } &&
+        string sudokuBridgeLink = "";
+        bool useSudokuBridge = profile.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase);
+        bool useXrayDualWarp = !useSudokuBridge &&
+                               warpAccount is { IsValid: true } &&
                                settings.WarpMode != WarpRoutingMode.Off &&
                                XrayWinConfigBuilder.IsXrayProtocol(profile) &&
                                File.Exists(XrayExePath);
 
-        if (useXrayDualWarp)
+        if (useSudokuBridge)
+        {
+            if (!File.Exists(SudokuExePath))
+                return (false, "Sudoku core binary (sudoku.exe) is missing.");
+            xrayBridgePort = FindFreeLocalPort(16100, exclude: settings.MixedPort);
+            if (xrayBridgePort == settings.ClashApiPort)
+                xrayBridgePort = FindFreeLocalPort(16200, exclude: settings.ClashApiPort);
+            sudokuBridgeLink = V2RayLinkParser.BuildSudokuLinkWithPort(profile.UuidOrPassword, xrayBridgePort);
+        }
+        else if (useXrayDualWarp)
         {
             xrayBridgePort = FindFreeLocalPort(16100, exclude: settings.MixedPort);
             if (xrayBridgePort == settings.ClashApiPort)
@@ -451,7 +464,40 @@ public partial class CoreProcessService : IDisposable
         var stopBox = new System.Runtime.CompilerServices.StrongBox<bool>(false);
         _activeStopBox = stopBox;
 
-        if (xrayBridgePort > 0 && !string.IsNullOrEmpty(ephemeralXrayCfg))
+        if (xrayBridgePort > 0 && !string.IsNullOrEmpty(sudokuBridgeLink))
+        {
+            var sPsi = new ProcessStartInfo
+            {
+                FileName = SudokuExePath,
+                Arguments = $"-link \"{sudokuBridgeLink}\"",
+                WorkingDirectory = Path.GetDirectoryName(SudokuExePath) ?? CoreDir,
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            var sProc = new Process { StartInfo = sPsi };
+            sProc.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[SUDOKU] " + e.Data); };
+            sProc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[SUDOKU] " + e.Data); };
+            if (!sProc.Start())
+            {
+                SecureWipeFile(ephemeralCfg);
+                return (false, "Failed to start Sudoku core.");
+            }
+            AssignToJob(sProc.Handle);
+            sProc.BeginOutputReadLine();
+            sProc.BeginErrorReadLine();
+            _xrayProcess = sProc;
+            await Task.Delay(320, ct);
+            if (sProc.HasExited)
+            {
+                SecureWipeFile(ephemeralCfg);
+                return (false, $"Sudoku core exited early (code {sProc.ExitCode}).");
+            }
+        }
+        else if (xrayBridgePort > 0 && !string.IsNullOrEmpty(ephemeralXrayCfg))
         {
             var xPsi = new ProcessStartInfo
             {

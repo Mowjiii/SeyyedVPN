@@ -7,7 +7,7 @@ namespace WindRay.Services;
 public static class V2RayLinkParser
 {
     private static readonly string[] SupportedSchemes =
-        ["vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://", "tuic://"];
+        ["vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://", "tuic://", "sudoku://"];
 
     public static (List<ServerProfile> Profiles, List<string> SubscriptionUrls) ParseInput(
         string rawInput,
@@ -91,6 +91,8 @@ public static class V2RayLinkParser
                 return ParseHysteria2(link, groupName, subscriptionId);
             if (link.StartsWith("tuic://", StringComparison.OrdinalIgnoreCase))
                 return ParseTuic(link, groupName, subscriptionId);
+            if (link.StartsWith("sudoku://", StringComparison.OrdinalIgnoreCase))
+                return ParseSudoku(link, groupName, subscriptionId);
         }
         catch
         {
@@ -98,6 +100,60 @@ public static class V2RayLinkParser
         }
 
         return null;
+    }
+
+    private static ServerProfile? ParseSudoku(string link, string groupName, string subscriptionId)
+    {
+        string body = link["sudoku://".Length..].Trim();
+        string externalRemark = "";
+        int hashIdx = body.IndexOf('#');
+        if (hashIdx >= 0)
+        {
+            externalRemark = SafeUnescape(body[(hashIdx + 1)..]);
+            body = body[..hashIdx].Trim();
+        }
+        if (string.IsNullOrWhiteSpace(body)) return null;
+
+        string? json = TryDecodeBase64(body);
+        if (string.IsNullOrWhiteSpace(json)) return null;
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        string host = root.TryGetProperty("h", out var hEl) ? (hEl.GetString() ?? "").Trim() : "";
+        int port = root.TryGetProperty("p", out var pEl) && pEl.TryGetInt32(out int pVal) ? pVal : 0;
+        if (string.IsNullOrWhiteSpace(host) || port <= 0) return null;
+
+        string rawRemark = !string.IsNullOrWhiteSpace(externalRemark) ? externalRemark : $"Sudoku ({host})";
+        var (country, cleanName) = CountryDetector.DetectAndClean(rawRemark, host);
+        return new ServerProfile
+        {
+            Protocol = "sudoku",
+            Name = cleanName,
+            CountryCode = country,
+            Address = host,
+            Port = port,
+            UuidOrPassword = body,
+            Network = "ascii",
+            Security = "sudoku",
+            RawUri = link,
+            GroupName = groupName,
+            SubscriptionId = subscriptionId
+        };
+    }
+
+    public static string BuildSudokuLinkWithPort(string base64Payload, int localMixedPort)
+    {
+        string? json = TryDecodeBase64(base64Payload);
+        if (string.IsNullOrWhiteSpace(json))
+            return $"sudoku://{base64Payload}";
+        var node = System.Text.Json.Nodes.JsonNode.Parse(json)?.AsObject();
+        if (node == null)
+            return $"sudoku://{base64Payload}";
+        node["m"] = localMixedPort;
+        string raw = node.ToJsonString();
+        string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(raw))
+            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+        return $"sudoku://{b64}";
     }
 
     private static ServerProfile? ParseVmess(string link, string groupName, string subscriptionId)

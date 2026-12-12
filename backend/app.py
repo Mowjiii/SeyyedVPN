@@ -500,7 +500,7 @@ def decode_sub_links(body: str) -> list[str]:
             text = base64.b64decode(s).decode("utf-8", "ignore")
         except Exception:
             return []
-    schemes = ("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://")
+    schemes = ("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://", "sudoku://")
     return [line.strip() for line in text.splitlines() if line.strip().lower().startswith(schemes)]
 
 pg = PasarGuardClient()

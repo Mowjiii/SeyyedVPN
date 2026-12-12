@@ -517,6 +517,17 @@ class SeyyedVpnService : VpnService() {
 
             fun startCoreInstance(cfgJson: String): Pair<ParcelFileDescriptor, CoreController> {
                 stopCoreAndInterfaceOnly()
+                if (profile.protocol.equals("sudoku", ignoreCase = true)) {
+                    val bin = java.io.File(applicationInfo.nativeLibraryDir, "libsudoku.so")
+                    if (!bin.exists()) {
+                        throw IllegalStateException("Sudoku core binary (libsudoku.so) not found on this device architecture")
+                    }
+                    val suUri = com.seyyedvpn.client.core.V2RayLinkParser.buildSudokuLinkWithPort(profile.uuidOrPassword, 10818)
+                    val pb = ProcessBuilder(bin.absolutePath, "-link", suUri).redirectErrorStream(true)
+                    sudokuProcess = pb.start()
+                    Thread.sleep(280)
+                    VpnStateBus.appendLog("[SUDOKU] Local bridge started on 127.0.0.1:10818")
+                }
                 val fd = establishTunFd()
                 vpnInterface = fd
 
@@ -1219,10 +1230,21 @@ class SeyyedVpnService : VpnService() {
         stopSelf()
     }
 
+    @Volatile
+    private var sudokuProcess: Process? = null
+
     private fun stopCoreAndInterfaceOnly() {
         statsJob?.cancel()
         statsJob = null
         try { UsageAnalyticsManager.flushNow(this) } catch (_: Exception) {}
+
+        val su = sudokuProcess
+        sudokuProcess = null
+        try {
+            su?.destroy()
+            su?.destroyForcibly()
+        } catch (_: Exception) {
+        }
 
         val ctrl = coreController
         coreController = null
