@@ -943,7 +943,7 @@ object ResilientDnsHttps {
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
     const val CURRENT_VERSION_CODE = 382
-    const val CURRENT_VERSION_NAME = "3.8.2"
+    const val CURRENT_VERSION_NAME = "3.8.3"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -2235,23 +2235,27 @@ object NetworkTester {
     private val speedTestMutex = Mutex()
     private var sharedSpeedCtrl: CoreController? = null
 
+    private fun createFreshSpeedController(): CoreController {
+        val cb = object : CoreCallbackHandler {
+            override fun startup(): Long = 0L
+            override fun shutdown(): Long = 0L
+            override fun onEmitStatus(code: Long, msg: String?): Long = 0L
+        }
+        return Libv2ray.newCoreController(cb)
+    }
+
     private fun getOrCreateSpeedController(): CoreController {
         var ctrl = sharedSpeedCtrl
         if (ctrl == null) {
-            val cb = object : CoreCallbackHandler {
-                override fun startup(): Long = 0L
-                override fun shutdown(): Long = 0L
-                override fun onEmitStatus(code: Long, msg: String?): Long = 0L
-            }
-            ctrl = Libv2ray.newCoreController(cb)
+            ctrl = createFreshSpeedController()
             sharedSpeedCtrl = ctrl
         }
-        return ctrl!!
+        return ctrl
     }
 
     /**
      * Measures TRUE V2Ray 1-RTT tunnel HTTP 204 latency (Real Delay matching v2rayN!)
-     * using a single shared batch multi-inbound CoreController + warm persistent keep-alive tunnel probes.
+     * using a fresh batch multi-inbound CoreController + immediate per-server streaming probes.
      */
     suspend fun pingAll(
         profiles: List<ServerProfile>,
@@ -2285,64 +2289,47 @@ object NetworkTester {
                 if (valid.isEmpty()) return@withContext
 
                 val items = valid.map { it to allocateFreePort() }
-                val ctrl = getOrCreateSpeedController()
+                // Always use a fresh CoreController per batch — reusing a stopped CoreController in
+                // AndroidLibXrayLite can fail silently on the 2nd+ startLoop() call!
+                val ctrl = createFreshSpeedController()
                 var startedBatch = false
 
                 try {
-                    try {
-                        if (ctrl.isRunning) ctrl.stopLoop()
-                    } catch (_: Exception) {}
-
                     val batchCfg = XrayConfigBuilder.buildBatchPingConfig(items)
                     ctrl.startLoop(batchCfg, 0)
-                    startedBatch = ctrl.isRunning && waitForLocalPort(items[0].second, 1100L)
+                    startedBatch = ctrl.isRunning && waitForLocalPort(items[0].second, 2500L)
 
                     if (startedBatch) {
-                        // Warm up connections in parallel, then sample the same references with less contention.
+                        // Stream each server's ping immediately as soon as it finishes
+                        // (never block working servers behind dead IPv6 timeouts!)
                         val network = physicalNetworkKey()
-                        val warmSessions = ConcurrentLinkedQueue<WarmSslTunnelSession>()
-                        try {
-                            coroutineScope {
-                                val warmSem = Semaphore(6)
-                                items.map { (profile, port) ->
-                                    async(Dispatchers.IO) {
-                                        warmSem.withPermit {
-                                            val session = openWarmSslTunnelSession(profile, port, 5600, network)
-                                            if (session != null) {
-                                                warmSessions.add(session)
-                                            } else {
-                                                profile.latencyMs = 0
-                                                withContext(Dispatchers.Main) { onEachDone(profile) }
-                                            }
-                                        }
-                                    }
-                                }.awaitAll()
-                            }
-
-                            coroutineScope {
-                                val probeSem = Semaphore(2)
-                                warmSessions.map { session ->
-                                    async(Dispatchers.IO) {
-                                        probeSem.withPermit {
+                        coroutineScope {
+                            val sem = Semaphore(6)
+                            items.map { (profile, port) ->
+                                async(Dispatchers.IO) {
+                                    sem.withPermit {
+                                        val session = openWarmSslTunnelSession(profile, port, 3800, network)
+                                        if (session != null) {
                                             try {
-                                                val rtts = probeRttsOnOpenSession(session, sampleCount = 3)
-                                                session.profile.latencyMs = rtts.minOrNull() ?: session.warmMs
-                                                withContext(Dispatchers.Main) { onEachDone(session.profile) }
+                                                val rtts = probeRttsOnOpenSession(session, sampleCount = 2)
+                                                profile.latencyMs = rtts.minOrNull() ?: session.warmMs
                                             } finally {
                                                 session.close()
                                             }
+                                        } else {
+                                            profile.latencyMs = 0
                                         }
+                                        withContext(Dispatchers.Main) { onEachDone(profile) }
                                     }
-                                }.awaitAll()
-                            }
-                        } finally {
-                            warmSessions.forEach { it.close() }
+                                }
+                            }.awaitAll()
                         }
                     } else {
                         // Graceful per-profile fallback if one external link had invalid syntax in batch
                         for (p in valid) {
                             coroutineContext.ensureActive()
-                            p.latencyMs = measureSingleProfileFallbackLocked(ctrl, p)
+                            val singleCtrl = createFreshSpeedController()
+                            p.latencyMs = measureSingleProfileFallbackLocked(singleCtrl, p)
                             withContext(Dispatchers.Main) { onEachDone(p) }
                         }
                     }
@@ -2350,6 +2337,12 @@ object NetworkTester {
                     try {
                         if (ctrl.isRunning) ctrl.stopLoop()
                     } catch (_: Exception) {}
+                    for (p in valid) {
+                        if (p.latencyMs == -2) {
+                            p.latencyMs = 0
+                            withContext(Dispatchers.Main) { onEachDone(p) }
+                        }
+                    }
                 }
             }
         }
@@ -2362,7 +2355,20 @@ object NetworkTester {
                     profile.latencyMs = 0
                     return@withContext 0
                 }
-                val ctrl = getOrCreateSpeedController()
+                if (profile.protocol.equals("sudoku", ignoreCase = true)) {
+                    val ms = try {
+                        val t0 = SystemClock.elapsedRealtime()
+                        Socket().use { sock ->
+                            sock.connect(InetSocketAddress(profile.address.trim(), profile.port), 3000)
+                        }
+                        maxOf(1, (SystemClock.elapsedRealtime() - t0).toInt())
+                    } catch (_: Exception) {
+                        0
+                    }
+                    profile.latencyMs = ms
+                    return@withContext ms
+                }
+                val ctrl = createFreshSpeedController()
                 val ms = measureSingleProfileFallbackLocked(ctrl, profile)
                 profile.latencyMs = ms
                 ms
