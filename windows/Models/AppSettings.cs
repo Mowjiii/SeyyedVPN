@@ -21,8 +21,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 374;
-    public const string CurrentVersionName = "3.7.4";
+    public const int CurrentVersionCode = 375;
+    public const string CurrentVersionName = "3.7.5";
 
     private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static readonly Lazy<string> CachedMachineGuid = new(ReadWindowsMachineGuid);

@@ -186,41 +186,36 @@ public sealed class RadarActiveLinkDto
 {
     [JsonPropertyName("server_key")] public string ServerKey { get; set; } = "";
     [JsonPropertyName("country_code")] public string CountryCode { get; set; } = "";
-    [JsonPropertyName("country_name_fa")] public string CountryNameFa { get; set; } = "";
-    [JsonPropertyName("country_name_en")] public string CountryNameEn { get; set; } = "";
-    [JsonPropertyName("route_type")] public string RouteType { get; set; } = "";
+    [JsonPropertyName("name_fa")] public string NameFa { get; set; } = "";
+    [JsonPropertyName("name_en")] public string NameEn { get; set; } = "";
     [JsonPropertyName("online_count")] public int OnlineCount { get; set; }
-    [JsonPropertyName("ok_count")] public int OkCount { get; set; }
-    [JsonPropertyName("total_count")] public int TotalCount { get; set; }
     [JsonPropertyName("success_rate")] public double SuccessRate { get; set; }
-    [JsonPropertyName("last_seen_at")] public string LastSeenAt { get; set; } = "";
+    [JsonPropertyName("avg_ms")] public int AvgMs { get; set; }
 }
 
 public sealed class RadarIspCardDto
 {
     [JsonPropertyName("isp_id")] public string IspId { get; set; } = "";
-    [JsonPropertyName("isp_name_fa")] public string IspNameFa { get; set; } = "";
-    [JsonPropertyName("isp_name_en")] public string IspNameEn { get; set; } = "";
+    [JsonPropertyName("name_fa")] public string NameFa { get; set; } = "";
+    [JsonPropertyName("name_en")] public string NameEn { get; set; } = "";
     [JsonPropertyName("online_count")] public int OnlineCount { get; set; }
-    [JsonPropertyName("verdict_fa")] public string VerdictFa { get; set; } = "";
-    [JsonPropertyName("verdict_en")] public string VerdictEn { get; set; } = "";
-    [JsonPropertyName("verdict_level")] public string VerdictLevel { get; set; } = "unknown";
-    [JsonPropertyName("is_current")] public bool IsCurrent { get; set; }
-    [JsonPropertyName("routes")] public List<RadarRouteStatDto> Routes { get; set; } = [];
     [JsonPropertyName("active_links")] public List<RadarActiveLinkDto> ActiveLinks { get; set; } = [];
 }
 
 public sealed class RouteRadarResponseDto
 {
     [JsonPropertyName("ok")] public bool Ok { get; set; }
-    [JsonPropertyName("window_minutes")] public int WindowMinutes { get; set; } = 15;
-    [JsonPropertyName("isp_id")] public string IspId { get; set; } = "";
-    [JsonPropertyName("isp_name_fa")] public string IspNameFa { get; set; } = "";
-    [JsonPropertyName("isp_name_en")] public string IspNameEn { get; set; } = "";
+    [JsonPropertyName("user_isp_id")] public string UserIspId { get; set; } = "";
     [JsonPropertyName("verdict_fa")] public string VerdictFa { get; set; } = "";
     [JsonPropertyName("verdict_en")] public string VerdictEn { get; set; } = "";
-    [JsonPropertyName("verdict_level")] public string VerdictLevel { get; set; } = "unknown";
-    [JsonPropertyName("isps")] public List<RadarIspCardDto> Isps { get; set; } = [];
+    [JsonPropertyName("total_online")] public int TotalOnline { get; set; }
+    [JsonPropertyName("top_isp_id")] public string TopIspId { get; set; } = "";
+    [JsonPropertyName("top_isp_fa")] public string TopIspFa { get; set; } = "";
+    [JsonPropertyName("top_isp_en")] public string TopIspEn { get; set; } = "";
+    [JsonPropertyName("top_isp_online")] public int TopIspOnline { get; set; }
+    [JsonPropertyName("top_isp_share_pct")] public double TopIspSharePct { get; set; }
+    [JsonPropertyName("user_isp")] public RadarIspCardDto? UserIsp { get; set; }
+    [JsonPropertyName("other_isps")] public List<RadarIspCardDto> OtherIsps { get; set; } = [];
 }
 
 public class UpdateCheckDto

@@ -12740,221 +12740,176 @@ class MainActivity : Activity() {
         })
         heroCard.addView(topRow)
 
-        // Network Verdict + Online Count
+        // Live Leader Banner + Total Online Count
         val verdictText = if (isFa) data.verdictFa else data.verdictEn
-        val (vBg, vBd, vFg) = statusColors(cur?.status ?: "insufficient")
+        val hasOnline = data.totalOnline > 0
         val verdictBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = makeRoundedBox(vBg, vBd, 12f)
+            background = makeRoundedBox(
+                if (hasOnline) "#1E818CF8" else "#1A38BDF8",
+                if (hasOnline) "#55818CF8" else "#4438BDF8",
+                12f
+            )
             setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(12f)
+                bottomMargin = dp(10f)
             }
         }
-        verdictBox.addView(makeLabel(verdictText, 11.8f, vFg, bold = true).apply {
+        verdictBox.addView(makeLabel(
+            if (hasOnline) "🏆 $verdictText" else verdictText,
+            11.5f,
+            if (hasOnline) "#C4B5FD" else "#38BDF8",
+            bold = true
+        ).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        if (cur != null) {
-            val onlineStr = if (isFa) {
-                "${com.seyyedvpn.client.model.UiDigitLocalizer.digits(cur.onlineCount.toString())} متصل"
-            } else {
-                "${cur.onlineCount} online"
-            }
-            verdictBox.addView(makeLabel(onlineStr, 10.5f, "#FFFFFF", bold = true).apply {
-                background = makeRoundedBox("#30000000", "#33FFFFFF", 8f)
-                setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(8f)
-                }
-            })
+        val totalOnlineStr = if (isFa) {
+            "● ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(data.totalOnline.toString())} آنلاین"
+        } else {
+            "● ${data.totalOnline} live"
         }
+        verdictBox.addView(makeLabel(totalOnlineStr, 10.4f, "#34D399", bold = true).apply {
+            background = makeRoundedBox("#2210B981", "#5510B981", 8f)
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(8f)
+            }
+        })
         heroCard.addView(verdictBox)
 
-        if (cur != null) {
-            // 3 Connection Routes Section
-            heroCard.addView(makeLabel(
-                if (isFa) "مسیرهای آزمایش‌شده روی ${cur.nameFa}" else "Tested routes on ${cur.nameEn}",
-                12f, txtSecondary, bold = true
-            ).apply { setPadding(0, 0, 0, dp(6f)) })
-
-            for (rt in cur.routes) {
-                val rRow = LinearLayout(this).apply {
+        fun addLiveLinkRows(container: LinearLayout, isp: com.seyyedvpn.client.core.RadarIspCard) {
+            val activeLinks = isp.activeLinks
+                .filter { it.onlineCount > 0 }
+                .sortedByDescending { it.onlineCount }
+            if (activeLinks.isEmpty()) {
+                container.addView(makeLabel(
+                    if (isp.onlineCount > 0) {
+                        if (isFa) "کاربران روی این اپراتور آنلاین هستند." else "Users are online on this ISP."
+                    } else {
+                        if (isFa) "فعلاً لینک متصلی روی این اپراتور ثبت نشده است." else "No connected links on this ISP yet."
+                    },
+                    10.5f, txtMuted
+                ).apply { setPadding(dp(4f), dp(4f), dp(4f), dp(4f)) })
+                return
+            }
+            for ((idx, lk) in activeLinks.withIndex()) {
+                val isTop = idx == 0
+                val lRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = makeRoundedBox(
-                        if (rt.recommended) "#1A10B981" else (if (settings.isLightTheme) "#F1F5F9" else "#0F162A"),
-                        if (rt.recommended) "#6610B981" else borderCol,
+                        if (settings.isLightTheme) "#F8FAFC" else "#0F162A",
+                        if (isTop) "#66F59E0B" else borderCol,
                         12f
                     )
-                    setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+                    setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(6f)
+                        bottomMargin = dp(5f)
                     }
                 }
-                val rCol = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
-                }
-                val rHead = if (rt.recommended) {
-                    (if (isFa) "★ ${rt.titleFa} (پیشنهادی)" else "★ ${rt.titleEn} (Best)")
-                } else {
-                    if (isFa) rt.titleFa else rt.titleEn
-                }
-                rCol.addView(makeLabel(rHead, 12.2f, if (rt.recommended) "#34D399" else txtPrimary, bold = true))
-
-                val statsMsg = if (rt.totalCount == 0) {
-                    if (isFa) "هنوز داده کافی نیست" else "Not enough data yet"
-                } else {
-                    val base = if (isFa) {
-                        com.seyyedvpn.client.model.UiDigitLocalizer.digits("${rt.okCount} موفق از ${rt.totalCount} تست (${rt.uniqueDevices} دستگاه)")
-                    } else {
-                        "${rt.okCount} ok / ${rt.totalCount} tests (${rt.uniqueDevices} devices)"
+                lRow.addView(makeLabel(
+                    com.seyyedvpn.client.model.UiDigitLocalizer.digits("#${idx + 1}"),
+                    10f,
+                    if (isTop) "#FBBF24" else "#A5B4FC",
+                    bold = true
+                ).apply {
+                    background = makeRoundedBox(if (isTop) "#2AF59E0B" else "#1F818CF8", if (isTop) "#66F59E0B" else "#44818CF8", 7f)
+                    setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(7f)
                     }
-                    val ago = if (isFa) rt.lastOkFa else rt.lastOkEn
-                    val extra = if (rt.lastOkAt > 0L) (if (isFa) " • آخرین موفق: $ago" else " • Last ok: $ago") else ""
-                    val confTag = if (!rt.sufficient) (if (isFa) " • داده محدود" else " • low sample") else ""
-                    base + extra + confTag
-                }
-                rCol.addView(makeLabel(statsMsg, 10f, txtMuted).apply {
-                    setPadding(0, dp(2f), 0, 0)
                 })
-                rRow.addView(rCol)
-
-                val tryLabel = if (rt.totalCount == 0) {
-                    if (isFa) "تست و ثبت" else "Test & Log"
-                } else {
-                    if (isFa) "با اشتراک من امتحان کن" else "Try Route"
+                lRow.addView(CountryFlagView(this).apply {
+                    countryCode = lk.countryCode
+                    layoutParams = LinearLayout.LayoutParams(dp(28f), dp(19f)).apply { marginEnd = dp(8f) }
+                })
+                lRow.addView(makeLabel(if (isFa) lk.nameFa else lk.nameEn, 12f, txtPrimary, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
+                })
+                val onPart = if (isFa) {
+                    com.seyyedvpn.client.model.UiDigitLocalizer.digits("${lk.onlineCount} متصل")
+                } else "${lk.onlineCount} online"
+                lRow.addView(makeLabel(onPart, 10.2f, "#34D399", bold = true).apply {
+                    background = makeRoundedBox("#1F10B981", "#4D10B981", 8f)
+                    setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(6f)
+                    }
+                })
+                val connBtn = makeLabel(if (isFa) "اتصال" else "Connect", 10.2f, "#C7D2FE", bold = true).apply {
+                    background = makeRoundedBox("#24818CF8", "#55818CF8", 8f)
+                    setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                    setOnClickListener {
+                        tryRouteOrLinkWithSubscription("ipv4_direct", targetServerKey = lk.serverKey)
+                    }
                 }
-                val tryBtn = makeLabel(tryLabel, 10.2f, "#FFFFFF", bold = true).apply {
-                    gravity = Gravity.CENTER
-                    background = makeAccentGradient(9f)
-                    setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
-                    setOnClickListener { tryRouteOrLinkWithSubscription(rt.routeKey, targetServerKey = null) }
-                }
-                rRow.addView(tryBtn)
-                heroCard.addView(rRow)
+                lRow.addView(connBtn)
+                container.addView(lRow)
             }
+        }
 
-            // Active Connected Links on User's ISP
+        if (cur != null) {
             heroCard.addView(makeLabel(
-                if (isFa) "لینک‌های متصل و فعال روی ${cur.nameFa}" else "Active connected servers on ${cur.nameEn}",
-                12f, txtSecondary, bold = true
-            ).apply { setPadding(0, dp(6f), 0, dp(6f)) })
-
-            if (cur.activeLinks.isEmpty()) {
-                heroCard.addView(makeLabel(
-                    if (isFa) "هم‌اکنون لینک متصلی روی این اپراتور گزارش نشده است؛ با اتصال به یک سرور به لیست کمک کنید." else "No active server reports on this ISP yet.",
-                    10.5f, txtMuted
-                ).apply { setPadding(dp(4f), dp(4f), dp(4f), dp(4f)) })
-            } else {
-                for (lk in cur.activeLinks) {
-                    val lRow = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        background = makeRoundedBox(if (settings.isLightTheme) "#F8FAFC" else "#0F162A", borderCol, 12f)
-                        setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            bottomMargin = dp(5f)
-                        }
-                    }
-                    lRow.addView(CountryFlagView(this).apply {
-                        countryCode = lk.countryCode
-                        layoutParams = LinearLayout.LayoutParams(dp(30f), dp(20f)).apply { marginEnd = dp(9f) }
-                    })
-                    val lCol = LinearLayout(this).apply {
-                        orientation = LinearLayout.VERTICAL
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
-                    }
-                    lCol.addView(makeLabel(if (isFa) lk.nameFa else lk.nameEn, 12f, txtPrimary, bold = true))
-                    val onPart = if (isFa) {
-                        com.seyyedvpn.client.model.UiDigitLocalizer.digits("${lk.onlineCount} متصل")
-                    } else "${lk.onlineCount} connected"
-                    val pctPart = if (lk.successRate > 0) " • ${com.seyyedvpn.client.model.UiDigitLocalizer.digits("${lk.successRate.toInt()}%")}" else ""
-                    val msPart = if (lk.avgMs > 0) " • \u200E${com.seyyedvpn.client.model.UiDigitLocalizer.digits("${lk.avgMs} ms")}" else ""
-                    lCol.addView(makeLabel(onPart + pctPart + msPart, 10f, "#34D399", bold = true))
-                    lRow.addView(lCol)
-
-                    val connBtn = makeLabel(if (isFa) "امتحان کن" else "Try", 10.2f, "#C7D2FE", bold = true).apply {
-                        background = makeRoundedBox("#24818CF8", "#55818CF8", 8f)
-                        setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
-                        setOnClickListener {
-                            val prefRoute = cur.recommendedRouteKey.ifBlank { "ipv4_direct" }
-                            tryRouteOrLinkWithSubscription(prefRoute, targetServerKey = lk.serverKey)
-                        }
-                    }
-                    lRow.addView(connBtn)
-                    heroCard.addView(lRow)
-                }
-            }
+                if (isFa) "لینک‌های متصل روی ${cur.nameFa} (بر اساس بیشترین اتصال)" else "Top connected links on ${cur.nameEn}",
+                11.6f, txtSecondary, bold = true
+            ).apply { setPadding(0, dp(2f), 0, dp(6f)) })
+            addLiveLinkRows(heroCard, cur)
         }
         host.addView(heroCard)
 
-        // === SECTION 2: OTHER ISPS COMPARISON ===
-        host.addView(makeLabel(
-            if (isFa) "بررسی بقیه اپراتورهای کشور" else "Other Internet Providers Status",
-            13.5f, txtPrimary, bold = true
-        ).apply { setPadding(dp(2f), dp(2f), dp(2f), dp(8f)) })
+        // === SECTION 2: OTHER ACTIVE ISPS ===
+        val activeOthers = data.otherIsps
+            .filter { it.onlineCount > 0 || it.activeLinks.any { l -> l.onlineCount > 0 } }
+            .sortedByDescending { it.onlineCount }
+        if (activeOthers.isNotEmpty()) {
+            host.addView(makeLabel(
+                if (isFa) "اتصال‌های زنده بقیه اپراتورها" else "Live Connections on Other ISPs",
+                13.2f, txtPrimary, bold = true
+            ).apply { setPadding(dp(2f), dp(2f), dp(2f), dp(8f)) })
 
-        for (isp in data.otherIsps) {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = makeRoundedBox(bgCard, borderCol, 15f)
-                setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8f)
+            for (isp in activeOthers) {
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeRoundedBox(bgCard, borderCol, 15f)
+                    setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8f)
+                    }
                 }
-            }
-            val hdr = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val bmp = loadIspAssetBitmap(isp.ispId)
-            if (bmp != null) {
-                hdr.addView(ImageView(this).apply {
-                    setImageBitmap(bmp)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    background = makeRoundedBox("#FFFFFF", "#22FFFFFF", 5f)
-                    setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
-                    layoutParams = LinearLayout.LayoutParams(dp(36f), dp(20f)).apply { marginEnd = dp(8f) }
+                val hdr = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(8f)
+                    }
+                }
+                val bmp = loadIspAssetBitmap(isp.ispId)
+                if (bmp != null) {
+                    hdr.addView(ImageView(this).apply {
+                        setImageBitmap(bmp)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        background = makeRoundedBox("#FFFFFF", "#22FFFFFF", 5f)
+                        setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
+                        layoutParams = LinearLayout.LayoutParams(dp(36f), dp(20f)).apply { marginEnd = dp(8f) }
+                    })
+                }
+                hdr.addView(makeLabel(if (isFa) isp.nameFa else isp.nameEn, 12.6f, txtPrimary, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
-            }
-            hdr.addView(makeLabel(if (isFa) isp.nameFa else isp.nameEn, 12.5f, txtPrimary, bold = true).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            val (_, sBd, sFg) = statusColors(isp.status)
-            val badgeTxt = if (isFa) {
-                "${isp.statusFa} • ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(isp.onlineCount.toString())} متصل"
-            } else {
-                "${isp.statusEn} • ${isp.onlineCount} online"
-            }
-            hdr.addView(makeLabel(badgeTxt, 10f, sFg, bold = true).apply {
-                background = makeRoundedBox("#18000000", sBd, 8f)
-                setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
-            })
-            card.addView(hdr)
-
-            val details = ArrayList<String>()
-            if (isp.recommendedRouteFa.isNotBlank()) {
-                details.add(if (isFa) "مسیر برتر: ${isp.recommendedRouteFa}" else "Best route: ${isp.recommendedRouteEn}")
-            }
-            if (isp.activeLinks.isNotEmpty()) {
-                val topLinks = isp.activeLinks.take(3).joinToString(" • ") { l ->
-                    val nm = if (isFa) l.nameFa else l.nameEn
-                    if (l.onlineCount > 0) {
-                        "$nm (${com.seyyedvpn.client.model.UiDigitLocalizer.digits(l.onlineCount.toString())})"
-                    } else nm
+                val badgeTxt = if (isFa) {
+                    "● ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(isp.onlineCount.toString())} متصل"
+                } else {
+                    "● ${isp.onlineCount} online"
                 }
-                details.add((if (isFa) "لینک‌های فعال: " else "Active: ") + topLinks)
+                hdr.addView(makeLabel(badgeTxt, 10.2f, "#34D399", bold = true).apply {
+                    background = makeRoundedBox("#1F10B981", "#5510B981", 8f)
+                    setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+                })
+                card.addView(hdr)
+                addLiveLinkRows(card, isp)
+                host.addView(card)
             }
-            if (details.isEmpty()) {
-                details.add(if (isFa) "هنوز اتصال یا تستی روی این اپراتور ثبت نشده است." else "No active reports on this ISP yet.")
-            }
-            card.addView(makeLabel(details.joinToString("\n"), 10.2f, txtSecondary).apply {
-                setLineSpacing(dpF(2.5f), 1f)
-                setPadding(0, dp(6f), 0, 0)
-            })
-            host.addView(card)
         }
     }
 

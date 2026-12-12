@@ -3561,6 +3561,23 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
         if skey and skey in srv_by_key:
             isp_srv_online.setdefault(iid, {})[skey] = isp_srv_online.get(iid, {}).get(skey, 0) + cnt
 
+    # Also include recently active devices from heartbeats (even older app versions) mapped by last_ip
+    dev_isp_counts: dict[str, int] = {}
+    try:
+        recent_devs = db.execute(
+            "SELECT last_ip FROM devices WHERE last_seen_at >= ? AND last_ip IS NOT NULL AND last_ip != ''",
+            (now - 240,),
+        ).fetchall()
+        for dr in recent_devs:
+            di = _resolve_isp_for_ip_sync(dr["last_ip"] or "")
+            if di and di in catalog:
+                dev_isp_counts[di] = dev_isp_counts.get(di, 0) + 1
+    except Exception:
+        pass
+    for di, dcnt in dev_isp_counts.items():
+        if dcnt > isp_online.get(di, 0):
+            isp_online[di] = dcnt
+
     # Deduplicated route radar stats over window
     radar_rows = db.execute(
         """SELECT isp_id, route_key,
@@ -3747,51 +3764,30 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
     user_card = cards.get(clean_user_isp)
     others = [c for iid, c in cards.items() if iid != clean_user_isp]
     others.sort(key=lambda c: (
-        0 if c["status"] in ("stable", "fair") else (1 if c["status"] in ("unstable", "outage") else (2 if c["online_count"] > 0 or c["total_tests"] > 0 else 3)),
-        -c["score"],
         -c["online_count"],
+        -sum(l["online_count"] for l in c["active_links"]),
+        -len(c["active_links"]),
         c["name_fa"],
     ))
 
-    better_isps = [c for c in others if c["status"] in ("stable", "fair") and (not user_card or c["score"] > user_card["score"] + 5.0)]
-    if user_card:
-        u_fa = user_card["name_fa"]
-        u_en = user_card["name_en"]
-        ust = user_card["status"]
-        if ust == "stable":
-            rec_fa = f" — مسیر پیشنهادی: {user_card['recommended_route_fa']}" if user_card["recommended_route_fa"] else ""
-            rec_en = f" — Best route: {user_card['recommended_route_en']}" if user_card["recommended_route_en"] else ""
-            verdict_fa = f"{u_fa} الان پایدار است{rec_fa}"
-            verdict_en = f"{u_en} is currently stable{rec_en}"
-        elif ust in ("unstable", "outage", "fair"):
-            state_w_fa = "اختلال دارد" if ust == "outage" else ("ناپایدار است" if ust == "unstable" else "نسبتاً ناپایدار است")
-            state_w_en = "is experiencing outage" if ust == "outage" else ("is unstable right now" if ust == "unstable" else "is moderate")
-            if better_isps:
-                top_names_fa = " و ".join(b["name_fa"] for b in better_isps[:2])
-                top_names_en = " & ".join(b["name_en"] for b in better_isps[:2])
-                verdict_fa = f"{u_fa} الان {state_w_fa} • {top_names_fa} پایدارتر است"
-                verdict_en = f"{u_en} {state_w_en} • {top_names_en} looks more stable"
-            elif user_card["recommended_route_fa"]:
-                verdict_fa = f"{u_fa} {state_w_fa} • مسیر جایگزین پیشنهادی: {user_card['recommended_route_fa']}"
-                verdict_en = f"{u_en} {state_w_en} • Try: {user_card['recommended_route_en']}"
-            else:
-                verdict_fa = f"{u_fa} الان {state_w_fa}"
-                verdict_en = f"{u_en} {state_w_en}"
-        else:
-            if better_isps:
-                top_names_fa = " و ".join(b["name_fa"] for b in better_isps[:2])
-                top_names_en = " & ".join(b["name_en"] for b in better_isps[:2])
-                verdict_fa = f"هنوز داده کافی برای {u_fa} ثبت نشده • {top_names_fa} الان پایدار است"
-                verdict_en = f"Not enough data for {u_en} yet • {top_names_en} is stable right now"
-            else:
-                verdict_fa = f"هنوز داده کافی برای {u_fa} ثبت نشده — می‌توانید یک تست ثبت کنید"
-                verdict_en = f"Not enough data for {u_en} yet — run a test to contribute"
-    else:
-        verdict_fa = "وضعیت زنده اتصال اپراتورهای کشور"
-        verdict_en = "Live ISP connection status overview"
-
     total_online = sum(c["online_count"] for c in cards.values())
     total_tests = sum(c["total_tests"] for c in cards.values())
+
+    all_sorted = sorted(cards.values(), key=lambda c: (-c["online_count"], c["name_fa"]))
+    top_isp = all_sorted[0] if all_sorted and all_sorted[0]["online_count"] > 0 else None
+    top_isp_id = top_isp["isp_id"] if top_isp else ""
+    top_isp_fa = top_isp["name_fa"] if top_isp else ""
+    top_isp_en = top_isp["name_en"] if top_isp else ""
+    top_isp_online = top_isp["online_count"] if top_isp else 0
+    top_isp_share_pct = round((top_isp_online * 100.0) / total_online, 1) if total_online > 0 and top_isp_online > 0 else 0.0
+
+    if top_isp is not None:
+        verdict_fa = f"بیشترین اتصال زنده الان روی «{top_isp_fa}» است ({top_isp_online} از {total_online} متصل)"
+        verdict_en = f"Most live connections right now: {top_isp_en} ({top_isp_online} of {total_online} online)"
+    else:
+        verdict_fa = "در حال حاضر اتصال زنده‌ای ثبت نشده است"
+        verdict_en = "No active connections reported right now"
+
     return {
         "ok": True,
         "window": win_norm,
@@ -3801,6 +3797,11 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
         "verdict_en": verdict_en,
         "total_online": total_online,
         "total_tests": total_tests,
+        "top_isp_id": top_isp_id,
+        "top_isp_fa": top_isp_fa,
+        "top_isp_en": top_isp_en,
+        "top_isp_online": top_isp_online,
+        "top_isp_share_pct": top_isp_share_pct,
         "user_isp": user_card,
         "other_isps": others,
     }
