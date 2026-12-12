@@ -171,47 +171,33 @@ public static class PingService
                 return;
             }
 
-            // Warm up connections in parallel, then sample the same references with less contention.
+            // Stream each server's ping immediately as soon as it completes (never block working servers behind dead IPv6 timeouts!)
             string network = InternetProviderService.PhysicalNetworkKey();
-            var warmSessions = new ConcurrentBag<WarmHttp204Session>();
-            try
+            using var sem = new SemaphoreSlim(Math.Max(1, Math.Min(6, maxConcurrency)));
+            await Task.WhenAll(items.Select(async item =>
             {
-                using var warmSem = new SemaphoreSlim(Math.Max(1, Math.Min(6, maxConcurrency)));
-                await Task.WhenAll(items.Select(async item =>
+                await sem.WaitAsync(ct);
+                try
                 {
-                    await warmSem.WaitAsync(ct);
-                    try
+                    using var session = await OpenWarmHttp204SessionAsync(item.Profile, item.Port, 3800, ct, network);
+                    if (session != null)
                     {
-                        var session = await OpenWarmHttp204SessionAsync(item.Profile, item.Port, 5600, ct, network);
-                        if (session != null)
-                            warmSessions.Add(session);
+                        item.Profile.LatencyMs = await MeasureRttOnWarmSessionAsync(session, ct);
                     }
-                    finally
+                    else
                     {
-                        warmSem.Release();
+                        item.Profile.LatencyMs = 0;
                     }
-                }));
-
-                using var probeSem = new SemaphoreSlim(2);
-                await Task.WhenAll(warmSessions.Select(async session =>
+                }
+                catch
                 {
-                    await probeSem.WaitAsync(ct);
-                    try
-                    {
-                        session.Profile.LatencyMs = await MeasureRttOnWarmSessionAsync(session, ct);
-                    }
-                    finally
-                    {
-                        session.Dispose();
-                        probeSem.Release();
-                    }
-                }));
-            }
-            finally
-            {
-                foreach (var session in warmSessions)
-                    session.Dispose();
-            }
+                    item.Profile.LatencyMs = 0;
+                }
+                finally
+                {
+                    sem.Release();
+                }
+            }));
             foreach (var item in items.Where(i => i.Profile.LatencyMs == -2))
                 item.Profile.LatencyMs = 0;
         }
