@@ -942,8 +942,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 373
-    const val CURRENT_VERSION_NAME = "3.7.3"
+    const val CURRENT_VERSION_CODE = 374
+    const val CURRENT_VERSION_NAME = "3.7.4"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -2213,6 +2213,13 @@ object SubscriptionFetcher {
     }
 }
 
+data class DirectIpIspResult(
+    val ip: String,
+    val ispId: String = "",
+    val ispNameFa: String = "",
+    val ispNameEn: String = ""
+)
+
 object NetworkTester {
     private val pingReferences = PingReferenceSelector()
     @Volatile private var networkLookup: InternetProviderLookup? = null
@@ -2769,22 +2776,117 @@ object NetworkTester {
         }
     }
 
-    suspend fun fetchPublicIp(viaLocalHttpProxy: Boolean, network: android.net.Network? = null): String =
+    suspend fun fetchDirectIpAndIsp(network: android.net.Network? = null): DirectIpIspResult =
         withContext(Dispatchers.IO) {
-            val traceUrls = if (network == null) listOf("https://1.1.1.1/cdn-cgi/trace")
-                else listOf("https://1.1.1.1/cdn-cgi/trace", "https://one.one.one.one/cdn-cgi/trace")
+            // 1) Try SeyyedVPN direct edge (api.itcenter.blog) first — reachable directly inside Iran even when 1.1.1.1 is filtered!
+            try {
+                val targetUrl = URL("${BackendApi.BASE_URL}/api/v1/client/my-ip")
+                val conn = (if (network != null) network.openConnection(targetUrl, Proxy.NO_PROXY)
+                else targetUrl.openConnection(Proxy.NO_PROXY)) as HttpURLConnection
+                conn.connectTimeout = 4500
+                conn.readTimeout = 4500
+                conn.instanceFollowRedirects = false
+                conn.useCaches = false
+                try {
+                    if (conn.responseCode in 200..299) {
+                        val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                        val obj = org.json.JSONObject(raw)
+                        val ip = obj.optString("ip", "").trim()
+                        if (ip.isNotBlank()) {
+                            return@withContext DirectIpIspResult(
+                                ip = ip,
+                                ispId = obj.optString("isp_id", "").trim(),
+                                ispNameFa = obj.optString("isp_name_fa", "").trim(),
+                                ispNameEn = obj.optString("isp_name_en", "").trim()
+                            )
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (_: Exception) {
+            }
+
+            // 1b) Direct IP fallback (91.107.249.188 with SNI api.itcenter.blog) bound to physical network if carrier DNS poisoned/blocked
+            try {
+                val sniHost = URL(BackendApi.BASE_URL).host
+                val rawTcp = (network?.socketFactory?.createSocket() ?: Socket()).apply {
+                    soTimeout = 4500
+                    connect(InetSocketAddress("91.107.249.188", 443), 4500)
+                }
+                val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                    .createSocket(rawTcp, sniHost, 443, true) as SSLSocket
+                ssl.use { sock ->
+                    sock.soTimeout = 4500
+                    sock.sslParameters = sock.sslParameters.apply { serverNames = listOf(SNIHostName(sniHost)) }
+                    sock.startHandshake()
+                    if (HttpsURLConnection.getDefaultHostnameVerifier().verify(sniHost, sock.session)) {
+                        val out = sock.outputStream
+                        out.write("GET /api/v1/client/my-ip HTTP/1.1\r\nHost: $sniHost\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.flush()
+                        val respText = sock.inputStream.bufferedReader().use { it.readText() }
+                        val jsonStart = respText.indexOf('{')
+                        if (jsonStart >= 0) {
+                            val obj = org.json.JSONObject(respText.substring(jsonStart))
+                            val ip = obj.optString("ip", "").trim()
+                            if (ip.isNotBlank()) {
+                                return@withContext DirectIpIspResult(
+                                    ip = ip,
+                                    ispId = obj.optString("isp_id", "").trim(),
+                                    ispNameFa = obj.optString("isp_name_fa", "").trim(),
+                                    ispNameEn = obj.optString("isp_name_en", "").trim()
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            // 2) Fallback public trace endpoints
+            val traceUrls = listOf(
+                "https://1.1.1.1/cdn-cgi/trace",
+                "https://one.one.one.one/cdn-cgi/trace",
+                "https://api.ipify.org"
+            )
             for (traceUrl in traceUrls) {
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 try {
                     val url = URL(traceUrl)
-                    val conn = when {
-                        viaLocalHttpProxy -> {
-                            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 10809))
-                            url.openConnection(proxy) as HttpURLConnection
+                    val conn = (if (network != null) network.openConnection(url, Proxy.NO_PROXY)
+                    else url.openConnection(Proxy.NO_PROXY)) as HttpURLConnection
+                    conn.connectTimeout = 4500
+                    conn.readTimeout = 4500
+                    conn.instanceFollowRedirects = false
+                    try {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val address = if (traceUrl.contains("cdn-cgi/trace")) {
+                            body.lineSequence().firstOrNull { it.startsWith("ip=", ignoreCase = true) }?.substring(3)?.trim()
+                        } else {
+                            body.trim().takeIf { it.length in 7..45 && !it.contains('<') && !it.contains(' ') }
                         }
-                        network != null -> network.openConnection(url, Proxy.NO_PROXY) as HttpURLConnection
-                        else -> url.openConnection() as HttpURLConnection
+                        if (!address.isNullOrBlank()) return@withContext DirectIpIspResult(ip = address)
+                    } finally {
+                        conn.disconnect()
                     }
+                } catch (_: IOException) {
+                }
+            }
+            DirectIpIspResult(ip = "---.---.---.---")
+        }
+
+    suspend fun fetchPublicIp(viaLocalHttpProxy: Boolean, network: android.net.Network? = null): String =
+        withContext(Dispatchers.IO) {
+            if (!viaLocalHttpProxy) {
+                return@withContext fetchDirectIpAndIsp(network).ip
+            }
+            val traceUrls = listOf("https://1.1.1.1/cdn-cgi/trace", "https://one.one.one.one/cdn-cgi/trace")
+            for (traceUrl in traceUrls) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                try {
+                    val url = URL(traceUrl)
+                    val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 10809))
+                    val conn = url.openConnection(proxy) as HttpURLConnection
                     conn.connectTimeout = 6000
                     conn.readTimeout = 6000
                     conn.instanceFollowRedirects = false

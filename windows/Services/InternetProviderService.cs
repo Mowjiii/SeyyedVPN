@@ -23,7 +23,13 @@ internal static class InternetProviderService
 
     private const int LogoMaxBytes = 384 * 1024;
     private static readonly HttpClient LogoHttp = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(6));
+    private static readonly Lazy<Dictionary<string, InternetProvider>> ProvidersById = new(LoadProviders);
     private static readonly Lazy<Dictionary<int, AddressRange[]>> Ranges = new(LoadRanges);
+
+    public static InternetProvider? FindById(string? id) =>
+        !string.IsNullOrWhiteSpace(id) && ProvidersById.Value.TryGetValue(id.Trim().ToLowerInvariant(), out var p)
+            ? p
+            : null;
 
     public static async Task<InternetProviderLogo?> FetchLogoAsync(InternetProvider provider, CancellationToken ct)
     {
@@ -123,10 +129,13 @@ internal static class InternetProviderService
         }
     }
 
+    private static Dictionary<string, InternetProvider> LoadProviders() =>
+        ReadRows("providers.tsv")
+            .ToDictionary(row => row[0], row => new InternetProvider(row[0], row[1], row[2]), StringComparer.OrdinalIgnoreCase);
+
     private static Dictionary<int, AddressRange[]> LoadRanges()
     {
-        var providers = ReadRows("providers.tsv")
-            .ToDictionary(row => row[0], row => new InternetProvider(row[0], row[1], row[2]));
+        var providers = ProvidersById.Value;
         return ReadRows("ranges.tsv")
             .Select(row => new AddressRange(
                 IPAddress.Parse(row[0]).GetAddressBytes(),

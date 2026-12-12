@@ -3494,25 +3494,84 @@ public partial class MainWindow : Window
             {
                 _internetProviderNetwork = network;
                 _internetProvider = null;
+                if (network.Length > 0 &&
+                    string.Equals(_settings.LastKnownPhysicalNetworkKey, network, StringComparison.Ordinal) &&
+                    !string.IsNullOrWhiteSpace(_settings.LastKnownIspId))
+                {
+                    _internetProvider = InternetProviderService.FindById(_settings.LastKnownIspId)
+                        ?? new InternetProvider(
+                            _settings.LastKnownIspId,
+                            string.IsNullOrWhiteSpace(_settings.LastKnownIspNameFa) ? _settings.LastKnownIspId : _settings.LastKnownIspNameFa,
+                            string.IsNullOrWhiteSpace(_settings.LastKnownIspNameEn) ? _settings.LastKnownIspId : _settings.LastKnownIspNameEn);
+                }
                 UpdateInternetProviderUi();
             }
 
             if (network.Length == 0 || !CanProbeInternetProvider() || (_internetProvider != null && !updatePublicIp && !debounce))
                 return;
 
-            string ip = await PingService.FetchDirectPublicIpAsync(lookup.Token);
+            var res = await PingService.FetchDirectIpAndIspAsync(lookup.Token);
             if (lookup.IsCancellationRequested || _internetProviderNetwork != network || !CanProbeInternetProvider())
                 return;
 
             if (updatePublicIp && !_isConnected && !_isConnecting)
             {
-                _currentPublicIp = ip;
+                _currentPublicIp = res.Ip;
                 UpdateIpDisplay();
             }
 
-            _internetProvider = InternetProviderService.FindByAddress(ip);
-            UpdateInternetProviderUi();
-            _ = FetchIspHealthForCurrentProviderAsync();
+            var resolved = InternetProviderService.FindByAddress(res.Ip);
+            if (resolved == null && !string.IsNullOrWhiteSpace(res.IspId))
+            {
+                resolved = InternetProviderService.FindById(res.IspId)
+                    ?? new InternetProvider(
+                        res.IspId,
+                        string.IsNullOrWhiteSpace(res.IspNameFa) ? res.IspId : res.IspNameFa,
+                        string.IsNullOrWhiteSpace(res.IspNameEn) ? res.IspId : res.IspNameEn);
+            }
+
+            if (resolved != null)
+            {
+                _internetProvider = resolved;
+                if (!string.Equals(_settings.LastKnownPhysicalNetworkKey, network, StringComparison.Ordinal) ||
+                    !string.Equals(_settings.LastKnownIspId, resolved.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    _settings.LastKnownPhysicalNetworkKey = network;
+                    _settings.LastKnownIspId = resolved.Id;
+                    _settings.LastKnownIspNameFa = resolved.PersianName;
+                    _settings.LastKnownIspNameEn = resolved.EnglishName;
+                    _storage.SaveSettings(_settings);
+                }
+                UpdateInternetProviderUi();
+                _ = FetchIspHealthForCurrentProviderAsync();
+            }
+            else if (CanProbeInternetProvider())
+            {
+                await Task.Delay(2500, lookup.Token);
+                if (!lookup.IsCancellationRequested && _internetProviderNetwork == network && _internetProvider == null && CanProbeInternetProvider())
+                {
+                    var retryRes = await PingService.FetchDirectIpAndIspAsync(lookup.Token);
+                    var retryProv = InternetProviderService.FindByAddress(retryRes.Ip)
+                        ?? (!string.IsNullOrWhiteSpace(retryRes.IspId)
+                            ? (InternetProviderService.FindById(retryRes.IspId)
+                                ?? new InternetProvider(
+                                    retryRes.IspId,
+                                    string.IsNullOrWhiteSpace(retryRes.IspNameFa) ? retryRes.IspId : retryRes.IspNameFa,
+                                    string.IsNullOrWhiteSpace(retryRes.IspNameEn) ? retryRes.IspId : retryRes.IspNameEn))
+                            : null);
+                    if (retryProv != null)
+                    {
+                        _internetProvider = retryProv;
+                        _settings.LastKnownPhysicalNetworkKey = network;
+                        _settings.LastKnownIspId = retryProv.Id;
+                        _settings.LastKnownIspNameFa = retryProv.PersianName;
+                        _settings.LastKnownIspNameEn = retryProv.EnglishName;
+                        _storage.SaveSettings(_settings);
+                        UpdateInternetProviderUi();
+                        _ = FetchIspHealthForCurrentProviderAsync();
+                    }
+                }
+            }
         }
         catch (OperationCanceledException) when (lookup.IsCancellationRequested)
         {

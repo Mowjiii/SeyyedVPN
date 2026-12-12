@@ -8444,14 +8444,45 @@ class MainActivity : Activity() {
             }
             val showDirectIp = updatePublicIp && latestSnapshot.state == TunnelState.DISCONNECTED
             if (mobile == null || showDirectIp) {
-                val ip = NetworkTester.fetchPublicIp(viaLocalHttpProxy = false, network = network)
+                val res = NetworkTester.fetchDirectIpAndIsp(network = network)
                 if (showDirectIp && latestSnapshot.state == TunnelState.DISCONNECTED) {
-                    publicIp = ip
+                    publicIp = res.ip
                     updateIpText()
                 }
                 if (mobile == null) {
-                    internetProvider = withContext(Dispatchers.IO) { internetProviderLookup.findByAddress(ip) }
+                    var resolved = withContext(Dispatchers.IO) { internetProviderLookup.findByAddress(res.ip) }
+                    if (resolved == null && res.ispId.isNotBlank()) {
+                        resolved = withContext(Dispatchers.IO) {
+                            internetProviderLookup.findById(res.ispId)
+                                ?: InternetProvider(
+                                    res.ispId,
+                                    res.ispNameFa.ifBlank { res.ispId },
+                                    res.ispNameEn.ifBlank { res.ispId }
+                                )
+                        }
+                    }
+                    internetProvider = resolved
                     updateInternetProviderUi()
+                    if (resolved == null && watchingInternetProvider) {
+                        delay(2800L)
+                        if (watchingInternetProvider && internetProvider == null) {
+                            val retryNet = internetProviderLookup.physicalNetwork()
+                            if (retryNet != null) {
+                                val retryRes = NetworkTester.fetchDirectIpAndIsp(network = retryNet)
+                                val retryProv = withContext(Dispatchers.IO) {
+                                    internetProviderLookup.findByAddress(retryRes.ip)
+                                        ?: retryRes.ispId.takeIf { it.isNotBlank() }?.let { sid ->
+                                            internetProviderLookup.findById(sid)
+                                                ?: InternetProvider(sid, retryRes.ispNameFa.ifBlank { sid }, retryRes.ispNameEn.ifBlank { sid })
+                                        }
+                                }
+                                if (retryProv != null) {
+                                    internetProvider = retryProv
+                                    updateInternetProviderUi()
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -8471,7 +8502,6 @@ class MainActivity : Activity() {
             providerLogo = null
             refreshProviderLogo()
             uiScope.launch { refreshIspHealthForProvider() }
-        refreshInternetStatusAsync(showLoading = false)
             refreshInternetStatusAsync(showLoading = false)
         } else if (provider != null && ispHealthProviderId != provider.id) {
             uiScope.launch { refreshIspHealthForProvider() }

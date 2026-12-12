@@ -1,6 +1,8 @@
 import os
 import re
 import asyncio
+import bisect
+import ipaddress
 import unicodedata
 import time
 import json
@@ -2972,6 +2974,146 @@ def get_internet_provider_logo(provider: str):
         "X-Content-Type-Options": "nosniff",
         "X-SeyyedVPN-Logo": source,
     })
+
+
+_ISP_RANGES_CACHE = {"mtime": 0.0, "v4": ([], [], []), "v6": ([], [], [])}
+_ISP_LIVE_WHOIS_CACHE: dict[str, tuple[float, str]] = {}
+_ISP_ASN_MAP = {
+    "197207": "mci",
+    "44244": "irancell",
+    "57218": "rightel",
+    "34369": "shatelmobile",
+    "49100": "pishgaman",
+    "3263": "pishgaman",
+    "34918": "pishgaman",
+    "31549": "shatel",
+    "205647": "shatel",
+    "43754": "asiatech",
+    "41689": "asiatech",
+    "58224": "tci",
+    "56402": "hiweb",
+    "16322": "parsonline",
+    "60976": "parsonline",
+    "50810": "mobinnet",
+    "47330": "mobinnet",
+    "39501": "sabanet",
+    "24631": "fanap",
+    "25124": "datak",
+}
+
+
+def _load_isp_ranges():
+    deployed = ISP_LOGO_DEFAULTS / "ranges.tsv"
+    src = deployed if deployed.is_file() else BASE_DIR.parent / "windows/Assets/InternetProviders/ranges.tsv"
+    if not src.is_file():
+        return _ISP_RANGES_CACHE["v4"], _ISP_RANGES_CACHE["v6"]
+    mt = src.stat().st_mtime
+    if mt == _ISP_RANGES_CACHE["mtime"]:
+        return _ISP_RANGES_CACHE["v4"], _ISP_RANGES_CACHE["v6"]
+    v4_s, v4_e, v4_p = [], [], []
+    v6_s, v6_e, v6_p = [], [], []
+    with src.open(encoding="utf-8") as f:
+        for line in f:
+            if not line.strip() or line.startswith("#"):
+                continue
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 3:
+                continue
+            a = ipaddress.ip_address(parts[0].strip())
+            b = ipaddress.ip_address(parts[1].strip())
+            if a.version == 4:
+                v4_s.append(int(a)); v4_e.append(int(b)); v4_p.append(parts[2].strip())
+            else:
+                v6_s.append(int(a)); v6_e.append(int(b)); v6_p.append(parts[2].strip())
+    _ISP_RANGES_CACHE["v4"] = (v4_s, v4_e, v4_p)
+    _ISP_RANGES_CACHE["v6"] = (v6_s, v6_e, v6_p)
+    _ISP_RANGES_CACHE["mtime"] = mt
+    return _ISP_RANGES_CACHE["v4"], _ISP_RANGES_CACHE["v6"]
+
+
+def _resolve_isp_for_ip_sync(ip_str: str) -> str:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return ""
+    if addr.is_private or addr.is_loopback or addr.is_link_local:
+        return ""
+    if addr.version == 6 and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    v4, v6 = _load_isp_ranges()
+    starts, ends, provs = v4 if addr.version == 4 else v6
+    if starts:
+        val = int(addr)
+        idx = bisect.bisect_right(starts, val) - 1
+        if idx >= 0 and val <= ends[idx]:
+            return provs[idx]
+    return ""
+
+
+async def _resolve_isp_with_ripe_fallback(ip_str: str) -> str:
+    isp = _resolve_isp_for_ip_sync(ip_str)
+    if isp:
+        return isp
+    now = time.time()
+    cached = _ISP_LIVE_WHOIS_CACHE.get(ip_str)
+    if cached and now - cached[0] < 86400:
+        return cached[1]
+    resolved = ""
+    try:
+        async with httpx.AsyncClient(timeout=3.5) as client:
+            r = await client.get(f"https://stat.ripe.net/data/network-info/data.json?resource={urllib.parse.quote(ip_str)}")
+            if r.status_code == 200:
+                asns = r.json().get("data", {}).get("asns", [])
+                for asn in asns:
+                    clean_asn = str(asn).lstrip("ASas").strip()
+                    if clean_asn in _ISP_ASN_MAP:
+                        resolved = _ISP_ASN_MAP[clean_asn]
+                        break
+            if not resolved:
+                w = await client.get(f"https://stat.ripe.net/data/whois/data.json?resource={urllib.parse.quote(ip_str)}")
+                if w.status_code == 200:
+                    blob = w.text.lower()
+                    for kw, pid in (
+                        ("pishgaman", "pishgaman"),
+                        ("shatel", "shatel"),
+                        ("asiatech", "asiatech"),
+                        ("parsonline", "parsonline"),
+                        ("pars online", "parsonline"),
+                        ("hiweb", "hiweb"),
+                        ("mobinnet", "mobinnet"),
+                        ("sabanet", "sabanet"),
+                        ("fanap", "fanap"),
+                        ("datak", "datak"),
+                        ("rightel", "rightel"),
+                        ("irancell", "irancell"),
+                        ("mci", "mci"),
+                        ("mcci", "mci"),
+                        ("telecommunication company of iran", "tci"),
+                    ):
+                        if kw in blob:
+                            resolved = pid
+                            break
+    except Exception:
+        pass
+    _ISP_LIVE_WHOIS_CACHE[ip_str] = (now, resolved)
+    if len(_ISP_LIVE_WHOIS_CACHE) > 4096:
+        _ISP_LIVE_WHOIS_CACHE.clear()
+    return resolved
+
+
+@app.get("/api/v1/client/my-ip")
+async def get_client_my_ip(request: Request):
+    ip_str = extract_client_ip(request)
+    isp_id = await _resolve_isp_with_ripe_fallback(ip_str) if ip_str else ""
+    cat = internet_provider_catalog()
+    fa_name, en_name = cat.get(isp_id, ("", "")) if isp_id else ("", "")
+    return {
+        "ok": bool(ip_str),
+        "ip": ip_str,
+        "isp_id": isp_id,
+        "isp_name_fa": fa_name,
+        "isp_name_en": en_name,
+    }
 
 
 @app.get("/api/admin/internet-provider-logos")

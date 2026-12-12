@@ -576,30 +576,69 @@ public static class PingService
         }
     }
 
-    public static async Task<string> FetchDirectPublicIpAsync(CancellationToken cancellationToken = default)
+    public sealed record DirectIpIspResult(string Ip, string IspId = "", string IspNameFa = "", string IspNameEn = "");
+
+    private static readonly HttpClient DirectMyIpHttp = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(4.5), useProxy: false);
+
+    public static async Task<DirectIpIspResult> FetchDirectIpAndIspAsync(CancellationToken cancellationToken = default)
     {
+        // 1) Try SeyyedVPN direct edge (api.itcenter.blog) first — bypasses system proxy & carrier DNS poisoning,
+        //    and works reliably in Iran even when 1.1.1.1 is filtered!
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{BackendApiClient.ApiBaseUrl}/api/v1/client/my-ip");
+            using var resp = await DirectMyIpHttp.SendAsync(req, cancellationToken);
+            if (resp.IsSuccessStatusCode)
+            {
+                string raw = await resp.Content.ReadAsStringAsync(cancellationToken);
+                using var doc = System.Text.Json.JsonDocument.Parse(raw);
+                var root = doc.RootElement;
+                string ipStr = root.TryGetProperty("ip", out var ipEl) ? (ipEl.GetString() ?? "").Trim() : "";
+                if (IPAddress.TryParse(ipStr, out var addr))
+                {
+                    string ispId = root.TryGetProperty("isp_id", out var ispEl) ? (ispEl.GetString() ?? "").Trim() : "";
+                    string fa = root.TryGetProperty("isp_name_fa", out var faEl) ? (faEl.GetString() ?? "").Trim() : "";
+                    string en = root.TryGetProperty("isp_name_en", out var enEl) ? (enEl.GetString() ?? "").Trim() : "";
+                    return new DirectIpIspResult(addr.ToString(), ispId, fa, en);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { }
+
+        // 2) Fallback public trace endpoints
         using var handler = new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false };
-        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
-        string[] traceUrls = ["https://1.1.1.1/cdn-cgi/trace", "https://one.one.one.one/cdn-cgi/trace"];
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(4.5) };
+        string[] traceUrls = ["https://1.1.1.1/cdn-cgi/trace", "https://one.one.one.one/cdn-cgi/trace", "https://api.ipify.org"];
         foreach (string traceUrl in traceUrls)
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                string trace = await client.GetStringAsync(traceUrl, cancellationToken);
-                foreach (var line in trace.Split('\n'))
+                string body = await client.GetStringAsync(traceUrl, cancellationToken);
+                if (traceUrl.Contains("cdn-cgi/trace", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (line.StartsWith("ip=", StringComparison.OrdinalIgnoreCase) &&
-                        IPAddress.TryParse(line[3..].Trim(), out var address))
-                        return address.ToString();
+                    foreach (var line in body.Split('\n'))
+                    {
+                        if (line.StartsWith("ip=", StringComparison.OrdinalIgnoreCase) &&
+                            IPAddress.TryParse(line[3..].Trim(), out var address))
+                            return new DirectIpIspResult(address.ToString());
+                    }
+                }
+                else if (IPAddress.TryParse(body.Trim(), out var ipAddr))
+                {
+                    return new DirectIpIspResult(ipAddr.ToString());
                 }
             }
             catch (HttpRequestException) { }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
         }
 
-        return "Unknown IP";
+        return new DirectIpIspResult("Unknown IP");
     }
+
+    public static async Task<string> FetchDirectPublicIpAsync(CancellationToken cancellationToken = default) =>
+        (await FetchDirectIpAndIspAsync(cancellationToken)).Ip;
 
     /// <summary>
     /// Ookla-style 3-phase real-world tunnel Speed Test:

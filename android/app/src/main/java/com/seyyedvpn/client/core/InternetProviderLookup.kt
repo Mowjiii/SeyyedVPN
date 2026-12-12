@@ -126,6 +126,8 @@ internal class InternetProviderLookup(private val context: Context) {
         }
     }
 
+    fun findById(id: String): InternetProvider? = catalog[id.trim().lowercase()]?.first
+
     fun findByAddress(publicIp: String): InternetProvider? {
         val address = parseNumeric(publicIp) ?: return null
         val possible = ranges[address.size] ?: return null
