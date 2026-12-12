@@ -1432,19 +1432,25 @@
 
                                         <!-- Clean Country Name + Ping & Untruncated ISP Health -->
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Name}"
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="{Binding Name}"
                                                            Foreground="{DynamicResource ThemeTextPrimary}"
-                                                           FontSize="12.5"
+                                                           FontSize="12.2"
                                                            FontWeight="Bold"
                                                            VerticalAlignment="Center"
                                                            TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="{Binding PingDisplayLine}"
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding PingDisplayLine}"
                                                            FlowDirection="LeftToRight"
                                                            VerticalAlignment="Center"
-                                                           FontSize="10.0"
+                                                           FontSize="9.8"
                                                            FontWeight="SemiBold"
-                                                           Margin="7,0,0,0">
+                                                           Margin="6,0,0,0">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
                                                             <Setter Property="Foreground" Value="{DynamicResource ThemeTextMuted}"/>
@@ -1466,7 +1472,7 @@
                                                         </Style>
                                                     </TextBlock.Style>
                                                 </TextBlock>
-                                            </StackPanel>
+                                            </Grid>
                                             <Border HorizontalAlignment="Left"
                                                     CornerRadius="5"
                                                     BorderThickness="1"
