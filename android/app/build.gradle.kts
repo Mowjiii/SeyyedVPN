@@ -35,8 +35,8 @@ android {
         applicationId = "com.seyyedvpn.client"
         minSdk = 24
         targetSdk = 35
-        versionCode = 389
-        versionName = "3.8.9"
+        versionCode = 390
+        versionName = "3.9.0"
         buildConfigField("String", "SEYYEDVPN_PEPPER", "\"$resolvedPepper\"")
     }
 

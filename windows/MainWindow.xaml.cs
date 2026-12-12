@@ -2538,53 +2538,75 @@ public partial class MainWindow : Window
             : (_isConnected ? "SeyyedVPN - Connected" : (_hasConnectionError ? "SeyyedVPN - Connection Dropped / Error" : "SeyyedVPN - Disconnected"));
     }
 
+    private bool _powerClickBusy;
+
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isConnecting)
+        if (_powerClickBusy) return;
+        _powerClickBusy = true;
+        try
         {
-            _userManuallyDisconnected = true;
-            StopSmartAutoWatchdog();
-            _connectCts?.Cancel();
-            await DisconnectAsync(userInitiated: true);
-            return;
+            if (_isConnecting)
+            {
+                _userManuallyDisconnected = true;
+                StopSmartAutoWatchdog();
+                try { _connectCts?.Cancel(); } catch { }
+                await DisconnectAsync(userInitiated: true);
+                return;
+            }
+
+            if (_isConnected)
+            {
+                // If user picked a DIFFERENT country in Server List and returned to Home Screen, switch connection seamlessly!
+                if (_selectedProfile != null && _connectedProfile != null && _selectedProfile.Id != _connectedProfile.Id)
+                {
+                    var nextTarget = _selectedProfile;
+                    await DisconnectAsync(userInitiated: false);
+                    await ConnectAsync(nextTarget);
+                    return;
+                }
+                _userManuallyDisconnected = true;
+                StopSmartAutoWatchdog();
+                await DisconnectAsync(userInitiated: true);
+            }
+            else
+            {
+                _userManuallyDisconnected = false;
+                if (_allProfiles.Count == 0)
+                {
+                    ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
+                    return;
+                }
+
+                if (_settings.SmartAutoBestEnabled)
+                {
+                    await ConnectSmartAutoBestAsync();
+                    return;
+                }
+
+                _selectedProfile ??= _visibleProfiles.FirstOrDefault() ?? _allProfiles.FirstOrDefault();
+                if (_selectedProfile == null)
+                {
+                    ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
+                    return;
+                }
+                await ConnectAsync(_selectedProfile);
+            }
         }
-
-        if (_isConnected)
+        catch (OperationCanceledException)
         {
-            // If user picked a DIFFERENT country in Server List and returned to Home Screen, switch connection seamlessly!
-            if (_selectedProfile != null && _connectedProfile != null && _selectedProfile.Id != _connectedProfile.Id)
-            {
-                var nextTarget = _selectedProfile;
-                await DisconnectAsync(userInitiated: false);
-                await ConnectAsync(nextTarget);
-                return;
-            }
-            _userManuallyDisconnected = true;
-            StopSmartAutoWatchdog();
-            await DisconnectAsync(userInitiated: true);
+            // Expected on rapid cancel/reconnect
         }
-        else
+        catch (Exception ex)
         {
-            _userManuallyDisconnected = false;
-            if (_allProfiles.Count == 0)
-            {
-                ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
-                return;
-            }
-
-            if (_settings.SmartAutoBestEnabled)
-            {
-                await ConnectSmartAutoBestAsync();
-                return;
-            }
-
-            _selectedProfile ??= _visibleProfiles.FirstOrDefault() ?? _allProfiles.FirstOrDefault();
-            if (_selectedProfile == null)
-            {
-                ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
-                return;
-            }
-            await ConnectAsync(_selectedProfile);
+            AppendLog($"[WARN] Power toggle error: {ex.Message}");
+            _isConnecting = false;
+            UpdateHeroConnectionStateUi();
+            UpdateTrayStatus();
+        }
+        finally
+        {
+            _powerClickBusy = false;
         }
     }
 
