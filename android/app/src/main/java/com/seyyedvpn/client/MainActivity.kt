@@ -2598,6 +2598,25 @@ class MainActivity : Activity() {
         var videoW = 720
         var videoH = 1280
         lateinit var skipBtn: TextView
+        lateinit var loadingDock: LinearLayout
+        lateinit var progressTrack: FrameLayout
+        lateinit var progressFill: View
+        lateinit var progressPctTv: TextView
+
+        fun updateIntroProgress(ratio: Float) {
+            val r = ratio.coerceIn(0f, 1f)
+            val tw = progressTrack.width
+            if (tw > 0) {
+                val lp = progressFill.layoutParams
+                val targetW = (tw * r).toInt().coerceAtLeast(if (r > 0f) dp(4f) else 0)
+                if (lp.width != targetW) {
+                    lp.width = targetW
+                    progressFill.layoutParams = lp
+                }
+            }
+            val pct = (r * 100f).toInt()
+            progressPctTv.text = "$pct%"
+        }
 
         fun armIntroTimeout(delayMs: Long) {
             introSafetyRunnable?.let(container::removeCallbacks)
@@ -2611,6 +2630,7 @@ class MainActivity : Activity() {
             introHasVideoFrame = true
             dismissSystemSplash()
             skipBtn.visibility = View.VISIBLE
+            loadingDock.visibility = View.VISIBLE
             armIntroTimeout(10000L)
         }
 
@@ -2688,7 +2708,11 @@ class MainActivity : Activity() {
 
             override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
                 val player = introPlayer ?: return
-                if (!introHasVideoFrame && player.currentPosition >= 80) revealIntro(player)
+                if (!introHasVideoFrame && player.currentPosition >= 60) revealIntro(player)
+                val dur = player.duration
+                if (dur > 100) {
+                    updateIntroProgress(player.currentPosition.toFloat() / dur.toFloat())
+                }
             }
         }
         container.addView(texView)
@@ -2712,6 +2736,69 @@ class MainActivity : Activity() {
             setOnClickListener { dismissIntroOverlay(immediate = false) }
         }
         container.addView(skipBtn)
+
+        // Bottom Neon App Loading Progress Bar
+        loadingDock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.INVISIBLE
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            ).apply {
+                leftMargin = dp(34f)
+                rightMargin = dp(34f)
+                bottomMargin = dp(44f)
+            }
+        }
+        val labelRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        val loadingLabelTv = TextView(this).apply {
+            text = if (settings.language == "en") "Loading SeyyedVPN..." else "در حال آماده‌سازی..."
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#C4B5FD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        progressPctTv = TextView(this).apply {
+            text = "0%"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#E9D5FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        }
+        labelRow.addView(loadingLabelTv)
+        labelRow.addView(progressPctTv)
+        loadingDock.addView(labelRow)
+
+        progressTrack = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#26A78BFA"))
+                cornerRadius = dpF(4f)
+            }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6f))
+        }
+        progressFill = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(
+                    Color.parseColor("#7C3AED"),
+                    Color.parseColor("#A855F7"),
+                    Color.parseColor("#38BDF8")
+                )
+            ).apply {
+                cornerRadius = dpF(4f)
+            }
+            layoutParams = FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        progressTrack.addView(progressFill)
+        loadingDock.addView(progressTrack)
+        container.addView(loadingDock)
 
         armIntroTimeout(4000L)
 

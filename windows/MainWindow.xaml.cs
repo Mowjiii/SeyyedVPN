@@ -658,6 +658,9 @@ public partial class MainWindow : Window
 
             _introFinished = false;
             SkipIntroBtn.Content = T("SkipIntro");
+            IntroLoadingLabel.Text = _settings.Language == "en" ? "Loading SeyyedVPN..." : "در حال آماده‌سازی...";
+            IntroLoadingPct.Text = "0%";
+            IntroProgressFill.Width = 0;
             IntroVideoOverlay.Opacity = 1;
             IntroVideoOverlay.IsHitTestVisible = true;
             IntroVideoOverlay.Visibility = Visibility.Visible;
@@ -665,12 +668,12 @@ public partial class MainWindow : Window
             var playbackStage = Stopwatch.StartNew();
             bool videoVisible = false;
             _introSafetyTimer?.Stop();
-            _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+            _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
             _introSafetyTimer.Tick += (_, _) =>
             {
                 if (!videoVisible)
                 {
-                    if (IntroMediaElement.NaturalVideoWidth > 0 && IntroMediaElement.Position.TotalMilliseconds >= 80)
+                    if (IntroMediaElement.NaturalVideoWidth > 0 && IntroMediaElement.Position.TotalMilliseconds >= 60)
                     {
                         videoVisible = true;
                         ShowStartupWindow();
@@ -679,11 +682,30 @@ public partial class MainWindow : Window
                     else if (playbackStage.Elapsed.TotalSeconds >= 4)
                     {
                         FinishIntroVideoSplash(immediate: true);
+                        return;
                     }
                 }
-                else if (playbackStage.Elapsed.TotalSeconds >= 10)
+                else
                 {
-                    FinishIntroVideoSplash(immediate: false);
+                    double ratio = 0.0;
+                    if (IntroMediaElement.NaturalDuration.HasTimeSpan && IntroMediaElement.NaturalDuration.TimeSpan.TotalMilliseconds > 100)
+                    {
+                        ratio = Math.Clamp(IntroMediaElement.Position.TotalMilliseconds / IntroMediaElement.NaturalDuration.TimeSpan.TotalMilliseconds, 0.0, 1.0);
+                    }
+                    else
+                    {
+                        ratio = Math.Clamp(playbackStage.Elapsed.TotalSeconds / 3.5, 0.0, 1.0);
+                    }
+                    double trackW = IntroProgressTrack.ActualWidth;
+                    if (trackW > 0)
+                        IntroProgressFill.Width = trackW * ratio;
+                    int pct = (int)Math.Round(ratio * 100.0);
+                    IntroLoadingPct.Text = $"{pct}%";
+
+                    if (playbackStage.Elapsed.TotalSeconds >= 10)
+                    {
+                        FinishIntroVideoSplash(immediate: false);
+                    }
                 }
             };
             _introSafetyTimer.Start();
