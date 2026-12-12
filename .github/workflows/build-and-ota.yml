@@ -239,6 +239,10 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true -p:EmbedCore=false -p:DebugType=none `
             -o $instStage -nologo
           Remove-Item "$instStage\*.pdb","$instStage\*.xml" -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$instStage\core" | Out-Null
+          Copy-Item "windows/core/sing-box.exe" "$instStage\core\sing-box.exe" -Force
+          Copy-Item "windows/core/xray.exe" "$instStage\core\xray.exe" -Force
+          Copy-Item "windows/core/sudoku.exe" "$instStage\core\sudoku.exe" -Force
 
           $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           & $csc /nologo /target:winexe /optimize+ `
