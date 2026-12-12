@@ -1104,11 +1104,25 @@ class PowerRingButtonView(context: Context) : View(context) {
             TunnelState.CONNECTED -> Triple(34, 197, 94)
             TunnelState.CONNECTING -> Triple(245, 158, 11)
             TunnelState.ERROR -> Triple(239, 68, 68)
-            TunnelState.DISCONNECTED -> Triple(129, 140, 248)
+            TunnelState.DISCONNECTED -> Triple(139, 92, 246)
         }
-        guideRingPaint.color = Color.argb(34, guideRgb.first, guideRgb.second, guideRgb.third)
+        // Soft Neon Ambient Halo Bloom behind the Power Orb
+        innerFillPaint.shader = RadialGradient(
+            cx, cy, maxR * 1.05f,
+            intArrayOf(
+                Color.argb(if (tunnelState == TunnelState.CONNECTED) 92 else 70, guideRgb.first, guideRgb.second, guideRgb.third),
+                Color.argb(24, guideRgb.first, guideRgb.second, guideRgb.third),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0.35f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, maxR * 1.05f, innerFillPaint)
+        innerFillPaint.shader = null
+
+        guideRingPaint.color = Color.argb(46, guideRgb.first, guideRgb.second, guideRgb.third)
         canvas.drawCircle(cx, cy, maxR, guideRingPaint)
-        guideRingPaint.color = Color.argb(52, guideRgb.first, guideRgb.second, guideRgb.third)
+        guideRingPaint.color = Color.argb(72, guideRgb.first, guideRgb.second, guideRgb.third)
         canvas.drawCircle(cx, cy, maxR * 0.86f, guideRingPaint)
 
         if (tunnelState != TunnelState.DISCONNECTED) {

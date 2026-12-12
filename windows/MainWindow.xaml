@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:WindRay.Controls"
         Title="SeyyedVPN"
-        Width="432"
-        Height="796"
+        Width="448"
+        Height="738"
         FontFamily="{StaticResource VazirFont}"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
@@ -13,10 +13,10 @@
         ResizeMode="CanMinimize">
 
     <Grid Margin="12">
-        <!-- Outer Floating Drop Shadow -->
-        <Border CornerRadius="26" Background="#050A14">
+        <!-- Outer Floating Neon-Violet Drop Shadow -->
+        <Border CornerRadius="26" Background="#070914">
             <Border.Effect>
-                <DropShadowEffect Color="#000000" BlurRadius="28" ShadowDepth="8" Opacity="0.72"/>
+                <DropShadowEffect Color="#7C3AED" BlurRadius="28" ShadowDepth="0" Opacity="0.34"/>
             </Border.Effect>
         </Border>
 
@@ -24,11 +24,26 @@
         <Border x:Name="RootFrameBorder"
                 CornerRadius="26"
                 Background="{DynamicResource ThemeBgCanvas}"
-                BorderBrush="{DynamicResource ThemeBorder}"
-                BorderThickness="1.2"
+                BorderBrush="#4A8B5CF6"
+                BorderThickness="1.3"
                 ClipToBounds="True">
 
             <Grid>
+                <!-- Subtle Top-Center Neon Violet Ambient Glow -->
+                <Ellipse Width="340" Height="220"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Top"
+                         Margin="0,-110,0,0"
+                         IsHitTestVisible="False">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#3A8B5CF6" Offset="0"/>
+                            <GradientStop Color="#1438BDF8" Offset="0.55"/>
+                            <GradientStop Color="#00070914" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
                 <!-- Procedural Cyber Network Globe + Meteor Speed Lines Backdrop -->
                 <controls:CyberGlobeBackdrop x:Name="GlobeBackdrop"/>
 
@@ -84,11 +99,14 @@
                                     </StackPanel>
                                 </Button>
 
-                                <Ellipse Width="29" Height="29" FlowDirection="LeftToRight" Stroke="#6D4AFF" StrokeThickness="1.2" Margin="0,0,8,0">
-                                    <Ellipse.Fill>
+                                <Border Width="31" Height="31" CornerRadius="8" FlowDirection="LeftToRight" BorderBrush="#88A855F7" BorderThickness="1.2" Margin="0,0,8,0">
+                                    <Border.Effect>
+                                        <DropShadowEffect Color="#8B5CF6" BlurRadius="10" ShadowDepth="0" Opacity="0.65"/>
+                                    </Border.Effect>
+                                    <Border.Background>
                                         <ImageBrush ImageSource="pack://application:,,,/Assets/logo_192.png" Stretch="UniformToFill"/>
-                                    </Ellipse.Fill>
-                                </Ellipse>
+                                    </Border.Background>
+                                </Border>
 
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="SEYYED" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="14.5" FontWeight="ExtraBold"/>
@@ -347,48 +365,52 @@
                                                   StrokeEndLineCap="Round"/>
                                         </Canvas>
 
-                                        <!-- Tactile Glowing Inner Power Circle -->
+                                        <!-- Tactile Neon Glowing Inner Power Orb -->
                                         <Button x:Name="PowerButton"
-                                                Width="112" Height="112"
-                                                BorderBrush="#44818CF8"
+                                                Width="114" Height="114"
+                                                BorderBrush="#88A855F7"
                                                 Foreground="#FFFFFF"
                                                 Cursor="Hand"
+                                                RenderTransformOrigin="0.5,0.5"
                                                 Click="PowerButton_Click">
+                                            <Button.RenderTransform>
+                                                <ScaleTransform ScaleX="1" ScaleY="1"/>
+                                            </Button.RenderTransform>
                                             <Button.Background>
                                                 <RadialGradientBrush GradientOrigin="0.35,0.3">
-                                                    <GradientStop Color="#263859" Offset="0"/>
-                                                    <GradientStop Color="#111A2E" Offset="1"/>
+                                                    <GradientStop Color="#2B2152" Offset="0"/>
+                                                    <GradientStop Color="#0D1024" Offset="1"/>
                                                 </RadialGradientBrush>
                                             </Button.Background>
                                             <Button.Template>
                                                 <ControlTemplate TargetType="Button">
                                                     <Border x:Name="PwrBd"
-                                                            CornerRadius="56"
+                                                            CornerRadius="57"
                                                             Background="{TemplateBinding Background}"
                                                             BorderBrush="{TemplateBinding BorderBrush}"
-                                                            BorderThickness="2.2">
+                                                            BorderThickness="2.4">
                                                         <Border.Effect>
-                                                            <DropShadowEffect Color="#4F46E5" BlurRadius="24" ShadowDepth="0" Opacity="0.38"/>
+                                                            <DropShadowEffect Color="#8B5CF6" BlurRadius="32" ShadowDepth="0" Opacity="0.62"/>
                                                         </Border.Effect>
                                                         <Grid Width="38" Height="38">
                                                             <Path Data="M 10,9 A 14,14 0 1 0 28,9"
                                                                   Stroke="{TemplateBinding Foreground}"
-                                                                  StrokeThickness="3.2"
+                                                                  StrokeThickness="3.3"
                                                                   StrokeStartLineCap="Round"
                                                                   StrokeEndLineCap="Round"/>
                                                             <Path Data="M 19,4 L 19,18"
                                                                   Stroke="{TemplateBinding Foreground}"
-                                                                  StrokeThickness="3.3"
+                                                                  StrokeThickness="3.4"
                                                                   StrokeStartLineCap="Round"
                                                                   StrokeEndLineCap="Round"/>
                                                         </Grid>
                                                     </Border>
                                                     <ControlTemplate.Triggers>
                                                         <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter TargetName="PwrBd" Property="Opacity" Value="0.93"/>
+                                                            <Setter TargetName="PwrBd" Property="Opacity" Value="0.96"/>
                                                         </Trigger>
                                                         <Trigger Property="IsPressed" Value="True">
-                                                            <Setter TargetName="PwrBd" Property="Opacity" Value="0.84"/>
+                                                            <Setter TargetName="PwrBd" Property="Opacity" Value="0.86"/>
                                                         </Trigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>

@@ -166,15 +166,15 @@ class MainActivity : Activity() {
     private var introSurface: Surface? = null
     private var introSafetyRunnable: Runnable? = null
 
-    // cc_ui_lab (Code Cloude · KINETICS · UI LAB) Obsidian + Cobalt-Violet + Emerald Palette
-    private val bgCanvas get() = if (settings.isLightTheme) "#F4F5F8" else "#090B12"
-    private val bgCard get() = if (settings.isLightTheme) "#FFFFFF" else "#131724"
-    private val bgCardElevated get() = if (settings.isLightTheme) "#FFFFFF" else "#181D2E"
-    private val bgInput get() = if (settings.isLightTheme) "#ECEFF6" else "#0D101A"
-    private val borderCol get() = if (settings.isLightTheme) "#DCE0EC" else "#262D42"
-    private val txtPrimary get() = if (settings.isLightTheme) "#0F172A" else "#F4F6FB"
-    private val txtSecondary get() = if (settings.isLightTheme) "#334155" else "#C8D0E4"
-    private val txtMuted get() = if (settings.isLightTheme) "#64748B" else "#7C87A4"
+    // SeyyedVPN Obsidian-Neon Glass Palette (Matched to 3D Violet S Brand)
+    private val bgCanvas get() = if (settings.isLightTheme) "#F4F5F8" else "#070914"
+    private val bgCard get() = if (settings.isLightTheme) "#FFFFFF" else "#D910152B"
+    private val bgCardElevated get() = if (settings.isLightTheme) "#FFFFFF" else "#EB161C38"
+    private val bgInput get() = if (settings.isLightTheme) "#ECEFF6" else "#CC0B0F20"
+    private val borderCol get() = if (settings.isLightTheme) "#DCE0EC" else "#3D8B5CF6"
+    private val txtPrimary get() = if (settings.isLightTheme) "#0F172A" else "#F8FAFC"
+    private val txtSecondary get() = if (settings.isLightTheme) "#334155" else "#CBD5E1"
+    private val txtMuted get() = if (settings.isLightTheme) "#64748B" else "#8B96B8"
 
     // Root & Backdrop
     private lateinit var rootStack: FrameLayout
