@@ -942,8 +942,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 378
-    const val CURRENT_VERSION_NAME = "3.7.8"
+    const val CURRENT_VERSION_CODE = 379
+    const val CURRENT_VERSION_NAME = "3.7.9"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -2263,11 +2263,24 @@ object NetworkTester {
 
         speedTestMutex.withLock {
             withContext(Dispatchers.IO) {
-                val valid = profiles.filter { it.address.isNotBlank() }
+                val sudokuProfiles = profiles.filter { it.address.isNotBlank() && it.protocol.equals("sudoku", ignoreCase = true) }
+                val valid = profiles.filter { it.address.isNotBlank() && !it.protocol.equals("sudoku", ignoreCase = true) }
                 val invalid = profiles.filter { it.address.isBlank() }
                 for (inv in invalid) {
                     inv.latencyMs = 0
                     withContext(Dispatchers.Main) { onEachDone(inv) }
+                }
+                for (sp in sudokuProfiles) {
+                    sp.latencyMs = try {
+                        val t0 = SystemClock.elapsedRealtime()
+                        Socket().use { sock ->
+                            sock.connect(InetSocketAddress(sp.address.trim(), sp.port), 3000)
+                        }
+                        maxOf(1, (SystemClock.elapsedRealtime() - t0).toInt())
+                    } catch (_: Exception) {
+                        0
+                    }
+                    withContext(Dispatchers.Main) { onEachDone(sp) }
                 }
                 if (valid.isEmpty()) return@withContext
 
