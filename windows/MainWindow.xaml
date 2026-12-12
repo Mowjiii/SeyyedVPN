@@ -426,36 +426,60 @@
                                 </Border>
                             </Grid>
 
-                            <Border x:Name="InternetProviderCard"
-                                    Grid.Row="2"
-                                    HorizontalAlignment="Center"
-                                    Margin="8,2,8,0"
-                                    Padding="7,2"
-                                    CornerRadius="8"
-                                    Background="{DynamicResource ThemeBgCard}"
-                                    BorderBrush="{DynamicResource ThemeBorder}"
-                                    BorderThickness="1">
-                                <StackPanel Orientation="Horizontal">
-                                    <Border x:Name="InternetProviderLogoTile"
-                                            Width="42"
-                                            Height="20"
-                                            Margin="0,0,4,0"
-                                            Padding="2"
-                                            CornerRadius="4"
-                                            Background="#F8FAFC"
-                                            Visibility="Collapsed">
-                                        <Image x:Name="InternetProviderLogo" FlowDirection="LeftToRight" Stretch="Uniform"/>
-                                    </Border>
-                                    <TextBlock x:Name="InternetProviderText"
-                                               MaxWidth="290"
-                                               VerticalAlignment="Center"
-                                               TextTrimming="CharacterEllipsis"
-                                               FontSize="11.5"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource ThemeTextSecondary}"
-                                               AutomationProperties.LiveSetting="Polite"/>
-                                </StackPanel>
-                            </Border>
+                            <StackPanel Grid.Row="2" HorizontalAlignment="Center" Margin="8,2,8,0">
+                                <Border x:Name="InternetProviderCard"
+                                        HorizontalAlignment="Center"
+                                        Padding="7,2"
+                                        CornerRadius="8"
+                                        Cursor="Hand"
+                                        MouseLeftButtonUp="OpenInternetStatus_Click"
+                                        Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border x:Name="InternetProviderLogoTile"
+                                                Width="42"
+                                                Height="20"
+                                                Margin="0,0,4,0"
+                                                Padding="2"
+                                                CornerRadius="4"
+                                                Background="#F8FAFC"
+                                                Visibility="Collapsed">
+                                            <Image x:Name="InternetProviderLogo" FlowDirection="LeftToRight" Stretch="Uniform"/>
+                                        </Border>
+                                        <TextBlock x:Name="InternetProviderText"
+                                                   MaxWidth="290"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource ThemeTextSecondary}"
+                                                   AutomationProperties.LiveSetting="Polite"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="HomeRadarSummaryCard"
+                                        HorizontalAlignment="Center"
+                                        Margin="0,4,0,0"
+                                        Padding="9,2.5"
+                                        CornerRadius="99"
+                                        Cursor="Hand"
+                                        MouseLeftButtonUp="OpenInternetStatus_Click"
+                                        Background="#1A38BDF8"
+                                        BorderBrush="#4438BDF8"
+                                        BorderThickness="1">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse x:Name="HomeRadarDot" Width="6.5" Height="6.5" Fill="#38BDF8" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                        <TextBlock x:Name="HomeRadarSummaryText"
+                                                   MaxWidth="300"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   FontSize="10.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                   Text="📡 وضعیت اتصال اینترنت من ▾"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
 
                             <!-- 3. Symmetric Dual Download / Upload Live Speed Strip -->
                             <Border x:Name="HomeSpeedStrip"
@@ -1650,6 +1674,51 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
+                    </Grid>
+
+                    <!-- ===================================================================== -->
+                    <!-- SCREEN 3.9: MY INTERNET CONNECTION STATUS & ROUTE RADAR               -->
+                    <!-- ===================================================================== -->
+                    <Grid x:Name="InternetStatusPanel" Visibility="Collapsed" Background="{DynamicResource ThemeBgCanvas}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" FlowDirection="LeftToRight" Margin="18,15,18,6" MouseLeftButtonDown="HeroHeader_MouseLeftButtonDown">
+                            <Button x:Name="BackFromInternetStatusBtn" Width="36" Height="36" Style="{StaticResource FlatActionButton}" Padding="0" HorizontalAlignment="Left" Click="BackToHome_Click">
+                                <TextBlock Text="←" FontSize="15" FontWeight="Bold"/>
+                            </Button>
+                            <TextBlock x:Name="InternetStatusTitleText" Text="وضعیت اتصال اینترنت من" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="14.5" FontWeight="ExtraBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Button x:Name="InternetStatusRefreshBtn" Width="36" Height="36" Style="{StaticResource FlatActionButton}" Padding="0" HorizontalAlignment="Right" Click="InternetStatusRefresh_Click" ToolTip="بروزرسانی">
+                                <TextBlock Text="↻" FontSize="16" FontWeight="Bold"/>
+                            </Button>
+                        </Grid>
+
+                        <Grid Grid.Row="1" Margin="14,2,14,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="InternetStatusSubtitleText"
+                                       Grid.Column="0"
+                                       VerticalAlignment="Center"
+                                       FontSize="11"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource ThemeTextMuted}"
+                                       Text="بررسی مسیرهای زنده روی اینترنت شما و بقیه اپراتورها"/>
+                            <Border Grid.Column="1" Background="{DynamicResource ThemeBgCard}" BorderBrush="{DynamicResource ThemeBorder}" BorderThickness="1" CornerRadius="10" Padding="3">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="RadarWin15Btn" Content="۱۵ دقیقه" FontSize="11" FontWeight="Bold" Padding="9,4" Style="{StaticResource FlatActionButton}" Click="RadarWindow15_Click"/>
+                                    <Button x:Name="RadarWin60Btn" Content="۱ ساعت" FontSize="11" FontWeight="Bold" Padding="9,4" Margin="3,0,0,0" Style="{StaticResource FlatActionButton}" Click="RadarWindow60_Click"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="InternetStatusHost" Margin="14,2,14,18"/>
+                        </ScrollViewer>
                     </Grid>
 
                     <!-- ===================================================================== -->
@@ -4372,6 +4441,7 @@
 
                                     <CheckBox x:Name="SetBypassLanChk" Content="عبور مستقیم شبکه محلی (LAN)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,6,0,8"/>
                                     <CheckBox x:Name="SetBypassIranChk" Content="عبور مستقیم سایت‌ها و بانک‌های داخلی (.ir)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="SetRadarOptInChk" Content="مشارکت ناشناس در وضعیت اینترنت من (رادار شبکه)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,8"/>
                                     <Button x:Name="SetManageTunAppsBtn"
                                             Content="🧩 مدیریت برنامه‌های فعال در حالت TUN"
                                             Style="{StaticResource FlatActionButton}"
@@ -5165,6 +5235,31 @@
                                                     </Border>
                                                     <TextBlock x:Name="MenuSpeedTestLbl" Grid.Column="1" Text="سرعت‌سنج دانلود و آپلود" FontSize="11.6" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                                     <TextBlock x:Name="MenuSpeedChev" Grid.Column="2" Text="‹" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Opacity="0.6" Margin="4,0,2,0"/>
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- 7.5 My Internet Connection Status & Route Radar -->
+                                            <Button x:Name="MenuInternetStatusBtn"
+                                                    Style="{StaticResource DrawerNavRowButton}"
+                                                    Click="MenuInternetStatus_Click">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border x:Name="MenuInternetStatusActiveBar" Grid.Column="0" Width="3.5" Height="18" CornerRadius="2" Background="#FFFFFF" Margin="0,0,6,0" Visibility="Collapsed"/>
+                                                    <Border Grid.Column="1" Width="30" Height="30" CornerRadius="9" Background="#2038BDF8" BorderBrush="#4538BDF8" BorderThickness="1" Margin="0,0,9,0">
+                                                        <Path Data="M 12,12 m -2.2,0 a 2.2,2.2 0 1,0 4.4,0 a 2.2,2.2 0 1,0 -4.4,0 M 6.8,16.8 A 7.5,7.5 0 0,1 6.8,7.2 M 17.2,7.2 A 7.5,7.5 0 0,1 17.2,16.8 M 3.5,19.8 A 12,12 0 0,1 3.5,4.2 M 20.5,4.2 A 12,12 0 0,1 20.5,19.8"
+                                                              Stroke="#38BDF8" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="MenuInternetStatusLbl" Grid.Column="2" Text="وضعیت اتصال اینترنت من" FontSize="11.6" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    <Border x:Name="DrawerRadarLiveBadge" Grid.Column="3" Background="#2238BDF8" BorderBrush="#5538BDF8" BorderThickness="1" CornerRadius="99" Padding="6,1.5" Margin="4,0,2,0" Visibility="Collapsed">
+                                                        <TextBlock x:Name="DrawerRadarLiveText" Text="رادار" Foreground="#38BDF8" FontSize="9.2" FontWeight="Bold"/>
+                                                    </Border>
+                                                    <TextBlock Grid.Column="4" Text="‹" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextMuted}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Opacity="0.6" Margin="4,0,2,0"/>
                                                 </Grid>
                                             </Button>
 

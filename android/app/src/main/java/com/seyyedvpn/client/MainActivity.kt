@@ -246,6 +246,15 @@ class MainActivity : Activity() {
     private var providerLogoTicker: Job? = null
     private var providerLogoId: String? = null
     private var providerLogo: InternetProviderLogo? = null
+    private lateinit var internetRadarSummaryPill: TextView
+    private lateinit var internetStatusContainer: LinearLayout
+    private lateinit var internetStatusScrollHost: LinearLayout
+    private lateinit var internetStatusWindow15Btn: TextView
+    private lateinit var internetStatusWindow60Btn: TextView
+    private var internetStatusWindow: String = "15m"
+    private var latestRouteRadar: com.seyyedvpn.client.core.RouteRadarResponse? = null
+    private var internetRadarFetchJob: Job? = null
+    private var radarActionBusy = false
     private var watchingInternetProvider = false
     private val internetProviderCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = scheduleInternetProviderRefresh()
@@ -988,6 +997,7 @@ class MainActivity : Activity() {
         subsContainer = buildSubsScreen()
         tunAppsContainer = buildTunAppsScreen()
         lanShareContainer = buildLanShareScreen()
+        internetStatusContainer = buildInternetStatusScreen()
         logsContainer = buildLogsScreen()
 
         mainContentStack.addView(homeContainer)
@@ -998,6 +1008,7 @@ class MainActivity : Activity() {
         mainContentStack.addView(subsContainer)
         mainContentStack.addView(tunAppsContainer)
         mainContentStack.addView(lanShareContainer)
+        mainContentStack.addView(internetStatusContainer)
         mainContentStack.addView(logsContainer)
 
         drawerOverlay = buildSideDrawerOverlay()
@@ -1357,9 +1368,25 @@ class MainActivity : Activity() {
         }
         providerRow.addView(internetProviderLogo)
         providerRow.addView(internetProviderText)
+        providerRow.setOnClickListener { navigateToScreenAnimated("InternetStatus") }
+
+        internetRadarSummaryPill = makeLabel("", 10.2f, txtMuted, bold = true).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            maxWidth = dp(310f)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(8f), dp(2f), dp(8f), dp(4f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(4f)
+            }
+            setOnClickListener { navigateToScreenAnimated("InternetStatus") }
+        }
         updateInternetProviderUi()
         root.addView(centerArea)
         root.addView(providerRow)
+        root.addView(internetRadarSummaryPill)
 
         // Symmetric Dual Download / Upload Frosted Card
         val speedCard = LinearLayout(this).apply {
@@ -3180,6 +3207,7 @@ class MainActivity : Activity() {
 
         uiScope.launch {
             refreshIspHealthForProvider()
+            refreshInternetStatusAsync(showLoading = false)
             val untested = allProfiles.filter { it.latencyMs == -1 }
             if (untested.isNotEmpty()) {
                 NetworkTester.pingAll(untested, settings) { serverAdapter.notifyDataSetChanged(); updateActiveHeroCard() }
@@ -3299,6 +3327,7 @@ class MainActivity : Activity() {
 
         rebuildCombinedProfiles()
         uiScope.launch { refreshIspHealthForProvider() }
+        refreshInternetStatusAsync(showLoading = false)
         updateAccountPillUi()
         updateActiveHeroCard()
         updateConnectedHeroCard()
@@ -5884,6 +5913,15 @@ class MainActivity : Activity() {
                     canvas.drawPath(path, strokePaint)
                     canvas.drawLine(12f * sx, 6.8f * sy, 12f * sx, 19.8f * sy, strokePaint)
                 }
+                "radar" -> {
+                    canvas.drawCircle(12f * sx, 12f * sy, 2.2f * sx, fillPaint)
+                    val r1 = RectF(6.5f * sx, 6.5f * sy, 17.5f * sx, 17.5f * sy)
+                    val r2 = RectF(3.2f * sx, 3.2f * sy, 20.8f * sx, 20.8f * sy)
+                    canvas.drawArc(r1, -55f, 110f, false, strokePaint)
+                    canvas.drawArc(r1, 125f, 110f, false, strokePaint)
+                    canvas.drawArc(r2, -55f, 110f, false, strokePaint)
+                    canvas.drawArc(r2, 125f, 110f, false, strokePaint)
+                }
             }
         }
     }
@@ -6457,6 +6495,21 @@ class MainActivity : Activity() {
             iconColorHex = "#06B6D4",
             title = cleanNavTitleText(T("MenuSpeed"))
         ) { showSpeedTestDialog() }
+
+        val radarOnline = latestRouteRadar?.totalOnline ?: 0
+        val radarBadge = if (radarOnline > 0) com.seyyedvpn.client.model.UiDigitLocalizer.digits("$radarOnline") else null
+        addNavRow(
+            iconKind = "radar",
+            orbBgHex = "#2010B981",
+            orbBorderHex = "#4810B981",
+            iconColorHex = "#34D399",
+            title = if (isFa) "وضعیت اتصال اینترنت من" else "My Internet Status",
+            active = (currentScreen == "InternetStatus"),
+            badgeText = radarBadge,
+            badgeBgHex = "#1E10B981",
+            badgeBorderHex = "#4410B981",
+            badgeFgHex = if (currentScreen == "InternetStatus") "#FFFFFF" else "#34D399"
+        ) { navigateToScreenAnimated("InternetStatus") }
 
         addNavRow(
             iconKind = "logs",
@@ -7047,6 +7100,11 @@ class MainActivity : Activity() {
             typeface = AppFonts.regular(this@MainActivity)
             setTextColor(Color.WHITE); isChecked = settings.bypassIran
         }
+        val radarChk = CheckBox(this).apply {
+            text = if (settings.language == "fa") "مشارکت ناشناس در وضعیت اینترنت من (رادار شبکه)" else "Anonymous contribution to Internet Status Radar"
+            typeface = AppFonts.regular(this@MainActivity)
+            setTextColor(Color.WHITE); isChecked = settings.radarOptIn
+        }
         val perAppBypassBtn = makeChip(
             if (settings.language == "fa") "📱 مدیریت برنامه‌های عبوری (دیما، صادرات و بانک‌ها)" else "📱 Manage Bypassed Apps (Banks & IR)",
             "#1E10B981",
@@ -7088,7 +7146,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        box.addView(dnsIn); box.addView(mtuIn); box.addView(lanChk); box.addView(irChk); box.addView(perAppBypassBtn)
+        box.addView(dnsIn); box.addView(mtuIn); box.addView(lanChk); box.addView(irChk); box.addView(radarChk); box.addView(perAppBypassBtn)
         box.addView(warpLbl); box.addView(warpCustomIn); box.addView(refreshWarpBtn)
 
         @Suppress("DEPRECATION")
@@ -7101,6 +7159,7 @@ class MainActivity : Activity() {
                 settings.mtu = mtuIn.text?.toString()?.toIntOrNull()?.coerceIn(1280, 9000) ?: 1400
                 settings.bypassLan = lanChk.isChecked
                 settings.bypassIran = irChk.isChecked
+                settings.radarOptIn = radarChk.isChecked
                 settings.customWarpDomains = warpCustomIn.text?.toString()?.trim().orEmpty()
                 storage.saveSettings(settings)
                 updateBypassSwitchUi()
@@ -7964,6 +8023,7 @@ class MainActivity : Activity() {
         "Subs" -> subsContainer
         "TunApps" -> tunAppsContainer
         "LanShare" -> lanShareContainer
+        "InternetStatus" -> internetStatusContainer
         "Logs" -> logsContainer
         else -> homeContainer
     }
@@ -7977,7 +8037,8 @@ class MainActivity : Activity() {
         "Subs" -> 5
         "TunApps" -> 6
         "LanShare" -> 7
-        "Logs" -> 8
+        "InternetStatus" -> 8
+        "Logs" -> 9
         else -> 0
     }
 
@@ -8010,6 +8071,7 @@ class MainActivity : Activity() {
         resetPageTransforms(subsContainer)
         resetPageTransforms(tunAppsContainer)
         resetPageTransforms(lanShareContainer)
+        resetPageTransforms(internetStatusContainer)
         resetPageTransforms(logsContainer)
 
         homeContainer.visibility = if (screen == "Home") View.VISIBLE else View.GONE
@@ -8020,6 +8082,7 @@ class MainActivity : Activity() {
         subsContainer.visibility = if (screen == "Subs") View.VISIBLE else View.GONE
         tunAppsContainer.visibility = if (screen == "TunApps") View.VISIBLE else View.GONE
         lanShareContainer.visibility = if (screen == "LanShare") View.VISIBLE else View.GONE
+        internetStatusContainer.visibility = if (screen == "InternetStatus") View.VISIBLE else View.GONE
         logsContainer.visibility = if (screen == "Logs") View.VISIBLE else View.GONE
 
         setTunAppsLivePolling(screen == "TunApps")
@@ -8050,6 +8113,8 @@ class MainActivity : Activity() {
             refreshTunAppsSnapshotAsync(fullRebuild = true)
         } else if (screen == "LanShare") {
             refreshLanShareUi()
+        } else if (screen == "InternetStatus") {
+            refreshInternetStatusAsync(showLoading = true)
         }
         if (screen == "Subs") subsAdapter.notifyDataSetChanged()
     }
@@ -8078,7 +8143,7 @@ class MainActivity : Activity() {
         isSheetTransitioning = false
         currentScreen = target
 
-        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, tunAppsContainer, lanShareContainer, logsContainer)) {
+        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, tunAppsContainer, lanShareContainer, internetStatusContainer, logsContainer)) {
             if (v !== outView && v !== inView) {
                 v.visibility = View.GONE
                 resetPageTransforms(v)
@@ -8113,6 +8178,8 @@ class MainActivity : Activity() {
             refreshTunAppsSnapshotAsync(fullRebuild = true)
         } else if (target == "LanShare") {
             refreshLanShareUi()
+        } else if (target == "InternetStatus") {
+            refreshInternetStatusAsync(showLoading = true)
         }
 
         val outSlideX = -dirSign * (if (forward) 1f else -1f) * dpF(38f)
@@ -8393,17 +8460,23 @@ class MainActivity : Activity() {
     private fun updateInternetProviderUi() {
         if (!::internetProviderText.isInitialized) return
         val provider = internetProvider
+        BackendApi.latestDetectedIspId = provider?.id.orEmpty()
         internetProviderText.text = if (provider == null) T("InternetProviderUnknown")
             else T("InternetProviderConnected").replace("{0}", provider.name(settings.language))
         internetProviderLogo.visibility = if (provider == null) View.GONE else View.VISIBLE
+        updateHomeRadarSummaryUi()
         if (providerLogoId != provider?.id) {
             providerLogoId = provider?.id
             providerLogoRequest?.cancel()
             providerLogo = null
             refreshProviderLogo()
             uiScope.launch { refreshIspHealthForProvider() }
+        refreshInternetStatusAsync(showLoading = false)
+            refreshInternetStatusAsync(showLoading = false)
         } else if (provider != null && ispHealthProviderId != provider.id) {
             uiScope.launch { refreshIspHealthForProvider() }
+        refreshInternetStatusAsync(showLoading = false)
+            refreshInternetStatusAsync(showLoading = false)
         }
         applyInternetProviderLogo(provider, providerLogo)
     }
@@ -12410,6 +12483,595 @@ class MainActivity : Activity() {
                     if (settings.lanShareEnabled) "LAN Share enabled (active once VPN connects) ✓" else "LAN Share turned off"
                 }
             )
+        }
+    }
+
+    // ==================== MY INTERNET CONNECTION STATUS & ROUTE RADAR ====================
+
+    private fun buildInternetStatusScreen(): LinearLayout {
+        val isFa = settings.language == "fa"
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(12f), dp(12f), dp(12f), dp(8f))
+        }
+        val backBtn = makeLabel("←", 18f, txtPrimary, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(38f)).apply { marginEnd = dp(8f) }
+            setOnClickListener { navigateToScreenAnimated("Home") }
+        }
+        val titleLbl = makeLabel(
+            if (isFa) "وضعیت اتصال اینترنت من" else "My Internet Status",
+            15f, txtPrimary, bold = true
+        ).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val refBtn = makeLabel("↻", 17f, "#A5B4FC", bold = true).apply {
+            gravity = Gravity.CENTER
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(38f)).apply { marginStart = dp(8f) }
+            setOnClickListener { refreshInternetStatusAsync(showLoading = true) }
+        }
+        header.addView(backBtn)
+        header.addView(titleLbl)
+        header.addView(refBtn)
+        root.addView(header)
+
+        // Timeframe Switch Row (15m | 60m)
+        val winBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(14f), dp(2f), dp(14f), dp(10f))
+            }
+        }
+        internetStatusWindow15Btn = makeLabel(if (isFa) "۱۵ دقیقه اخیر" else "Last 15 min", 11.5f, "#FFFFFF", bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                internetStatusWindow = "15m"
+                updateInternetStatusWindowToggleUi()
+                refreshInternetStatusAsync(showLoading = true)
+            }
+        }
+        internetStatusWindow60Btn = makeLabel(if (isFa) "۱ ساعت اخیر" else "Last 1 hour", 11.5f, txtSecondary, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                internetStatusWindow = "60m"
+                updateInternetStatusWindowToggleUi()
+                refreshInternetStatusAsync(showLoading = true)
+            }
+        }
+        winBar.addView(internetStatusWindow15Btn)
+        winBar.addView(internetStatusWindow60Btn)
+        root.addView(winBar)
+        updateInternetStatusWindowToggleUi()
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        internetStatusScrollHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14f), dp(2f), dp(14f), dp(22f))
+        }
+        scroll.addView(internetStatusScrollHost)
+        root.addView(scroll)
+
+        return root
+    }
+
+    private fun updateInternetStatusWindowToggleUi() {
+        if (!::internetStatusWindow15Btn.isInitialized) return
+        val is15 = internetStatusWindow == "15m"
+        internetStatusWindow15Btn.background = if (is15) makeAccentGradient(9f) else null
+        internetStatusWindow15Btn.setTextColor(Color.parseColor(if (is15) "#FFFFFF" else txtSecondary))
+        internetStatusWindow60Btn.background = if (!is15) makeAccentGradient(9f) else null
+        internetStatusWindow60Btn.setTextColor(Color.parseColor(if (!is15) "#FFFFFF" else txtSecondary))
+    }
+
+    private fun updateHomeRadarSummaryUi() {
+        if (!::internetRadarSummaryPill.isInitialized) return
+        val isFa = settings.language == "fa"
+        val r = latestRouteRadar
+        val uCard = r?.userIsp
+        if (uCard == null) {
+            internetRadarSummaryPill.visibility = if (internetProvider != null && vault.sessionToken.isNotBlank()) View.VISIBLE else View.GONE
+            internetRadarSummaryPill.text = if (isFa) "📡 مشاهده وضعیت اتصال و لینک‌های متصل اپراتور ›" else "📡 View live ISP & connected links status ›"
+            internetRadarSummaryPill.setTextColor(Color.parseColor(txtMuted))
+            return
+        }
+        val msg = if (isFa) r.verdictFa else r.verdictEn
+        val col = when (uCard.status) {
+            "stable" -> "#34D399"
+            "fair" -> "#38BDF8"
+            "unstable" -> "#FBBF24"
+            "outage" -> "#FB7185"
+            else -> txtSecondary
+        }
+        val onTxt = if (uCard.onlineCount > 0) {
+            if (isFa) " • ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(uCard.onlineCount.toString())} متصل" else " • ${uCard.onlineCount} online"
+        } else ""
+        internetRadarSummaryPill.visibility = View.VISIBLE
+        internetRadarSummaryPill.text = "📡 $msg$onTxt ›"
+        internetRadarSummaryPill.setTextColor(Color.parseColor(col))
+    }
+
+    private fun refreshInternetStatusAsync(showLoading: Boolean) {
+        if (vault.sessionToken.isBlank()) return
+        val isFa = settings.language == "fa"
+        if (showLoading && ::internetStatusScrollHost.isInitialized) {
+            internetStatusScrollHost.removeAllViews()
+            internetStatusScrollHost.addView(makeLabel(
+                if (isFa) "⏳ در حال دریافت وضعیت زنده اپراتورها و لینک‌های متصل..." else "⏳ Loading live ISP & route radar...",
+                12f, txtSecondary, bold = true
+            ).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(24f), 0, dp(24f))
+            })
+        }
+        internetRadarFetchJob?.cancel()
+        internetRadarFetchJob = uiScope.launch {
+            try {
+                val ispId = internetProvider?.id ?: ""
+                val resp = BackendApi.fetchRouteRadar(vault.sessionToken, settings.deviceId, ispId, internetStatusWindow)
+                if (resp != null) {
+                    latestRouteRadar = resp
+                    updateHomeRadarSummaryUi()
+                    if (currentScreen == "InternetStatus") {
+                        renderInternetStatusContent(resp)
+                    }
+                } else if (showLoading && ::internetStatusScrollHost.isInitialized && currentScreen == "InternetStatus") {
+                    internetStatusScrollHost.removeAllViews()
+                    internetStatusScrollHost.addView(makeLabel(
+                        if (isFa) "خطا در دریافت اطلاعات از سرور؛ دوباره تلاش کنید" else "Could not load status; tap refresh",
+                        12f, "#FB7185", bold = true
+                    ).apply { gravity = Gravity.CENTER; setPadding(0, dp(20f), 0, dp(20f)) })
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun renderInternetStatusContent(data: com.seyyedvpn.client.core.RouteRadarResponse) {
+        if (!::internetStatusScrollHost.isInitialized) return
+        val isFa = settings.language == "fa"
+        val host = internetStatusScrollHost
+        host.removeAllViews()
+        host.layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+
+        fun loadIspAssetBitmap(ispId: String): android.graphics.Bitmap? = try {
+            assets.open("internet_providers/$ispId.png").use(BitmapFactory::decodeStream)
+        } catch (_: Exception) {
+            null
+        }
+
+        fun statusColors(st: String): Triple<String, String, String> = when (st) {
+            "stable" -> Triple("#2010B981", "#5510B981", "#34D399")
+            "fair" -> Triple("#2038BDF8", "#5538BDF8", "#38BDF8")
+            "unstable" -> Triple("#20F59E0B", "#55F59E0B", "#FBBF24")
+            "outage" -> Triple("#24F43F5E", "#66F43F5E", "#FB7185")
+            else -> Triple("#2064748B", "#4464748B", txtMuted)
+        }
+
+        // === CARD 1: USER'S CURRENT INTERNET FIRST ===
+        val cur = data.userIsp
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, "#55818CF8", 18f)
+            setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14f)
+            }
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        val uBmp = cur?.let { if (it.ispId == providerLogoId && providerLogo != null) providerLogo!!.bitmap else loadIspAssetBitmap(it.ispId) }
+        if (uBmp != null) {
+            topRow.addView(ImageView(this).apply {
+                setImageBitmap(uBmp)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = makeRoundedBox("#FFFFFF", "#33FFFFFF", 6f)
+                setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+                layoutParams = LinearLayout.LayoutParams(dp(46f), dp(26f)).apply { marginEnd = dp(10f) }
+            })
+        }
+        val uTitle = if (cur != null) {
+            if (isFa) "شما از اینترنت «${cur.nameFa}» استفاده می‌کنید" else "You are using ${cur.nameEn}"
+        } else {
+            if (isFa) "در حال تشخیص اپراتور اینترنت شما..." else "Detecting your internet provider..."
+        }
+        topRow.addView(makeLabel(uTitle, 13.5f, txtPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        heroCard.addView(topRow)
+
+        // Network Verdict + Online Count
+        val verdictText = if (isFa) data.verdictFa else data.verdictEn
+        val (vBg, vBd, vFg) = statusColors(cur?.status ?: "insufficient")
+        val verdictBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(vBg, vBd, 12f)
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        }
+        verdictBox.addView(makeLabel(verdictText, 11.8f, vFg, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (cur != null) {
+            val onlineStr = if (isFa) {
+                "${com.seyyedvpn.client.model.UiDigitLocalizer.digits(cur.onlineCount.toString())} متصل"
+            } else {
+                "${cur.onlineCount} online"
+            }
+            verdictBox.addView(makeLabel(onlineStr, 10.5f, "#FFFFFF", bold = true).apply {
+                background = makeRoundedBox("#30000000", "#33FFFFFF", 8f)
+                setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(8f)
+                }
+            })
+        }
+        heroCard.addView(verdictBox)
+
+        if (cur != null) {
+            // 3 Connection Routes Section
+            heroCard.addView(makeLabel(
+                if (isFa) "مسیرهای آزمایش‌شده روی ${cur.nameFa}" else "Tested routes on ${cur.nameEn}",
+                12f, txtSecondary, bold = true
+            ).apply { setPadding(0, 0, 0, dp(6f)) })
+
+            for (rt in cur.routes) {
+                val rRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = makeRoundedBox(
+                        if (rt.recommended) "#1A10B981" else (if (settings.isLightTheme) "#F1F5F9" else "#0F162A"),
+                        if (rt.recommended) "#6610B981" else borderCol,
+                        12f
+                    )
+                    setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(6f)
+                    }
+                }
+                val rCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
+                }
+                val rHead = if (rt.recommended) {
+                    (if (isFa) "★ ${rt.titleFa} (پیشنهادی)" else "★ ${rt.titleEn} (Best)")
+                } else {
+                    if (isFa) rt.titleFa else rt.titleEn
+                }
+                rCol.addView(makeLabel(rHead, 12.2f, if (rt.recommended) "#34D399" else txtPrimary, bold = true))
+
+                val statsMsg = if (rt.totalCount == 0) {
+                    if (isFa) "هنوز داده کافی نیست" else "Not enough data yet"
+                } else {
+                    val base = if (isFa) {
+                        com.seyyedvpn.client.model.UiDigitLocalizer.digits("${rt.okCount} موفق از ${rt.totalCount} تست (${rt.uniqueDevices} دستگاه)")
+                    } else {
+                        "${rt.okCount} ok / ${rt.totalCount} tests (${rt.uniqueDevices} devices)"
+                    }
+                    val ago = if (isFa) rt.lastOkFa else rt.lastOkEn
+                    val extra = if (rt.lastOkAt > 0L) (if (isFa) " • آخرین موفق: $ago" else " • Last ok: $ago") else ""
+                    val confTag = if (!rt.sufficient) (if (isFa) " • داده محدود" else " • low sample") else ""
+                    base + extra + confTag
+                }
+                rCol.addView(makeLabel(statsMsg, 10f, txtMuted).apply {
+                    setPadding(0, dp(2f), 0, 0)
+                })
+                rRow.addView(rCol)
+
+                val tryLabel = if (rt.totalCount == 0) {
+                    if (isFa) "تست و ثبت" else "Test & Log"
+                } else {
+                    if (isFa) "با اشتراک من امتحان کن" else "Try Route"
+                }
+                val tryBtn = makeLabel(tryLabel, 10.2f, "#FFFFFF", bold = true).apply {
+                    gravity = Gravity.CENTER
+                    background = makeAccentGradient(9f)
+                    setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+                    setOnClickListener { tryRouteOrLinkWithSubscription(rt.routeKey, targetServerKey = null) }
+                }
+                rRow.addView(tryBtn)
+                heroCard.addView(rRow)
+            }
+
+            // Active Connected Links on User's ISP
+            heroCard.addView(makeLabel(
+                if (isFa) "لینک‌های متصل و فعال روی ${cur.nameFa}" else "Active connected servers on ${cur.nameEn}",
+                12f, txtSecondary, bold = true
+            ).apply { setPadding(0, dp(6f), 0, dp(6f)) })
+
+            if (cur.activeLinks.isEmpty()) {
+                heroCard.addView(makeLabel(
+                    if (isFa) "هم‌اکنون لینک متصلی روی این اپراتور گزارش نشده است؛ با اتصال به یک سرور به لیست کمک کنید." else "No active server reports on this ISP yet.",
+                    10.5f, txtMuted
+                ).apply { setPadding(dp(4f), dp(4f), dp(4f), dp(4f)) })
+            } else {
+                for (lk in cur.activeLinks) {
+                    val lRow = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        background = makeRoundedBox(if (settings.isLightTheme) "#F8FAFC" else "#0F162A", borderCol, 12f)
+                        setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(5f)
+                        }
+                    }
+                    lRow.addView(CountryFlagView(this).apply {
+                        countryCode = lk.countryCode
+                        layoutParams = LinearLayout.LayoutParams(dp(30f), dp(20f)).apply { marginEnd = dp(9f) }
+                    })
+                    val lCol = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
+                    }
+                    lCol.addView(makeLabel(if (isFa) lk.nameFa else lk.nameEn, 12f, txtPrimary, bold = true))
+                    val onPart = if (isFa) {
+                        com.seyyedvpn.client.model.UiDigitLocalizer.digits("${lk.onlineCount} متصل")
+                    } else "${lk.onlineCount} connected"
+                    val pctPart = if (lk.successRate > 0) " • ${com.seyyedvpn.client.model.UiDigitLocalizer.digits("${lk.successRate.toInt()}%")}" else ""
+                    val msPart = if (lk.avgMs > 0) " • \u200E${com.seyyedvpn.client.model.UiDigitLocalizer.digits("${lk.avgMs} ms")}" else ""
+                    lCol.addView(makeLabel(onPart + pctPart + msPart, 10f, "#34D399", bold = true))
+                    lRow.addView(lCol)
+
+                    val connBtn = makeLabel(if (isFa) "امتحان کن" else "Try", 10.2f, "#C7D2FE", bold = true).apply {
+                        background = makeRoundedBox("#24818CF8", "#55818CF8", 8f)
+                        setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+                        setOnClickListener {
+                            val prefRoute = cur.recommendedRouteKey.ifBlank { "ipv4_direct" }
+                            tryRouteOrLinkWithSubscription(prefRoute, targetServerKey = lk.serverKey)
+                        }
+                    }
+                    lRow.addView(connBtn)
+                    heroCard.addView(lRow)
+                }
+            }
+        }
+        host.addView(heroCard)
+
+        // === SECTION 2: OTHER ISPS COMPARISON ===
+        host.addView(makeLabel(
+            if (isFa) "بررسی بقیه اپراتورهای کشور" else "Other Internet Providers Status",
+            13.5f, txtPrimary, bold = true
+        ).apply { setPadding(dp(2f), dp(2f), dp(2f), dp(8f)) })
+
+        for (isp in data.otherIsps) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBox(bgCard, borderCol, 15f)
+                setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8f)
+                }
+            }
+            val hdr = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val bmp = loadIspAssetBitmap(isp.ispId)
+            if (bmp != null) {
+                hdr.addView(ImageView(this).apply {
+                    setImageBitmap(bmp)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    background = makeRoundedBox("#FFFFFF", "#22FFFFFF", 5f)
+                    setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
+                    layoutParams = LinearLayout.LayoutParams(dp(36f), dp(20f)).apply { marginEnd = dp(8f) }
+                })
+            }
+            hdr.addView(makeLabel(if (isFa) isp.nameFa else isp.nameEn, 12.5f, txtPrimary, bold = true).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val (_, sBd, sFg) = statusColors(isp.status)
+            val badgeTxt = if (isFa) {
+                "${isp.statusFa} • ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(isp.onlineCount.toString())} متصل"
+            } else {
+                "${isp.statusEn} • ${isp.onlineCount} online"
+            }
+            hdr.addView(makeLabel(badgeTxt, 10f, sFg, bold = true).apply {
+                background = makeRoundedBox("#18000000", sBd, 8f)
+                setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
+            })
+            card.addView(hdr)
+
+            val details = ArrayList<String>()
+            if (isp.recommendedRouteFa.isNotBlank()) {
+                details.add(if (isFa) "مسیر برتر: ${isp.recommendedRouteFa}" else "Best route: ${isp.recommendedRouteEn}")
+            }
+            if (isp.activeLinks.isNotEmpty()) {
+                val topLinks = isp.activeLinks.take(3).joinToString(" • ") { l ->
+                    val nm = if (isFa) l.nameFa else l.nameEn
+                    if (l.onlineCount > 0) {
+                        "$nm (${com.seyyedvpn.client.model.UiDigitLocalizer.digits(l.onlineCount.toString())})"
+                    } else nm
+                }
+                details.add((if (isFa) "لینک‌های فعال: " else "Active: ") + topLinks)
+            }
+            if (details.isEmpty()) {
+                details.add(if (isFa) "هنوز اتصال یا تستی روی این اپراتور ثبت نشده است." else "No active reports on this ISP yet.")
+            }
+            card.addView(makeLabel(details.joinToString("\n"), 10.2f, txtSecondary).apply {
+                setLineSpacing(dpF(2.5f), 1f)
+                setPadding(0, dp(6f), 0, 0)
+            })
+            host.addView(card)
+        }
+    }
+
+    private fun tryRouteOrLinkWithSubscription(routeKey: String, targetServerKey: String?) {
+        if (radarActionBusy) return
+        val isFa = settings.language == "fa"
+        if (allProfiles.isEmpty()) {
+            toast(if (isFa) "ابتدا اشتراک یا سروری در برنامه اضافه کنید" else "No servers in your subscription")
+            return
+        }
+
+        val ispName = internetProvider?.name(settings.language) ?: (if (isFa) "اینترنت فعلی" else "this network")
+        if (routeKey == "ipv6_direct" && !com.seyyedvpn.client.core.Ipv6ApnPreflight.isDeviceIpv6Ready(internetProviderLookup.connectivity)) {
+            @Suppress("DEPRECATION")
+            AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                .setTitle(if (isFa) "نیاز به فعال‌سازی IPv6 در گوشی" else "IPv6 Not Active on Device")
+                .setMessage(
+                    if (isFa) "این مسیر روی «$ispName» جواب داده، ولی دیتای این گوشی هنوز IPv6 ندارد.\nمی‌توانید از تنظیمات APN سیم‌کارت، پروتکل APN را روی IPv4/IPv6 قرار دهید."
+                    else "This route works on $ispName, but this device currently has no IPv6 route."
+                )
+                .setNegativeButton(if (isFa) "بستن" else "Close", null)
+                .setPositiveButton(if (isFa) "باز کردن APN" else "Open APN") { _, _ ->
+                    val fallbackSrv = allProfiles.firstOrNull()?.id.orEmpty()
+                    openApnSettings(fallbackSrv, phoneSettingsOnly = false)
+                }
+                .show()
+            return
+        }
+
+        radarActionBusy = true
+        toast(if (isFa) "⏳ در حال بررسی سرور سازگار و تست عبور ترافیک..." else "⏳ Checking compatible server & real tunnel traffic...")
+        uiScope.launch {
+            try {
+                ensureFreshParsedProfiles()
+                val candidates: List<ServerProfile> = if (!targetServerKey.isNullOrBlank()) {
+                    allProfiles.filter { it.serverKey == targetServerKey }
+                } else {
+                    when (routeKey) {
+                        "ipv6_direct" -> allProfiles.filter { p ->
+                            val (_, has6) = com.seyyedvpn.client.core.Ipv6ApnPreflight.checkHostIpSupport(internetProviderLookup.connectivity, p.address)
+                            has6
+                        }
+                        "ipv4_direct" -> allProfiles.filter { p ->
+                            val (has4, _) = com.seyyedvpn.client.core.Ipv6ApnPreflight.checkHostIpSupport(internetProviderLookup.connectivity, p.address)
+                            has4
+                        }
+                        else -> allProfiles
+                    }
+                }
+
+                val chosen = candidates.sortedBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }.firstOrNull()
+                if (chosen == null) {
+                    @Suppress("DEPRECATION")
+                    AlertDialog.Builder(this@MainActivity, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                        .setTitle(if (isFa) "عدم وجود سرور سازگار" else "No Compatible Server")
+                        .setMessage(
+                            if (isFa) "در اشتراک فعلی شما سروری که با این مسیر/لینک سازگار باشد پیدا نشد."
+                            else "Your current subscription has no server compatible with this route/link."
+                        )
+                        .setPositiveButton(if (isFa) "متوجه شدم" else "OK", null)
+                        .show()
+                    return@launch
+                }
+
+                val prevServerId = settings.selectedServerId
+                val prevWarpMode = settings.warpMode
+                val prevSmartAuto = settings.smartAutoBest
+
+                selectedProfile = chosen
+                settings.selectedServerId = chosen.id
+                settings.smartAutoBest = false
+                settings.warpMode = if (routeKey == "warp_chain") 1 else 0
+                storage.saveSettings(settings)
+                updateActiveHeroCard()
+                updateWarpModeUi()
+
+                requestAndStartVpn(chosen)
+
+                // Wait up to 9s for connected state, then verify real HTTP 204 inside the tunnel
+                var connected = false
+                val deadline = android.os.SystemClock.elapsedRealtime() + 9500L
+                while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                    delay(350L)
+                    val st = com.seyyedvpn.client.service.VpnStateBus.snapshot.value
+                    if (st.state == TunnelState.CONNECTED && st.activeServerId == chosen.id) {
+                        connected = true
+                        break
+                    }
+                    if (st.state == TunnelState.ERROR) break
+                }
+
+                val verifyMs = if (connected) NetworkTester.measureWarmTunnelHttp204(10809, 5000) else 0
+                val ispId = internetProvider?.id.orEmpty()
+                if (settings.radarOptIn && ispId.isNotBlank() && vault.sessionToken.isNotBlank()) {
+                    BackendApi.reportRouteRadar(
+                        vault.sessionToken,
+                        settings.deviceId,
+                        ispId,
+                        routeKey,
+                        isOk = verifyMs > 0,
+                        latencyMs = verifyMs.coerceAtLeast(0),
+                        serverKey = chosen.serverKey
+                    )
+                }
+                refreshInternetStatusAsync(showLoading = false)
+
+                fun revertToPrevious() {
+                    settings.selectedServerId = prevServerId
+                    settings.warpMode = prevWarpMode
+                    settings.smartAutoBest = prevSmartAuto
+                    storage.saveSettings(settings)
+                    selectedProfile = allProfiles.firstOrNull { it.id == prevServerId } ?: allProfiles.firstOrNull()
+                    updateActiveHeroCard()
+                    updateWarpModeUi()
+                    startService(Intent(this@MainActivity, SeyyedVpnService::class.java).apply {
+                        action = SeyyedVpnService.ACTION_DISCONNECT
+                    })
+                }
+
+                if (verifyMs > 0) {
+                    @Suppress("DEPRECATION")
+                    AlertDialog.Builder(this@MainActivity, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                        .setTitle(if (isFa) "✅ مسیر با موفقیت جواب داد!" else "✅ Route Working!")
+                        .setMessage(
+                            if (isFa) "سرور «${chosen.name}» وصل شد و ترافیک واقعی با تاخیر ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(verifyMs.toString())} ms عبور کرد.\nهمین تنظیم را نگه دارم؟"
+                            else "Connected to ${chosen.name} and verified real tunnel traffic (${verifyMs} ms). Keep this configuration?"
+                        )
+                        .setNegativeButton(if (isFa) "برگرد به قبلی" else "Revert") { _, _ -> revertToPrevious() }
+                        .setPositiveButton(if (isFa) "نگه‌دار ✓" else "Keep ✓", null)
+                        .show()
+                } else {
+                    @Suppress("DEPRECATION")
+                    AlertDialog.Builder(this@MainActivity, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                        .setTitle(if (isFa) "✕ ترافیک از این مسیر عبور نکرد" else "✕ Route Test Failed")
+                        .setMessage(
+                            if (isFa) "سرور «${chosen.name}» نتوانست ترافیک واقعی عبور دهد و نتیجه در رادار ثبت شد."
+                            else "Failed to pass real traffic through ${chosen.name}."
+                        )
+                        .setNegativeButton(if (isFa) "برگرد به قبلی" else "Revert") { _, _ -> revertToPrevious() }
+                        .setPositiveButton(if (isFa) "بستن" else "Close", null)
+                        .show()
+                }
+            } catch (e: Exception) {
+                toast(e.message ?: "Error")
+            } finally {
+                radarActionBusy = false
+            }
         }
     }
 }

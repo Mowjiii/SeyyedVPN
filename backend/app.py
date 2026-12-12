@@ -204,6 +204,31 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_isp_probes_lookup
             ON isp_server_probes(server_key, isp_id, reported_at);
+
+        CREATE TABLE IF NOT EXISTS isp_route_radar (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            isp_id TEXT NOT NULL,
+            route_key TEXT NOT NULL,
+            bucket_id INTEGER NOT NULL,
+            reporter_hash TEXT NOT NULL,
+            is_ok INTEGER NOT NULL DEFAULT 0,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            reported_at INTEGER NOT NULL,
+            UNIQUE(isp_id, route_key, bucket_id, reporter_hash)
+        );
+        CREATE INDEX IF NOT EXISTS idx_route_radar_lookup
+            ON isp_route_radar(isp_id, reported_at, route_key);
+
+        CREATE TABLE IF NOT EXISTS isp_active_links (
+            reporter_hash TEXT PRIMARY KEY,
+            isp_id TEXT NOT NULL,
+            server_key TEXT NOT NULL DEFAULT '',
+            route_key TEXT NOT NULL DEFAULT 'ipv4_direct',
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_isp_active_lookup
+            ON isp_active_links(isp_id, updated_at);
         """)
 
         # Backfill deterministic legacy device codes & timestamps for any pre-v3.4.3 active sessions
@@ -1665,6 +1690,10 @@ async def auth_logout(
     x_traffic_up: Optional[str] = Header(default=None),
     x_traffic_sec: Optional[str] = Header(default=None),
     x_traffic_batch: Optional[str] = Header(default=None),
+    x_isp_id: Optional[str] = Header(default=None),
+    x_active_server_key: Optional[str] = Header(default=None),
+    x_active_route: Optional[str] = Header(default=None),
+    x_radar_hash: Optional[str] = Header(default=None),
 ):
     if not authorization or not authorization.startswith("Bearer "):
         return {"ok": True}
@@ -1698,6 +1727,10 @@ async def client_sync(
     x_traffic_sec: Optional[str] = Header(default=None),
     x_traffic_batch: Optional[str] = Header(default=None),
     x_force_refresh: Optional[str] = Header(default=None),
+    x_isp_id: Optional[str] = Header(default=None),
+    x_active_server_key: Optional[str] = Header(default=None),
+    x_active_route: Optional[str] = Header(default=None),
+    x_radar_hash: Optional[str] = Header(default=None),
 ):
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(status_code=401, content={
@@ -1740,6 +1773,9 @@ async def client_sync(
             db, dev, acc, x_device_code, x_device_model, x_os_version,
             x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch
         )
+        _touch_active_radar_link_from_headers(
+            db, x_isp_id, x_active_server_key, x_active_route, x_radar_hash
+        )
         db.commit()
         acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["id"],)).fetchone()
 
@@ -1762,6 +1798,10 @@ async def client_heartbeat(
     x_traffic_up: Optional[str] = Header(default=None),
     x_traffic_sec: Optional[str] = Header(default=None),
     x_traffic_batch: Optional[str] = Header(default=None),
+    x_isp_id: Optional[str] = Header(default=None),
+    x_active_server_key: Optional[str] = Header(default=None),
+    x_active_route: Optional[str] = Header(default=None),
+    x_radar_hash: Optional[str] = Header(default=None),
 ):
     if not authorization or not authorization.startswith("Bearer "):
         return JSONResponse(status_code=401, content={
@@ -1806,6 +1846,9 @@ async def client_heartbeat(
         _record_device_traffic_delta(
             db, dev, acc, x_device_code, x_device_model, x_os_version,
             x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch
+        )
+        _touch_active_radar_link_from_headers(
+            db, x_isp_id, x_active_server_key, x_active_route, x_radar_hash
         )
         if acc["parent_account_id"]:
             fresh_sub = db.execute("SELECT sub_quota_bytes, sub_used_bytes FROM accounts WHERE id = ?", (acc["id"],)).fetchone()
@@ -3262,6 +3305,455 @@ async def admin_clear_isp_health(authorization: Optional[str] = Header(default=N
     verify_admin_header(authorization)
     with get_db() as db:
         db.execute("DELETE FROM isp_server_probes")
+        db.commit()
+    return {"ok": True}
+
+
+# ==================== MY INTERNET STATUS & ROUTE RADAR API ====================
+
+ROUTE_RADAR_META = {
+    "ipv4_direct": ("IPv4 مستقیم", "Direct IPv4"),
+    "ipv6_direct": ("IPv6 مستقیم", "Direct IPv6"),
+    "warp_chain": ("مسیر با WARP", "WARP Route"),
+}
+ROUTE_RADAR_RETENTION_SECONDS = 48 * 3600
+ACTIVE_LINK_TTL_SECONDS = 50
+RADAR_MIN_UNIQUE_DEVICES = 3
+RADAR_MIN_SAMPLES = 5
+
+
+def _touch_active_radar_link_from_headers(
+    db: sqlite3.Connection,
+    x_isp_id: Optional[str],
+    x_active_server_key: Optional[str],
+    x_active_route: Optional[str],
+    x_radar_hash: Optional[str],
+):
+    isp_id = (x_isp_id or "").strip().lower()
+    rhash = (x_radar_hash or "").strip()[:64]
+    if not isp_id or len(rhash) < 12 or isp_id not in internet_provider_catalog():
+        return
+    rkey = (x_active_route or "ipv4_direct").strip().lower()
+    if rkey not in ROUTE_RADAR_META:
+        rkey = "ipv4_direct"
+    skey = (x_active_server_key or "").strip()[:80]
+    now = int(time.time())
+    db.execute(
+        """INSERT INTO isp_active_links (reporter_hash, isp_id, server_key, route_key, latency_ms, updated_at)
+           VALUES (?, ?, ?, ?, 0, ?)
+           ON CONFLICT(reporter_hash) DO UPDATE SET
+               isp_id = excluded.isp_id,
+               server_key = excluded.server_key,
+               route_key = excluded.route_key,
+               updated_at = excluded.updated_at""",
+        (rhash, isp_id, skey, rkey, now),
+    )
+
+
+class RouteRadarReportReq(BaseModel):
+    isp_id: str
+    route_key: str = "ipv4_direct"
+    reporter_hash: str
+    is_ok: bool = True
+    latency_ms: int = 0
+    server_key: str = ""
+    disconnected: bool = False
+
+
+def _format_ago_fa_en(ts: int, now: int) -> tuple[str, str]:
+    if ts <= 0:
+        return "—", "—"
+    diff = max(0, now - ts)
+    if diff < 60:
+        return "همین الان", "Just now"
+    mins = diff // 60
+    if mins < 60:
+        return f"{mins} دقیقه پیش", f"{mins}m ago"
+    hrs = mins // 60
+    return f"{hrs} ساعت پیش", f"{hrs}h ago"
+
+
+def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window: str) -> dict:
+    catalog = internet_provider_catalog()
+    now = int(time.time())
+    win_norm = "60m" if str(window or "").strip().lower() in ("60", "60m", "1h") else "15m"
+    win_sec = 3600 if win_norm == "60m" else 900
+    radar_cutoff = now - win_sec
+    active_cutoff = now - ACTIVE_LINK_TTL_SECONDS
+
+    srv_rows = db.execute(
+        "SELECT * FROM server_catalog WHERE is_enabled = 1 ORDER BY sort_order ASC, id ASC"
+    ).fetchall()
+    srv_by_key = {}
+    for s in srv_rows:
+        cc = (s["country_code"] or "GL").upper()
+        fa_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["fa"]
+        en_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["en"]
+        srv_by_key[s["server_key"]] = {
+            "server_key": s["server_key"],
+            "country_code": cc,
+            "name_fa": (s["custom_name_fa"] or "").strip() or fa_def,
+            "name_en": (s["custom_name_en"] or "").strip() or en_def,
+        }
+
+    # Live active devices per (isp_id) and (isp_id, server_key)
+    active_rows = db.execute(
+        """SELECT isp_id, server_key, route_key, COUNT(*) AS cnt
+           FROM isp_active_links
+           WHERE updated_at >= ?
+           GROUP BY isp_id, server_key, route_key""",
+        (active_cutoff,),
+    ).fetchall()
+    isp_online: dict[str, int] = {}
+    isp_srv_online: dict[str, dict[str, int]] = {}
+    isp_route_online: dict[str, dict[str, int]] = {}
+    for r in active_rows:
+        iid = r["isp_id"]
+        if iid not in catalog:
+            continue
+        cnt = int(r["cnt"] or 0)
+        isp_online[iid] = isp_online.get(iid, 0) + cnt
+        rk = r["route_key"] or "ipv4_direct"
+        isp_route_online.setdefault(iid, {})[rk] = isp_route_online.get(iid, {}).get(rk, 0) + cnt
+        skey = (r["server_key"] or "").strip()
+        if skey and skey in srv_by_key:
+            isp_srv_online.setdefault(iid, {})[skey] = isp_srv_online.get(iid, {}).get(skey, 0) + cnt
+
+    # Deduplicated route radar stats over window
+    radar_rows = db.execute(
+        """SELECT isp_id, route_key,
+                  COUNT(*) AS total_cnt,
+                  SUM(is_ok) AS ok_cnt,
+                  COUNT(DISTINCT reporter_hash) AS uniq_devs,
+                  COALESCE(AVG(CASE WHEN is_ok = 1 AND latency_ms > 0 THEN latency_ms END), 0) AS avg_ok_ms,
+                  MAX(CASE WHEN is_ok = 1 THEN reported_at ELSE 0 END) AS last_ok_at
+           FROM isp_route_radar
+           WHERE reported_at >= ?
+           GROUP BY isp_id, route_key""",
+        (radar_cutoff,),
+    ).fetchall()
+    radar_map: dict[tuple[str, str], sqlite3.Row] = {
+        (r["isp_id"], r["route_key"]): r for r in radar_rows
+    }
+
+    # Per-server probes on each ISP over at least 1h for server quality alongside online count
+    probe_cutoff = now - max(win_sec, 3600)
+    probe_rows = db.execute(
+        """SELECT isp_id, server_key,
+                  COUNT(*) AS total_cnt,
+                  SUM(is_ok) AS ok_cnt,
+                  COALESCE(AVG(CASE WHEN is_ok = 1 THEN latency_ms END), 0) AS avg_ok_ms
+           FROM isp_server_probes
+           WHERE reported_at >= ?
+           GROUP BY isp_id, server_key""",
+        (probe_cutoff,),
+    ).fetchall()
+    probes_by_isp: dict[str, dict[str, dict]] = {}
+    for pr in probe_rows:
+        iid = pr["isp_id"]
+        skey = pr["server_key"]
+        if iid not in catalog or skey not in srv_by_key:
+            continue
+        tot = int(pr["total_cnt"] or 0)
+        ok = int(pr["ok_cnt"] or 0)
+        probes_by_isp.setdefault(iid, {})[skey] = {
+            "total": tot,
+            "ok": ok,
+            "pct": round((ok * 100.0) / tot, 1) if tot > 0 else 0.0,
+            "avg_ms": int(round(pr["avg_ok_ms"] or 0)),
+        }
+
+    clean_user_isp = (user_isp_id or "").strip().lower()
+    if clean_user_isp not in catalog:
+        clean_user_isp = ""
+
+    def build_isp_card(iid: str) -> dict:
+        isp_fa, isp_en = catalog[iid]
+        online_now = isp_online.get(iid, 0)
+        routes_list = []
+        best_route_obj = None
+        best_route_score = -1.0
+        tot_radar_tests = 0
+        tot_radar_ok = 0
+        max_unique = 0
+
+        for rkey, (rfa, ren) in ROUTE_RADAR_META.items():
+            rr = radar_map.get((iid, rkey))
+            ok_c = int(rr["ok_cnt"] or 0) if rr else 0
+            tot_c = int(rr["total_cnt"] or 0) if rr else 0
+            uniq = int(rr["uniq_devs"] or 0) if rr else 0
+            avg_ms = int(round(rr["avg_ok_ms"] or 0)) if rr and ok_c > 0 else 0
+            last_ok = int(rr["last_ok_at"] or 0) if rr else 0
+            ago_fa, ago_en = _format_ago_fa_en(last_ok, now)
+            sufficient = (uniq >= RADAR_MIN_UNIQUE_DEVICES and tot_c >= RADAR_MIN_SAMPLES)
+            pct = round((ok_c * 100.0) / tot_c, 1) if tot_c > 0 else 0.0
+            tot_radar_tests += tot_c
+            tot_radar_ok += ok_c
+            if uniq > max_unique:
+                max_unique = uniq
+
+            route_obj = {
+                "route_key": rkey,
+                "title_fa": rfa,
+                "title_en": ren,
+                "ok_count": ok_c,
+                "total_count": tot_c,
+                "unique_devices": uniq,
+                "online_count": isp_route_online.get(iid, {}).get(rkey, 0),
+                "success_rate": pct,
+                "avg_ms": avg_ms,
+                "last_ok_at": last_ok,
+                "last_ok_fa": ago_fa,
+                "last_ok_en": ago_en,
+                "sufficient": sufficient,
+                "recommended": False,
+            }
+            routes_list.append(route_obj)
+            if sufficient and pct >= 55.0:
+                rscore = pct - (avg_ms * 0.03 if avg_ms > 0 else 10.0)
+                if rscore > best_route_score:
+                    best_route_score = rscore
+                    best_route_obj = route_obj
+
+        if best_route_obj is not None:
+            best_route_obj["recommended"] = True
+        else:
+            # Soft fallback highlight if no route reached min confidence yet (UI keeps recommended=false so no false certainty)
+            pass
+
+        # Active & probed server links on this ISP
+        srv_online_map = isp_srv_online.get(iid, {})
+        srv_probe_map = probes_by_isp.get(iid, {})
+        link_keys = set(srv_online_map.keys()) | set(srv_probe_map.keys())
+        active_links = []
+        probe_ok_sum = 0
+        probe_tot_sum = 0
+        for skey in link_keys:
+            meta = srv_by_key.get(skey)
+            if not meta:
+                continue
+            on_cnt = srv_online_map.get(skey, 0)
+            pr = srv_probe_map.get(skey)
+            if pr:
+                probe_ok_sum += pr["ok"]
+                probe_tot_sum += pr["total"]
+            pct_s = pr["pct"] if pr else (100.0 if on_cnt > 0 else 0.0)
+            ms_s = pr["avg_ms"] if pr else 0
+            active_links.append({
+                "server_key": skey,
+                "country_code": meta["country_code"],
+                "name_fa": meta["name_fa"],
+                "name_en": meta["name_en"],
+                "online_count": on_cnt,
+                "success_rate": pct_s,
+                "avg_ms": ms_s,
+            })
+        active_links.sort(key=lambda x: (-x["online_count"], -x["success_rate"], x["avg_ms"] if x["avg_ms"] > 0 else 9999))
+        active_links = active_links[:8]
+
+        # Overall ISP network stability classification
+        has_enough_radar = any(r["sufficient"] for r in routes_list)
+        if has_enough_radar:
+            overall_pct = max((r["success_rate"] for r in routes_list if r["sufficient"]), default=0.0)
+        elif probe_tot_sum >= 5:
+            overall_pct = round((probe_ok_sum * 100.0) / probe_tot_sum, 1)
+        elif tot_radar_tests > 0:
+            overall_pct = round((tot_radar_ok * 100.0) / tot_radar_tests, 1)
+        else:
+            overall_pct = 0.0
+
+        has_confident_signal = has_enough_radar or probe_tot_sum >= 6
+        if not has_confident_signal:
+            if online_now > 0 or tot_radar_tests > 0:
+                net_status, st_fa, st_en = "limited", "داده محدود", "Limited Data"
+                score = 40.0 + min(online_now, 10)
+            else:
+                net_status, st_fa, st_en = "insufficient", "داده کافی نیست", "No Data Yet"
+                score = 0.0
+        elif overall_pct >= 84.0:
+            net_status, st_fa, st_en = "stable", "پایدار", "Stable"
+            score = overall_pct + min(online_now * 0.5, 10.0)
+        elif overall_pct >= 62.0:
+            net_status, st_fa, st_en = "fair", "نسبتاً پایدار", "Fair"
+            score = overall_pct + min(online_now * 0.3, 6.0)
+        elif overall_pct >= 35.0:
+            net_status, st_fa, st_en = "unstable", "ناپایدار", "Unstable"
+            score = overall_pct
+        else:
+            net_status, st_fa, st_en = "outage", "اختلال شدید", "Outage"
+            score = overall_pct
+
+        return {
+            "isp_id": iid,
+            "name_fa": isp_fa,
+            "name_en": isp_en,
+            "status": net_status,
+            "status_fa": st_fa,
+            "status_en": st_en,
+            "score": round(score, 1),
+            "success_rate": overall_pct,
+            "online_count": online_now,
+            "total_tests": tot_radar_tests,
+            "recommended_route_key": best_route_obj["route_key"] if best_route_obj else "",
+            "recommended_route_fa": best_route_obj["title_fa"] if best_route_obj else "",
+            "recommended_route_en": best_route_obj["title_en"] if best_route_obj else "",
+            "routes": routes_list,
+            "active_links": active_links,
+        }
+
+    cards = {iid: build_isp_card(iid) for iid in catalog}
+    user_card = cards.get(clean_user_isp)
+    others = [c for iid, c in cards.items() if iid != clean_user_isp]
+    others.sort(key=lambda c: (
+        0 if c["status"] in ("stable", "fair") else (1 if c["status"] in ("unstable", "outage") else (2 if c["online_count"] > 0 or c["total_tests"] > 0 else 3)),
+        -c["score"],
+        -c["online_count"],
+        c["name_fa"],
+    ))
+
+    better_isps = [c for c in others if c["status"] in ("stable", "fair") and (not user_card or c["score"] > user_card["score"] + 5.0)]
+    if user_card:
+        u_fa = user_card["name_fa"]
+        u_en = user_card["name_en"]
+        ust = user_card["status"]
+        if ust == "stable":
+            rec_fa = f" — مسیر پیشنهادی: {user_card['recommended_route_fa']}" if user_card["recommended_route_fa"] else ""
+            rec_en = f" — Best route: {user_card['recommended_route_en']}" if user_card["recommended_route_en"] else ""
+            verdict_fa = f"{u_fa} الان پایدار است{rec_fa}"
+            verdict_en = f"{u_en} is currently stable{rec_en}"
+        elif ust in ("unstable", "outage", "fair"):
+            state_w_fa = "اختلال دارد" if ust == "outage" else ("ناپایدار است" if ust == "unstable" else "نسبتاً ناپایدار است")
+            state_w_en = "is experiencing outage" if ust == "outage" else ("is unstable right now" if ust == "unstable" else "is moderate")
+            if better_isps:
+                top_names_fa = " و ".join(b["name_fa"] for b in better_isps[:2])
+                top_names_en = " & ".join(b["name_en"] for b in better_isps[:2])
+                verdict_fa = f"{u_fa} الان {state_w_fa} • {top_names_fa} پایدارتر است"
+                verdict_en = f"{u_en} {state_w_en} • {top_names_en} looks more stable"
+            elif user_card["recommended_route_fa"]:
+                verdict_fa = f"{u_fa} {state_w_fa} • مسیر جایگزین پیشنهادی: {user_card['recommended_route_fa']}"
+                verdict_en = f"{u_en} {state_w_en} • Try: {user_card['recommended_route_en']}"
+            else:
+                verdict_fa = f"{u_fa} الان {state_w_fa}"
+                verdict_en = f"{u_en} {state_w_en}"
+        else:
+            if better_isps:
+                top_names_fa = " و ".join(b["name_fa"] for b in better_isps[:2])
+                top_names_en = " & ".join(b["name_en"] for b in better_isps[:2])
+                verdict_fa = f"هنوز داده کافی برای {u_fa} ثبت نشده • {top_names_fa} الان پایدار است"
+                verdict_en = f"Not enough data for {u_en} yet • {top_names_en} is stable right now"
+            else:
+                verdict_fa = f"هنوز داده کافی برای {u_fa} ثبت نشده — می‌توانید یک تست ثبت کنید"
+                verdict_en = f"Not enough data for {u_en} yet — run a test to contribute"
+    else:
+        verdict_fa = "وضعیت زنده اتصال اپراتورهای کشور"
+        verdict_en = "Live ISP connection status overview"
+
+    total_online = sum(c["online_count"] for c in cards.values())
+    total_tests = sum(c["total_tests"] for c in cards.values())
+    return {
+        "ok": True,
+        "window": win_norm,
+        "generated_at": now,
+        "user_isp_id": clean_user_isp,
+        "verdict_fa": verdict_fa,
+        "verdict_en": verdict_en,
+        "total_online": total_online,
+        "total_tests": total_tests,
+        "user_isp": user_card,
+        "other_isps": others,
+    }
+
+
+@app.post("/api/v1/client/route-radar/report")
+async def client_report_route_radar(
+    req: RouteRadarReportReq,
+    authorization: Optional[str] = Header(default=None),
+):
+    isp_id = (req.isp_id or "").strip().lower()
+    rkey = (req.route_key or "ipv4_direct").strip().lower()
+    rhash = (req.reporter_hash or "").strip()[:64]
+    catalog = internet_provider_catalog()
+
+    with get_db() as db:
+        _require_authenticated_account(db, authorization)
+        if req.disconnected:
+            if len(rhash) >= 12:
+                db.execute("DELETE FROM isp_active_links WHERE reporter_hash = ?", (rhash,))
+                db.commit()
+            return {"ok": True, "cleared": True}
+
+        if isp_id not in catalog:
+            raise HTTPException(status_code=400, detail="شناسه اپراتور معتبر نیست / Unknown ISP id")
+        if rkey not in ROUTE_RADAR_META:
+            raise HTTPException(status_code=400, detail="نوع مسیر معتبر نیست / Invalid route key")
+        if len(rhash) < 12:
+            raise HTTPException(status_code=400, detail="شناسه موقت معتبر نیست / Invalid reporter hash")
+
+        now = int(time.time())
+        bucket = now // 900
+        ms = max(0, min(int(req.latency_ms or 0), 20000))
+        ok_int = 1 if req.is_ok else 0
+
+        db.execute(
+            """INSERT INTO isp_route_radar
+               (isp_id, route_key, bucket_id, reporter_hash, is_ok, latency_ms, reported_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(isp_id, route_key, bucket_id, reporter_hash) DO UPDATE SET
+                   is_ok = excluded.is_ok,
+                   latency_ms = excluded.latency_ms,
+                   reported_at = excluded.reported_at""",
+            (isp_id, rkey, bucket, rhash, ok_int, ms, now),
+        )
+        skey = (req.server_key or "").strip()[:80]
+        if ok_int == 1:
+            db.execute(
+                """INSERT INTO isp_active_links (reporter_hash, isp_id, server_key, route_key, latency_ms, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(reporter_hash) DO UPDATE SET
+                       isp_id = excluded.isp_id,
+                       server_key = excluded.server_key,
+                       route_key = excluded.route_key,
+                       latency_ms = excluded.latency_ms,
+                       updated_at = excluded.updated_at""",
+                (rhash, isp_id, skey, rkey, ms, now),
+            )
+        else:
+            db.execute("DELETE FROM isp_active_links WHERE reporter_hash = ?", (rhash,))
+
+        db.execute("DELETE FROM isp_route_radar WHERE reported_at < ?", (now - ROUTE_RADAR_RETENTION_SECONDS,))
+        db.execute("DELETE FROM isp_active_links WHERE updated_at < ?", (now - 300,))
+        db.commit()
+
+    return {"ok": True}
+
+
+@app.get("/api/v1/client/route-radar")
+async def client_get_route_radar(
+    isp_id: str = "",
+    window: str = "15m",
+    authorization: Optional[str] = Header(default=None),
+):
+    with get_db() as db:
+        _require_authenticated_account(db, authorization)
+        return _build_route_radar_payload(db, isp_id, window)
+
+
+@app.get("/api/admin/route-radar")
+async def admin_get_route_radar(
+    window: str = "15m",
+    authorization: Optional[str] = Header(default=None),
+):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        return _build_route_radar_payload(db, "", window)
+
+
+@app.delete("/api/admin/route-radar")
+async def admin_clear_route_radar(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("DELETE FROM isp_route_radar")
+        db.execute("DELETE FROM isp_active_links")
         db.commit()
     return {"ok": True}
 

@@ -521,6 +521,27 @@ public partial class MainWindow : Window
         if (_trayMiniWidgetItem != null)
             _trayMiniWidgetItem.Text = isFa ? "⚡ مینی‌پنل شیشه‌ای کنار ساعت" : "⚡ Glass Tray Mini-Panel";
         MenuLogsLbl.Text = CleanNavTitle(T("MenuLogs"));
+        if (MenuInternetStatusLbl != null)
+            MenuInternetStatusLbl.Text = isFa ? "وضعیت اتصال اینترنت من" : "My Internet Status";
+        if (DrawerRadarLiveText != null)
+            DrawerRadarLiveText.Text = isFa ? "رادار" : "RADAR";
+        if (InternetStatusTitleText != null)
+            InternetStatusTitleText.Text = isFa ? "وضعیت اتصال اینترنت من" : "My Internet Connection Status";
+        if (InternetStatusSubtitleText != null)
+            InternetStatusSubtitleText.Text = isFa
+                ? "بررسی مسیرهای زنده روی اینترنت شما و بقیه اپراتورها"
+                : "Live route health across your ISP & other carriers";
+        if (RadarWin15Btn != null)
+            RadarWin15Btn.Content = isFa ? "۱۵ دقیقه" : "15 min";
+        if (RadarWin60Btn != null)
+            RadarWin60Btn.Content = isFa ? "۱ ساعت" : "1 hour";
+        if (SetRadarOptInChk != null)
+            SetRadarOptInChk.Content = isFa
+                ? "مشارکت ناشناس در وضعیت اینترنت من (رادار شبکه)"
+                : "Anonymous contribution to My Internet Status (Route Radar)";
+        UpdateHomeRadarSummaryUi();
+        if (_activeTabName == "InternetStatus")
+            RenderInternetStatusContent();
         MenuSpeedTestLbl.Text = CleanNavTitle(T("MenuSpeedTest"));
         MenuSettingsLbl.Text = CleanNavTitle(T("MenuSettings"));
         MenuTutorialLbl.Text = CleanNavTitle(T("MenuTutorial"));
@@ -2688,6 +2709,7 @@ public partial class MainWindow : Window
                     _connectionErrorText = _settings.Language == "fa"
                         ? $"✕ خطا در اتصال به «{profile.Name}»"
                         : $"✕ Failed to connect to '{profile.Name}'";
+                    _ = ReportRadarOutcomeAsync(profile, success: false, latencyMs: 0, connectedNow: false);
                     ShowToast(_connectionErrorText);
                     AppendLog($"[ERROR] {err}");
                 }
@@ -2766,6 +2788,7 @@ public partial class MainWindow : Window
                 AppendLog($"[TUNNEL] Verified OK ({delayMs} ms)");
             }
         });
+        await ReportRadarOutcomeAsync(profile, success: alive, latencyMs: alive ? delayMs : 0, connectedNow: alive);
     }
 
     private async Task DisconnectAsync(bool userInitiated)
@@ -2782,6 +2805,9 @@ public partial class MainWindow : Window
         _isConnected = false;
         _connectedProfile = null;
         _usageService.FlushNow();
+
+        UpdateRadarContextHeaders();
+        _ = _apiClient.ClearActiveRadarLinkAsync(_vault.SessionToken, _settings.DeviceId);
 
         SystemProxyManager.DisableSystemProxy();
         _settings.SystemProxyWasDirty = false;
@@ -3519,6 +3545,8 @@ public partial class MainWindow : Window
             ApplyProviderLogoFrame(provider?.Id, isCustom: false);
             _ = RefreshProviderLogoAsync();
             _ = FetchIspHealthForCurrentProviderAsync();
+            UpdateRadarContextHeaders();
+            _ = RefreshInternetStatusAsync(silent: true);
         }
     }
 
@@ -3821,7 +3849,8 @@ public partial class MainWindow : Window
         "Subs" => 5,
         "TunApps" => 6,
         "LanShare" => 7,
-        "Logs" => 8,
+        "InternetStatus" => 8,
+        "Logs" => 9,
         _ => 0
     };
 
@@ -3834,6 +3863,7 @@ public partial class MainWindow : Window
         "Subs" => SubscriptionsPanel,
         "TunApps" => TunAppsPanel,
         "LanShare" => LanSharePanel,
+        "InternetStatus" => InternetStatusPanel,
         "Logs" => LogsPanel,
         _ => HomeViewGrid
     };
@@ -3915,6 +3945,7 @@ public partial class MainWindow : Window
         SetNavRow(MenuExtSubsBtn, MenuExtSubsActiveBar, MenuExtSubsLbl, tab == "Subs");
         SetNavRow(MenuTunAppsBtn, MenuTunAppsActiveBar, MenuTunAppsLbl, tab == "TunApps");
         SetNavRow(MenuLanShareBtn, MenuLanShareActiveBar, MenuLanShareLbl, tab == "LanShare");
+        SetNavRow(MenuInternetStatusBtn, MenuInternetStatusActiveBar, MenuInternetStatusLbl, tab == "InternetStatus");
         SetNavRow(MenuLogsBtn, MenuLogsActiveBar, MenuLogsLbl, tab == "Logs");
     }
 
@@ -3931,6 +3962,7 @@ public partial class MainWindow : Window
         ResetStageElement(SubscriptionsPanel);
         ResetStageElement(TunAppsPanel);
         ResetStageElement(LanSharePanel);
+        ResetStageElement(InternetStatusPanel);
         ResetStageElement(LogsPanel);
 
         HomeViewGrid.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
@@ -3941,11 +3973,17 @@ public partial class MainWindow : Window
         SubscriptionsPanel.Visibility = tab == "Subs" ? Visibility.Visible : Visibility.Collapsed;
         TunAppsPanel.Visibility = tab == "TunApps" ? Visibility.Visible : Visibility.Collapsed;
         LanSharePanel.Visibility = tab == "LanShare" ? Visibility.Visible : Visibility.Collapsed;
+        InternetStatusPanel.Visibility = tab == "InternetStatus" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = tab == "Logs" ? Visibility.Visible : Visibility.Collapsed;
 
         SetTunAppsLivePollingActive(tab == "TunApps");
         if (tab == "LanShare")
             RefreshLanShareUi();
+        else if (tab == "InternetStatus")
+        {
+            RenderInternetStatusContent();
+            _ = RefreshInternetStatusAsync();
+        }
 
         if (LocationsPanel.Visibility == Visibility.Visible)
         {
@@ -4020,7 +4058,7 @@ public partial class MainWindow : Window
 
         UpdateTabButtonsStyle(targetTab);
 
-        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubUsersPanel, SubscriptionsPanel, TunAppsPanel, LanSharePanel, LogsPanel })
+        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubUsersPanel, SubscriptionsPanel, TunAppsPanel, LanSharePanel, InternetStatusPanel, LogsPanel })
         {
             if (!ReferenceEquals(p, outPanel) && !ReferenceEquals(p, inPanel))
             {
@@ -4056,6 +4094,11 @@ public partial class MainWindow : Window
         else if (nextGroup == "LanShare")
         {
             RefreshLanShareUi();
+        }
+        else if (nextGroup == "InternetStatus")
+        {
+            RenderInternetStatusContent();
+            _ = RefreshInternetStatusAsync();
         }
         else if (nextGroup == "Logs")
         {
@@ -4678,6 +4721,7 @@ public partial class MainWindow : Window
         MenuExtSubsBtn,
         DrawerSecToolsText,
         MenuSpeedTestBtn,
+        MenuInternetStatusBtn,
         MenuLogsBtn,
         MenuSettingsBtn,
         MenuTutorialBtn,
@@ -4857,6 +4901,12 @@ public partial class MainWindow : Window
     {
         DismissHamburgerDrawerImmediate();
         NavigateToTabAnimated("Subs");
+    }
+
+    private void MenuInternetStatus_Click(object sender, RoutedEventArgs e)
+    {
+        DismissHamburgerDrawerImmediate();
+        NavigateToTabAnimated("InternetStatus");
     }
 
     private void MenuLogs_Click(object sender, RoutedEventArgs e)
@@ -5425,6 +5475,8 @@ public partial class MainWindow : Window
         SetRemoteDnsBox.Text = _settings.RemoteDns;
         SetBypassLanChk.IsChecked = _settings.BypassLan;
         SetBypassIranChk.IsChecked = _settings.BypassIran;
+        if (SetRadarOptInChk != null)
+            SetRadarOptInChk.IsChecked = _settings.RadarOptIn;
         SetMinimizeTrayChk.IsChecked = _settings.MinimizeToTrayOnClose;
         SetAutoConnectChk.IsChecked = _settings.AutoConnectOnStartup;
         SetCustomWarpDomainsBox.Text = _settings.CustomWarpDomains;
@@ -5466,7 +5518,10 @@ public partial class MainWindow : Window
         _settings.RemoteDns = string.IsNullOrWhiteSpace(SetRemoteDnsBox.Text) ? "8.8.8.8" : SetRemoteDnsBox.Text.Trim();
         _settings.BypassLan = SetBypassLanChk.IsChecked == true;
         _settings.BypassIran = SetBypassIranChk.IsChecked == true;
+        if (SetRadarOptInChk != null)
+            _settings.RadarOptIn = SetRadarOptInChk.IsChecked == true;
         _settings.MinimizeToTrayOnClose = SetMinimizeTrayChk.IsChecked == true;
+        UpdateRadarContextHeaders();
         _settings.AutoConnectOnStartup = SetAutoConnectChk.IsChecked == true;
         _settings.CustomWarpDomains = SetCustomWarpDomainsBox.Text.Trim();
         _storage.SaveSettings(_settings);
@@ -9379,6 +9434,1042 @@ public partial class MainWindow : Window
             _trayMiniWidget = new TrayMiniWidgetWindow(this);
             _trayMiniWidget.ShowAndRefreshNearClock();
         }
+    }
+
+    #endregion
+
+    #region My Internet Connection Status & Route Radar
+
+    private int _radarWindowMinutes = 15;
+    private RouteRadarResponseDto? _routeRadarData;
+    private bool _isLoadingRouteRadar;
+    private bool _isTryingRadarRoute;
+    private string _radarBannerText = "";
+    private string _radarBannerTone = "info"; // "info" | "ok" | "warn" | "err"
+    private bool _radarShowOpenNetworkBtn;
+    private bool _radarHasPendingKeep;
+    private ServerProfile? _radarPrevProfile;
+    private WarpRoutingMode _radarPrevWarpMode;
+    private bool _radarWasConnected;
+    private readonly HashSet<string> _expandedOtherRadarIsps = new(StringComparer.OrdinalIgnoreCase);
+
+    private void OpenInternetStatus_Click(object sender, MouseButtonEventArgs e)
+    {
+        NavigateToTabAnimated("InternetStatus");
+    }
+
+    private void InternetStatusRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        _ = RefreshInternetStatusAsync();
+    }
+
+    private void RadarWindow15_Click(object sender, RoutedEventArgs e)
+    {
+        if (_radarWindowMinutes == 15) return;
+        _radarWindowMinutes = 15;
+        RenderInternetStatusContent();
+        _ = RefreshInternetStatusAsync();
+    }
+
+    private void RadarWindow60_Click(object sender, RoutedEventArgs e)
+    {
+        if (_radarWindowMinutes == 60) return;
+        _radarWindowMinutes = 60;
+        RenderInternetStatusContent();
+        _ = RefreshInternetStatusAsync();
+    }
+
+    private async Task<string> DetermineRadarRouteTypeAsync(ServerProfile? profile, WarpRoutingMode warpMode)
+    {
+        if (warpMode != WarpRoutingMode.Off)
+            return "warp_chain";
+        if (profile == null || string.IsNullOrWhiteSpace(profile.Address))
+            return "ipv4_direct";
+
+        string host = profile.Address.Trim();
+        if (System.Net.IPAddress.TryParse(host, out var literalIp))
+            return literalIp.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? "ipv6_direct" : "ipv4_direct";
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1800));
+            var addrs = await System.Net.Dns.GetHostAddressesAsync(host, cts.Token);
+            bool hasV6 = addrs.Any(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6);
+            bool hasV4 = addrs.Any(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
+            if (hasV6 && !hasV4)
+                return "ipv6_direct";
+        }
+        catch { }
+
+        return "ipv4_direct";
+    }
+
+    private void UpdateRadarContextHeaders(string? explicitRouteType = null)
+    {
+        string ispId = _internetProvider?.Id ?? "";
+        string srvKey = _isConnected && _connectedProfile != null ? (_connectedProfile.ServerKey ?? "") : "";
+        string routeType = explicitRouteType ?? (_settings.WarpMode != WarpRoutingMode.Off ? "warp_chain" : "ipv4_direct");
+        BackendApiClient.SetActiveRadarContext(ispId, _isConnected ? srvKey : "", _isConnected ? routeType : "", _settings.RadarOptIn);
+    }
+
+    private async Task ReportRadarOutcomeAsync(ServerProfile? profile, bool success, int latencyMs, bool connectedNow)
+    {
+        if (!_settings.RadarOptIn)
+            return;
+        string ispId = _internetProvider?.Id ?? "";
+        if (string.IsNullOrWhiteSpace(ispId) || string.IsNullOrWhiteSpace(_vault.SessionToken))
+            return;
+
+        string routeType = await DetermineRadarRouteTypeAsync(profile, _settings.WarpMode);
+        BackendApiClient.SetActiveRadarContext(
+            ispId,
+            connectedNow ? (profile?.ServerKey ?? "") : "",
+            connectedNow ? routeType : "",
+            _settings.RadarOptIn);
+
+        string cc = (profile?.CountryCode ?? "").Trim().ToUpperInvariant();
+        string faName = string.IsNullOrWhiteSpace(cc) ? "" : CountryDetector.GetCountryName(cc, "fa");
+        string enName = string.IsNullOrWhiteSpace(cc) ? "" : CountryDetector.GetCountryName(cc, "en");
+
+        await _apiClient.ReportRouteRadarAsync(
+            _vault.SessionToken,
+            _settings.DeviceId,
+            ispId,
+            routeType,
+            success,
+            profile?.ServerKey ?? "",
+            cc,
+            faName,
+            enName,
+            latencyMs,
+            connectedNow);
+    }
+
+    private async Task RefreshInternetStatusAsync(bool silent = false)
+    {
+        if (_isLoadingRouteRadar || string.IsNullOrWhiteSpace(_vault.SessionToken))
+            return;
+
+        _isLoadingRouteRadar = true;
+        if (!silent && _activeTabName == "InternetStatus")
+            RenderInternetStatusContent();
+
+        try
+        {
+            string ispId = _internetProvider?.Id ?? "";
+            var resp = await _apiClient.FetchRouteRadarAsync(_vault.SessionToken, _settings.DeviceId, ispId, _radarWindowMinutes);
+            if (resp != null && resp.Ok)
+            {
+                _routeRadarData = resp;
+            }
+        }
+        catch { }
+        finally
+        {
+            _isLoadingRouteRadar = false;
+            Dispatcher.Invoke(() =>
+            {
+                UpdateHomeRadarSummaryUi();
+                if (_activeTabName == "InternetStatus")
+                    RenderInternetStatusContent();
+            });
+        }
+    }
+
+    private void UpdateHomeRadarSummaryUi()
+    {
+        if (HomeRadarSummaryText == null || HomeRadarSummaryCard == null || HomeRadarDot == null)
+            return;
+
+        bool fa = _settings.Language == "fa";
+        var dto = _routeRadarData;
+        if (dto == null || string.IsNullOrWhiteSpace(fa ? dto.VerdictFa : dto.VerdictEn))
+        {
+            HomeRadarSummaryText.Text = fa
+                ? "📡 وضعیت اتصال اینترنت من و اپراتورها ▾"
+                : "📡 My Internet & Carrier Status ▾";
+            HomeRadarDot.Fill = BrushHex("#38BDF8");
+            HomeRadarSummaryCard.Background = BrushHex("#1A38BDF8");
+            HomeRadarSummaryCard.BorderBrush = BrushHex("#4438BDF8");
+            return;
+        }
+
+        string verdict = fa ? dto.VerdictFa : dto.VerdictEn;
+        HomeRadarSummaryText.Text = UiDigitLocalizer.Digits($"{verdict} ▾");
+        switch (dto.VerdictLevel)
+        {
+            case "good":
+                HomeRadarDot.Fill = BrushHex("#10B981");
+                HomeRadarSummaryCard.Background = BrushHex("#1A10B981");
+                HomeRadarSummaryCard.BorderBrush = BrushHex("#4D10B981");
+                break;
+            case "warn":
+                HomeRadarDot.Fill = BrushHex("#F59E0B");
+                HomeRadarSummaryCard.Background = BrushHex("#1AF59E0B");
+                HomeRadarSummaryCard.BorderBrush = BrushHex("#4DF59E0B");
+                break;
+            case "bad":
+                HomeRadarDot.Fill = BrushHex("#EF4444");
+                HomeRadarSummaryCard.Background = BrushHex("#1AEF4444");
+                HomeRadarSummaryCard.BorderBrush = BrushHex("#4DEF4444");
+                break;
+            default:
+                HomeRadarDot.Fill = BrushHex("#38BDF8");
+                HomeRadarSummaryCard.Background = BrushHex("#1A38BDF8");
+                HomeRadarSummaryCard.BorderBrush = BrushHex("#4438BDF8");
+                break;
+        }
+    }
+
+    private void UpdateRadarWindowButtonsUi()
+    {
+        if (RadarWin15Btn == null || RadarWin60Btn == null) return;
+        var accent = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        var normalFg = (SolidColorBrush)FindResource("ThemeTextSecondary");
+        if (_radarWindowMinutes == 15)
+        {
+            RadarWin15Btn.Background = accent;
+            RadarWin15Btn.Foreground = Brushes.White;
+            RadarWin60Btn.ClearValue(BackgroundProperty);
+            RadarWin60Btn.Foreground = normalFg;
+        }
+        else
+        {
+            RadarWin60Btn.Background = accent;
+            RadarWin60Btn.Foreground = Brushes.White;
+            RadarWin15Btn.ClearValue(BackgroundProperty);
+            RadarWin15Btn.Foreground = normalFg;
+        }
+    }
+
+    private static string FormatRadarAgoText(long? sec, bool fa)
+    {
+        if (!sec.HasValue || sec.Value < 0)
+            return fa ? "داده کافی نیست" : "No recent data";
+        long s = sec.Value;
+        if (s < 60)
+            return fa ? "لحظاتی پیش" : "just now";
+        long m = s / 60;
+        if (m < 60)
+            return fa ? UiDigitLocalizer.Digits($"{m} دقیقه پیش") : $"{m}m ago";
+        long h = m / 60;
+        return fa ? UiDigitLocalizer.Digits($"{h} ساعت پیش") : $"{h}h ago";
+    }
+
+    private static (string BgHex, string BorderHex, string FgHex) GetRadarLevelColors(string? level) => level switch
+    {
+        "good" => ("#1A10B981", "#4410B981", "#34D399"),
+        "warn" => ("#1AF59E0B", "#44F59E0B", "#FBBF24"),
+        "bad" => ("#1AEF4444", "#44EF4444", "#F87171"),
+        _ => ("#1A38BDF8", "#4438BDF8", "#38BDF8")
+    };
+
+    private static bool HasActiveWindowsIpv6Address()
+    {
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up)
+                    continue;
+                if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                    continue;
+                string desc = (nic.Description + " " + nic.Name).ToLowerInvariant();
+                if (desc.Contains("wintun") || desc.Contains("sing-box") || desc.Contains("wireguard") || desc.Contains("loopback"))
+                    continue;
+                var props = nic.GetIPProperties();
+                foreach (var uni in props.UnicastAddresses)
+                {
+                    if (uni.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+                        continue;
+                    if (uni.Address.IsIPv6LinkLocal || uni.Address.IsIPv6SiteLocal || uni.Address.IsIPv6Multicast || System.Net.IPAddress.IsLoopback(uni.Address))
+                        continue;
+                    return true;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private async Task<ServerProfile?> FindMatchingProfileForRadarRouteAsync(
+        string routeType,
+        string? preferredServerKey,
+        string? preferredCountryCode)
+    {
+        if (_allProfiles.Count == 0)
+            return null;
+
+        var candidates = new List<ServerProfile>();
+        if (!string.IsNullOrWhiteSpace(preferredServerKey))
+            candidates.AddRange(_allProfiles.Where(p => string.Equals(p.ServerKey, preferredServerKey, StringComparison.OrdinalIgnoreCase)));
+        if (!string.IsNullOrWhiteSpace(preferredCountryCode))
+            candidates.AddRange(_allProfiles.Where(p => string.Equals(p.CountryCode, preferredCountryCode, StringComparison.OrdinalIgnoreCase)));
+        if (_selectedProfile != null)
+            candidates.Add(_selectedProfile);
+        candidates.AddRange(_allProfiles);
+
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ordered = new List<ServerProfile>();
+        foreach (var p in candidates)
+        {
+            if (seenIds.Add(p.Id))
+                ordered.Add(p);
+        }
+
+        if (routeType == "warp_chain" || routeType == "ipv4_direct")
+            return ordered.FirstOrDefault();
+
+        // ipv6_direct: find literal IPv6 or domain resolving AAAA
+        foreach (var p in ordered)
+        {
+            if (string.IsNullOrWhiteSpace(p.Address)) continue;
+            if (System.Net.IPAddress.TryParse(p.Address.Trim(), out var ip))
+            {
+                if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+                    return p;
+                continue;
+            }
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1600));
+                var addrs = await System.Net.Dns.GetHostAddressesAsync(p.Address.Trim(), cts.Token);
+                if (addrs.Any(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6))
+                    return p;
+            }
+            catch { }
+        }
+
+        return null;
+    }
+
+    private async Task TryRouteOrLinkWithSubscriptionAsync(
+        string routeType,
+        string? preferredServerKey = null,
+        string? preferredCountryCode = null)
+    {
+        if (_isTryingRadarRoute) return;
+        bool fa = _settings.Language == "fa";
+
+        if (_allProfiles.Count == 0)
+        {
+            ShowToast(fa ? "ابتدا وارد حساب شوید تا لیست سرورها بارگذاری شود" : "Sign in first to load your subscription servers");
+            return;
+        }
+
+        _radarBannerText = "";
+        _radarShowOpenNetworkBtn = false;
+        _radarHasPendingKeep = false;
+        _isTryingRadarRoute = true;
+        RenderInternetStatusContent();
+
+        try
+        {
+            if (routeType == "ipv6_direct" && !HasActiveWindowsIpv6Address())
+            {
+                string ispLabel = !string.IsNullOrWhiteSpace(_routeRadarData?.IspNameFa)
+                    ? (fa ? _routeRadarData!.IspNameFa : _routeRadarData!.IspNameEn)
+                    : (_internetProvider?.Name(_settings.Language) ?? (fa ? "اینترنت شما" : "your ISP"));
+                _radarBannerTone = "warn";
+                _radarShowOpenNetworkBtn = true;
+                _radarBannerText = fa
+                    ? $"این مسیر روی «{ispLabel}» جواب داده، ولی اینترنت فعلی ویندوز هنوز IPv6 ندارد (تنظیمات آداپتور شبکه یا هات‌اسپات را بررسی کنید)."
+                    : $"This route works on {ispLabel}, but your Windows network adapter currently has no IPv6 address.";
+                return;
+            }
+
+            var target = await FindMatchingProfileForRadarRouteAsync(routeType, preferredServerKey, preferredCountryCode);
+            if (target == null)
+            {
+                _radarBannerTone = "warn";
+                _radarBannerText = routeType == "ipv6_direct"
+                    ? (fa ? "در اشتراک فعلی شما سرور دارای IPv6 یافت نشد." : "No IPv6-capable server found in your subscription.")
+                    : (fa ? "در اشتراک فعلی شما سرور سازگاری برای این مسیر پیدا نشد." : "No compatible server found in your subscription.");
+                return;
+            }
+
+            _radarPrevProfile = _selectedProfile ?? _connectedProfile;
+            _radarPrevWarpMode = _settings.WarpMode;
+            _radarWasConnected = _isConnected;
+
+            if (routeType == "warp_chain" && _settings.WarpMode == WarpRoutingMode.Off)
+            {
+                _settings.WarpMode = WarpRoutingMode.Smart;
+                UpdateWarpPillsUi();
+            }
+            else if (routeType != "warp_chain" && _settings.WarpMode != WarpRoutingMode.Off)
+            {
+                _settings.WarpMode = WarpRoutingMode.Off;
+                UpdateWarpPillsUi();
+            }
+
+            _radarBannerTone = "info";
+            _radarBannerText = fa
+                ? $"در حال آزمایش «{target.Name}» و بررسی عبور واقعی ترافیک..."
+                : $"Testing '{target.Name}' and verifying real tunnel traffic...";
+            RenderInternetStatusContent();
+
+            await ConnectAsync(target, allowInterruptConnecting: true);
+            await Task.Delay(1100);
+
+            bool ok = false;
+            int delayMs = 0;
+            if (_isConnected)
+            {
+                var verify = await PingService.VerifyTunnelAndGetIpAsync(_settings.MixedPort);
+                ok = verify.Alive;
+                delayMs = verify.DelayMs;
+            }
+
+            await ReportRadarOutcomeAsync(target, ok, delayMs, connectedNow: ok);
+
+            if (ok)
+            {
+                _radarBannerTone = "ok";
+                _radarHasPendingKeep = true;
+                _radarBannerText = fa
+                    ? UiDigitLocalizer.Digits($"✓ مسیر روی اشتراک شما جواب داد! ({target.Name} • {delayMs} ms) — می‌خواهید همین تنظیم را نگه دارید؟")
+                    : $"✓ Route verified on your subscription! ({target.Name} • {delayMs} ms) — Keep this setup?";
+                _ = RefreshInternetStatusAsync(silent: true);
+            }
+            else
+            {
+                _radarBannerTone = "err";
+                _radarHasPendingKeep = false;
+                _radarBannerText = fa
+                    ? $"✕ مسیر با سرور «{target.Name}» ترافیک را عبور نداد؛ به حالت قبلی برگشتیم."
+                    : $"✕ Route failed real traffic check on '{target.Name}'; reverting to previous settings.";
+                await RevertRadarTryAsync(showToast: false);
+            }
+        }
+        finally
+        {
+            _isTryingRadarRoute = false;
+            RenderInternetStatusContent();
+        }
+    }
+
+    private async Task RevertRadarTryAsync(bool showToast = true)
+    {
+        bool fa = _settings.Language == "fa";
+        _radarHasPendingKeep = false;
+        _settings.WarpMode = _radarPrevWarpMode;
+        UpdateWarpPillsUi();
+
+        if (_radarWasConnected && _radarPrevProfile != null)
+        {
+            _selectedProfile = _radarPrevProfile;
+            await ConnectAsync(_radarPrevProfile, allowInterruptConnecting: true);
+        }
+        else
+        {
+            if (_isConnected || _coreService.IsRunning)
+                await DisconnectAsync(userInitiated: true);
+            if (_radarPrevProfile != null)
+                _selectedProfile = _radarPrevProfile;
+            _storage.SaveSettings(_settings);
+            UpdateActiveServerHeroUi();
+        }
+
+        if (showToast)
+        {
+            _radarBannerText = "";
+            ShowToast(fa ? "تنظیمات قبلی بازیابی شد" : "Reverted to previous configuration");
+        }
+        RenderInternetStatusContent();
+    }
+
+    private void RenderInternetStatusContent()
+    {
+        if (InternetStatusHost == null) return;
+        UpdateRadarWindowButtonsUi();
+        InternetStatusHost.Children.Clear();
+
+        bool fa = _settings.Language == "fa";
+        var cardBg = (System.Windows.Media.Brush)FindResource("ThemeBgCard");
+        var elevBg = (System.Windows.Media.Brush)FindResource("ThemeBgCardElevated");
+        var borderBr = (System.Windows.Media.Brush)FindResource("ThemeBorder");
+        var txtPrim = (System.Windows.Media.Brush)FindResource("ThemeTextPrimary");
+        var txtSec = (System.Windows.Media.Brush)FindResource("ThemeTextSecondary");
+        var txtMuted = (System.Windows.Media.Brush)FindResource("ThemeTextMuted");
+        var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        var flatBtnStyle = (Style)FindResource("FlatActionButton");
+        var flowDir = fa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        InternetStatusHost.FlowDirection = flowDir;
+
+        // 0. Try Result / IPv6 Diagnostic Banner (if any)
+        if (!string.IsNullOrWhiteSpace(_radarBannerText))
+        {
+            string lvl = _radarBannerTone switch
+            {
+                "ok" => "good",
+                "warn" => "warn",
+                "err" => "bad",
+                _ => "info"
+            };
+            var (bg, bd, fg) = GetRadarLevelColors(lvl);
+            var banner = new Border
+            {
+                Background = BrushHex(bg),
+                BorderBrush = BrushHex(bd),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock
+            {
+                Text = _radarBannerText,
+                Foreground = BrushHex(fg),
+                FontSize = 11.8,
+                FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            if (_radarHasPendingKeep || _radarShowOpenNetworkBtn)
+            {
+                var btnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+                if (_radarHasPendingKeep)
+                {
+                    var keepBtn = new Button
+                    {
+                        Content = fa ? "✓ نگه دار (تایید)" : "✓ Keep Setup",
+                        Background = BrushHex("#10B981"),
+                        Foreground = Brushes.White,
+                        BorderThickness = new Thickness(0),
+                        Padding = new Thickness(12, 6, 12, 6),
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.Bold,
+                        Margin = new Thickness(0, 0, 8, 0),
+                        Cursor = Cursors.Hand
+                    };
+                    keepBtn.Click += (_, _) =>
+                    {
+                        _radarHasPendingKeep = false;
+                        _radarBannerText = "";
+                        _storage.SaveSettings(_settings);
+                        ShowToast(fa ? "تنظیم جدید ذخیره شد ✓" : "Configuration saved ✓");
+                        RenderInternetStatusContent();
+                    };
+                    btnRow.Children.Add(keepBtn);
+
+                    var revBtn = new Button
+                    {
+                        Content = fa ? "برگشت به قبلی" : "Revert",
+                        Style = flatBtnStyle,
+                        Padding = new Thickness(11, 5, 11, 5),
+                        FontSize = 11.5
+                    };
+                    revBtn.Click += async (_, _) => await RevertRadarTryAsync();
+                    btnRow.Children.Add(revBtn);
+                }
+                if (_radarShowOpenNetworkBtn)
+                {
+                    var netBtn = new Button
+                    {
+                        Content = fa ? "⚙ باز کردن تنظیمات شبکه ویندوز" : "⚙ Open Windows Network Settings",
+                        Style = flatBtnStyle,
+                        Padding = new Thickness(12, 6, 12, 6),
+                        FontSize = 11.5
+                    };
+                    netBtn.Click += (_, _) =>
+                    {
+                        try { Process.Start(new ProcessStartInfo("ms-settings:network-status") { UseShellExecute = true }); }
+                        catch
+                        {
+                            try { Process.Start(new ProcessStartInfo("ncpa.cpl") { UseShellExecute = true }); } catch { }
+                        }
+                    };
+                    btnRow.Children.Add(netBtn);
+                }
+                sp.Children.Add(btnRow);
+            }
+            banner.Child = sp;
+            InternetStatusHost.Children.Add(banner);
+        }
+
+        // 1. Loading indicator or empty prompt
+        var data = _routeRadarData;
+        if (data == null)
+        {
+            var loadingCard = new Border
+            {
+                Background = cardBg,
+                BorderBrush = borderBr,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16),
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            loadingCard.Child = new TextBlock
+            {
+                Text = _isLoadingRouteRadar
+                    ? (fa ? "در حال دریافت گزارش زنده رادار اینترنت..." : "Loading live internet route radar...")
+                    : (fa ? "برای دریافت وضعیت لحظه‌ای دکمه بروزرسانی (↻) را بزنید." : "Tap Refresh (↻) to load live ISP status."),
+                Foreground = txtSec,
+                FontSize = 12,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            };
+            InternetStatusHost.Children.Add(loadingCard);
+            return;
+        }
+
+        // 2. Hero Card: User's Current Internet & Network Verdict
+        string myIspName = !string.IsNullOrWhiteSpace(fa ? data.IspNameFa : data.IspNameEn)
+            ? (fa ? data.IspNameFa : data.IspNameEn)
+            : (_internetProvider?.Name(_settings.Language) ?? (fa ? "نامشخص" : "Unknown"));
+        var currentCardDto = data.Isps.FirstOrDefault(x => x.IsCurrent) ?? data.Isps.FirstOrDefault(x => string.Equals(x.IspId, data.IspId, StringComparison.OrdinalIgnoreCase));
+
+        var (vBg, vBd, vFg) = GetRadarLevelColors(data.VerdictLevel);
+        var heroCard = new Border
+        {
+            Background = cardBg,
+            BorderBrush = BrushHex(vBd),
+            BorderThickness = new Thickness(1.2),
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(14, 12, 14, 12),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var heroStack = new StackPanel();
+        var heroTop = new Grid();
+        heroTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        heroTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var heroHeadline = new TextBlock
+        {
+            Text = fa
+                ? $"شما از اینترنت «{myIspName}» استفاده می‌کنید"
+                : $"You are using \"{myIspName}\"",
+            Foreground = txtPrim,
+            FontSize = 13.5,
+            FontWeight = FontWeights.ExtraBold,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(heroHeadline, 0);
+        heroTop.Children.Add(heroHeadline);
+
+        if (currentCardDto != null)
+        {
+            var onlinePill = new Border
+            {
+                Background = BrushHex("#1F10B981"),
+                BorderBrush = BrushHex("#4D10B981"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(99),
+                Padding = new Thickness(8, 2.5, 8, 2.5),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            onlinePill.Child = new TextBlock
+            {
+                Text = fa
+                    ? UiDigitLocalizer.Digits($"● {currentCardDto.OnlineCount} آنلاین")
+                    : $"● {currentCardDto.OnlineCount} online",
+                Foreground = BrushHex("#34D399"),
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold
+            };
+            Grid.SetColumn(onlinePill, 1);
+            heroTop.Children.Add(onlinePill);
+        }
+        heroStack.Children.Add(heroTop);
+
+        string verdictMsg = fa ? data.VerdictFa : data.VerdictEn;
+        if (!string.IsNullOrWhiteSpace(verdictMsg))
+        {
+            var verdictChip = new Border
+            {
+                Background = BrushHex(vBg),
+                BorderBrush = BrushHex(vBd),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            verdictChip.Child = new TextBlock
+            {
+                Text = UiDigitLocalizer.Digits(verdictMsg),
+                Foreground = BrushHex(vFg),
+                FontSize = 11.8,
+                FontWeight = FontWeights.Bold,
+                TextWrapping = TextWrapping.Wrap
+            };
+            heroStack.Children.Add(verdictChip);
+        }
+
+        if (_isLoadingRouteRadar)
+        {
+            heroStack.Children.Add(new TextBlock
+            {
+                Text = fa ? "در حال بروزرسانی آمار زنده..." : "Refreshing live data...",
+                Foreground = txtMuted,
+                FontSize = 10.5,
+                Margin = new Thickness(0, 6, 0, 0)
+            });
+        }
+        heroCard.Child = heroStack;
+        InternetStatusHost.Children.Add(heroCard);
+
+        // Helper to render one ISP card (routes + active links)
+        void AddIspSection(RadarIspCardDto isp, bool isPrimaryCurrent)
+        {
+            var card = new Border
+            {
+                Background = cardBg,
+                BorderBrush = isPrimaryCurrent ? BrushHex("#5538BDF8") : borderBr,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(15),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            var st = new StackPanel();
+
+            // Header Row (only show ISP title row for other ISPs, or summary row)
+            if (!isPrimaryCurrent)
+            {
+                bool isExpanded = _expandedOtherRadarIsps.Contains(isp.IspId);
+                var hdrBtn = new Grid { Cursor = Cursors.Hand };
+                hdrBtn.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                hdrBtn.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                hdrBtn.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var titleStack = new StackPanel();
+                titleStack.Children.Add(new TextBlock
+                {
+                    Text = fa ? isp.IspNameFa : isp.IspNameEn,
+                    Foreground = txtPrim,
+                    FontSize = 12.8,
+                    FontWeight = FontWeights.Bold
+                });
+                string vSub = fa ? isp.VerdictFa : isp.VerdictEn;
+                if (!string.IsNullOrWhiteSpace(vSub))
+                {
+                    var (_, _, cFg) = GetRadarLevelColors(isp.VerdictLevel);
+                    titleStack.Children.Add(new TextBlock
+                    {
+                        Text = UiDigitLocalizer.Digits(vSub),
+                        Foreground = BrushHex(cFg),
+                        FontSize = 10.6,
+                        FontWeight = FontWeights.SemiBold,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 2, 0, 0)
+                    });
+                }
+                Grid.SetColumn(titleStack, 0);
+                hdrBtn.Children.Add(titleStack);
+
+                var cntBadge = new Border
+                {
+                    Background = elevBg,
+                    BorderBrush = borderBr,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(99),
+                    Padding = new Thickness(8, 2.5, 8, 2.5),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(6, 0, 6, 0)
+                };
+                cntBadge.Child = new TextBlock
+                {
+                    Text = fa
+                        ? UiDigitLocalizer.Digits($"{isp.OnlineCount} آنلاین • {isp.ActiveLinks.Count} لینک")
+                        : $"{isp.OnlineCount} online • {isp.ActiveLinks.Count} links",
+                    Foreground = txtSec,
+                    FontSize = 10.3,
+                    FontWeight = FontWeights.SemiBold
+                };
+                Grid.SetColumn(cntBadge, 1);
+                hdrBtn.Children.Add(cntBadge);
+
+                var chev = new TextBlock
+                {
+                    Text = isExpanded ? "▴" : "▾",
+                    Foreground = txtMuted,
+                    FontSize = 13,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(chev, 2);
+                hdrBtn.Children.Add(chev);
+
+                hdrBtn.MouseLeftButtonUp += (_, _) =>
+                {
+                    if (!_expandedOtherRadarIsps.Add(isp.IspId))
+                        _expandedOtherRadarIsps.Remove(isp.IspId);
+                    RenderInternetStatusContent();
+                };
+                st.Children.Add(hdrBtn);
+                if (!isExpanded)
+                {
+                    card.Child = st;
+                    InternetStatusHost.Children.Add(card);
+                    return;
+                }
+            }
+
+            // Routes List (IPv4 Direct, IPv6 Direct, WARP Chain)
+            var routesTitle = new TextBlock
+            {
+                Text = fa
+                    ? $"نتیجه مسیرها در {_radarWindowMinutes} دقیقه اخیر"
+                    : $"Tested routes in the last {_radarWindowMinutes} min",
+                Foreground = txtSec,
+                FontSize = 11.2,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, isPrimaryCurrent ? 0 : 10, 0, 6)
+            };
+            st.Children.Add(routesTitle);
+
+            foreach (var r in isp.Routes)
+            {
+                var rBox = new Border
+                {
+                    Background = elevBg,
+                    BorderBrush = r.Recommended ? BrushHex("#5510B981") : borderBr,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(12),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Margin = new Thickness(0, 0, 0, 6)
+                };
+                var rg = new Grid();
+                rg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                rg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var left = new StackPanel();
+                var topLine = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+                topLine.Children.Add(new TextBlock
+                {
+                    Text = fa ? r.LabelFa : r.LabelEn,
+                    Foreground = txtPrim,
+                    FontSize = 12,
+                    FontWeight = FontWeights.Bold,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                if (r.Recommended)
+                {
+                    var recPill = new Border
+                    {
+                        Background = BrushHex("#2210B981"),
+                        BorderBrush = BrushHex("#5510B981"),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(99),
+                        Padding = new Thickness(6, 1, 6, 1),
+                        Margin = new Thickness(6, 0, 0, 0)
+                    };
+                    recPill.Child = new TextBlock
+                    {
+                        Text = fa ? "پیشنهادی" : "Recommended",
+                        Foreground = BrushHex("#34D399"),
+                        FontSize = 9.8,
+                        FontWeight = FontWeights.Bold
+                    };
+                    topLine.Children.Add(recPill);
+                }
+                left.Children.Add(topLine);
+
+                string statLine;
+                if (r.TotalCount == 0)
+                {
+                    statLine = fa ? "هنوز تستی ثبت نشده" : "No tests recorded yet";
+                }
+                else if (!r.EnoughData)
+                {
+                    statLine = fa
+                        ? UiDigitLocalizer.Digits($"داده کافی نیست ({r.OkCount} از {r.TotalCount} • {r.UniqueDevices} دستگاه)")
+                        : $"Not enough data ({r.OkCount}/{r.TotalCount} • {r.UniqueDevices} devices)";
+                }
+                else
+                {
+                    string ago = FormatRadarAgoText(r.LastOkAgoSec, fa);
+                    statLine = fa
+                        ? UiDigitLocalizer.Digits($"{r.OkCount} موفق از {r.TotalCount} ({r.SuccessRate:F0}%) • {r.UniqueDevices} دستگاه • آخرین موفق: {ago}")
+                        : $"{r.OkCount}/{r.TotalCount} ({r.SuccessRate:F0}%) • {r.UniqueDevices} devices • Last OK: {ago}";
+                }
+                left.Children.Add(new TextBlock
+                {
+                    Text = statLine,
+                    Foreground = r.Recommended ? BrushHex("#34D399") : txtMuted,
+                    FontSize = 10.6,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 3, 0, 0)
+                });
+                Grid.SetColumn(left, 0);
+                rg.Children.Add(left);
+
+                if (isPrimaryCurrent)
+                {
+                    var tryBtn = new Button
+                    {
+                        Content = _isTryingRadarRoute
+                            ? (fa ? "در حال تست..." : "Testing...")
+                            : (fa ? "با اشتراک من امتحان کن" : "Try with my sub"),
+                        IsEnabled = !_isTryingRadarRoute,
+                        Background = r.Recommended ? accentGrad : cardBg,
+                        Foreground = r.Recommended ? Brushes.White : txtPrim,
+                        BorderBrush = r.Recommended ? BrushHex("#818CF8") : borderBr,
+                        BorderThickness = new Thickness(1),
+                        Padding = new Thickness(10, 6, 10, 6),
+                        FontSize = 10.8,
+                        FontWeight = FontWeights.Bold,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(8, 0, 0, 0),
+                        Cursor = Cursors.Hand
+                    };
+                    string capturedRoute = r.RouteType;
+                    tryBtn.Click += async (_, _) => await TryRouteOrLinkWithSubscriptionAsync(capturedRoute);
+                    Grid.SetColumn(tryBtn, 1);
+                    rg.Children.Add(tryBtn);
+                }
+
+                rBox.Child = rg;
+                st.Children.Add(rBox);
+            }
+
+            // Active / Connected Links section
+            var linksHeader = new TextBlock
+            {
+                Text = fa ? "لینک‌های متصل روی این اپراتور" : "Currently connected links on this ISP",
+                Foreground = txtSec,
+                FontSize = 11.2,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 6, 0, 6)
+            };
+            st.Children.Add(linksHeader);
+
+            if (isp.ActiveLinks.Count == 0)
+            {
+                st.Children.Add(new TextBlock
+                {
+                    Text = fa ? "در حال حاضر اتصال فعالی ثبت نشده است." : "No active connections reported right now.",
+                    Foreground = txtMuted,
+                    FontSize = 10.8,
+                    Margin = new Thickness(2, 0, 2, 2)
+                });
+            }
+            else
+            {
+                foreach (var link in isp.ActiveLinks)
+                {
+                    var lRow = new Border
+                    {
+                        Background = elevBg,
+                        BorderBrush = borderBr,
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(11),
+                        Padding = new Thickness(9, 6.5, 9, 6.5),
+                        Margin = new Thickness(0, 0, 0, 5)
+                    };
+                    var lg = new Grid();
+                    lg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    lg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    lg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var flag = new WindRay.Controls.CountryFlagBadge
+                    {
+                        CountryCode = string.IsNullOrWhiteSpace(link.CountryCode) ? "GL" : link.CountryCode,
+                        IsCircular = false,
+                        Width = 26,
+                        Height = 17,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 8, 0)
+                    };
+                    Grid.SetColumn(flag, 0);
+                    lg.Children.Add(flag);
+
+                    string cName = fa
+                        ? (!string.IsNullOrWhiteSpace(link.CountryNameFa) ? link.CountryNameFa : CountryDetector.GetCountryName(link.CountryCode, "fa"))
+                        : (!string.IsNullOrWhiteSpace(link.CountryNameEn) ? link.CountryNameEn : CountryDetector.GetCountryName(link.CountryCode, "en"));
+                    string routeBadge = link.RouteType switch
+                    {
+                        "ipv6_direct" => "IPv6",
+                        "warp_chain" => "WARP",
+                        _ => "IPv4"
+                    };
+                    string linkStat = link.TotalCount > 0
+                        ? (fa
+                            ? UiDigitLocalizer.Digits($"{link.OnlineCount} آنلاین • {link.OkCount}/{link.TotalCount} موفق ({link.SuccessRate:F0}%) • {routeBadge}")
+                            : $"{link.OnlineCount} online • {link.OkCount}/{link.TotalCount} ({link.SuccessRate:F0}%) • {routeBadge}")
+                        : (fa ? UiDigitLocalizer.Digits($"{link.OnlineCount} آنلاین • {routeBadge}") : $"{link.OnlineCount} online • {routeBadge}");
+
+                    var lInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    lInfo.Children.Add(new TextBlock
+                    {
+                        Text = cName,
+                        Foreground = txtPrim,
+                        FontSize = 11.8,
+                        FontWeight = FontWeights.Bold
+                    });
+                    lInfo.Children.Add(new TextBlock
+                    {
+                        Text = linkStat,
+                        Foreground = txtMuted,
+                        FontSize = 10.3
+                    });
+                    Grid.SetColumn(lInfo, 1);
+                    lg.Children.Add(lInfo);
+
+                    bool hasInSub = _allProfiles.Any(p =>
+                        (!string.IsNullOrWhiteSpace(link.ServerKey) && string.Equals(p.ServerKey, link.ServerKey, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrWhiteSpace(link.CountryCode) && string.Equals(p.CountryCode, link.CountryCode, StringComparison.OrdinalIgnoreCase)));
+                    if (isPrimaryCurrent && hasInSub)
+                    {
+                        var tryLinkBtn = new Button
+                        {
+                            Content = fa ? "امتحان کن" : "Try",
+                            IsEnabled = !_isTryingRadarRoute,
+                            Style = flatBtnStyle,
+                            Padding = new Thickness(9, 4, 9, 4),
+                            FontSize = 10.5,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        string rType = link.RouteType;
+                        string sKey = link.ServerKey;
+                        string cc = link.CountryCode;
+                        tryLinkBtn.Click += async (_, _) => await TryRouteOrLinkWithSubscriptionAsync(rType, sKey, cc);
+                        Grid.SetColumn(tryLinkBtn, 2);
+                        lg.Children.Add(tryLinkBtn);
+                    }
+
+                    lRow.Child = lg;
+                    st.Children.Add(lRow);
+                }
+            }
+
+            card.Child = st;
+            InternetStatusHost.Children.Add(card);
+        }
+
+        if (currentCardDto != null)
+            AddIspSection(currentCardDto, isPrimaryCurrent: true);
+
+        var otherIsps = data.Isps
+            .Where(x => currentCardDto == null || !string.Equals(x.IspId, currentCardDto.IspId, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (otherIsps.Count > 0)
+        {
+            InternetStatusHost.Children.Add(new TextBlock
+            {
+                Text = fa ? "بررسی بقیه اپراتورها" : "Other ISPs & Carriers",
+                Foreground = txtSec,
+                FontSize = 12,
+                FontWeight = FontWeights.ExtraBold,
+                Margin = new Thickness(2, 6, 2, 8)
+            });
+            foreach (var other in otherIsps)
+                AddIspSection(other, isPrimaryCurrent: false);
+        }
+
+        InternetStatusHost.Children.Add(new TextBlock
+        {
+            Text = fa
+                ? "حریم خصوصی: تنها نام اپراتور، نوع مسیر و نتیجه تست بدون نام کاربری یا لینک اشتراک ثبت می‌شود و قابل غیرفعال‌سازی از تنظیمات است."
+                : "Privacy: Only ISP, route type, and pass/fail result are aggregated anonymously (no subscription URL or credentials). Can be disabled in Settings.",
+            Foreground = txtMuted,
+            FontSize = 10,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(4, 6, 4, 0)
+        });
     }
 
     #endregion

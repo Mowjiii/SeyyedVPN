@@ -19,6 +19,61 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 internal object Ipv6ApnPreflight {
+    fun isDeviceIpv6Ready(connectivity: ConnectivityManager): Boolean {
+        val network = connectivity.activeNetwork ?: return false
+        val caps = connectivity.getNetworkCapabilities(network) ?: return false
+        val targetNet = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+            network
+        } else {
+            @Suppress("DEPRECATION")
+            connectivity.allNetworks.firstOrNull { net ->
+                val nc = connectivity.getNetworkCapabilities(net)
+                nc != null &&
+                    nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+                    nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } ?: return false
+        }
+        val links = connectivity.getLinkProperties(targetNet) ?: return false
+        return hasIpv6Route(links)
+    }
+
+    suspend fun checkHostIpSupport(connectivity: ConnectivityManager, host: String): Pair<Boolean, Boolean> {
+        val clean = host.trim().trim('[', ']')
+        if (clean.isEmpty()) return false to false
+        if (clean.contains(':')) return false to true
+        if (clean.all { it.isDigit() || it == '.' }) return true to false
+
+        val physNet = @Suppress("DEPRECATION") connectivity.allNetworks.firstOrNull { net ->
+            val nc = connectivity.getNetworkCapabilities(net)
+            nc != null &&
+                nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+                nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } ?: connectivity.activeNetwork
+
+        if (physNet != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val pair = withTimeoutOrNull(2200) {
+                coroutineScope {
+                    val v4 = async { lookup(physNet, clean, DnsResolver.TYPE_A) }
+                    val v6 = async { lookup(physNet, clean, DnsResolver.TYPE_AAAA) }
+                    (v4.await() == true) to (v6.await() == true)
+                }
+            }
+            if (pair != null && (pair.first || pair.second)) return pair
+        }
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val addrs = (physNet?.getAllByName(clean) ?: InetAddress.getAllByName(clean)).toList()
+                val hasV4 = addrs.any { it !is Inet6Address }
+                val hasV6 = addrs.any { it is Inet6Address }
+                hasV4 to hasV6
+            } catch (_: Exception) {
+                val boot = ResilientDnsHttps.resolveServerBootstrapIp(clean)
+                if (boot?.contains(':') == true) (false to true) else (true to false)
+            }
+        }
+    }
+
     suspend fun needsSetup(connectivity: ConnectivityManager, hosts: List<String>): Boolean {
         val network = connectivity.activeNetwork ?: return false
         val caps = connectivity.getNetworkCapabilities(network) ?: return false

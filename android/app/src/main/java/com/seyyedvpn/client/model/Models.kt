@@ -424,5 +424,6 @@ data class AppSettings(
     var excludedAutoBypassPackages: String = "",
     var lanShareEnabled: Boolean = false,
     var enforceAdBlock: Boolean = false,
-    var enforceFamilySafe: Boolean = false
+    var enforceFamilySafe: Boolean = false,
+    var radarOptIn: Boolean = true
 )

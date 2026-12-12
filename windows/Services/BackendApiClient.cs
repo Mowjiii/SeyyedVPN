@@ -167,6 +167,62 @@ public sealed class IspHealthResponseDto
     [JsonPropertyName("servers")] public Dictionary<string, IspHealthBadgeDto> Servers { get; set; } = new();
 }
 
+public sealed class RadarRouteStatDto
+{
+    [JsonPropertyName("route_type")] public string RouteType { get; set; } = "";
+    [JsonPropertyName("label_fa")] public string LabelFa { get; set; } = "";
+    [JsonPropertyName("label_en")] public string LabelEn { get; set; } = "";
+    [JsonPropertyName("ok_count")] public int OkCount { get; set; }
+    [JsonPropertyName("total_count")] public int TotalCount { get; set; }
+    [JsonPropertyName("unique_devices")] public int UniqueDevices { get; set; }
+    [JsonPropertyName("success_rate")] public double SuccessRate { get; set; }
+    [JsonPropertyName("last_ok_at")] public string LastOkAt { get; set; } = "";
+    [JsonPropertyName("last_ok_ago_sec")] public long? LastOkAgoSec { get; set; }
+    [JsonPropertyName("enough_data")] public bool EnoughData { get; set; }
+    [JsonPropertyName("recommended")] public bool Recommended { get; set; }
+}
+
+public sealed class RadarActiveLinkDto
+{
+    [JsonPropertyName("server_key")] public string ServerKey { get; set; } = "";
+    [JsonPropertyName("country_code")] public string CountryCode { get; set; } = "";
+    [JsonPropertyName("country_name_fa")] public string CountryNameFa { get; set; } = "";
+    [JsonPropertyName("country_name_en")] public string CountryNameEn { get; set; } = "";
+    [JsonPropertyName("route_type")] public string RouteType { get; set; } = "";
+    [JsonPropertyName("online_count")] public int OnlineCount { get; set; }
+    [JsonPropertyName("ok_count")] public int OkCount { get; set; }
+    [JsonPropertyName("total_count")] public int TotalCount { get; set; }
+    [JsonPropertyName("success_rate")] public double SuccessRate { get; set; }
+    [JsonPropertyName("last_seen_at")] public string LastSeenAt { get; set; } = "";
+}
+
+public sealed class RadarIspCardDto
+{
+    [JsonPropertyName("isp_id")] public string IspId { get; set; } = "";
+    [JsonPropertyName("isp_name_fa")] public string IspNameFa { get; set; } = "";
+    [JsonPropertyName("isp_name_en")] public string IspNameEn { get; set; } = "";
+    [JsonPropertyName("online_count")] public int OnlineCount { get; set; }
+    [JsonPropertyName("verdict_fa")] public string VerdictFa { get; set; } = "";
+    [JsonPropertyName("verdict_en")] public string VerdictEn { get; set; } = "";
+    [JsonPropertyName("verdict_level")] public string VerdictLevel { get; set; } = "unknown";
+    [JsonPropertyName("is_current")] public bool IsCurrent { get; set; }
+    [JsonPropertyName("routes")] public List<RadarRouteStatDto> Routes { get; set; } = [];
+    [JsonPropertyName("active_links")] public List<RadarActiveLinkDto> ActiveLinks { get; set; } = [];
+}
+
+public sealed class RouteRadarResponseDto
+{
+    [JsonPropertyName("ok")] public bool Ok { get; set; }
+    [JsonPropertyName("window_minutes")] public int WindowMinutes { get; set; } = 15;
+    [JsonPropertyName("isp_id")] public string IspId { get; set; } = "";
+    [JsonPropertyName("isp_name_fa")] public string IspNameFa { get; set; } = "";
+    [JsonPropertyName("isp_name_en")] public string IspNameEn { get; set; } = "";
+    [JsonPropertyName("verdict_fa")] public string VerdictFa { get; set; } = "";
+    [JsonPropertyName("verdict_en")] public string VerdictEn { get; set; } = "";
+    [JsonPropertyName("verdict_level")] public string VerdictLevel { get; set; } = "unknown";
+    [JsonPropertyName("isps")] public List<RadarIspCardDto> Isps { get; set; } = [];
+}
+
 public class UpdateCheckDto
 {
     [JsonPropertyName("has_update")] public bool HasUpdate { get; set; }
@@ -432,6 +488,28 @@ public class BackendApiClient
         return offset;
     }
 
+    private static string _radarIspId = "";
+    private static string _radarServerKey = "";
+    private static string _radarRouteType = "";
+    private static bool _radarOptIn = true;
+
+    public static void SetActiveRadarContext(string? ispId, string? serverKey, string? routeType, bool optIn)
+    {
+        _radarIspId = (ispId ?? "").Trim().ToLowerInvariant();
+        _radarServerKey = (serverKey ?? "").Trim();
+        _radarRouteType = (routeType ?? "").Trim().ToLowerInvariant();
+        _radarOptIn = optIn;
+    }
+
+    public static string ComputeRadarReporterHash(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return "";
+        string dayKey = DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        byte[] digest = System.Security.Cryptography.SHA256.HashData(
+            Encoding.UTF8.GetBytes($"seyyedvpn-radar-v1|{dayKey}|{deviceId.Trim()}"));
+        return Convert.ToHexString(digest).ToLowerInvariant()[..24];
+    }
+
     private static void AttachTelemetryHeaders(HttpRequestMessage req, string deviceId)
     {
         req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
@@ -440,6 +518,18 @@ public class BackendApiClient
         req.Headers.TryAddWithoutValidation("X-Os-Version", Uri.EscapeDataString(AppSettings.HardwareOsSummary));
         req.Headers.TryAddWithoutValidation("X-App-Version", AppSettings.CurrentVersionName);
         req.Headers.TryAddWithoutValidation("X-App-Build", AppSettings.CurrentVersionCode.ToString());
+        if (_radarOptIn)
+        {
+            if (!string.IsNullOrWhiteSpace(_radarIspId))
+                req.Headers.TryAddWithoutValidation("X-Isp-Id", _radarIspId);
+            if (!string.IsNullOrWhiteSpace(_radarServerKey))
+                req.Headers.TryAddWithoutValidation("X-Active-Server-Key", _radarServerKey);
+            if (!string.IsNullOrWhiteSpace(_radarRouteType))
+                req.Headers.TryAddWithoutValidation("X-Active-Route", _radarRouteType);
+            string rHash = ComputeRadarReporterHash(deviceId);
+            if (!string.IsNullOrWhiteSpace(rHash))
+                req.Headers.TryAddWithoutValidation("X-Radar-Hash", rHash);
+        }
     }
 
     public async Task<SyncResultDto> LoginAsync(string username, string password, string deviceId)
@@ -1190,6 +1280,113 @@ public class BackendApiClient
         {
             return null;
         }
+    }
+
+    public async Task<RouteRadarResponseDto?> FetchRouteRadarAsync(
+        string sessionToken,
+        string deviceId,
+        string ispId = "",
+        int windowMinutes = 15)
+    {
+        if (string.IsNullOrWhiteSpace(sessionToken)) return null;
+        int win = windowMinutes >= 60 ? 60 : 15;
+        string ispQ = string.IsNullOrWhiteSpace(ispId) ? "" : Uri.EscapeDataString(ispId.Trim().ToLowerInvariant());
+        try
+        {
+            string body = await SendWithFallbackAsync(() =>
+            {
+                var req = new HttpRequestMessage(
+                    HttpMethod.Get,
+                    $"{ApiBaseUrl}/api/v1/client/route-radar?isp_id={ispQ}&window={win}");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+                AttachTelemetryHeaders(req, deviceId);
+                return req;
+            });
+            return JsonSerializer.Deserialize<RouteRadarResponseDto>(body, JsonOpts);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public async Task<bool> ReportRouteRadarAsync(
+        string sessionToken,
+        string deviceId,
+        string ispId,
+        string routeType,
+        bool success,
+        string serverKey = "",
+        string countryCode = "",
+        string countryNameFa = "",
+        string countryNameEn = "",
+        int latencyMs = 0,
+        bool connectedNow = false)
+    {
+        if (string.IsNullOrWhiteSpace(sessionToken) || string.IsNullOrWhiteSpace(ispId))
+            return false;
+        try
+        {
+            var payload = new
+            {
+                isp_id = ispId.Trim().ToLowerInvariant(),
+                route_type = routeType.Trim().ToLowerInvariant(),
+                success,
+                server_key = serverKey.Trim(),
+                country_code = countryCode.Trim().ToUpperInvariant(),
+                country_name_fa = countryNameFa.Trim(),
+                country_name_en = countryNameEn.Trim(),
+                latency_ms = Math.Max(0, latencyMs),
+                connected_now = connectedNow,
+                reporter_hash = ComputeRadarReporterHash(deviceId)
+            };
+            string json = JsonSerializer.Serialize(payload, JsonOpts);
+            await SendWithFallbackAsync(() =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/route-radar/report")
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json")
+                };
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+                AttachTelemetryHeaders(req, deviceId);
+                return req;
+            });
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task ClearActiveRadarLinkAsync(string sessionToken, string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionToken)) return;
+        string rHash = ComputeRadarReporterHash(deviceId);
+        if (string.IsNullOrWhiteSpace(rHash)) return;
+        try
+        {
+            string json = JsonSerializer.Serialize(new
+            {
+                isp_id = _radarIspId,
+                route_type = _radarRouteType,
+                server_key = _radarServerKey,
+                clear_active = true,
+                connected_now = false,
+                reporter_hash = rHash
+            }, JsonOpts);
+            await SendWithFallbackAsync(() =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/route-radar/report")
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json")
+                };
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+                AttachTelemetryHeaders(req, deviceId);
+                return req;
+            });
+        }
+        catch { }
     }
 
     private static async Task<T> PostJsonAsync<T>(string path, object payload)

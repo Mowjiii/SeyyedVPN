@@ -778,6 +778,53 @@ class SeyyedVpnService : VpnService() {
 
             UsageAnalyticsManager.recordSessionConnected(this@SeyyedVpnService, profile)
             startTrafficStatsLoop(profile, settings.warpMode != 0, controller)
+            if (vault.sessionToken.isNotBlank()) {
+                val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                val optIn = settings.radarOptIn
+                val isWarp = settings.warpMode != 0
+                val isV6Host = profile.address.contains(':') || preResolvedIp?.contains(':') == true
+                serviceScope.launch {
+                    try {
+                        val routeKey = when {
+                            isWarp -> "warp_chain"
+                            isV6Host -> "ipv6_direct"
+                            else -> {
+                                val cm = getSystemService(android.net.ConnectivityManager::class.java)
+                                val (has4, has6) = if (cm != null) com.seyyedvpn.client.core.Ipv6ApnPreflight.checkHostIpSupport(cm, profile.address) else (true to false)
+                                if (has6 && !has4) "ipv6_direct" else "ipv4_direct"
+                            }
+                        }
+                        val ispId = BackendApi.latestDetectedIspId.ifBlank {
+                            val cm = getSystemService(android.net.ConnectivityManager::class.java)
+                            val physNet = cm?.let { c ->
+                                @Suppress("DEPRECATION")
+                                c.allNetworks.firstOrNull { n ->
+                                    val nc = c.getNetworkCapabilities(n)
+                                    nc != null && nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                                }
+                            }
+                            if (physNet != null) com.seyyedvpn.client.core.InternetProviderLookup(this@SeyyedVpnService).mobileProvider(physNet)?.id.orEmpty() else ""
+                        }
+                        if (ispId.isNotBlank()) {
+                            BackendApi.setActiveRadarContext(ispId, profile.serverKey, routeKey, optIn)
+                            if (optIn) {
+                                delay(350L)
+                                val verifyMs = NetworkTester.measureWarmTunnelHttp204(10809, 4500)
+                                BackendApi.reportRouteRadar(
+                                    vault.sessionToken,
+                                    devId,
+                                    ispId,
+                                    routeKey,
+                                    isOk = verifyMs > 0,
+                                    latencyMs = verifyMs.coerceAtLeast(0),
+                                    serverKey = profile.serverKey
+                                )
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
             // Always run live tunnel health monitor while connected (for Red drop detection in Manual mode + Smart Auto-Best!)
             if (!userDisconnectedExplicitly) {
                 ensureSmartWatchdogRunning()
@@ -1149,6 +1196,15 @@ class SeyyedVpnService : VpnService() {
         smartWatchdogJob = null
         VpnStateBus.appendLog("[WINDRAY] Disconnecting...")
         stopCoreAndInterfaceOnly()
+        serviceScope.launch {
+            try {
+                val st = StorageManager(this@SeyyedVpnService)
+                val v = st.loadVault()
+                val s = st.loadSettings()
+                BackendApi.clearActiveRadarLink(v.sessionToken, v.boundDeviceId.ifBlank { s.deviceId })
+            } catch (_: Exception) {
+            }
+        }
         VpnStateBus.update {
             it.copy(
                 state = TunnelState.DISCONNECTED,

@@ -149,7 +149,8 @@ class StorageManager(private val context: Context) {
                 excludedAutoBypassPackages = o.optString("excludedAutoBypassPackages", ""),
                 lanShareEnabled = o.optBoolean("lanShareEnabled", false),
                 enforceAdBlock = o.optBoolean("enforceAdBlock", false),
-                enforceFamilySafe = o.optBoolean("enforceFamilySafe", false)
+                enforceFamilySafe = o.optBoolean("enforceFamilySafe", false),
+                radarOptIn = o.optBoolean("radarOptIn", true)
             )
             if (rawDevId.isBlank()) saveSettings(loaded)
             loaded
@@ -180,6 +181,7 @@ class StorageManager(private val context: Context) {
                 .put("lanShareEnabled", s.lanShareEnabled)
                 .put("enforceAdBlock", s.enforceAdBlock)
                 .put("enforceFamilySafe", s.enforceFamilySafe)
+                .put("radarOptIn", s.radarOptIn)
             writeBytesAtomic(settingsFile, o.toString().toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
         }
@@ -517,6 +519,63 @@ data class IspHealthBadge(
     val samples: Int = 0,
     val labelFa: String = "",
     val labelEn: String = ""
+)
+
+data class RadarRouteStat(
+    val routeKey: String = "",
+    val titleFa: String = "",
+    val titleEn: String = "",
+    val okCount: Int = 0,
+    val totalCount: Int = 0,
+    val uniqueDevices: Int = 0,
+    val onlineCount: Int = 0,
+    val successRate: Double = 0.0,
+    val avgMs: Int = 0,
+    val lastOkAt: Long = 0L,
+    val lastOkFa: String = "—",
+    val lastOkEn: String = "—",
+    val sufficient: Boolean = false,
+    val recommended: Boolean = false
+)
+
+data class RadarActiveLink(
+    val serverKey: String = "",
+    val countryCode: String = "GL",
+    val nameFa: String = "",
+    val nameEn: String = "",
+    val onlineCount: Int = 0,
+    val successRate: Double = 0.0,
+    val avgMs: Int = 0
+)
+
+data class RadarIspCard(
+    val ispId: String = "",
+    val nameFa: String = "",
+    val nameEn: String = "",
+    val status: String = "insufficient",
+    val statusFa: String = "",
+    val statusEn: String = "",
+    val score: Double = 0.0,
+    val successRate: Double = 0.0,
+    val onlineCount: Int = 0,
+    val totalTests: Int = 0,
+    val recommendedRouteKey: String = "",
+    val recommendedRouteFa: String = "",
+    val recommendedRouteEn: String = "",
+    val routes: List<RadarRouteStat> = emptyList(),
+    val activeLinks: List<RadarActiveLink> = emptyList()
+)
+
+data class RouteRadarResponse(
+    val ok: Boolean = true,
+    val window: String = "15m",
+    val userIspId: String = "",
+    val verdictFa: String = "",
+    val verdictEn: String = "",
+    val totalOnline: Int = 0,
+    val totalTests: Int = 0,
+    val userIsp: RadarIspCard? = null,
+    val otherIsps: List<RadarIspCard> = emptyList()
 )
 
 /**
@@ -883,8 +942,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 372
-    const val CURRENT_VERSION_NAME = "3.7.2"
+    const val CURRENT_VERSION_CODE = 373
+    const val CURRENT_VERSION_NAME = "3.7.3"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -999,6 +1058,40 @@ object BackendApi {
     private val syncedSessionBytesBaseline = java.util.concurrent.atomic.AtomicLong(0L)
     val cachedIspHealthMap = java.util.concurrent.ConcurrentHashMap<String, com.seyyedvpn.client.core.IspHealthBadge>()
 
+    @Volatile
+    var latestDetectedIspId: String = ""
+    @Volatile
+    private var activeRadarIspId: String = ""
+    @Volatile
+    private var activeRadarServerKey: String = ""
+    @Volatile
+    private var activeRadarRouteKey: String = "ipv4_direct"
+    @Volatile
+    private var activeRadarOptIn: Boolean = false
+
+    fun setActiveRadarContext(ispId: String, serverKey: String, routeKey: String, optIn: Boolean) {
+        activeRadarIspId = ispId.trim().lowercase()
+        activeRadarServerKey = serverKey.trim()
+        activeRadarRouteKey = routeKey.trim().lowercase().ifBlank { "ipv4_direct" }
+        activeRadarOptIn = optIn
+    }
+
+    fun clearLocalRadarContext() {
+        activeRadarServerKey = ""
+        activeRadarOptIn = false
+    }
+
+    fun computeRadarReporterHash(): String {
+        val dayBucket = System.currentTimeMillis() / 86_400_000L
+        val raw = "SVPN_RADAR:$hardwareDeviceCode:$dayBucket"
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+            digest.joinToString("") { "%02x".format(it) }.take(32)
+        } catch (_: Exception) {
+            raw.hashCode().toString()
+        }
+    }
+
     fun markQuotaSynced(sessionBytesAtSync: Long) {
         syncedSessionBytesBaseline.set(sessionBytesAtSync.coerceAtLeast(0L))
     }
@@ -1084,6 +1177,12 @@ object BackendApi {
                 setRequestProperty("Authorization", "Bearer $sessionToken")
                 attachTelemetryHeaders(this, deviceId)
                 attachTrafficDeltaHeaders(this, batch)
+                if (activeRadarOptIn && activeRadarIspId.isNotBlank()) {
+                    setRequestProperty("X-Isp-Id", activeRadarIspId)
+                    setRequestProperty("X-Active-Server-Key", activeRadarServerKey)
+                    setRequestProperty("X-Active-Route", activeRadarRouteKey)
+                    setRequestProperty("X-Radar-Hash", computeRadarReporterHash())
+                }
             }
             try {
                 val code = conn.responseCode
@@ -1122,6 +1221,12 @@ object BackendApi {
                 setRequestProperty("Authorization", "Bearer $sessionToken")
                 attachTelemetryHeaders(this, deviceId)
                 attachTrafficDeltaHeaders(this, batch)
+                if (activeRadarOptIn && activeRadarIspId.isNotBlank()) {
+                    setRequestProperty("X-Isp-Id", activeRadarIspId)
+                    setRequestProperty("X-Active-Server-Key", activeRadarServerKey)
+                    setRequestProperty("X-Active-Route", activeRadarRouteKey)
+                    setRequestProperty("X-Radar-Hash", computeRadarReporterHash())
+                }
             }
             try {
                 conn.responseCode
@@ -1409,6 +1514,140 @@ object BackendApi {
             parsed
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private fun parseRadarIspCard(o: JSONObject?): RadarIspCard? {
+        if (o == null) return null
+        val routesArr = o.optJSONArray("routes")
+        val routes = ArrayList<RadarRouteStat>()
+        if (routesArr != null) {
+            for (i in 0 until routesArr.length()) {
+                val r = routesArr.optJSONObject(i) ?: continue
+                routes.add(
+                    RadarRouteStat(
+                        routeKey = r.optString("route_key"),
+                        titleFa = r.optString("title_fa"),
+                        titleEn = r.optString("title_en"),
+                        okCount = r.optInt("ok_count", 0),
+                        totalCount = r.optInt("total_count", 0),
+                        uniqueDevices = r.optInt("unique_devices", 0),
+                        onlineCount = r.optInt("online_count", 0),
+                        successRate = r.optDouble("success_rate", 0.0),
+                        avgMs = r.optInt("avg_ms", 0),
+                        lastOkAt = r.optLong("last_ok_at", 0L),
+                        lastOkFa = r.optString("last_ok_fa", "—"),
+                        lastOkEn = r.optString("last_ok_en", "—"),
+                        sufficient = r.optBoolean("sufficient", false),
+                        recommended = r.optBoolean("recommended", false)
+                    )
+                )
+            }
+        }
+        val linksArr = o.optJSONArray("active_links")
+        val links = ArrayList<RadarActiveLink>()
+        if (linksArr != null) {
+            for (i in 0 until linksArr.length()) {
+                val l = linksArr.optJSONObject(i) ?: continue
+                links.add(
+                    RadarActiveLink(
+                        serverKey = l.optString("server_key"),
+                        countryCode = l.optString("country_code", "GL"),
+                        nameFa = l.optString("name_fa"),
+                        nameEn = l.optString("name_en"),
+                        onlineCount = l.optInt("online_count", 0),
+                        successRate = l.optDouble("success_rate", 0.0),
+                        avgMs = l.optInt("avg_ms", 0)
+                    )
+                )
+            }
+        }
+        return RadarIspCard(
+            ispId = o.optString("isp_id"),
+            nameFa = o.optString("name_fa"),
+            nameEn = o.optString("name_en"),
+            status = o.optString("status", "insufficient"),
+            statusFa = o.optString("status_fa"),
+            statusEn = o.optString("status_en"),
+            score = o.optDouble("score", 0.0),
+            successRate = o.optDouble("success_rate", 0.0),
+            onlineCount = o.optInt("online_count", 0),
+            totalTests = o.optInt("total_tests", 0),
+            recommendedRouteKey = o.optString("recommended_route_key"),
+            recommendedRouteFa = o.optString("recommended_route_fa"),
+            recommendedRouteEn = o.optString("recommended_route_en"),
+            routes = routes,
+            activeLinks = links
+        )
+    }
+
+    suspend fun fetchRouteRadar(
+        sessionToken: String,
+        deviceId: String,
+        ispId: String,
+        window: String = "15m"
+    ): RouteRadarResponse? = withContext(Dispatchers.IO) {
+        if (sessionToken.isBlank()) return@withContext null
+        try {
+            val qIsp = java.net.URLEncoder.encode(ispId, "UTF-8")
+            val qWin = java.net.URLEncoder.encode(window, "UTF-8")
+            val o = requestAuthedJson("GET", "/api/v1/client/route-radar?isp_id=$qIsp&window=$qWin", sessionToken, deviceId)
+            val othersArr = o.optJSONArray("other_isps")
+            val others = ArrayList<RadarIspCard>()
+            if (othersArr != null) {
+                for (i in 0 until othersArr.length()) {
+                    parseRadarIspCard(othersArr.optJSONObject(i))?.let { others.add(it) }
+                }
+            }
+            RouteRadarResponse(
+                ok = o.optBoolean("ok", true),
+                window = o.optString("window", window),
+                userIspId = o.optString("user_isp_id"),
+                verdictFa = o.optString("verdict_fa"),
+                verdictEn = o.optString("verdict_en"),
+                totalOnline = o.optInt("total_online", 0),
+                totalTests = o.optInt("total_tests", 0),
+                userIsp = parseRadarIspCard(o.optJSONObject("user_isp")),
+                otherIsps = others
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun reportRouteRadar(
+        sessionToken: String,
+        deviceId: String,
+        ispId: String,
+        routeKey: String,
+        isOk: Boolean,
+        latencyMs: Int,
+        serverKey: String = ""
+    ) = withContext(Dispatchers.IO) {
+        if (sessionToken.isBlank() || ispId.isBlank()) return@withContext
+        try {
+            val body = JSONObject()
+                .put("isp_id", ispId)
+                .put("route_key", routeKey)
+                .put("reporter_hash", computeRadarReporterHash())
+                .put("is_ok", isOk)
+                .put("latency_ms", latencyMs.coerceAtLeast(0))
+                .put("server_key", serverKey)
+            requestAuthedJson("POST", "/api/v1/client/route-radar/report", sessionToken, deviceId, body)
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun clearActiveRadarLink(sessionToken: String, deviceId: String) = withContext(Dispatchers.IO) {
+        clearLocalRadarContext()
+        if (sessionToken.isBlank()) return@withContext
+        try {
+            val body = JSONObject()
+                .put("isp_id", "")
+                .put("reporter_hash", computeRadarReporterHash())
+                .put("disconnected", true)
+            requestAuthedJson("POST", "/api/v1/client/route-radar/report", sessionToken, deviceId, body)
+        } catch (_: Exception) {
         }
     }
 

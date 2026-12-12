@@ -1516,6 +1516,16 @@
             </div>
           </div>
 
+          <div class="toolbar-row" style="justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <div style="font-weight:700;font-size:13px;color:var(--text-primary);">📡 رادار زنده وضعیت اینترنت و لینک‌های متصل اپراتورها</div>
+            <div class="chip-group">
+              <button type="button" class="flt-chip active" data-radar-win="15m" onclick="setAdminRadarWindow('15m', this)">۱۵ دقیقه اخیر</button>
+              <button type="button" class="flt-chip" data-radar-win="60m" onclick="setAdminRadarWindow('60m', this)">۱ ساعت اخیر</button>
+              <button type="button" class="btn btn-danger-soft btn-sm" onclick="clearAdminRouteRadar()">پاک‌سازی رادار</button>
+            </div>
+          </div>
+          <div id="adminRadarWrap" style="margin-bottom:18px;font-size:12px;color:var(--text-muted);">در حال دریافت آمار زنده اپراتورها...</div>
+
           <div class="toolbar-row">
             <div class="chip-group">
               <button type="button" class="flt-chip active" data-isp-flt="active" onclick="setIspHealthFilter('active', this)">فقط اپراتورهای دارای داده</button>
@@ -1913,6 +1923,53 @@
 
   let ispHealthData = null;
   let ispHealthFilter = 'active';
+  let adminRadarWin = '15m';
+
+  function setAdminRadarWindow(win, btn) {
+    adminRadarWin = win;
+    document.querySelectorAll('[data-radar-win]').forEach(c => c.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    loadAdminRouteRadar();
+  }
+
+  async function loadAdminRouteRadar() {
+    const wrap = document.getElementById('adminRadarWrap');
+    if (!wrap) return;
+    try {
+      const r = await api('/api/admin/route-radar?window=' + encodeURIComponent(adminRadarWin));
+      const all = (r.other_isps || []).filter(x => x.online_count > 0 || x.total_tests > 0 || (x.active_links && x.active_links.length > 0));
+      if (!all.length) {
+        wrap.innerHTML = '<div style="padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--bg-soft);">در بازه انتخاب‌شده هنوز کاربر یا تست فعالی روی اپراتورها ثبت نشده است (کل آنلاین: ' + (r.total_online || 0) + ').</div>';
+        return;
+      }
+      wrap.innerHTML = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;">' + all.map(c => {
+        const stColor = c.status === 'stable' ? 'var(--ok)' : (c.status === 'outage' ? 'var(--danger)' : (c.status === 'unstable' || c.status === 'fair' ? 'var(--warn)' : 'var(--text-muted)'));
+        const linksHtml = (c.active_links || []).slice(0, 4).map(l => `<span style="display:inline-block;padding:2px 7px;margin:2px;border-radius:6px;background:rgba(129,140,248,0.14);color:var(--text-primary);font-size:11px;">${escHtml(l.name_fa)}: ${l.online_count} آنلاین${l.avg_ms > 0 ? ' • ' + l.avg_ms + 'ms' : ''}</span>`).join('') || '<span style="color:var(--text-muted);font-size:11px;">لینک فعالی ثبت نشده</span>';
+        const routesHtml = (c.routes || []).map(rt => `<span style="font-size:11px;color:${rt.recommended ? 'var(--ok)' : 'var(--text-secondary)'};">${escHtml(rt.title_fa)}: ${rt.ok_count}/${rt.total_count}</span>`).join(' • ');
+        return `<div style="padding:11px 13px;border-radius:12px;border:1px solid var(--border);background:var(--bg-soft);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong style="color:var(--text-primary);font-size:13px;">${escHtml(c.name_fa)}</strong>
+            <span style="font-size:11px;font-weight:700;color:${stColor};">${escHtml(c.status_fa)} • ${c.online_count} متصل</span>
+          </div>
+          <div style="margin-bottom:6px;">${routesHtml}</div>
+          <div>${linksHtml}</div>
+        </div>`;
+      }).join('') + '</div>';
+    } catch (e) {
+      wrap.textContent = e.message || 'خطا در دریافت رادار';
+    }
+  }
+
+  async function clearAdminRouteRadar() {
+    if (!confirm('آیا آمار زنده رادار مسیر و اتصالات آنلاین اپراتورها پاک شود؟')) return;
+    try {
+      await api('/api/admin/route-radar', { method: 'DELETE' });
+      showToast('آمار رادار پاک‌سازی شد');
+      await loadAdminRouteRadar();
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
 
   function setIspHealthFilter(mode, btn) {
     ispHealthFilter = mode;
@@ -1922,6 +1979,7 @@
   }
 
   async function loadIspHealthMatrix() {
+    loadAdminRouteRadar();
     try {
       const data = await api('/api/admin/isp-health');
       ispHealthData = data;
