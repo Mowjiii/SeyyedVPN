@@ -3067,6 +3067,7 @@
     try {
       await api('/api/admin/global-links', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ raw_uri: uri, custom_name_fa: fa, custom_name_en: en, country_code: cc, is_enabled: true })
       });
       document.getElementById('gLinkUri').value = '';
@@ -3081,7 +3082,11 @@
 
   async function toggleGlobalLink(id, enabled) {
     try {
-      await api(`/api/admin/global-links/${id}`, { method: 'PATCH', body: JSON.stringify({ is_enabled: enabled }) });
+      await api(`/api/admin/global-links/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_enabled: enabled })
+      });
       await loadGlobalLinks();
       showToast(enabled ? 'لینک فعال شد.' : 'لینک غیرفعال شد.');
     } catch (e) {
