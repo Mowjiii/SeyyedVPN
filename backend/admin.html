@@ -1279,7 +1279,7 @@
           <span id="navCntDevices" class="nav-count">0</span>
         </button>
 
-        <button type="button" class="nav-btn" data-tab="serversTab" onclick="showTab('serversTab', this); loadServersCatalog();">
+        <button type="button" class="nav-btn" data-tab="serversTab" onclick="showTab('serversTab', this); loadServersCatalog(); loadGlobalLinks();">
           <span class="nav-btn-label"><span class="nav-icon">🌍</span><span>نام و پرچم سرورها</span></span>
           <span id="navCntServers" class="nav-count">—</span>
         </button>
@@ -1460,6 +1460,26 @@
           </div>
 
           <div id="srvToast" class="sub-panel hidden" style="margin-top:0;margin-bottom:14px;border-color:var(--ok);color:var(--ok);font-weight:700;padding:11px 14px;"></div>
+
+          <div class="sub-panel" style="margin-top:0;margin-bottom:16px;padding:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+              <div>
+                <div style="font-weight:800;font-size:14px;">🌐 لینک‌های سراسری خارج از پنل (Sudoku / VLESS / ...)</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">هر لینکی اینجا اضافه کنید به‌صورت خودکار و قفل‌شده (Locked) برای همه کاربران فعال در اپ ویندوز و اندروید نمایش داده می‌شود.</div>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="loadGlobalLinks()">↻ بروزرسانی</button>
+            </div>
+            <div style="display:grid;grid-template-columns:2fr 1fr 1fr 0.7fr auto;gap:8px;align-items:center;margin-bottom:12px;">
+              <input id="gLinkUri" type="text" placeholder="sudoku://... یا vless://..." style="direction:ltr;text-align:left;" />
+              <input id="gLinkFa" type="text" placeholder="نام فارسی (مثلاً سودوکو آمریکا)" />
+              <input id="gLinkEn" type="text" placeholder="English Name (e.g. Sudoku US)" style="direction:ltr;" />
+              <input id="gLinkCc" type="text" placeholder="کد کشور (US)" value="US" maxlength="4" style="direction:ltr;text-align:center;" />
+              <button type="button" class="btn btn-sm" onclick="addGlobalLink()">➕ افزودن برای همه</button>
+            </div>
+            <div id="globalLinksList" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="font-size:12px;color:var(--text-muted);">در حال بارگذاری لینک‌های سراسری...</div>
+            </div>
+          </div>
 
           <div class="table-wrap">
             <table>
@@ -3002,6 +3022,79 @@
       document.getElementById('navCntServers').textContent = serversCatalog.length;
       renderServersTable();
       showToast('ردیف سرور حذف شد.');
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+  async function loadGlobalLinks() {
+    const host = document.getElementById('globalLinksList');
+    if (!host) return;
+    try {
+      const res = await api('/api/admin/global-links');
+      const items = res.links || [];
+      if (!items.length) {
+        host.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">هنوز لینک سراسری خارج از پنلی اضافه نشده است.</div>';
+        return;
+      }
+      host.innerHTML = items.map(it => {
+        const proto = (it.raw_uri || '').split('://')[0].toUpperCase();
+        const shortUri = (it.raw_uri || '').length > 52 ? it.raw_uri.slice(0, 52) + '…' : it.raw_uri;
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,0.02);">
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:700;font-size:13px;">[${it.country_code || 'GL'}] ${it.custom_name_fa || it.custom_name_en || proto} <span style="font-size:11px;color:var(--accent);font-weight:600;">(${proto})</span></div>
+            <div style="font-size:11px;color:var(--text-muted);direction:ltr;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${shortUri}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button type="button" class="btn btn-sm ${it.is_enabled ? '' : 'btn-ghost'}" onclick="toggleGlobalLink(${it.id}, ${it.is_enabled ? 'false' : 'true'})">${it.is_enabled ? '● فعال' : '○ خاموش'}</button>
+            <button type="button" class="btn btn-ghost btn-sm" style="color:var(--err);" onclick="deleteGlobalLink(${it.id})">حذف</button>
+          </div>
+        </div>`;
+      }).join('');
+    } catch (e) {
+      host.innerHTML = `<div style="font-size:12px;color:var(--err);">خطا در دریافت لینک‌ها: ${e.message}</div>`;
+    }
+  }
+
+  async function addGlobalLink() {
+    const uri = (document.getElementById('gLinkUri')?.value || '').trim();
+    const fa = (document.getElementById('gLinkFa')?.value || '').trim();
+    const en = (document.getElementById('gLinkEn')?.value || '').trim();
+    const cc = (document.getElementById('gLinkCc')?.value || 'US').trim().toUpperCase();
+    if (!uri || !uri.includes('://')) {
+      showToast('لطفاً یک لینک معتبر (مثلاً sudoku://... یا vless://...) وارد کنید.', 'err');
+      return;
+    }
+    try {
+      await api('/api/admin/global-links', {
+        method: 'POST',
+        body: JSON.stringify({ raw_uri: uri, custom_name_fa: fa, custom_name_en: en, country_code: cc, is_enabled: true })
+      });
+      document.getElementById('gLinkUri').value = '';
+      document.getElementById('gLinkFa').value = '';
+      document.getElementById('gLinkEn').value = '';
+      await loadGlobalLinks();
+      showToast('✅ لینک سراسری اضافه شد و برای همه کاربران فعال ارسال می‌شود.');
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  async function toggleGlobalLink(id, enabled) {
+    try {
+      await api(`/api/admin/global-links/${id}`, { method: 'PATCH', body: JSON.stringify({ is_enabled: enabled }) });
+      await loadGlobalLinks();
+      showToast(enabled ? 'لینک فعال شد.' : 'لینک غیرفعال شد.');
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  async function deleteGlobalLink(id) {
+    if (!confirm('این لینک سراسری برای همه کاربران حذف شود؟')) return;
+    try {
+      await api(`/api/admin/global-links/${id}`, { method: 'DELETE' });
+      await loadGlobalLinks();
+      showToast('لینک سراسری حذف شد.');
     } catch (e) {
       showToast(e.message, 'err');
     }

@@ -118,6 +118,17 @@ def init_db():
             created_at INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS global_extra_links (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            raw_uri TEXT NOT NULL,
+            custom_name_fa TEXT DEFAULT '',
+            custom_name_en TEXT DEFAULT '',
+            country_code TEXT DEFAULT 'GL',
+            is_enabled INTEGER DEFAULT 1,
+            sort_order INTEGER DEFAULT 50,
+            created_at INTEGER NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS server_catalog (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             server_key TEXT UNIQUE NOT NULL,
@@ -1264,7 +1275,43 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
         ordered_entries.sort(key=lambda t: (t[0], t[1], t[2]))
         final_links = [t[3] for t in ordered_entries] + [p[1] for p in passthrough_entries]
         final_meta = [t[4] for t in ordered_entries] + [p[2] for p in passthrough_entries]
+
+        # Append admin-managed Global Extra Links (e.g. sudoku://, external vless://) for active accounts
+        pg_st_low = str(pg_user.get("status") or "active").strip().lower()
+        if pg_st_low in ("active", "on_hold", ""):
+            g_rows = db.execute(
+                "SELECT * FROM global_extra_links WHERE is_enabled = 1 ORDER BY sort_order ASC, id ASC"
+            ).fetchall()
+            for gr in g_rows:
+                g_uri = (gr["raw_uri"] or "").strip()
+                if not g_uri:
+                    continue
+                g_cc = (gr["country_code"] or "GL").strip().upper()
+                if g_cc not in _COUNTRY_BY_CODE:
+                    g_cc = "GL"
+                g_fa = (gr["custom_name_fa"] or "").strip()
+                g_en = (gr["custom_name_en"] or "").strip()
+                g_label = g_fa or g_en or _COUNTRY_BY_CODE[g_cc]["fa"]
+                g_proto = g_uri.split("://", 1)[0].lower() if "://" in g_uri else "custom"
+                g_rewritten = rewrite_share_link_remark(g_uri, f"{iso_to_flag_emoji(g_cc)} {g_label}")
+                final_links.append(g_rewritten)
+                final_meta.append({
+                    "server_key": f"global_{gr['id']}",
+                    "host": "",
+                    "port": 0,
+                    "protocol": g_proto,
+                    "country_code": g_cc,
+                    "name_fa": g_fa,
+                    "name_en": g_en,
+                })
+
         servers_rev = get_servers_rev(db)
+        try:
+            g_rev = int(db.execute("SELECT COALESCE(MAX(created_at), 0) FROM global_extra_links").fetchone()[0] or 0)
+            if g_rev > servers_rev:
+                servers_rev = g_rev
+        except Exception:
+            pass
 
         ann_rows = db.execute(
             "SELECT id, title_fa, title_en, body_fa, body_en, created_at FROM announcements WHERE is_active = 1 ORDER BY id DESC LIMIT 5"
@@ -3997,6 +4044,71 @@ async def admin_del_announcement(ann_id: int, authorization: Optional[str] = Hea
         db.execute("DELETE FROM announcements WHERE id = ?", (ann_id,))
         db.commit()
     return {"ok": True}
+
+class GlobalExtraLinkReq(BaseModel):
+    raw_uri: str
+    custom_name_fa: str = ""
+    custom_name_en: str = ""
+    country_code: str = "GL"
+    is_enabled: bool = True
+    sort_order: int = 50
+
+
+@app.get("/api/admin/global-links")
+def admin_list_global_links(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        rows = db.execute("SELECT * FROM global_extra_links ORDER BY sort_order ASC, id DESC").fetchall()
+        return {"ok": True, "links": [dict(r) for r in rows]}
+
+
+@app.post("/api/admin/global-links")
+def admin_add_global_link(req: GlobalExtraLinkReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    uri = (req.raw_uri or "").strip()
+    if not uri or "://" not in uri:
+        raise HTTPException(status_code=400, detail="لینک معتبر نیست (مثلاً sudoku:// یا vless://)")
+    cc = (req.country_code or "GL").strip().upper()[:4] or "GL"
+    now = int(time.time())
+    with get_db() as db:
+        db.execute(
+            """INSERT INTO global_extra_links (raw_uri, custom_name_fa, custom_name_en, country_code, is_enabled, sort_order, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (uri, req.custom_name_fa.strip()[:80], req.custom_name_en.strip()[:80], cc, 1 if req.is_enabled else 0, int(req.sort_order), now)
+        )
+        db.commit()
+        rows = db.execute("SELECT * FROM global_extra_links ORDER BY sort_order ASC, id DESC").fetchall()
+    return {"ok": True, "links": [dict(r) for r in rows]}
+
+
+@app.patch("/api/admin/global-links/{link_id}")
+def admin_toggle_global_link(link_id: int, req: dict, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    now = int(time.time())
+    with get_db() as db:
+        row = db.execute("SELECT * FROM global_extra_links WHERE id = ?", (link_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="لینک پیدا نشد")
+        is_en = int(bool(req.get("is_enabled", row["is_enabled"])))
+        fa = str(req.get("custom_name_fa", row["custom_name_fa"])).strip()[:80]
+        en = str(req.get("custom_name_en", row["custom_name_en"])).strip()[:80]
+        cc = (str(req.get("country_code", row["country_code"])).strip().upper()[:4] or "GL")
+        db.execute(
+            "UPDATE global_extra_links SET is_enabled = ?, custom_name_fa = ?, custom_name_en = ?, country_code = ?, created_at = ? WHERE id = ?",
+            (is_en, fa, en, cc, now, link_id)
+        )
+        db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/admin/global-links/{link_id}")
+def admin_delete_global_link(link_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("DELETE FROM global_extra_links WHERE id = ?", (link_id,))
+        db.commit()
+    return {"ok": True}
+
 
 @app.get("/admin", response_class=HTMLResponse)
 async def admin_page():
