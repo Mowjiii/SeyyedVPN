@@ -1342,7 +1342,8 @@
                                  Grid.Row="4"
                                  Background="Transparent"
                                  BorderThickness="0"
-                                 Margin="14,2,14,14"
+                                 Padding="0,3,0,2"
+                                 Margin="12,2,12,14"
                                  HorizontalContentAlignment="Stretch"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                             <ListBox.RenderTransform>
@@ -1351,7 +1352,7 @@
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
                                     <Setter Property="Padding" Value="0"/>
-                                    <Setter Property="Margin" Value="2,0,2,8"/>
+                                    <Setter Property="Margin" Value="4,3,4,5"/>
                                     <Setter Property="Background" Value="Transparent"/>
                                     <Setter Property="Template">
                                         <Setter.Value>
@@ -1360,8 +1361,8 @@
                                                         Background="{DynamicResource ThemeBgRow}"
                                                         BorderBrush="{DynamicResource ThemeBorder}"
                                                         BorderThickness="1"
-                                                        CornerRadius="16"
-                                                        Padding="12,10"
+                                                        CornerRadius="15"
+                                                        Padding="11,9"
                                                         Cursor="Hand"
                                                         RenderTransformOrigin="0.5,0.5"
                                                         MouseLeftButtonDown="ServerItemCard_MouseLeftButtonDown"
@@ -1381,9 +1382,9 @@
                                                         <Trigger.EnterActions>
                                                             <BeginStoryboard>
                                                                 <Storyboard>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.013" Duration="0:0:0.15"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.013" Duration="0:0:0.15"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="-1.5" Duration="0:0:0.15"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.005" Duration="0:0:0.15"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.005" Duration="0:0:0.15"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="-1" Duration="0:0:0.15"/>
                                                                 </Storyboard>
                                                             </BeginStoryboard>
                                                         </Trigger.EnterActions>
