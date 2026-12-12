@@ -1159,8 +1159,10 @@ def compute_owner_quota_breakdown(db: sqlite3.Connection, owner_row: sqlite3.Row
     sum_sub_used = max(0, int(agg["su"] or 0))
     sub_count = int(agg["sc"] or 0)
     deleted_sub_used = max(0, int(owner_row["deleted_sub_used_bytes"] or 0))
+    ext_used = max(0, int(owner_row["ext_used_bytes"] or 0)) if "ext_used_bytes" in owner_row.keys() else 0
+    combined_used = pg_used_bytes + ext_used
 
-    owner_personal_used = max(0, pg_used_bytes - sum_sub_used - deleted_sub_used)
+    owner_personal_used = max(0, combined_used - sum_sub_used - deleted_sub_used)
     if pg_total_bytes > 0:
         owner_effective_total = max(0, pg_total_bytes - sum_sub_quota - deleted_sub_used)
         max_allocatable_new = max(0, pg_total_bytes - sum_sub_quota - deleted_sub_used - owner_personal_used)
@@ -1177,7 +1179,7 @@ def compute_owner_quota_breakdown(db: sqlite3.Connection, owner_row: sqlite3.Row
         "owner_personal_used": owner_personal_used,
         "owner_effective_total": owner_effective_total,
         "max_allocatable_new": max_allocatable_new,
-        "raw_plan_used": pg_used_bytes,
+        "raw_plan_used": combined_used,
         "raw_plan_total": pg_total_bytes,
     }
 
@@ -1276,9 +1278,13 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
         final_links = [t[3] for t in ordered_entries] + [p[1] for p in passthrough_entries]
         final_meta = [t[4] for t in ordered_entries] + [p[2] for p in passthrough_entries]
 
-        # Append admin-managed Global Extra Links (e.g. sudoku://, external vless://) for active accounts
+        # Append admin-managed Global Extra Links (e.g. sudoku://, external vless://) ONLY if account is active & has quota left
         pg_st_low = str(pg_user.get("status") or "active").strip().lower()
-        if pg_st_low in ("active", "on_hold", ""):
+        ext_used_chk = max(0, int(account["ext_used_bytes"] or 0)) if "ext_used_bytes" in account.keys() else 0
+        pg_lim_chk = safe_int(pg_user.get("data_limit"))
+        pg_used_chk = safe_int(pg_user.get("used_traffic"))
+        quota_exhausted = (pg_lim_chk > 0 and (pg_used_chk + ext_used_chk) >= pg_lim_chk)
+        if pg_st_low in ("active", "on_hold", "") and not quota_exhausted:
             g_rows = db.execute(
                 "SELECT * FROM global_extra_links WHERE is_enabled = 1 ORDER BY sort_order ASC, id ASC"
             ).fetchall()
@@ -1678,6 +1684,7 @@ def _record_device_traffic_delta(
     x_traffic_up: Optional[str],
     x_traffic_sec: Optional[str],
     x_traffic_batch: Optional[str],
+    x_active_server_key: Optional[str] = None,
 ):
     down_d = max(0, min(safe_int(x_traffic_down), 50_000_000_000))
     up_d = max(0, min(safe_int(x_traffic_up), 50_000_000_000))
@@ -1726,6 +1733,11 @@ def _record_device_traffic_delta(
     if acc["parent_account_id"] and (down_d + up_d) > 0:
         db.execute(
             "UPDATE accounts SET sub_used_bytes = sub_used_bytes + ? WHERE id = ?",
+            (down_d + up_d, acc["id"])
+        )
+    elif not acc["parent_account_id"] and (down_d + up_d) > 0 and (x_active_server_key or "").strip().startswith("global_"):
+        db.execute(
+            "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ? WHERE id = ?",
             (down_d + up_d, acc["id"])
         )
 
@@ -1820,7 +1832,8 @@ async def client_sync(
         )
         _record_device_traffic_delta(
             db, dev, acc, x_device_code, x_device_model, x_os_version,
-            x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch
+            x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch,
+            x_active_server_key
         )
         _touch_active_radar_link_from_headers(
             db, x_isp_id, x_active_server_key, x_active_route, x_radar_hash
@@ -1894,7 +1907,8 @@ async def client_heartbeat(
         )
         _record_device_traffic_delta(
             db, dev, acc, x_device_code, x_device_model, x_os_version,
-            x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch
+            x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch,
+            x_active_server_key
         )
         _touch_active_radar_link_from_headers(
             db, x_isp_id, x_active_server_key, x_active_route, x_radar_hash
