@@ -12,9 +12,9 @@
     <AssemblyName>SeyyedVPN</AssemblyName>
     <RootNamespace>WindRay</RootNamespace>
     <ApplicationIcon>Assets\seyyedvpn.ico</ApplicationIcon>
-    <Version>3.7.5</Version>
-    <AssemblyVersion>3.7.5.0</AssemblyVersion>
-    <FileVersion>3.7.5.375</FileVersion>
+    <Version>3.7.6</Version>
+    <AssemblyVersion>3.7.6.0</AssemblyVersion>
+    <FileVersion>3.7.6.376</FileVersion>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <Authors>SeyyedVPN</Authors>
     <Product>SeyyedVPN Client</Product>

@@ -954,11 +954,8 @@ class MainActivity : Activity() {
         if (settings.language == "fa") AppFonts.bold(this) else android.graphics.Typeface.MONOSPACE
 
     private fun requestNotifPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERMISSION)
-            }
-        }
+        // POST_NOTIFICATIONS removed from manifest so installer shows zero Sensitive permissions;
+        // users can still enable notifications manually in Android App Settings if desired.
     }
 
     // ==================== BUILD ENTIRE CYBER REDESIGNED SCREEN ====================
