@@ -625,6 +625,14 @@ public partial class MainWindow : Window
 
     #region Opening Intro Video & 2-Mode Auth Gate (Sign In / 2-Step Sign Up)
 
+    private void RootFrameBorder_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (e.NewSize.Width > 0 && e.NewSize.Height > 0)
+        {
+            RootFrameBorder.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 26, 26);
+        }
+    }
+
     private void IntroVideoOverlay_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (e.NewSize.Width > 0 && e.NewSize.Height > 0)
