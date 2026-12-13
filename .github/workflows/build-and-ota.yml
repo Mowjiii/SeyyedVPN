@@ -409,12 +409,16 @@ jobs:
           cp /tmp/xray-mac/xray "$APP_DIR/Contents/Resources/core/xray"
           chmod +x "$APP_DIR/Contents/Resources/core/xray"
 
-          # Download SUDOKU macOS arm64 (authenticated API call, best-effort)
-          SUDOKU_URL=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" https://api.github.com/repos/SUDOKU-ASCII/sudoku/releases/latest | python3 -c "import sys,json; a=json.load(sys.stdin).get('assets',[]); m=[x['browser_download_url'] for x in a if 'darwin-arm64' in x['name']]; print(m[0] if m else '')" || true)
+          # Download SUDOKU macOS arm64 (authenticated API call, supports .zip or .tar.gz, best-effort)
+          SUDOKU_URL=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" https://api.github.com/repos/SUDOKU-ASCII/sudoku/releases/latest | python3 -c "import sys,json; a=json.load(sys.stdin).get('assets',[]); m=[x['browser_download_url'] for x in a if 'darwin-arm64' in x['name'] and (x['name'].endswith('.zip') or x['name'].endswith('.tar.gz'))]; print(m[0] if m else '')" || true)
           if [ -n "$SUDOKU_URL" ]; then
-            curl -fsSL "$SUDOKU_URL" -o /tmp/sudoku-mac.zip
-            unzip -o /tmp/sudoku-mac.zip -d /tmp/sudoku-mac
-            SUDOKU_BIN=$(find /tmp/sudoku-mac -type f -name 'sudoku*' | head -n 1)
+            mkdir -p /tmp/sudoku-mac
+            if [[ "$SUDOKU_URL" == *.zip ]]; then
+              curl -fsSL "$SUDOKU_URL" -o /tmp/sudoku-mac.zip && unzip -o /tmp/sudoku-mac.zip -d /tmp/sudoku-mac || true
+            else
+              curl -fsSL "$SUDOKU_URL" -o /tmp/sudoku-mac.tar.gz && tar -xzf /tmp/sudoku-mac.tar.gz -C /tmp/sudoku-mac || true
+            fi
+            SUDOKU_BIN=$(find /tmp/sudoku-mac -type f -name 'sudoku*' ! -name '*.zip' ! -name '*.tar.gz' | head -n 1 || true)
             if [ -n "$SUDOKU_BIN" ]; then
               cp "$SUDOKU_BIN" "$APP_DIR/Contents/Resources/core/sudoku"
               chmod +x "$APP_DIR/Contents/Resources/core/sudoku"
