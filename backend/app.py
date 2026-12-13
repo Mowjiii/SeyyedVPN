@@ -2940,13 +2940,14 @@ class AdminMaxDevicesReq(BaseModel):
 
 
 @app.patch("/api/admin/accounts/{acc_id}/max-devices")
-def admin_set_account_max_devices(acc_id: int, req: AdminMaxDevicesReq, _=Depends(require_admin)):
+async def admin_set_account_max_devices(acc_id: int, req: AdminMaxDevicesReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
     val = max(1, min(50, int(req.max_devices)))
-    with db_conn() as conn:
-        cur = conn.execute("UPDATE accounts SET max_devices = ?, updated_at = ? WHERE id = ?", (val, now_iso(), acc_id))
+    with get_db() as db:
+        cur = db.execute("UPDATE accounts SET max_devices = ? WHERE id = ?", (val, acc_id))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="کاربر یافت نشد")
-        conn.commit()
+        db.commit()
     return {"ok": True, "account_id": acc_id, "max_devices": val}
 
 
