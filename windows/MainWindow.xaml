@@ -286,39 +286,39 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
-                            <!-- 1. Centered Distinctive Chronograph HUD Timer & Security Status -->
-                            <StackPanel Grid.Row="0" HorizontalAlignment="Center" Margin="0,6,0,4">
-                                <TextBlock x:Name="ConnectingTimeCaption"
-                                           Text="مدت زمان اتصال"
-                                           Foreground="{DynamicResource ThemeTextMuted}"
-                                           FontSize="11.2"
-                                           FontWeight="SemiBold"
-                                           HorizontalAlignment="Center"/>
+                            <!-- 1. Compact Frosted Glass Chronograph Pill (Matched to Mockup) -->
+                            <StackPanel Grid.Row="0" HorizontalAlignment="Center" Margin="0,4,0,2">
                                 <Border x:Name="TimerHudPill"
                                         HorizontalAlignment="Center"
-                                        CornerRadius="16"
+                                        CornerRadius="12"
                                         Background="{DynamicResource ThemeBgCard}"
                                         BorderBrush="{DynamicResource ThemeBorder}"
-                                        BorderThickness="1.2"
-                                        Padding="18,3"
-                                        Margin="0,4,0,5">
-                                    <Border.Effect>
-                                        <DropShadowEffect Color="#4F46E5" BlurRadius="18" ShadowDepth="0" Opacity="0.22"/>
-                                    </Border.Effect>
-                                    <TextBlock x:Name="TimerText"
-                                               Text="00:00:00"
-                                               FlowDirection="LeftToRight"
-                                               Foreground="{DynamicResource ThemeTextPrimary}"
-                                               FontSize="35"
-                                               FontWeight="ExtraBold"
-                                               HorizontalAlignment="Center"/>
+                                        BorderThickness="1"
+                                        Padding="16,5"
+                                        Margin="0,0,0,4">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock x:Name="TimerText"
+                                                   Text="00:00:00"
+                                                   FlowDirection="LeftToRight"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                   FontSize="17"
+                                                   FontWeight="Bold"
+                                                   HorizontalAlignment="Center"/>
+                                        <TextBlock x:Name="ConnectingTimeCaption"
+                                                   Text="مدت زمان اتصال"
+                                                   Foreground="{DynamicResource ThemeTextMuted}"
+                                                   FontSize="9.5"
+                                                   FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="0,1,0,0"/>
+                                    </StackPanel>
                                 </Border>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                    <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#64748B" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Visibility="Collapsed">
+                                    <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="#64748B" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                     <TextBlock x:Name="SecuritySubText"
                                                Text="آماده برقراری اتصال ایمن"
                                                Foreground="{DynamicResource ThemeTextMuted}"
-                                               FontSize="12"
+                                               FontSize="11.2"
                                                FontWeight="SemiBold"/>
                                 </StackPanel>
                             </StackPanel>
@@ -519,46 +519,79 @@
                                 </Border>
                             </StackPanel>
 
-                            <!-- 3. Symmetric Dual Download / Upload Live Speed Strip -->
-                            <Border x:Name="HomeSpeedStrip"
-                                    Grid.Row="3"
-                                    Background="#66101A2D"
-                                    BorderBrush="{DynamicResource ThemeBorder}"
-                                    BorderThickness="1"
-                                    CornerRadius="16"
-                                    Padding="14,10"
-                                    Margin="0,4,0,8"
-                                    FlowDirection="LeftToRight">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="1"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
+                            <!-- 3. Dual Separate Frosted Glass Download / Upload Cards with Wave Sparklines -->
+                            <Grid x:Name="HomeSpeedStrip"
+                                  Grid.Row="3"
+                                  Margin="0,4,0,8"
+                                  FlowDirection="LeftToRight">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
 
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Center">
-                                        <Border Width="28" Height="28" CornerRadius="14" Background="#1F22C55E" Margin="0,0,9,0" VerticalAlignment="Center">
-                                            <TextBlock Text="↓" Foreground="#22C55E" FontSize="13.5" FontWeight="ExtraBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Download" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.5"/>
-                                            <TextBlock x:Name="DownSpeedText" Text="0.0 KB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" FontWeight="Bold"/>
+                                <!-- Download Glass Card -->
+                                <Border Grid.Column="0"
+                                        Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="14"
+                                        Padding="12,9">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                <TextBlock Text="↓" Foreground="#22C55E" FontSize="11.5" FontWeight="ExtraBold" Margin="0,0,4,0"/>
+                                                <TextBlock Text="Download" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.2" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="DownSpeedText" Text="0.0 KB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13.5" FontWeight="ExtraBold"/>
                                         </StackPanel>
-                                    </StackPanel>
+                                        <Path Grid.Column="1"
+                                              Width="52" Height="24"
+                                              Stretch="Uniform"
+                                              VerticalAlignment="Bottom"
+                                              Data="M 0,20 C 8,20 12,12 20,14 C 28,16 32,4 40,8 C 46,11 49,15 54,10"
+                                              Stroke="#22C55E"
+                                              StrokeThickness="2"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"/>
+                                    </Grid>
+                                </Border>
 
-                                    <Border Grid.Column="1" Width="1" Background="{DynamicResource ThemeBorder}" Margin="0,3"/>
-
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Center">
-                                        <Border Width="28" Height="28" CornerRadius="14" Background="#247C5CFC" Margin="0,0,9,0" VerticalAlignment="Center">
-                                            <TextBlock Text="↑" Foreground="#A78BFA" FontSize="13.5" FontWeight="ExtraBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Border>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="Upload" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.5"/>
-                                            <TextBlock x:Name="UpSpeedText" Text="0.0 KB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" FontWeight="Bold"/>
+                                <!-- Upload Glass Card -->
+                                <Border Grid.Column="2"
+                                        Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="14"
+                                        Padding="12,9">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,3">
+                                                <TextBlock Text="↑" Foreground="#38BDF8" FontSize="11.5" FontWeight="ExtraBold" Margin="0,0,4,0"/>
+                                                <TextBlock Text="Upload" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.2" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="UpSpeedText" Text="0.0 KB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13.5" FontWeight="ExtraBold"/>
                                         </StackPanel>
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
+                                        <Path Grid.Column="1"
+                                              Width="52" Height="24"
+                                              Stretch="Uniform"
+                                              VerticalAlignment="Bottom"
+                                              Data="M 0,20 C 9,18 14,10 22,15 C 30,20 34,5 42,9 C 47,12 50,16 54,11"
+                                              Stroke="#38BDF8"
+                                              StrokeThickness="2"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"/>
+                                    </Grid>
+                                </Border>
+                            </Grid>
 
                             <!-- 4. Compact Mode (Proxy / TUN) + Symmetric Iran (.ir) Direct Bypass & Firewall Strip -->
                             <StackPanel x:Name="HomeModeFirewallRow" Grid.Row="4">
