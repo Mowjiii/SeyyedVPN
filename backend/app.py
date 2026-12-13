@@ -2935,6 +2935,21 @@ async def admin_toggle_block(acc_id: int, authorization: Optional[str] = Header(
         _pg_status_cache.pop(row["pg_username"], None)
     return {"ok": True, "is_blocked": bool(new_val)}
 
+class AdminMaxDevicesReq(BaseModel):
+    max_devices: int
+
+
+@app.patch("/api/admin/accounts/{acc_id}/max-devices")
+def admin_set_account_max_devices(acc_id: int, req: AdminMaxDevicesReq, _=Depends(require_admin)):
+    val = max(1, min(50, int(req.max_devices)))
+    with db_conn() as conn:
+        cur = conn.execute("UPDATE accounts SET max_devices = ?, updated_at = ? WHERE id = ?", (val, now_iso(), acc_id))
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="کاربر یافت نشد")
+        conn.commit()
+    return {"ok": True, "account_id": acc_id, "max_devices": val}
+
+
 @app.delete("/api/admin/accounts/{acc_id}")
 async def admin_delete_account(acc_id: int, authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)

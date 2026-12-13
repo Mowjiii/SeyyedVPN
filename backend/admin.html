@@ -1666,6 +1666,7 @@
               <select id="upPlatform">
                 <option value="android">📱 اندروید (Android APK)</option>
                 <option value="windows">💻 ویندوز (Windows EXE)</option>
+                <option value="macos">🍎 مک‌اواس (macOS DMG)</option>
               </select>
             </div>
             <div class="field-group">
@@ -1781,12 +1782,23 @@
         <button type="button" class="btn btn-ghost btn-sm" onclick="closeAccDevicesModal()">✕ بستن</button>
       </div>
 
+      <div class="sub-panel" style="margin-top:0;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:13.2px;font-weight:800;color:var(--text);">🔢 سقف تعداد دستگاه مجاز برای این کاربر</div>
+          <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">تعیین کنید این کاربر هم‌زمان روی چند دستگاه (ویندوز / اندروید / مک) بتواند وارد شود.</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input id="modalMaxDevInput" type="number" min="1" max="50" value="3" style="width:76px;text-align:center;font-weight:800;">
+          <button type="button" class="btn btn-sm" onclick="saveAccountMaxDevices()">💾 ذخیره سقف</button>
+        </div>
+      </div>
+
       <div id="modalDevicesList" style="margin-bottom:18px;"></div>
 
       <div class="sub-panel" style="margin-top:0;">
         <h4 style="margin:0 0 6px;font-size:13.8px;font-weight:800;color:var(--accent);">➕ ثبت دستی کد سخت‌افزاری دیوایس (Whitelist)</h4>
         <p style="margin:0 0 12px;font-size:12px;color:var(--text-muted);">
-          کد نمایش‌داده‌شده در برنامه کاربر (مانند <span class="mono">SVPN-AND-...</span> یا <span class="mono">SVPN-WIN-...</span>) را ثبت کنید تا بدون محدودیت سقف وارد شود.
+          کد نمایش‌داده‌شده در برنامه کاربر (مانند <span class="mono">SVPN-AND-...</span>، <span class="mono">SVPN-WIN-...</span> یا <span class="mono">MAC-...</span>) را ثبت کنید تا بدون محدودیت سقف وارد شود.
         </p>
         <div class="wl-grid">
           <div class="field-group">
@@ -1794,14 +1806,15 @@
             <input id="wlDevCode" class="mono" placeholder="SVPN-AND-XXXXXXXXXX">
           </div>
           <div class="field-group">
-            <label for="wlDevLabel">توضیح / مدل گوشی (اختیاری)</label>
-            <input id="wlDevLabel" placeholder="مثلاً گوشی دوم کاربر">
+            <label for="wlDevLabel">توضیح / مدل دستگاه (اختیاری)</label>
+            <input id="wlDevLabel" placeholder="مثلاً مک‌بوک یا گوشی دوم کاربر">
           </div>
           <div class="field-group">
             <label for="wlDevPlat">پلتفرم</label>
             <select id="wlDevPlat">
               <option value="android">📱 اندروید</option>
               <option value="windows">💻 ویندوز</option>
+              <option value="macos">🍎 مک‌اواس (macOS)</option>
             </select>
           </div>
           <button type="button" class="btn" style="height:40px;" onclick="submitManualDeviceCode()">➕ ثبت کد</button>
@@ -2506,6 +2519,8 @@
     if (!acc) return;
     const isSub = Boolean(acc.parent_account_id);
     const maxDev = isSub ? 1 : acc.max_devices;
+    const maxInp = document.getElementById('modalMaxDevInput');
+    if (maxInp) { maxInp.value = maxDev; maxInp.disabled = isSub; }
     document.getElementById('modalAccTitle').textContent = `📱 دستگاه‌های کاربر: ${acc.app_username || acc.pg_username} (${acc.active_devices} از ${maxDev})`;
     const devs = acc.devices || [];
     const box = document.getElementById('modalDevicesList');
@@ -2554,6 +2569,27 @@
       showToast('دستگاه انتخابی حذف شد.');
       await loadOverview();
     } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function saveAccountMaxDevices() {
+    if (!activeModalAccId) return;
+    const val = parseInt(document.getElementById('modalMaxDevInput').value, 10);
+    if (!val || val < 1 || val > 50) {
+      alert('لطفاً عددی بین ۱ تا ۵۰ وارد کنید.');
+      return;
+    }
+    try {
+      await api(`/api/admin/accounts/${activeModalAccId}/max-devices`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ max_devices: val })
+      });
+      await loadDashboard();
+      renderAccDevicesModalContent(activeModalAccId);
+      showToast(`سقف دستگاه کاربر به ${val} تغییر یافت ✓`);
+    } catch (e) {
+      alert(e.message || 'خطا در ذخیره سقف دستگاه');
+    }
   }
 
   async function submitManualDeviceCode() {

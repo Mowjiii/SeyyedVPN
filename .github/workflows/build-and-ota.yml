@@ -389,10 +389,31 @@ jobs:
 
       - name: Build Native SwiftUI macOS App & Package DMG
         env:
+          SEYYEDVPN_PEPPER: ${{ secrets.SEYYEDVPN_PEPPER }}
           VER_NAME: ${{ needs.prepare-version.outputs.version_name }}
           VER_CODE: ${{ needs.prepare-version.outputs.version_code }}
         run: |
           set -e
+          python3 - << 'PY'
+          import os
+          pepper = os.environ.get("SEYYEDVPN_PEPPER", "").strip()
+          if not pepper or pepper == "OPEN_SOURCE_DEV_PEPPER":
+              raise SystemExit("A production SEYYEDVPN_PEPPER is required for macOS release build.")
+          vn = os.environ["VER_NAME"]
+          vc = os.environ["VER_CODE"]
+          escaped = pepper.replace("\\", "\\\\").replace('"', '\\"')
+          content = f'''import Foundation
+
+          enum BuildSecrets {{
+              static let transportPepper = "{escaped}"
+              static let versionName = "{vn}"
+              static let versionCode = {vc}
+          }}
+          '''
+          with open("macos/Sources/BuildSecrets.swift", "w", encoding="utf-8") as f:
+              f.write(content)
+          PY
+
           cd macos
           swift build -c release
           BIN_PATH=$(swift build -c release --show-bin-path)/Seyyed
@@ -402,12 +423,15 @@ jobs:
           mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources/core"
           cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/Seyyed"
           chmod +x "$APP_DIR/Contents/MacOS/Seyyed"
+          cp windows/Assets/logo_192.png "$APP_DIR/Contents/Resources/logo.png"
 
           # Download patterniha/Xray-core v26.12.8 macOS arm64 (direct release URL, zero API rate-limit)
           curl -fsSL "https://github.com/patterniha/Xray-core/releases/latest/download/Xray-macos-arm64-v8a.zip" -o /tmp/xray-mac.zip
           unzip -o /tmp/xray-mac.zip -d /tmp/xray-mac
           cp /tmp/xray-mac/xray "$APP_DIR/Contents/Resources/core/xray"
           chmod +x "$APP_DIR/Contents/Resources/core/xray"
+          [ -f /tmp/xray-mac/geoip.dat ] && cp /tmp/xray-mac/geoip.dat "$APP_DIR/Contents/Resources/core/geoip.dat" || true
+          [ -f /tmp/xray-mac/geosite.dat ] && cp /tmp/xray-mac/geosite.dat "$APP_DIR/Contents/Resources/core/geosite.dat" || true
 
           # Download SUDOKU macOS arm64 (authenticated API call, supports .zip or .tar.gz, best-effort)
           SUDOKU_URL=$(curl -fsSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" https://api.github.com/repos/SUDOKU-ASCII/sudoku/releases/latest | python3 -c "import sys,json; a=json.load(sys.stdin).get('assets',[]); m=[x['browser_download_url'] for x in a if 'darwin-arm64' in x['name'] and (x['name'].endswith('.zip') or x['name'].endswith('.tar.gz'))]; print(m[0] if m else '')" || true)
