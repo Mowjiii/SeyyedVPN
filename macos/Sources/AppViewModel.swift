@@ -66,6 +66,7 @@ final class AppViewModel: ObservableObject {
     private var pendingDownDelta: Int64 = 0
     private var pendingUpDelta: Int64 = 0
     private var userRequestedDisconnect: Bool = false
+    private var connectGeneration: Int = 0
 
     var isFa: Bool { settings.language == "fa" }
     var isLoggedIn: Bool { !vault.sessionToken.isEmpty }
@@ -306,9 +307,12 @@ final class AppViewModel: ObservableObject {
     }
 
     func connect(profile: ServerProfile) async {
+        connectGeneration += 1
+        let myGen = connectGeneration
         userRequestedDisconnect = false
         settings.selectedServerId = profile.id
         saveSettings()
+        stopTimers()
         tunnelState = .connecting
         statusHeadline = isFa ? "در حال اتصال به «\(profile.displayName(isFa: true))»..." : "Connecting to \(profile.displayName(isFa: false))..."
         livePingMs = -2
@@ -325,6 +329,7 @@ final class AppViewModel: ObservableObject {
                 appendLog("[WARP] Registration failed; continuing without WARP.")
             }
         }
+        guard !userRequestedDisconnect, myGen == connectGeneration else { return }
 
         // Build 3-step Anti-DPI fallback plan (exact parity with Windows & Android)
         var attempts: [String] = []
@@ -343,50 +348,75 @@ final class AppViewModel: ObservableObject {
         }
 
         let port = settings.mixedPort > 1024 ? settings.mixedPort : 10808
+        let cfgSettings = settings
+        let cfgQuota = vault.quota
+        let cfgWarp = vault.warpAccount
+        let cfgIsp = ispKey
+        let coreRef = core
+
         var connected = false
         var lastErr = ""
 
         for (idx, dpiMode) in attempts.enumerated() {
-            if userRequestedDisconnect { return }
+            guard !userRequestedDisconnect, myGen == connectGeneration else { return }
             if idx > 0 {
                 appendLog("[FALLBACK] Retrying with Anti-DPI profile '\(dpiMode)'...")
                 statusHeadline = isFa ? "تلاش مجدد با سپر «\(dpiMode == "none" ? "مستقیم" : dpiMode)»..." : "Retrying with '\(dpiMode)'..."
             }
 
-            do {
-                try core.start(
-                    profile: profile,
-                    settings: settings,
-                    quota: vault.quota,
-                    warpAccount: vault.warpAccount,
-                    ispKey: ispKey,
-                    overrideDpi: dpiMode
-                )
-            } catch {
-                lastErr = error.localizedDescription
-                appendLog("[ERROR] Core start failed: \(lastErr)")
+            // Start Xray/SUDOKU completely off the Main Thread (never blocks UI!)
+            let startErr: String? = await Task.detached(priority: .userInitiated) {
+                do {
+                    try coreRef.startCoreOnly(
+                        profile: profile,
+                        settings: cfgSettings,
+                        quota: cfgQuota,
+                        warpAccount: cfgWarp,
+                        ispKey: cfgIsp,
+                        overrideDpi: dpiMode
+                    )
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+
+            guard !userRequestedDisconnect, myGen == connectGeneration else {
+                Task.detached { coreRef.stopCoreOnly() }
+                return
+            }
+
+            if let errMsg = startErr {
+                lastErr = errMsg
+                appendLog("[ERROR] Core start failed: \(errMsg)")
                 continue
             }
 
-            // Fast verify real traffic through proxy
+            // Verify real traffic directly against local Xray proxy (before enabling System Proxy)
             let ping = await CoreManager.probeHttp204(port: port, timeout: 4.5)
-            if userRequestedDisconnect { return }
+            guard !userRequestedDisconnect, myGen == connectGeneration else {
+                Task.detached { coreRef.stopCoreOnly() }
+                return
+            }
+
             if ping > 0 {
                 connected = true
                 livePingMs = ping
                 updateProfileLatency(id: profile.id, ms: ping)
-                activeShieldTag = core.activeAntiDpiProfile
+                activeShieldTag = coreRef.activeAntiDpiProfile
                 appendLog("[TUNNEL] Verified OK (\(ping) ms) | Shield: \(activeShieldTag)")
                 break
             } else {
                 lastErr = isFa ? "سرور پاسخ نداد (Timeout)" : "Server did not respond (Timeout)"
                 appendLog("[TUNNEL] Probe failed on '\(dpiMode)'")
-                core.stop()
+                await Task.detached { coreRef.stopCoreOnly() }.value
                 if idx < attempts.count - 1 {
-                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    try? await Task.sleep(nanoseconds: 500_000_000)
                 }
             }
         }
+
+        guard !userRequestedDisconnect, myGen == connectGeneration else { return }
 
         if connected {
             tunnelState = .connected
@@ -400,6 +430,18 @@ final class AppViewModel: ObservableObject {
             lanIp = CoreManager.getLanIpAddress()
             startTimers()
 
+            // Enable macOS System Proxy ONCE on background thread (zero UI freeze!)
+            let bypassIr = cfgSettings.bypassIran
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let ok = coreRef.enableMacSystemProxy(port: port, bypassIran: bypassIr)
+                if !ok {
+                    await MainActor.run {
+                        guard let self else { return }
+                        self.showToast(self.isFa ? "پراکسی محلی فعال است (127.0.0.1:\(port))" : "Local proxy active on 127.0.0.1:\(port)")
+                    }
+                }
+            }
+
             Task {
                 let ip = await CoreManager.fetchExitIp(port: port)
                 if !ip.isEmpty && tunnelState == .connected {
@@ -407,7 +449,7 @@ final class AppViewModel: ObservableObject {
                 }
             }
         } else {
-            core.stop()
+            await Task.detached { coreRef.stopCoreOnly() }.value
             livePingMs = 0
             activeShieldTag = "none"
             tunnelState = .error(lastErr)
@@ -416,9 +458,9 @@ final class AppViewModel: ObservableObject {
     }
 
     func disconnect(userInitiated: Bool) {
+        connectGeneration += 1
         if userInitiated { userRequestedDisconnect = true }
         stopTimers()
-        core.stop()
         tunnelState = .disconnected
         activeShieldTag = "none"
         connectedSeconds = 0
@@ -426,6 +468,17 @@ final class AppViewModel: ObservableObject {
         upSpeedBps = 0
         statusHeadline = isFa ? "قطع شده" : "Disconnected"
         appendLog("[SEYYED] Disconnected.")
+        let coreRef = core
+        Task.detached(priority: .userInitiated) {
+            coreRef.stopAll()
+        }
+    }
+
+    func shutdownForAppExit() {
+        connectGeneration += 1
+        userRequestedDisconnect = true
+        stopTimers()
+        core.stopAll()
     }
 
     private func startTimers() {

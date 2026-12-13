@@ -11,7 +11,7 @@ struct SeyyedMacApp: App {
                 .frame(minWidth: 440, idealWidth: 460, maxWidth: 520, minHeight: 740, idealHeight: 820, maxHeight: 920)
                 .preferredColorScheme(.dark)
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    vm.disconnect(userInitiated: true)
+                    vm.shutdownForAppExit()
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -57,7 +57,7 @@ struct MenuBarContentView: View {
                 NSApp.windows.first?.makeKeyAndOrderFront(nil)
             }
             Button("خروج کامل (Quit)") {
-                vm.disconnect(userInitiated: true)
+                vm.shutdownForAppExit()
                 NSApp.terminate(nil)
             }
         }

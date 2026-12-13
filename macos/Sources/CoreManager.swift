@@ -1,10 +1,11 @@
 import Foundation
 import Darwin
 
-final class CoreManager {
+final class CoreManager: @unchecked Sendable {
     private var xrayProc: Process?
     private var sudokuProc: Process?
     private var tempConfigUrl: URL?
+    private var proxyEnabledServices: [String] = []
     private let lock = NSLock()
 
     var activeAntiDpiProfile: String = "none"
@@ -72,7 +73,9 @@ final class CoreManager {
         return (xrayProc?.isRunning == true) || (sudokuProc?.isRunning == true)
     }
 
-    func start(
+    /// Starts Xray (+ optional SUDOKU bridge) WITHOUT touching macOS System Proxy.
+    /// Must be called from a background thread (never on MainActor!).
+    func startCoreOnly(
         profile: ServerProfile,
         settings: AppSettings,
         quota: AccountQuota,
@@ -80,7 +83,7 @@ final class CoreManager {
         ispKey: String,
         overrideDpi: String? = nil
     ) throws {
-        stop()
+        stopCoreOnly()
 
         let listenPort = settings.mixedPort > 1024 ? settings.mixedPort : 10808
         let listenAddr = settings.lanShareEnabled ? "0.0.0.0" : "127.0.0.1"
@@ -105,20 +108,26 @@ final class CoreManager {
             sp.standardError = sPipe
             sPipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
                 let d = fh.availableData
-                guard !d.isEmpty, let txt = String(data: d, encoding: .utf8) else { return }
-                for line in txt.components(separatedBy: .newlines) where !line.isEmpty {
-                    self?.emit("[SUDOKU] \(line)")
+                if d.isEmpty {
+                    fh.readabilityHandler = nil
+                    return
+                }
+                if let txt = String(data: d, encoding: .utf8) {
+                    for line in txt.components(separatedBy: .newlines) where !line.isEmpty {
+                        self?.emit("[SUDOKU] \(line)")
+                    }
                 }
             }
             try sp.run()
             lock.lock(); sudokuProc = sp; lock.unlock()
             sudokuBridgePort = bridgePort
             activeAntiDpiProfile = "none"
-            emit("[SUDOKU] Local bridge started on 127.0.0.1:\(bridgePort)")
-            Thread.sleep(forTimeInterval: 0.35)
+            emit("[SUDOKU] Bridge started on 127.0.0.1:\(bridgePort)")
+            Thread.sleep(forTimeInterval: 0.30)
             if !sp.isRunning {
-                stop()
-                throw NSError(domain: "SeyyedCore", code: 3, userInfo: [NSLocalizedDescriptionKey: "هسته SUDOKU متوقف شد (code \(sp.terminationStatus))"])
+                let code = sp.terminationStatus
+                stopCoreOnly()
+                throw NSError(domain: "SeyyedCore", code: Int(code), userInfo: [NSLocalizedDescriptionKey: "هسته SUDOKU متوقف شد (کد \(code))"])
             }
         }
 
@@ -152,7 +161,6 @@ final class CoreManager {
         let data = try JSONSerialization.data(withJSONObject: cfgDict, options: [.prettyPrinted])
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("seyyed_xray_\(UUID().uuidString).json")
         try data.write(to: tmp)
-        tempConfigUrl = tmp
 
         let xp = Process()
         xp.executableURL = URL(fileURLWithPath: xrayBin)
@@ -168,38 +176,55 @@ final class CoreManager {
         xp.standardError = pipe
         pipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
             let d = fh.availableData
-            guard !d.isEmpty, let txt = String(data: d, encoding: .utf8) else { return }
-            for line in txt.components(separatedBy: .newlines) where !line.isEmpty {
-                self?.emit("[XRAY] \(line)")
+            if d.isEmpty {
+                fh.readabilityHandler = nil
+                return
+            }
+            if let txt = String(data: d, encoding: .utf8) {
+                for line in txt.components(separatedBy: .newlines) where !line.isEmpty {
+                    self?.emit("[XRAY] \(line)")
+                }
             }
         }
 
         try xp.run()
-        lock.lock(); xrayProc = xp; lock.unlock()
+        lock.lock()
+        xrayProc = xp
+        tempConfigUrl = tmp
+        lock.unlock()
 
-        Thread.sleep(forTimeInterval: 0.25)
+        Thread.sleep(forTimeInterval: 0.22)
         if !xp.isRunning {
             let code = xp.terminationStatus
-            stop()
+            stopCoreOnly()
             throw NSError(domain: "SeyyedCore", code: Int(code), userInfo: [NSLocalizedDescriptionKey: "هسته Xray متوقف شد (کد \(code))"])
         }
-
-        enableMacSystemProxy(port: listenPort, bypassIran: settings.bypassIran)
-        emit("[SEYYED] System proxy active on \(listenAddr):\(listenPort)")
     }
 
-    func stop() {
-        disableMacSystemProxy()
+    /// Stops only Xray/SUDOKU processes immediately (zero networksetup overhead).
+    func stopCoreOnly() {
         lock.lock()
         let xp = xrayProc; xrayProc = nil
         let sp = sudokuProc; sudokuProc = nil
         let tmp = tempConfigUrl; tempConfigUrl = nil
         lock.unlock()
 
-        if let p = xp, p.isRunning { p.terminate() }
-        if let s = sp, s.isRunning { s.terminate() }
+        if let p = xp {
+            (p.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
+            if p.isRunning { p.terminate() }
+        }
+        if let s = sp {
+            (s.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
+            if s.isRunning { s.terminate() }
+        }
         if let url = tmp { try? FileManager.default.removeItem(at: url) }
         activeAntiDpiProfile = "none"
+    }
+
+    /// Stops processes AND disables macOS System Proxy (run on background thread).
+    func stopAll() {
+        stopCoreOnly()
+        disableMacSystemProxy()
     }
 
     // MARK: - Xray 26.12.8 Config Builder
@@ -218,7 +243,7 @@ final class CoreManager {
         var proxyOb: [String: Any] = ["tag": tag, "protocol": profile.protocolType.lowercased()]
         switch profile.protocolType.lowercased() {
         case "vless":
-            // patterniha/Xray-core v26.12.8 requires Flat settings
+            // patterniha/Xray-core v26.12.8 Flat VLESS settings
             var s: [String: Any] = [
                 "address": profile.address,
                 "port": profile.port,
@@ -375,7 +400,6 @@ final class CoreManager {
             rules.append(["type": "field", "domain": ["geosite:category-porn"], "outboundTag": "block"])
         }
 
-        // Always keep private networks & API direct so local services and sync stay fast
         let privateCidrs = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"]
         rules.append(["type": "field", "ip": privateCidrs, "outboundTag": "direct"])
         rules.append(["type": "field", "domain": ["domain:local", "domain:localhost", "full:api.itcenter.blog"], "outboundTag": "direct"])
@@ -410,7 +434,7 @@ final class CoreManager {
                 "port": listenPort,
                 "protocol": "mixed",
                 "sniffing": ["enabled": true, "destOverride": ["http", "tls", "quic"]],
-                "settings": ["udp": true, "ip": listenAddr]
+                "settings": ["auth": "noauth", "udp": true]
             ]],
             "outbounds": outbounds,
             "routing": ["domainStrategy": "AsIs", "rules": rules]
@@ -488,7 +512,6 @@ final class CoreManager {
         let xrayProfiles = profiles.filter { $0.protocolType.lowercased() != "sudoku" }
         let sudokuProfiles = profiles.filter { $0.protocolType.lowercased() == "sudoku" }
 
-        // 1. Test Xray profiles in a single ephemeral multi-inbound Xray instance
         if !xrayProfiles.isEmpty, let xrayBin = Self.locateCoreBinary("xray") {
             let basePort = Self.findFreePort(startingAt: 22100)
             var inbounds: [[String: Any]] = []
@@ -511,7 +534,7 @@ final class CoreManager {
                     "listen": "127.0.0.1",
                     "port": port,
                     "protocol": "mixed",
-                    "settings": ["udp": false]
+                    "settings": ["auth": "noauth", "udp": false]
                 ])
                 outbounds.append(buildProxyOutbound(profile: p, tag: outTag, dialerTag: dTag, sudokuBridgePort: nil))
                 rules.append(["type": "field", "inboundTag": [inTag], "outboundTag": outTag])
@@ -556,7 +579,6 @@ final class CoreManager {
             for p in xrayProfiles { onResult(p.id, 0) }
         }
 
-        // 2. Test SUDOKU profiles via ephemeral sudoku processes
         if !sudokuProfiles.isEmpty, let sudokuBin = Self.locateCoreBinary("sudoku") {
             for (idx, p) in sudokuProfiles.enumerated() {
                 let port = Self.findFreePort(startingAt: 23500 + idx * 3)
@@ -609,7 +631,7 @@ final class CoreManager {
             if let d = dTag { obs.append(buildAntiDpiOutbound(tag: d)) }
             let cfg: [String: Any] = [
                 "log": ["loglevel": "none"],
-                "inbounds": [["tag": "in", "listen": "127.0.0.1", "port": port, "protocol": "mixed", "settings": ["udp": false]]],
+                "inbounds": [["tag": "in", "listen": "127.0.0.1", "port": port, "protocol": "mixed", "settings": ["auth": "noauth", "udp": false]]],
                 "outbounds": obs
             ]
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("seyyed_spd_\(UUID().uuidString).json")
@@ -664,7 +686,7 @@ final class CoreManager {
                         let ms = max(1, Int((DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000))
                         let body = String(data: data.prefix(2048), encoding: .utf8)?.lowercased() ?? ""
                         let geoBlocked = body.contains("loc=ir") || body.contains("unsupported_country") || body.contains("not available in your country")
-                        let ok = !geoBlocked && (code == 200 || code == 301 || code == 302 || code == 403 && !body.contains("country"))
+                        let ok = !geoBlocked && (code == 200 || code == 301 || code == 302 || (code == 403 && !body.contains("country")))
                         onUpdate(AiPlatformResult(id: t.id, name: t.name, icon: t.icon, status: ok ? "ok" : "blocked", latencyMs: ms))
                     } catch {
                         onUpdate(AiPlatformResult(id: t.id, name: t.name, icon: t.icon, status: "blocked", latencyMs: 0))
@@ -674,7 +696,139 @@ final class CoreManager {
         }
     }
 
-    // MARK: - macOS Network Utilities (Proxy, LAN IP, Free Port, Traffic Counters)
+    // MARK: - Safe Non-Hanging macOS System Proxy (Primary Interface Only + Timeout)
+
+    @discardableResult
+    private static func runWithTimeout(_ path: String, args: [String], timeoutSec: Double = 3.0) -> (status: Int32, stdout: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        let outPipe = Pipe()
+        p.standardOutput = outPipe
+        p.standardError = Pipe()
+        do {
+            try p.run()
+        } catch {
+            return (-1, "")
+        }
+
+        let deadline = Date().addingTimeInterval(timeoutSec)
+        while p.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.04)
+        }
+        if p.isRunning {
+            p.terminate()
+            return (-2, "")
+        }
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+    }
+
+    private func primaryMacNetworkServices() -> [String] {
+        // 1. Detect primary default route BSD interface (e.g. en0)
+        let routeRes = Self.runWithTimeout("/sbin/route", args: ["-n", "get", "default"], timeoutSec: 2.0)
+        var primaryDevice = ""
+        for line in routeRes.stdout.components(separatedBy: .newlines) {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("interface:") {
+                primaryDevice = t.replacingOccurrences(of: "interface:", with: "").trimmingCharacters(in: .whitespaces)
+                break
+            }
+        }
+
+        // 2. Map BSD device (en0) -> macOS Network Service name (Wi-Fi / Ethernet)
+        let hwRes = Self.runWithTimeout("/usr/sbin/networksetup", args: ["-listallhardwareports"], timeoutSec: 2.0)
+        var matched: [String] = []
+        var fallbackWiFiEth: [String] = []
+        var currentPort = ""
+        for line in hwRes.stdout.components(separatedBy: .newlines) {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("Hardware Port:") {
+                currentPort = t.replacingOccurrences(of: "Hardware Port:", with: "").trimmingCharacters(in: .whitespaces)
+            } else if t.hasPrefix("Device:") {
+                let dev = t.replacingOccurrences(of: "Device:", with: "").trimmingCharacters(in: .whitespaces)
+                if !primaryDevice.isEmpty && dev == primaryDevice && !currentPort.isEmpty {
+                    matched.append(currentPort)
+                }
+                if currentPort == "Wi-Fi" || currentPort.contains("Ethernet") || currentPort.contains("USB") {
+                    if !fallbackWiFiEth.contains(currentPort) { fallbackWiFiEth.append(currentPort) }
+                }
+            }
+        }
+
+        if !matched.isEmpty { return matched }
+        if !fallbackWiFiEth.isEmpty { return Array(fallbackWiFiEth.prefix(2)) }
+        return ["Wi-Fi"]
+    }
+
+    @discardableResult
+    func enableMacSystemProxy(port: Int, bypassIran: Bool) -> Bool {
+        let services = primaryMacNetworkServices()
+        let portStr = "\(port)"
+        var bypass = ["localhost", "127.0.0.1", "*.local", "api.itcenter.blog"]
+        if bypassIran { bypass.append("*.ir") }
+
+        var allOk = true
+        for svc in services {
+            let r1 = Self.runWithTimeout("/usr/sbin/networksetup", args: ["-setwebproxy", svc, "127.0.0.1", portStr], timeoutSec: 3.0)
+            let r2 = Self.runWithTimeout("/usr/sbin/networksetup", args: ["-setsecurewebproxy", svc, "127.0.0.1", portStr], timeoutSec: 3.0)
+            let r3 = Self.runWithTimeout("/usr/sbin/networksetup", args: ["-setsocksfirewallproxy", svc, "127.0.0.1", portStr], timeoutSec: 3.0)
+            _ = Self.runWithTimeout("/usr/sbin/networksetup", args: ["-setproxybypassdomains", svc] + bypass, timeoutSec: 3.0)
+            if r1.status != 0 || r2.status != 0 || r3.status != 0 {
+                allOk = false
+            }
+        }
+
+        if !allOk {
+            // Single clean macOS administrator prompt fallback if Sonoma/Sequoia requires auth
+            let bypassStr = bypass.map { "'\($0)'" }.joined(separator: " ")
+            let cmds = services.map { svc in
+                let s = svc.replacingOccurrences(of: "'", with: "'\\''")
+                return "networksetup -setwebproxy '\(s)' 127.0.0.1 \(portStr) && networksetup -setsecurewebproxy '\(s)' 127.0.0.1 \(portStr) && networksetup -setsocksfirewallproxy '\(s)' 127.0.0.1 \(portStr) && networksetup -setproxybypassdomains '\(s)' \(bypassStr)"
+            }.joined(separator: " && ")
+            let osa = "do shell script \"\(cmds.replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
+            let r = Self.runWithTimeout("/usr/bin/osascript", args: ["-e", osa], timeoutSec: 25.0)
+            allOk = (r.status == 0)
+        }
+
+        lock.lock()
+        proxyEnabledServices = services
+        lock.unlock()
+
+        if allOk {
+            emit("[PROXY] macOS System Proxy enabled on \(services.joined(separator: ", ")) (127.0.0.1:\(port))")
+        } else {
+            emit("[PROXY] System proxy needs permission; local proxy active at 127.0.0.1:\(port)")
+        }
+        return allOk
+    }
+
+    func disableMacSystemProxy() {
+        lock.lock()
+        var services = proxyEnabledServices
+        proxyEnabledServices = []
+        lock.unlock()
+
+        if services.isEmpty { return }
+        var allOk = true
+        for svc in services {
+            let r1 = Self.runWithTimeout("/usr/sbin/networksetup", args: ["-setwebproxystate", svc, "off"], timeoutSec: 2.0)
+            let r2 = Self.runWithTimeout("/usr/sbin/networksetup", args: ["-setsecurewebproxystate", svc, "off"], timeoutSec: 2.0)
+            let r3 = Self.runWithTimeout("/usr/sbin/networksetup", args: ["-setsocksfirewallproxystate", svc, "off"], timeoutSec: 2.0)
+            if r1.status != 0 || r2.status != 0 || r3.status != 0 { allOk = false }
+        }
+        if !allOk {
+            let cmds = services.map { svc in
+                let s = svc.replacingOccurrences(of: "'", with: "'\\''")
+                return "networksetup -setwebproxystate '\(s)' off && networksetup -setsecurewebproxystate '\(s)' off && networksetup -setsocksfirewallproxystate '\(s)' off"
+            }.joined(separator: " && ")
+            let osa = "do shell script \"\(cmds.replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
+            _ = Self.runWithTimeout("/usr/bin/osascript", args: ["-e", osa], timeoutSec: 15.0)
+        }
+        emit("[PROXY] macOS System Proxy disabled.")
+    }
+
+    // MARK: - Socket, LAN IP & Traffic Utilities
 
     static func findFreePort(startingAt start: Int) -> Int {
         for p in start..<(start + 300) {
@@ -737,51 +891,5 @@ final class CoreManager {
             cur = ptr.pointee.ifa_next
         }
         return (rx, tx)
-    }
-
-    private func activeMacNetworkServices() -> [String] {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
-        p.arguments = ["-listallnetworkservices"]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        try? p.run()
-        p.waitUntilExit()
-        let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return out.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("An asterisk") && !$0.hasPrefix("*") }
-    }
-
-    private func runNetSetup(_ args: [String]) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
-        p.arguments = args
-        p.standardOutput = Pipe()
-        p.standardError = Pipe()
-        try? p.run()
-        p.waitUntilExit()
-    }
-
-    private func enableMacSystemProxy(port: Int, bypassIran: Bool) {
-        let portStr = "\(port)"
-        for svc in activeMacNetworkServices() {
-            runNetSetup(["-setwebproxy", svc, "127.0.0.1", portStr])
-            runNetSetup(["-setsecurewebproxy", svc, "127.0.0.1", portStr])
-            runNetSetup(["-setsocksfirewallproxy", svc, "127.0.0.1", portStr])
-            if bypassIran {
-                runNetSetup(["-setproxybypassdomains", svc, "localhost", "127.0.0.1", "*.local", "*.ir", "api.itcenter.blog"])
-            } else {
-                runNetSetup(["-setproxybypassdomains", svc, "localhost", "127.0.0.1", "*.local", "api.itcenter.blog"])
-            }
-        }
-    }
-
-    private func disableMacSystemProxy() {
-        for svc in activeMacNetworkServices() {
-            runNetSetup(["-setwebproxystate", svc, "off"])
-            runNetSetup(["-setsecurewebproxystate", svc, "off"])
-            runNetSetup(["-setsocksfirewallproxystate", svc, "off"])
-        }
     }
 }

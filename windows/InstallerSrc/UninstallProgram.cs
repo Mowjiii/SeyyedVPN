@@ -8,7 +8,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("SeyyedVPN Uninstaller")]
 [assembly: AssemblyProduct("SeyyedVPN")]
-[assembly: AssemblyVersion("4.2.0.420")]
+[assembly: AssemblyVersion("4.2.1.421")]
 
 namespace SeyyedVpnUninstaller
 {
