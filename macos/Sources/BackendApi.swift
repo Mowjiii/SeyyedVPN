@@ -401,15 +401,62 @@ enum BackendApi {
         let privKey = Curve25519.KeyAgreement.PrivateKey()
         let pubB64 = privKey.publicKey.rawRepresentation.base64EncodedString()
         let privB64 = privKey.rawRepresentation.base64EncodedString()
+
+        // 1) Primary: Seyyed backend relay (bypasses Iranian ISP SNI block on api.cloudflareclient.com; private key stays local!)
+        if let relayUrl = URL(string: "\(baseUrl)/api/v1/warp/register") {
+            var req = URLRequest(url: relayUrl)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 12
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("Seyyed-macOS/\(BuildSecrets.versionName)", forHTTPHeaderField: "User-Agent")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["public_key": pubB64])
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse, http.statusCode >= 200 && http.statusCode < 300,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               (obj["ok"] as? Bool) == true {
+                var acc = WarpAccount(privateKey: privB64)
+                if let ppk = obj["peer_public_key"] as? String, !ppk.isEmpty { acc.peerPublicKey = ppk }
+                if let v4 = obj["v4"] as? String, !v4.isEmpty { acc.addressV4 = v4.contains("/") ? v4 : "\(v4)/32" }
+                if let v6 = obj["v6"] as? String, !v6.isEmpty { acc.addressV6 = v6.contains("/") ? v6 : "\(v6)/128" }
+                let host = (obj["endpoint_host"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "188.114.98.224"
+                let port = (obj["endpoint_port"] as? Int) ?? 500
+                acc.endpoint = "\(host):\(port)"
+                if let resArr = obj["reserved"] as? [Int], resArr.count >= 3 {
+                    acc.reserved = Array(resArr.prefix(3))
+                }
+                return acc
+            }
+        }
+
+        // 2) Direct Cloudflare fallback (outside Iran)
         var req = URLRequest(url: URL(string: "https://api.cloudflareclient.com/v0a2158/reg")!)
         req.httpMethod = "POST"
+        req.timeoutInterval = 8
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("okhttp/3.12.1", forHTTPHeaderField: "User-Agent")
         let body: [String: Any] = ["key": pubB64, "install_id": "", "fcm_token": "", "tos": ISO8601DateFormatter().string(from: Date()), "type": "Android", "locale": "en_US"]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await URLSession.shared.data(for: req)
-        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code >= 200 && code < 300,
+              var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "SeyyedWarp", code: code, userInfo: [NSLocalizedDescriptionKey: "ثبت کلید WARP ناموفق بود (HTTP \(code))"])
+        }
+        if let regId = obj["id"] as? String, let regTok = obj["token"] as? String, !regId.isEmpty, !regTok.isEmpty,
+           let patchUrl = URL(string: "https://api.cloudflareclient.com/v0a2158/reg/\(regId)") {
+            var pReq = URLRequest(url: patchUrl)
+            pReq.httpMethod = "PATCH"
+            pReq.timeoutInterval = 6
+            pReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            pReq.setValue("Bearer \(regTok)", forHTTPHeaderField: "Authorization")
+            pReq.httpBody = try? JSONSerialization.data(withJSONObject: ["warp_enabled": true])
+            if let (pData, _) = try? await URLSession.shared.data(for: pReq),
+               let pObj = try? JSONSerialization.jsonObject(with: pData) as? [String: Any] {
+                obj = pObj
+            }
+        }
         var acc = WarpAccount(privateKey: privB64)
+        acc.endpoint = "188.114.98.224:500"
         if let cfg = obj["config"] as? [String: Any] {
             if let cid = cfg["client_id"] as? String, let cdata = Data(base64Encoded: cid), cdata.count >= 3 {
                 acc.reserved = [Int(cdata[0]), Int(cdata[1]), Int(cdata[2])]

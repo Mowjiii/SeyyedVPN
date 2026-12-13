@@ -360,8 +360,11 @@ final class CoreManager: @unchecked Sendable {
 
         let warpActive = (warpMode == 1 || warpMode == 2) && (warpAccount?.isValid == true)
         if warpActive, let w = warpAccount {
-            var addrs = [w.addressV4]
-            if !w.addressV6.isEmpty { addrs.append(w.addressV6) }
+            var addrs = [w.addressV4.contains("/") ? w.addressV4 : "\(w.addressV4)/32"]
+            if !w.addressV6.isEmpty {
+                addrs.append(w.addressV6.contains("/") ? w.addressV6 : "\(w.addressV6)/128")
+            }
+            let ep = (w.endpoint.isEmpty || w.endpoint.hasPrefix("162.159.192.")) ? "188.114.98.224:500" : w.endpoint
             outbounds.append([
                 "tag": "warp",
                 "protocol": "wireguard",
@@ -370,10 +373,13 @@ final class CoreManager: @unchecked Sendable {
                     "address": addrs,
                     "peers": [[
                         "publicKey": w.peerPublicKey,
-                        "endpoint": w.endpoint
+                        "endpoint": ep,
+                        "keepAlive": 25
                     ]],
-                    "reserved": w.reserved,
-                    "mtu": 1280
+                    "reserved": w.reserved.count >= 3 ? Array(w.reserved.prefix(3)) : [0, 0, 0],
+                    "mtu": 1220,
+                    "noKernelTun": true,
+                    "domainStrategy": w.addressV6.isEmpty ? "UseIPv4" : "UseIPv6v4"
                 ],
                 "streamSettings": [
                     "sockopt": ["dialerProxy": "proxy"]
@@ -388,6 +394,11 @@ final class CoreManager: @unchecked Sendable {
         let hasGeoip = Self.hasGeoAsset("geoip.dat")
 
         var rules: [[String: Any]] = []
+
+        if warpActive {
+            rules.append(["type": "field", "inboundTag": ["dns-internal"], "ip": ["8.8.4.4/32"], "outboundTag": "direct"])
+            rules.append(["type": "field", "inboundTag": ["dns-internal"], "outboundTag": "proxy"])
+        }
 
         if adblock {
             if hasGeosite {
@@ -415,7 +426,7 @@ final class CoreManager: @unchecked Sendable {
             let smartDomains = [
                 "domain:openai.com", "domain:chatgpt.com", "domain:oaistatic.com", "domain:oaiusercontent.com",
                 "domain:anthropic.com", "domain:claude.ai",
-                "domain:gemini.google.com", "domain:generativelanguage.googleapis.com",
+                "domain:gemini.google.com", "domain:generativelanguage.googleapis.com", "domain:aistudio.google.com",
                 "domain:x.ai", "domain:grok.com",
                 "domain:perplexity.ai", "domain:copilot.microsoft.com",
                 "domain:spotify.com", "domain:netflix.com"
@@ -426,7 +437,7 @@ final class CoreManager: @unchecked Sendable {
         let defaultOut = (warpActive && warpMode == 2) ? "warp" : "proxy"
         rules.append(["type": "field", "network": "tcp,udp", "outboundTag": defaultOut])
 
-        return [
+        var config: [String: Any] = [
             "log": ["loglevel": "warning"],
             "inbounds": [[
                 "tag": "mixed-in",
@@ -439,6 +450,26 @@ final class CoreManager: @unchecked Sendable {
             "outbounds": outbounds,
             "routing": ["domainStrategy": "AsIs", "rules": rules]
         ]
+
+        if warpActive {
+            var dnsServers: [Any] = ["tcp://1.1.1.1", "tcp://1.0.0.1"]
+            let cleanHost = profile.address.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanHost.isEmpty {
+                dnsServers.append([
+                    "address": "8.8.4.4",
+                    "domains": ["full:\(cleanHost)"],
+                    "queryStrategy": "UseIP",
+                    "skipFallback": true
+                ])
+            }
+            config["dns"] = [
+                "tag": "dns-internal",
+                "queryStrategy": "UseIP",
+                "servers": dnsServers
+            ]
+        }
+
+        return config
     }
 
     // MARK: - Proxied URLSession Helper

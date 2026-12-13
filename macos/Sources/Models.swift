@@ -175,7 +175,7 @@ struct WarpAccount: Codable {
     var peerPublicKey: String = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
     var addressV4: String = "172.16.0.2/32"
     var addressV6: String = ""
-    var endpoint: String = "162.159.192.1:2408"
+    var endpoint: String = "188.114.98.224:500"
     var reserved: [Int] = [0, 0, 0]
     var isValid: Bool { !privateKey.isEmpty && !addressV4.isEmpty }
 }
