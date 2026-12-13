@@ -154,12 +154,29 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force "windows/core","windows/Assets" | Out-Null
 
-          # 1. Latest Xray-core windows-64
-          $xRel = Invoke-RestMethod "https://api.github.com/repos/XTLS/Xray-core/releases/latest"
-          $xAsset = $xRel.assets | Where-Object { $_.name -eq "Xray-windows-64.zip" } | Select-Object -First 1
-          Invoke-WebRequest $xAsset.browser_download_url -OutFile "$env:TEMP\xray.zip"
-          Expand-Archive "$env:TEMP\xray.zip" -DestinationPath "$env:TEMP\xray_ext" -Force
-          Copy-Item "$env:TEMP\xray_ext\xray.exe" "windows/core/xray.exe" -Force
+          # 1. Xray-core windows-64 (build latest main 26.12+ for TCP OOB + finalmask support; fallback to releases/latest)
+          try {
+              git clone --depth 1 https://github.com/XTLS/Xray-core.git "$env:TEMP\xray-src"
+              Push-Location "$env:TEMP\xray-src"
+              $env:CGO_ENABLED = "0"
+              $env:GOOS = "windows"
+              $env:GOARCH = "amd64"
+              go build -o "$PWD\xray.exe" -trimpath -ldflags "-s -w -buildid=" ./main
+              Pop-Location
+              if (Test-Path "$env:TEMP\xray-src\xray.exe") {
+                  Copy-Item "$env:TEMP\xray-src\xray.exe" "windows/core/xray.exe" -Force
+                  Write-Host "Built Xray-core main (26.12+ OOB/finalmask) successfully."
+              } else {
+                  throw "xray.exe not produced"
+              }
+          } catch {
+              Write-Host "Fallback to XTLS/Xray-core releases/latest: $_"
+              $xRel = Invoke-RestMethod "https://api.github.com/repos/XTLS/Xray-core/releases/latest"
+              $xAsset = $xRel.assets | Where-Object { $_.name -eq "Xray-windows-64.zip" } | Select-Object -First 1
+              Invoke-WebRequest $xAsset.browser_download_url -OutFile "$env:TEMP\xray.zip"
+              Expand-Archive "$env:TEMP\xray.zip" -DestinationPath "$env:TEMP\xray_ext" -Force
+              Copy-Item "$env:TEMP\xray_ext\xray.exe" "windows/core/xray.exe" -Force
+          }
 
           # 2. Latest sing-box windows-amd64
           $sbRel = Invoke-RestMethod "https://api.github.com/repos/SagerNet/sing-box/releases/latest"

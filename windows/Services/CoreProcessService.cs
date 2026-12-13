@@ -426,12 +426,17 @@ public partial class CoreProcessService : IDisposable
             if (xrayBridgePort == settings.ClashApiPort)
                 xrayBridgePort = FindFreeLocalPort(16200, exclude: settings.ClashApiPort);
 
+            bool useTcpOob = XrayWinConfigBuilder.ShouldEnableTcpOob(settings);
+            if (useTcpOob && profile.Protocol.Equals("vless", StringComparison.OrdinalIgnoreCase))
+                EmitLog("[OOB-DPI] TCP OOB + Fragment (finalmask) enabled for MCI/Pishgaman firewall bypass.");
+
             string xrayJson = XrayWinConfigBuilder.BuildSingleBridgeConfig(
                 profile,
                 xrayBridgePort,
                 socksWithUdp: true,
                 outboundInterfaceName: settings.Mode == ConnectionMode.Tun ? physNic : null,
-                preResolvedServerIp: preResolvedIp);
+                preResolvedServerIp: preResolvedIp,
+                enableTcpOob: useTcpOob);
             ephemeralXrayCfg = Path.Combine(Path.GetTempPath(), $"~svpn_xr_{Guid.NewGuid():N}.json");
             await File.WriteAllTextAsync(ephemeralXrayCfg, xrayJson, Utf8NoBom, ct);
         }

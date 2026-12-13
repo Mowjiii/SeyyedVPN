@@ -37,6 +37,60 @@ object XrayConfigBuilder {
         }
     }
 
+    @Volatile
+    var lastDetectedIspKey: String = ""
+
+    fun shouldEnableTcpOob(settings: AppSettings): Boolean {
+        return when (settings.oobDpiMode.trim().lowercase()) {
+            "on" -> true
+            "off" -> false
+            else -> {
+                val isp = (lastDetectedIspKey.ifBlank { BackendApi.latestDetectedIspId }).trim().lowercase()
+                isp.contains("mci") || isp.contains("hamrah") || isp.contains("pishgaman")
+            }
+        }
+    }
+
+    private fun buildTcpOobOutbound(): JSONObject {
+        val mergeObj = JSONObject()
+            .put("type", "merge")
+            .put(
+                "settings",
+                JSONObject()
+                    .put("times", 100)
+                    .put("delayMs", 30)
+                    .put("maxBytes", 16384)
+            )
+        val fragObj = JSONObject()
+            .put("type", "fragment")
+            .put(
+                "settings",
+                JSONObject()
+                    .put("packets", "1-1")
+                    .put("lengths", JSONArray().put("43"))
+                    .put("delays", JSONArray().put("30"))
+                    .put("maxSplit", "2")
+            )
+        val happyEyeballs = JSONObject()
+            .put("tryDelayMs", 300)
+            .put("prioritizeIPv6", true)
+            .put("interleave", 4)
+            .put("assuranceFirstInterleave", true)
+            .put("maxConcurrentTry", 32)
+        val sockopt = JSONObject()
+            .put("dialMode", "oob.0,0")
+            .put("tcpUserTimeout", 4000)
+            .put("domainStrategy", "ForceIP")
+            .put("happyEyeballs", happyEyeballs)
+        val ss = JSONObject()
+            .put("finalmask", JSONObject().put("tcp", JSONArray().put(mergeObj).put(fragObj)))
+            .put("sockopt", sockopt)
+        return JSONObject()
+            .put("tag", "tcp-oob")
+            .put("protocol", "direct")
+            .put("streamSettings", ss)
+    }
+
     fun buildConfig(
         profile: ServerProfile,
         settings: AppSettings,
@@ -212,15 +266,19 @@ object XrayConfigBuilder {
 
         // Outbounds
         val outbounds = JSONArray()
+        val useTcpOob = shouldEnableTcpOob(settings) && profile.protocol.equals("vless", ignoreCase = true)
         if (enableWarp && settings.warpMode == 2) {
             // Full WARP Chain: default unmatched traffic exits via warp-out -> dialerProxy: proxy
             outbounds.put(buildWarpOutbound(warpAccount!!, dialerTag = "proxy", overrideWarpHost = overrideWarpHost, overrideWarpPort = overrideWarpPort))
-            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr))
+            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr, useTcpOob = useTcpOob))
         } else {
-            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr))
+            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr, useTcpOob = useTcpOob))
             if (enableWarp) {
                 outbounds.put(buildWarpOutbound(warpAccount!!, dialerTag = "proxy", overrideWarpHost = overrideWarpHost, overrideWarpPort = overrideWarpPort))
             }
+        }
+        if (useTcpOob) {
+            outbounds.put(buildTcpOobOutbound())
         }
         outbounds.put(
             JSONObject()
@@ -592,7 +650,12 @@ object XrayConfigBuilder {
             .toString()
     }
 
-    private fun buildProxyOutbound(p: ServerProfile, tag: String = "proxy", useInternalDns: Boolean = false): JSONObject {
+    private fun buildProxyOutbound(
+        p: ServerProfile,
+        tag: String = "proxy",
+        useInternalDns: Boolean = false,
+        useTcpOob: Boolean = false
+    ): JSONObject {
         val ob = JSONObject()
             .put("tag", tag)
             .put("protocol", p.protocol.lowercase())
@@ -612,19 +675,38 @@ object XrayConfigBuilder {
                 } else {
                     p.method.trim()
                 }
-                val user = JSONObject()
-                    .put("id", p.uuidOrPassword)
-                    .put("encryption", enc)
-                    .put("level", 8)
-                if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
-                    user.put("flow", p.flow)
+                if (useTcpOob) {
+                    // Xray 26.11.23+ Flat VLESS settings (no vnext) + dialerProxy -> tcp-oob
+                    val flat = JSONObject()
+                        .put("address", p.address)
+                        .put("port", p.port)
+                        .put("id", p.uuidOrPassword)
+                        .put("encryption", enc)
+                    if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
+                        flat.put("flow", p.flow)
+                    }
+                    ob.put("settings", flat)
+                } else {
+                    val user = JSONObject()
+                        .put("id", p.uuidOrPassword)
+                        .put("encryption", enc)
+                        .put("level", 8)
+                    if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
+                        user.put("flow", p.flow)
+                    }
+                    val vnext = JSONObject()
+                        .put("address", p.address)
+                        .put("port", p.port)
+                        .put("users", JSONArray().put(user))
+                    ob.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
                 }
-                val vnext = JSONObject()
-                    .put("address", p.address)
-                    .put("port", p.port)
-                    .put("users", JSONArray().put(user))
-                ob.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
-                ob.put("streamSettings", buildStreamSettings(p))
+                val vlessSs = buildStreamSettings(p)
+                if (useTcpOob) {
+                    val so = vlessSs.optJSONObject("sockopt") ?: JSONObject()
+                    so.put("dialerProxy", "tcp-oob")
+                    vlessSs.put("sockopt", so)
+                }
+                ob.put("streamSettings", vlessSs)
             }
 
             "vmess" -> {

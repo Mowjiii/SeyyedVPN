@@ -55,12 +55,82 @@ public static class XrayWinConfigBuilder
         return false;
     }
 
+    public static string LastDetectedIspKey { get; set; } = "";
+
+    public static bool ShouldEnableTcpOob(AppSettings settings)
+    {
+        string mode = (settings.OobDpiMode ?? "auto").Trim().ToLowerInvariant();
+        if (mode == "on") return true;
+        if (mode == "off") return false;
+        // "auto": enable automatically on MCI (Hamrah-e Aval) & Pishgaman firewalls
+        string isp = (LastDetectedIspKey ?? "").Trim().ToLowerInvariant();
+        return isp.Contains("mci") || isp.Contains("hamrah") || isp.Contains("pishgaman");
+    }
+
+    private static JsonObject BuildTcpOobOutbound(string? outboundInterfaceName = null)
+    {
+        var sockopt = new JsonObject
+        {
+            ["dialMode"] = "oob.0,0",
+            ["tcpUserTimeout"] = 4000,
+            ["domainStrategy"] = "ForceIP",
+            ["happyEyeballs"] = new JsonObject
+            {
+                ["tryDelayMs"] = 300,
+                ["prioritizeIPv6"] = true,
+                ["interleave"] = 4,
+                ["assuranceFirstInterleave"] = true,
+                ["maxConcurrentTry"] = 32
+            }
+        };
+        if (!string.IsNullOrWhiteSpace(outboundInterfaceName))
+            sockopt["interface"] = outboundInterfaceName;
+
+        return new JsonObject
+        {
+            ["tag"] = "tcp-oob",
+            ["protocol"] = "direct",
+            ["streamSettings"] = new JsonObject
+            {
+                ["finalmask"] = new JsonObject
+                {
+                    ["tcp"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["type"] = "merge",
+                            ["settings"] = new JsonObject
+                            {
+                                ["times"] = 100,
+                                ["delayMs"] = 30,
+                                ["maxBytes"] = 16384
+                            }
+                        },
+                        new JsonObject
+                        {
+                            ["type"] = "fragment",
+                            ["settings"] = new JsonObject
+                            {
+                                ["packets"] = "1-1",
+                                ["lengths"] = new JsonArray("43"),
+                                ["delays"] = new JsonArray("30"),
+                                ["maxSplit"] = "2"
+                            }
+                        }
+                    }
+                },
+                ["sockopt"] = sockopt
+            }
+        };
+    }
+
     public static string BuildSingleBridgeConfig(
         ServerProfile p,
         int localSocksOrMixedPort,
         bool socksWithUdp = true,
         string? outboundInterfaceName = null,
-        string? preResolvedServerIp = null)
+        string? preResolvedServerIp = null,
+        bool enableTcpOob = false)
     {
         var inbound = new JsonObject
         {
@@ -88,7 +158,8 @@ public static class XrayWinConfigBuilder
         string cleanAddr = (p.Address ?? "").Trim().Trim('[', ']');
         bool isDomainAddr = !string.IsNullOrWhiteSpace(cleanAddr) && !System.Net.IPAddress.TryParse(cleanAddr, out _);
 
-        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr);
+        bool useOob = enableTcpOob && (p.Protocol ?? "").Trim().Equals("vless", StringComparison.OrdinalIgnoreCase);
+        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr, useTcpOob: useOob);
         var directOb = new JsonObject
         {
             ["protocol"] = "freedom",
@@ -101,6 +172,13 @@ public static class XrayWinConfigBuilder
                 ["sockopt"] = new JsonObject { ["interface"] = outboundInterfaceName }
             };
         }
+
+        var outboundsArr = new JsonArray { proxyOb };
+        if (useOob)
+        {
+            outboundsArr.Add(BuildTcpOobOutbound(outboundInterfaceName));
+        }
+        outboundsArr.Add(directOb);
 
         var singleDnsServers = new JsonArray("tcp://8.8.8.8", "tcp://1.1.1.1");
         if (isDomainAddr && string.IsNullOrWhiteSpace(preResolvedServerIp))
@@ -133,7 +211,7 @@ public static class XrayWinConfigBuilder
             ["log"] = new JsonObject { ["loglevel"] = "warning" },
             ["dns"] = dnsObj,
             ["inbounds"] = new JsonArray { inbound },
-            ["outbounds"] = new JsonArray { proxyOb, directOb },
+            ["outbounds"] = outboundsArr,
             ["routing"] = new JsonObject
             {
                 ["domainStrategy"] = "AsIs",
@@ -176,7 +254,8 @@ public static class XrayWinConfigBuilder
         string? preResolvedServerIp = null,
         string? overrideWarpHost = null,
         int overrideWarpPort = 0,
-        bool warpInboundAsMixedHttp = false)
+        bool warpInboundAsMixedHttp = false,
+        bool enableTcpOob = false)
     {
         string cleanAddr = (p.Address ?? "").Trim().Trim('[', ']');
         bool isDomainAddr = !string.IsNullOrWhiteSpace(cleanAddr) && !System.Net.IPAddress.TryParse(cleanAddr, out _);
@@ -238,7 +317,8 @@ public static class XrayWinConfigBuilder
             }
         };
 
-        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr);
+        bool useOob = enableTcpOob && (p.Protocol ?? "").Trim().Equals("vless", StringComparison.OrdinalIgnoreCase);
+        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr, useTcpOob: useOob);
         var directOb = new JsonObject
         {
             ["protocol"] = "freedom",
@@ -251,6 +331,13 @@ public static class XrayWinConfigBuilder
                 ["sockopt"] = new JsonObject { ["interface"] = outboundInterfaceName }
             };
         }
+
+        var outboundsArr = new JsonArray { proxyOb };
+        if (useOob)
+        {
+            outboundsArr.Add(BuildTcpOobOutbound(outboundInterfaceName));
+        }
+        outboundsArr.Add(directOb);
 
         var inbounds = new JsonArray();
         var rules = new JsonArray
@@ -449,7 +536,8 @@ public static class XrayWinConfigBuilder
         ServerProfile p,
         string tag,
         string? outboundInterfaceName = null,
-        bool useResolvedIpStrategy = false)
+        bool useResolvedIpStrategy = false,
+        bool useTcpOob = false)
     {
         string proto = (p.Protocol ?? "vless").Trim().ToLowerInvariant();
         var ob = new JsonObject
@@ -466,27 +554,51 @@ public static class XrayWinConfigBuilder
                     ? "none"
                     : p.Method.Trim();
 
-                var user = new JsonObject
+                if (useTcpOob)
                 {
-                    ["id"] = p.UuidOrPassword,
-                    ["encryption"] = enc
-                };
-                if (!string.IsNullOrWhiteSpace(p.Flow) && p.Network == "tcp" && p.Security is "tls" or "reality")
-                    user["flow"] = p.Flow;
-
-                ob["settings"] = new JsonObject
-                {
-                    ["vnext"] = new JsonArray
+                    // Xray 26.11.23+ Flat VLESS settings (no vnext) + dialerProxy -> tcp-oob
+                    var flatSettings = new JsonObject
                     {
-                        new JsonObject
+                        ["address"] = p.Address,
+                        ["port"] = p.Port,
+                        ["id"] = p.UuidOrPassword,
+                        ["encryption"] = enc
+                    };
+                    if (!string.IsNullOrWhiteSpace(p.Flow) && p.Network == "tcp" && p.Security is "tls" or "reality")
+                        flatSettings["flow"] = p.Flow;
+                    ob["settings"] = flatSettings;
+                }
+                else
+                {
+                    var user = new JsonObject
+                    {
+                        ["id"] = p.UuidOrPassword,
+                        ["encryption"] = enc
+                    };
+                    if (!string.IsNullOrWhiteSpace(p.Flow) && p.Network == "tcp" && p.Security is "tls" or "reality")
+                        user["flow"] = p.Flow;
+
+                    ob["settings"] = new JsonObject
+                    {
+                        ["vnext"] = new JsonArray
                         {
-                            ["address"] = p.Address,
-                            ["port"] = p.Port,
-                            ["users"] = new JsonArray { user }
+                            new JsonObject
+                            {
+                                ["address"] = p.Address,
+                                ["port"] = p.Port,
+                                ["users"] = new JsonArray { user }
+                            }
                         }
-                    }
-                };
-                ob["streamSettings"] = BuildStreamSettings(p);
+                    };
+                }
+                var vlessSs = BuildStreamSettings(p);
+                if (useTcpOob)
+                {
+                    var so = vlessSs["sockopt"] as JsonObject ?? new JsonObject();
+                    so["dialerProxy"] = "tcp-oob";
+                    vlessSs["sockopt"] = so;
+                }
+                ob["streamSettings"] = vlessSs;
                 break;
             }
 
