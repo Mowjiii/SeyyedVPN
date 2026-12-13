@@ -1489,11 +1489,6 @@ class MainActivity : Activity() {
             setOnClickListener { navigateToScreenAnimated("TunApps") }
         }
         quickRow.addView(homeTunAppsChip)
-
-        quickRow.addView(makeChip(T("KillSwitch"), bgCard, borderCol, txtPrimary).apply {
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
-            setOnClickListener { openAndroidSystemKillSwitch() }
-        })
         root.addView(quickRow)
 
         // Cloudflare WARP Chain Bar (Off | Smart WARP | Full WARP — Matches Windows 1-to-1!)

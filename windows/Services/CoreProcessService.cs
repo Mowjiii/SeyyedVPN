@@ -26,6 +26,17 @@ public partial class CoreProcessService : IDisposable
     private System.Runtime.CompilerServices.StrongBox<bool>? _activeStopBox;
 
     public bool LastStartFellBackFromWarp { get; private set; }
+    public static string? OverrideAntiDpiProfile { get; set; }
+    public string ActiveAntiDpiProfile { get; private set; } = "none";
+
+    private string ResolveEffectiveAntiDpi(AppSettings settings, ServerProfile profile)
+    {
+        if (!profile.Protocol.Equals("vless", StringComparison.OrdinalIgnoreCase))
+            return "none";
+        if (!string.IsNullOrWhiteSpace(OverrideAntiDpiProfile))
+            return OverrideAntiDpiProfile.Trim();
+        return XrayWinConfigBuilder.ResolveAntiDpiProfile(settings);
+    }
     public string ActiveWarpEndpoint { get; private set; } = "";
 
     public string CoreDir { get; }
@@ -426,9 +437,10 @@ public partial class CoreProcessService : IDisposable
             if (xrayBridgePort == settings.ClashApiPort)
                 xrayBridgePort = FindFreeLocalPort(16200, exclude: settings.ClashApiPort);
 
-            string antiDpi = XrayWinConfigBuilder.ResolveAntiDpiProfile(settings);
-            if (antiDpi != "none" && profile.Protocol.Equals("vless", StringComparison.OrdinalIgnoreCase))
-                EmitLog($"[ANTI-DPI] Smart Shield '{antiDpi}' enabled for detected ISP.");
+            string antiDpi = ResolveEffectiveAntiDpi(settings, profile);
+            ActiveAntiDpiProfile = antiDpi;
+            if (antiDpi != "none")
+                EmitLog($"[ANTI-DPI] Smart Shield '{antiDpi}' enabled.");
 
             string xrayJson = XrayWinConfigBuilder.BuildSingleBridgeConfig(
                 profile,

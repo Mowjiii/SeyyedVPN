@@ -3518,9 +3518,13 @@ public partial class MainWindow : Window
         var displayProfile = _isConnected && _connectedProfile != null ? _connectedProfile : _selectedProfile;
         ActiveFlagBadge.CountryCode = _selectedProfile.CountryCode;
         ActiveServerNameText.Text = _selectedProfile.Name;
+        string activeShield = _isConnected
+            ? _coreService.ActiveAntiDpiProfile
+            : (_selectedProfile.Protocol.Equals("vless", StringComparison.OrdinalIgnoreCase) ? XrayWinConfigBuilder.ResolveAntiDpiProfile(_settings) : "none");
+        string shieldTag = activeShield != "none" ? " • 🛡" : "";
         ActiveServerMetaText.Text = _settings.SmartAutoBestEnabled
-            ? $"⚡ AUTO • {_selectedProfile.ProtocolBadge}"
-            : $"🔒 {_selectedProfile.ProtocolBadge}";
+            ? $"⚡ AUTO • {_selectedProfile.ProtocolBadge}{shieldTag}"
+            : $"🔒 {_selectedProfile.ProtocolBadge}{shieldTag}";
         ApplyLivePingCapsuleStyle(HomeLivePingPill, HomeLivePingText, ActiveSignalBars, displayProfile.LatencyMs);
         UpdateConnectedServerCardUi();
     }
@@ -6567,29 +6571,45 @@ public partial class MainWindow : Window
                             }
                             else if (failed != null)
                             {
-                                // Auto-reconnect: wait 2 seconds and retry up to 3 times before turning RED!
+                                // Auto-reconnect with Smart 3-Step Anti-DPI Fallback: Primary (OOB/fragA) -> Alternate (fragA/OOB) -> Direct (none)!
                                 await DisconnectAsync(userInitiated: false);
-                                AppendLog($"[HEALTH] Active tunnel '{fName}' dropped; starting auto-reconnect (up to 3 attempts)...");
-                                bool reconnected = false;
-                                for (int attempt = 1; attempt <= 3; attempt++)
+                                string primaryDpi = XrayWinConfigBuilder.ResolveAntiDpiProfile(_settings);
+                                string[] fallbackChain = primaryDpi switch
                                 {
-                                    if (_userManuallyDisconnected) break;
-                                    _isConnecting = true;
-                                    _hasConnectionError = false;
-                                    UpdateHeroConnectionStateUi();
-                                    StatusText.Text = isFa
-                                        ? $"تلاش مجدد برای اتصال ({attempt}/3)..."
-                                        : $"Reconnecting ({attempt}/3)...";
-                                    await Task.Delay(2000);
-                                    if (_userManuallyDisconnected) break;
-
-                                    await ConnectAsync(failed, allowInterruptConnecting: true);
-                                    if (_isConnected)
+                                    "oob" => ["oob", "fragA", "none"],
+                                    "fragA" => ["fragA", "oob", "none"],
+                                    _ => ["none", "oob", "fragA"]
+                                };
+                                AppendLog($"[HEALTH] Active tunnel '{fName}' dropped; starting 3-step Anti-DPI fallback ({string.Join(" -> ", fallbackChain)})...");
+                                bool reconnected = false;
+                                try
+                                {
+                                    for (int attempt = 1; attempt <= 3; attempt++)
                                     {
-                                        reconnected = true;
-                                        AppendLog($"[HEALTH] Auto-reconnected to '{fName}' on attempt {attempt}/3.");
-                                        break;
+                                        if (_userManuallyDisconnected) break;
+                                        string stepDpi = fallbackChain[attempt - 1];
+                                        CoreProcessService.OverrideAntiDpiProfile = stepDpi;
+                                        _isConnecting = true;
+                                        _hasConnectionError = false;
+                                        UpdateHeroConnectionStateUi();
+                                        StatusText.Text = isFa
+                                            ? $"تلاش مجدد ({attempt}/3) • {(stepDpi == "none" ? "مستقیم" : "سپر " + stepDpi)}..."
+                                            : $"Reconnecting ({attempt}/3) • {stepDpi}...";
+                                        await Task.Delay(2000);
+                                        if (_userManuallyDisconnected) break;
+
+                                        await ConnectAsync(failed, allowInterruptConnecting: true);
+                                        if (_isConnected)
+                                        {
+                                            reconnected = true;
+                                            AppendLog($"[HEALTH] Auto-reconnected to '{fName}' on attempt {attempt}/3 (mode: {stepDpi}).");
+                                            break;
+                                        }
                                     }
+                                }
+                                finally
+                                {
+                                    if (!reconnected) CoreProcessService.OverrideAntiDpiProfile = null;
                                 }
                                 if (!reconnected && !_userManuallyDisconnected)
                                 {

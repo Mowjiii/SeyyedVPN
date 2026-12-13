@@ -335,9 +335,18 @@
                                          Stretch="Uniform"
                                          StretchDirection="DownOnly">
                                     <Grid x:Name="PowerRingGrid" Width="186" Height="186" HorizontalAlignment="Center" FlowDirection="LeftToRight">
-                                        <!-- Outer Radar Guide Rings -->
-                                        <Ellipse Width="184" Height="184" Stroke="#1F818CF8" StrokeThickness="1"/>
-                                        <Ellipse Width="154" Height="154" Stroke="#2E818CF8" StrokeThickness="1"/>
+                                        <!-- Outer Luminous Ambient Bloom & Segmented Radar Rings -->
+                                        <Ellipse Width="186" Height="186" IsHitTestVisible="False">
+                                            <Ellipse.Fill>
+                                                <RadialGradientBrush>
+                                                    <GradientStop Color="#4438BDF8" Offset="0.38"/>
+                                                    <GradientStop Color="#266366F1" Offset="0.68"/>
+                                                    <GradientStop Color="#000B0F1C" Offset="1"/>
+                                                </RadialGradientBrush>
+                                            </Ellipse.Fill>
+                                        </Ellipse>
+                                        <Ellipse Width="166" Height="166" Stroke="#3838BDF8" StrokeThickness="1.2" StrokeDashArray="2 4"/>
+                                        <Ellipse Width="148" Height="148" Stroke="#4D818CF8" StrokeThickness="1.5" StrokeDashArray="8 3"/>
 
                                         <!-- Animated Radar Ripple Pulse Ring -->
                                         <Ellipse x:Name="PulseRing1"
@@ -408,17 +417,23 @@
                                                             Background="{TemplateBinding Background}"
                                                             BorderBrush="{TemplateBinding BorderBrush}"
                                                             BorderThickness="2.4">
-                                                        <Grid Width="38" Height="38">
-                                                            <Path Data="M 10,9 A 14,14 0 1 0 28,9"
-                                                                  Stroke="{TemplateBinding Foreground}"
-                                                                  StrokeThickness="3.3"
-                                                                  StrokeStartLineCap="Round"
-                                                                  StrokeEndLineCap="Round"/>
-                                                            <Path Data="M 19,4 L 19,18"
-                                                                  Stroke="{TemplateBinding Foreground}"
-                                                                  StrokeThickness="3.4"
-                                                                  StrokeStartLineCap="Round"
-                                                                  StrokeEndLineCap="Round"/>
+                                                        <Border.Effect>
+                                                            <DropShadowEffect Color="#38BDF8" BlurRadius="26" ShadowDepth="0" Opacity="0.45"/>
+                                                        </Border.Effect>
+                                                        <Grid>
+                                                            <Ellipse Width="100" Height="100" Stroke="#33FFFFFF" StrokeThickness="1" IsHitTestVisible="False"/>
+                                                            <Grid Width="38" Height="38">
+                                                                <Path Data="M 10,9 A 14,14 0 1 0 28,9"
+                                                                      Stroke="{TemplateBinding Foreground}"
+                                                                      StrokeThickness="3.3"
+                                                                      StrokeStartLineCap="Round"
+                                                                      StrokeEndLineCap="Round"/>
+                                                                <Path Data="M 19,4 L 19,18"
+                                                                      Stroke="{TemplateBinding Foreground}"
+                                                                      StrokeThickness="3.4"
+                                                                      StrokeStartLineCap="Round"
+                                                                      StrokeEndLineCap="Round"/>
+                                                            </Grid>
                                                         </Grid>
                                                     </Border>
                                                     <ControlTemplate.Triggers>

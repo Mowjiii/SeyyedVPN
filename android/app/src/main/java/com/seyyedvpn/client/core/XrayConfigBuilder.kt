@@ -40,7 +40,15 @@ object XrayConfigBuilder {
     @Volatile
     var lastDetectedIspKey: String = ""
 
+    @Volatile
+    var overrideAntiDpiProfile: String? = null
+
+    @Volatile
+    var activeAntiDpiProfile: String = "none"
+
     fun resolveAntiDpiProfile(settings: AppSettings): String {
+        val ov = overrideAntiDpiProfile?.trim()?.lowercase()
+        if (!ov.isNullOrBlank()) return ov
         return when (settings.oobDpiMode.trim().lowercase()) {
             "on" -> "oob"
             "off" -> "none"
@@ -322,6 +330,7 @@ object XrayConfigBuilder {
         // Outbounds
         val outbounds = JSONArray()
         val antiDpi = if (profile.protocol.equals("vless", ignoreCase = true)) resolveAntiDpiProfile(settings) else "none"
+        activeAntiDpiProfile = antiDpi
         val dialerTag = when (antiDpi) {
             "fragA" -> "tcp-fragment-tls"
             "oob" -> "tcp-oob"

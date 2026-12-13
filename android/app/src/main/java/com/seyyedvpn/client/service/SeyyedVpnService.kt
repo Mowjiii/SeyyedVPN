@@ -1039,32 +1039,44 @@ class SeyyedVpnService : VpnService() {
                             performSmartFailoverInService(snap.activeServerId)
                             continue
                         } else {
-                            // Auto-reconnect: wait 2 seconds and retry up to 3 times before turning RED!
+                            // Auto-reconnect with Smart 3-Step Anti-DPI Fallback: Primary -> Alternate -> Direct (none)!
                             val targetServerId = snap.activeServerId
+                            val primaryDpi = XrayConfigBuilder.resolveAntiDpiProfile(s)
+                            val fallbackChain = when (primaryDpi) {
+                                "oob" -> listOf("oob", "fragA", "none")
+                                "fragA" -> listOf("fragA", "oob", "none")
+                                else -> listOf("none", "oob", "fragA")
+                            }
                             stopCoreAndInterfaceOnly()
                             var reconnected = false
-                            for (attempt in 1..3) {
-                                if (userDisconnectedExplicitly) break
-                                val retryMsg = if (isFa) "تلاش مجدد برای اتصال ($attempt/3)..." else "Reconnecting ($attempt/3)..."
-                                VpnStateBus.update {
-                                    it.copy(
-                                        state = TunnelState.CONNECTING,
-                                        downBps = 0L,
-                                        upBps = 0L,
-                                        lastError = "",
-                                        smartSwitchNotice = retryMsg
-                                    )
+                            try {
+                                for (attempt in 1..3) {
+                                    if (userDisconnectedExplicitly) break
+                                    val stepDpi = fallbackChain[attempt - 1]
+                                    XrayConfigBuilder.overrideAntiDpiProfile = stepDpi
+                                    val retryMsg = if (isFa) "تلاش مجدد ($attempt/3) • ${if (stepDpi == "none") "مستقیم" else "سپر $stepDpi"}..." else "Reconnecting ($attempt/3) • $stepDpi..."
+                                    VpnStateBus.update {
+                                        it.copy(
+                                            state = TunnelState.CONNECTING,
+                                            downBps = 0L,
+                                            upBps = 0L,
+                                            lastError = "",
+                                            smartSwitchNotice = retryMsg
+                                        )
+                                    }
+                                    SeyyedVpnWidgetProvider.updateAllWidgets(applicationContext)
+                                    delay(2000L)
+                                    if (userDisconnectedExplicitly) break
+                                    startTunnelInternal(targetServerId)
+                                    delay(1800L)
+                                    if (VpnStateBus.snapshot.value.state == TunnelState.CONNECTED && coreController?.isRunning == true) {
+                                        reconnected = true
+                                        VpnStateBus.appendLog("[HEALTH] Auto-reconnected to '$fName' on attempt $attempt/3 (mode: $stepDpi).")
+                                        break
+                                    }
                                 }
-                                SeyyedVpnWidgetProvider.updateAllWidgets(applicationContext)
-                                delay(2000L)
-                                if (userDisconnectedExplicitly) break
-                                startTunnelInternal(targetServerId)
-                                delay(1800L)
-                                if (VpnStateBus.snapshot.value.state == TunnelState.CONNECTED && coreController?.isRunning == true) {
-                                    reconnected = true
-                                    VpnStateBus.appendLog("[HEALTH] Auto-reconnected to '$fName' on attempt $attempt/3.")
-                                    break
-                                }
+                            } finally {
+                                if (!reconnected) XrayConfigBuilder.overrideAntiDpiProfile = null
                             }
                             if (reconnected) {
                                 continue
