@@ -150,29 +150,28 @@ jobs:
 
       - name: Fetch Official Xray 26 & sing-box Cores
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force "windows/core","windows/Assets" | Out-Null
+          $ghHdr = @{ Authorization = "Bearer $env:GH_TOKEN"; "User-Agent" = "SeyyedVPN-CI" }
 
-          # 1. patterniha/Xray-core v26.12.8+ windows-64 (native TCP OOB + finalmask support)
-          $xRel = Invoke-RestMethod "https://api.github.com/repos/patterniha/Xray-core/releases/latest"
-          $xAsset = $xRel.assets | Where-Object { $_.name -eq "Xray-windows-64.zip" } | Select-Object -First 1
-          Invoke-WebRequest $xAsset.browser_download_url -OutFile "$env:TEMP\xray.zip"
+          # 1. patterniha/Xray-core v26.12.8+ windows-64 (direct release URL, zero API rate-limit)
+          Invoke-WebRequest "https://github.com/patterniha/Xray-core/releases/latest/download/Xray-windows-64.zip" -OutFile "$env:TEMP\xray.zip"
           Expand-Archive "$env:TEMP\xray.zip" -DestinationPath "$env:TEMP\xray_ext" -Force
           Copy-Item "$env:TEMP\xray_ext\xray.exe" "windows/core/xray.exe" -Force
 
-          # 2. Latest sing-box windows-amd64
-          $sbRel = Invoke-RestMethod "https://api.github.com/repos/SagerNet/sing-box/releases/latest"
+          # 2. Latest sing-box windows-amd64 (authenticated API call)
+          $sbRel = Invoke-RestMethod "https://api.github.com/repos/SagerNet/sing-box/releases/latest" -Headers $ghHdr
           $sbAsset = $sbRel.assets | Where-Object { $_.name -like "*windows-amd64.zip" -and $_.name -notlike "*legacy*" } | Select-Object -First 1
           Invoke-WebRequest $sbAsset.browser_download_url -OutFile "$env:TEMP\sb.zip"
           Expand-Archive "$env:TEMP\sb.zip" -DestinationPath "$env:TEMP\sb_ext" -Force
           $sbExe = Get-ChildItem "$env:TEMP\sb_ext" -Filter "sing-box.exe" -Recurse | Select-Object -First 1
           Copy-Item $sbExe.FullName "windows/core/sing-box.exe" -Force
 
-          # 2b. Latest SUDOKU windows-amd64
-          $suRel = Invoke-RestMethod "https://api.github.com/repos/SUDOKU-ASCII/sudoku/releases/latest"
-          $suAsset = $suRel.assets | Where-Object { $_.name -eq "sudoku-windows-amd64.zip" } | Select-Object -First 1
-          Invoke-WebRequest $suAsset.browser_download_url -OutFile "$env:TEMP\sudoku.zip"
+          # 2b. Latest SUDOKU windows-amd64 (direct release URL, zero API rate-limit)
+          Invoke-WebRequest "https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-windows-amd64.zip" -OutFile "$env:TEMP\sudoku.zip"
           Expand-Archive "$env:TEMP\sudoku.zip" -DestinationPath "$env:TEMP\sudoku_ext" -Force
           $suExe = Get-ChildItem "$env:TEMP\sudoku_ext" -Filter "sudoku.exe" -Recurse | Select-Object -First 1
           Copy-Item $suExe.FullName "windows/core/sudoku.exe" -Force
@@ -303,14 +302,19 @@ jobs:
       - name: Fetch Official AndroidLibXrayLite (Xray 26) & SUDOKU Android Core
         run: |
           mkdir -p android/app/libs android/app/src/main/jniLibs/arm64-v8a
-          curl -fL "https://github.com/patterniha/AndroidLibXrayLite/releases/latest/download/libv2ray.aar" \
+          curl --retry 4 --retry-delay 2 -fL "https://github.com/patterniha/AndroidLibXrayLite/releases/latest/download/libv2ray.aar" \
             -o android/app/libs/libv2ray.aar
-          curl -fL "https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-android-arm64.tar.gz" \
-            -o /tmp/sudoku-android.tar.gz
-          mkdir -p /tmp/sudoku_and_ext
-          tar -xzf /tmp/sudoku-android.tar.gz -C /tmp/sudoku_and_ext
-          SU_BIN=$(find /tmp/sudoku_and_ext -type f \( -name "sudoku" -o -name "sudoku-android*" \) | head -n 1)
-          cp "$SU_BIN" android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
+          if curl --retry 3 --retry-delay 2 -fL "https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-android-arm64.tar.gz" \
+            -o /tmp/sudoku-android.tar.gz; then
+            mkdir -p /tmp/sudoku_and_ext
+            tar -xzf /tmp/sudoku-android.tar.gz -C /tmp/sudoku_and_ext
+            SU_BIN=$(find /tmp/sudoku_and_ext -type f \( -name "sudoku" -o -name "sudoku-android*" \) | head -n 1)
+            cp "$SU_BIN" android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
+          else
+            echo "SUDOKU upstream unavailable; extracting verified libsudoku.so from official v4.0.6 APK"
+            curl --retry 3 -fL "https://github.com/Mowjiii/SeyyedVPN/releases/download/v4.0.6/SeyyedVPN-Android-arm64-v4.0.6-code406.apk" -o /tmp/base406.apk
+            unzip -p /tmp/base406.apk lib/arm64-v8a/libsudoku.so > android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
+          fi
           chmod +x android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
 
       - name: Restore Release Keystore, Stamp Version & Build APKs
