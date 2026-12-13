@@ -702,101 +702,97 @@
                                 </Grid>
 
                                 <!-- Symmetric 2-Column Direct Iran (.ir + All IR Domains & IPs) & Kill Switch Firewall Row -->
-                                <Grid Margin="0,6,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="8"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
+                                <!-- Hidden legacy BypassIranHomePill (moved to Settings, default ON) -->
+                                <Border x:Name="BypassIranHomePill" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <TextBlock x:Name="BypassIranHomeLabelText"/>
+                                        <Border x:Name="BypassIranSwitchBg"><Ellipse x:Name="BypassIranSwitchKnob"/></Border>
+                                    </StackPanel>
+                                </Border>
 
-                                    <!-- Direct Iran (.ir) Split-Tunnel Pill -->
-                                    <Border x:Name="BypassIranHomePill"
-                                            Grid.Column="0"
-                                            Background="{DynamicResource ThemeBgCard}"
-                                            BorderBrush="{DynamicResource ThemeBorder}"
-                                            BorderThickness="1"
-                                            CornerRadius="12"
-                                            Padding="10,5.5"
-                                            Cursor="Hand"
-                                            ToolTip="عبور مستقیم تمامی دامنه‌ها، بانک‌ها و کل رنج آی‌پی‌های ایران بدون عبور از VPN"
-                                            MouseLeftButtonUp="BypassIranToggle_Click">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <controls:CountryFlagBadge Grid.Column="0"
-                                                                       CountryCode="IR"
-                                                                       IsCircular="False"
-                                                                       Width="19" Height="13"
-                                                                       VerticalAlignment="Center"
-                                                                       Margin="0,0,6,0"/>
-                                            <TextBlock x:Name="BypassIranHomeLabelText"
-                                                       Grid.Column="1"
-                                                       Text="عبور مستقیم .ir"
-                                                       Foreground="{DynamicResource ThemeTextPrimary}"
-                                                       FontSize="10.6"
-                                                       FontWeight="SemiBold"
-                                                       VerticalAlignment="Center"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Margin="0,0,5,0"/>
-                                            <Border x:Name="BypassIranSwitchBg"
-                                                    Grid.Column="2"
-                                                    Width="32" Height="17"
-                                                    CornerRadius="8.5"
-                                                    Background="#22C55E"
-                                                    FlowDirection="LeftToRight"
-                                                    VerticalAlignment="Center"
-                                                    Padding="2">
-                                                <Ellipse x:Name="BypassIranSwitchKnob"
-                                                         Width="13" Height="13"
-                                                         Fill="#FFFFFF"
-                                                         HorizontalAlignment="Right"/>
-                                            </Border>
-                                        </Grid>
-                                    </Border>
+                                <!-- Anti-DPI Shield Bar (Off | MCI | Irancell | Auto + ? Help Popup) + Firewall -->
+                                <Border x:Name="HomeAntiDpiBar"
+                                        Margin="0,6,0,0"
+                                        Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="12"
+                                        Padding="8,4,4,4">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border x:Name="AntiDpiHelpBtn"
+                                                Grid.Column="0"
+                                                Width="22" Height="22"
+                                                CornerRadius="11"
+                                                Background="#1E38BDF8"
+                                                BorderBrush="#6638BDF8"
+                                                BorderThickness="1"
+                                                Margin="0,0,6,0"
+                                                Cursor="Hand"
+                                                ToolTip="راهنمای سپر عبور از فیلترینگ"
+                                                MouseLeftButtonUp="AntiDpiHelp_Click">
+                                            <TextBlock Text="؟" Foreground="#38BDF8" FontSize="11.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <Border x:Name="DpiOffPill" Grid.Column="1" CornerRadius="8.5" Padding="4,4.5" Cursor="Hand" MouseLeftButtonUp="SelectDpiOff_Click">
+                                            <TextBlock x:Name="DpiOffText" Text="خاموش" FontSize="10.2" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <Border x:Name="DpiMciPill" Grid.Column="2" CornerRadius="8.5" Padding="4,4.5" Margin="2,0,0,0" Cursor="Hand" MouseLeftButtonUp="SelectDpiMci_Click">
+                                            <TextBlock x:Name="DpiMciText" Text="همراه اول" FontSize="10.2" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <Border x:Name="DpiIrancellPill" Grid.Column="3" CornerRadius="8.5" Padding="4,4.5" Margin="2,0,0,0" Cursor="Hand" MouseLeftButtonUp="SelectDpiIrancell_Click">
+                                            <TextBlock x:Name="DpiIrancellText" Text="ایرانسل" FontSize="10.2" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <Border x:Name="DpiAutoPill" Grid.Column="4" CornerRadius="8.5" Padding="4,4.5" Margin="2,0,0,0" Cursor="Hand" MouseLeftButtonUp="SelectDpiAuto_Click">
+                                            <TextBlock x:Name="DpiAutoText" Text="خودکار" FontSize="10.2" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                    </Grid>
+                                </Border>
 
-                                    <!-- Kill Switch Pill -->
-                                    <Border x:Name="FirewallHomePill"
-                                            Grid.Column="2"
-                                            Background="{DynamicResource ThemeBgCard}"
-                                            BorderBrush="{DynamicResource ThemeBorder}"
-                                            BorderThickness="1"
-                                            CornerRadius="12"
-                                            Padding="10,5.5"
-                                            Cursor="Hand"
-                                            MouseLeftButtonUp="FirewallToggle_Click">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock x:Name="FirewallLabelText"
-                                                       Grid.Column="0"
-                                                       Text="🛡 فایروال ضد نشت"
-                                                       Foreground="{DynamicResource ThemeTextPrimary}"
-                                                       FontSize="10.6"
-                                                       FontWeight="SemiBold"
-                                                       VerticalAlignment="Center"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Margin="0,0,5,0"/>
-                                            <Border x:Name="FirewallSwitchBg"
-                                                    Grid.Column="1"
-                                                    Width="32" Height="17"
-                                                    CornerRadius="8.5"
-                                                    Background="#223354"
-                                                    FlowDirection="LeftToRight"
-                                                    VerticalAlignment="Center"
-                                                    Padding="2">
-                                                <Ellipse x:Name="FirewallSwitchKnob"
-                                                         Width="13" Height="13"
-                                                         Fill="#CBD5E1"
-                                                         HorizontalAlignment="Left"/>
-                                            </Border>
-                                        </Grid>
-                                    </Border>
-                                </Grid>
+                                <!-- Kill Switch Pill -->
+                                <Border x:Name="FirewallHomePill"
+                                        Margin="0,5,0,0"
+                                        Background="{DynamicResource ThemeBgCard}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="12"
+                                        Padding="10,5"
+                                        Cursor="Hand"
+                                        MouseLeftButtonUp="FirewallToggle_Click">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="FirewallLabelText"
+                                                   Grid.Column="0"
+                                                   Text="🛡 فایروال ضد نشت"
+                                                   Foreground="{DynamicResource ThemeTextPrimary}"
+                                                   FontSize="10.6"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="0,0,5,0"/>
+                                        <Border x:Name="FirewallSwitchBg"
+                                                Grid.Column="1"
+                                                Width="32" Height="17"
+                                                CornerRadius="8.5"
+                                                Background="#223354"
+                                                FlowDirection="LeftToRight"
+                                                VerticalAlignment="Center"
+                                                Padding="2">
+                                            <Ellipse x:Name="FirewallSwitchKnob"
+                                                     Width="13" Height="13"
+                                                     Fill="#CBD5E1"
+                                                     HorizontalAlignment="Left"/>
+                                        </Border>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
 
                             <!-- 5. Cloudflare WARP Chain Bar (Off | Smart WARP | Full WARP) -->
@@ -4542,14 +4538,25 @@
                                     <CheckBox x:Name="SetBypassIranChk" Content="عبور مستقیم سایت‌ها و بانک‌های داخلی (.ir)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SetRadarOptInChk" Content="مشارکت ناشناس در وضعیت اینترنت من (رادار شبکه)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,8"/>
                                     <Button x:Name="SetSmartShieldBtn"
-                                            Content="🛡 سپر عبور هوشمند از فیلترینگ: خودکار (همراه اول و پیشگامان)"
-                                            Style="{StaticResource FlatActionButton}"
-                                            BorderBrush="#8B5CF6"
-                                            Foreground="#DDD6FE"
-                                            HorizontalAlignment="Left"
-                                            Padding="12,5"
-                                            Margin="0,0,0,8"
+                                            Visibility="Collapsed"
                                             Click="CycleSmartShieldMode_Click"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <Button x:Name="CopySubUrlFromSettingsBtn"
+                                                Content="📋 کپی لینک اشتراک"
+                                                Style="{StaticResource FlatActionButton}"
+                                                BorderBrush="#38BDF8"
+                                                Foreground="#7DD3FC"
+                                                Padding="11,5"
+                                                Margin="0,0,8,0"
+                                                Click="CopySubUrlFromSettings_Click"/>
+                                        <Button x:Name="ChangeCredentialsBtn"
+                                                Content="🔐 تغییر یوزرنیم و رمز"
+                                                Style="{StaticResource FlatActionButton}"
+                                                BorderBrush="#8B5CF6"
+                                                Foreground="#DDD6FE"
+                                                Padding="11,5"
+                                                Click="OpenChangeCredentials_Click"/>
+                                    </StackPanel>
                                     <Button x:Name="SetManageTunAppsBtn"
                                             Content="🧩 مدیریت برنامه‌های فعال در حالت TUN"
                                             Style="{StaticResource FlatActionButton}"

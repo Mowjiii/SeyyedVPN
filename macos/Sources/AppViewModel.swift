@@ -775,6 +775,21 @@ final class AppViewModel: ObservableObject {
         showToast(toast)
     }
 
+    func updateCredentials(currentPassword: String, newUsername: String, newPassword: String) async throws {
+        let updated = try await BackendApi.updateAccountCredentials(
+            token: vault.sessionToken,
+            deviceId: settings.deviceId,
+            deviceCode: settings.deviceCode,
+            currentPassword: currentPassword,
+            newUsername: newUsername,
+            newPassword: newPassword
+        )
+        vault.username = updated
+        vault.quota.appUsername = updated
+        saveVault()
+        showToast(isFa ? "اطلاعات حساب کاربری بروزرسانی شد ✓" : "Account credentials updated ✓")
+    }
+
     // MARK: - Formatters
 
     static func formatBytes(_ bytes: Int64) -> String {

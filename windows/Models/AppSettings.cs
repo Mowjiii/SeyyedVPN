@@ -21,8 +21,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 422;
-    public const string CurrentVersionName = "4.2.2";
+    public const int CurrentVersionCode = 423;
+    public const string CurrentVersionName = "4.2.3";
 
     private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static readonly Lazy<string> CachedMachineGuid = new(ReadWindowsMachineGuid);
@@ -141,7 +141,7 @@ public class AppSettings
     public string SelectedServerId { get; set; } = "";
     public bool SmartAutoBestEnabled { get; set; } = false;
     public WarpRoutingMode WarpMode { get; set; } = WarpRoutingMode.Off;
-    public string OobDpiMode { get; set; } = "auto"; // "auto" (MCI & Pishgaman), "on", "off"
+    public string OobDpiMode { get; set; } = "off"; // "off", "oob" (MCI), "fragA" (Irancell), "auto"
     public string CustomWarpDomains { get; set; } = "";
     public string TunBypassProcesses { get; set; } = "";
     public bool LanShareEnabled { get; set; } = false;

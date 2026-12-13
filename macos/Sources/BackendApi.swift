@@ -114,6 +114,7 @@ enum BackendApi {
             acc.activeSubUsersCount = (a["active_sub_users_count"] as? Int) ?? 0
             acc.adblockEnabled = (a["adblock_enabled"] as? Bool) ?? false
             acc.familySafeEnabled = (a["family_safe_enabled"] as? Bool) ?? false
+            acc.subUrl = (a["sub_url"] as? String) ?? ""
         }
 
         var announcements: [AnnouncementItem] = []
@@ -209,6 +210,26 @@ enum BackendApi {
         req.httpMethod = "POST"
         attachHeaders(&req, token: token, deviceId: deviceId, deviceCode: deviceCode)
         _ = try? await URLSession.shared.data(for: req)
+    }
+
+    static func updateAccountCredentials(token: String, deviceId: String, deviceCode: String, currentPassword: String, newUsername: String, newPassword: String) async throws -> String {
+        var req = URLRequest(url: URL(string: "\(baseUrl)/api/v1/client/account/credentials")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        attachHeaders(&req, token: token, deviceId: deviceId, deviceCode: deviceCode)
+        let body: [String: Any] = [
+            "current_password": currentPassword,
+            "new_username": newUsername.trimmingCharacters(in: .whitespacesAndNewlines),
+            "new_password": newPassword
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        if code < 200 || code >= 300 {
+            throw NSError(domain: "SeyyedApi", code: code, userInfo: [NSLocalizedDescriptionKey: (obj["detail"] as? String) ?? "خطا در بروزرسانی اطلاعات (\(code))"])
+        }
+        return (obj["app_username"] as? String) ?? newUsername
     }
 
     static func sendHeartbeat(token: String, deviceId: String, deviceCode: String, ispId: String, activeServerKey: String, downDelta: Int64 = 0, upDelta: Int64 = 0) async -> (shouldKick: Bool, reason: String) {

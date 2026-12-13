@@ -144,6 +144,7 @@ class StorageManager(private val context: Context) {
                 selectedServerId = o.optString("selectedServerId", ""),
                 smartAutoBest = o.optBoolean("smartAutoBest", false),
                 warpMode = o.optInt("warpMode", 0).coerceIn(0, 2),
+                oobDpiMode = o.optString("oobDpiMode", "off").ifBlank { "off" },
                 customWarpDomains = o.optString("customWarpDomains", ""),
                 customBypassPackages = o.optString("customBypassPackages", ""),
                 excludedAutoBypassPackages = o.optString("excludedAutoBypassPackages", ""),
@@ -175,6 +176,7 @@ class StorageManager(private val context: Context) {
                 .put("selectedServerId", s.selectedServerId)
                 .put("smartAutoBest", s.smartAutoBest)
                 .put("warpMode", s.warpMode)
+                .put("oobDpiMode", s.oobDpiMode)
                 .put("customWarpDomains", s.customWarpDomains)
                 .put("customBypassPackages", s.customBypassPackages)
                 .put("excludedAutoBypassPackages", s.excludedAutoBypassPackages)
@@ -219,7 +221,8 @@ class StorageManager(private val context: Context) {
                     rawPlanTotalBytes = accObj.optLong("rawPlanTotalBytes", 0L),
                     rawPlanUsedBytes = accObj.optLong("rawPlanUsedBytes", 0L),
                     adblockEnabled = accObj.optBoolean("adblockEnabled", false),
-                    familySafeEnabled = accObj.optBoolean("familySafeEnabled", false)
+                    familySafeEnabled = accObj.optBoolean("familySafeEnabled", false),
+                    subUrl = accObj.optString("subUrl", "")
                 )
             } else null
 
@@ -332,6 +335,7 @@ class StorageManager(private val context: Context) {
                         .put("rawPlanUsedBytes", a.rawPlanUsedBytes)
                         .put("adblockEnabled", a.adblockEnabled)
                         .put("familySafeEnabled", a.familySafeEnabled)
+                        .put("subUrl", a.subUrl)
                 )
             }
 
@@ -942,8 +946,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 422
-    const val CURRENT_VERSION_NAME = "4.2.2"
+    const val CURRENT_VERSION_CODE = 423
+    const val CURRENT_VERSION_NAME = "4.2.3"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -1370,6 +1374,21 @@ object BackendApi {
 
     suspend fun toggleBlockSubUser(sessionToken: String, deviceId: String, subId: Int): SubUsersOverview = withContext(Dispatchers.IO) {
         parseSubUsersOverview(requestAuthedJson("POST", "/api/v1/client/sub-users/$subId/toggle-block", sessionToken, deviceId))
+    }
+
+    suspend fun updateAccountCredentials(
+        sessionToken: String,
+        deviceId: String,
+        currentPassword: String,
+        newUsername: String,
+        newPassword: String
+    ): String = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("current_password", currentPassword)
+            .put("new_username", newUsername.trim())
+            .put("new_password", newPassword)
+        val res = requestAuthedJson("POST", "/api/v1/client/account/credentials", sessionToken, deviceId, body)
+        res.optString("app_username", newUsername.trim())
     }
 
     suspend fun logoutSubUserDevice(sessionToken: String, deviceId: String, subId: Int): SubUsersOverview = withContext(Dispatchers.IO) {
@@ -2067,7 +2086,8 @@ object BackendApi {
             rawPlanTotalBytes = accObj.optLong("raw_plan_total_bytes", 0L),
             rawPlanUsedBytes = accObj.optLong("raw_plan_used_bytes", 0L),
             adblockEnabled = accObj.optBoolean("adblock_enabled", false),
-            familySafeEnabled = accObj.optBoolean("family_safe_enabled", false)
+            familySafeEnabled = accObj.optBoolean("family_safe_enabled", false),
+            subUrl = accObj.optString("sub_url", "")
         )
         val enc = obj.optString("encrypted_payload")
         val profiles = decryptAndParseProfiles(enc, tok, deviceId)

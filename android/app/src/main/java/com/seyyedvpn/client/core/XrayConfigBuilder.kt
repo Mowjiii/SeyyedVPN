@@ -50,9 +50,9 @@ object XrayConfigBuilder {
         val ov = overrideAntiDpiProfile?.trim()?.lowercase()
         if (!ov.isNullOrBlank()) return ov
         return when (settings.oobDpiMode.trim().lowercase()) {
-            "on" -> "oob"
-            "off" -> "none"
-            else -> {
+            "oob", "mci", "on" -> "oob"
+            "fraga", "irancell" -> "fragA"
+            "auto" -> {
                 val isp = (lastDetectedIspKey.ifBlank { BackendApi.latestDetectedIspId }).trim().lowercase()
                 when {
                     isp.contains("mci") || isp.contains("hamrah") || isp.contains("pishgaman") -> "oob"
@@ -60,6 +60,7 @@ object XrayConfigBuilder {
                     else -> "none"
                 }
             }
+            else -> "none"
         }
     }
 
@@ -102,7 +103,9 @@ object XrayConfigBuilder {
             .put("assuranceFirstInterleave", true)
             .put("maxConcurrentTry", 32)
         val sockopt = JSONObject()
-            .put("tcpUserTimeout", 4000)
+            .put("tcpUserTimeout", 15000)
+            .put("tcpKeepAliveInterval", 25)
+            .put("tcpKeepAliveIdle", 45)
             .put("domainStrategy", "ForceIP")
             .put("happyEyeballs", happyEyeballs)
         val ss = JSONObject()
@@ -142,7 +145,9 @@ object XrayConfigBuilder {
             .put("maxConcurrentTry", 32)
         val sockopt = JSONObject()
             .put("dialMode", "oob.0,0")
-            .put("tcpUserTimeout", 4000)
+            .put("tcpUserTimeout", 15000)
+            .put("tcpKeepAliveInterval", 25)
+            .put("tcpKeepAliveIdle", 45)
             .put("domainStrategy", "ForceIP")
             .put("happyEyeballs", happyEyeballs)
         val ss = JSONObject()

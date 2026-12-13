@@ -32,6 +32,7 @@ public class AccountQuotaInfo
     [JsonPropertyName("raw_plan_used_bytes")] public long RawPlanUsedBytes { get; set; }
     [JsonPropertyName("adblock_enabled")] public bool AdblockEnabled { get; set; }
     [JsonPropertyName("family_safe_enabled")] public bool FamilySafeEnabled { get; set; }
+    [JsonPropertyName("sub_url")] public string SubUrl { get; set; } = "";
 }
 
 public class SubUserActiveDeviceDto
@@ -948,6 +949,36 @@ public class BackendApiClient
         });
         return JsonSerializer.Deserialize<SubUsersOverviewDto>(body, JsonOpts)
                ?? throw new InvalidOperationException("Invalid toggle-block response");
+    }
+
+    public async Task<string> UpdateAccountCredentialsAsync(
+        string sessionToken,
+        string deviceId,
+        string currentPassword,
+        string newUsername,
+        string newPassword)
+    {
+        string payload = JsonSerializer.Serialize(new
+        {
+            current_password = currentPassword,
+            new_username = (newUsername ?? "").Trim(),
+            new_password = newPassword ?? ""
+        });
+        string body = await SendWithFallbackAsync(() =>
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/account/credentials")
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", sessionToken);
+            AttachTelemetryHeaders(req, deviceId);
+            return req;
+        });
+        string safeNewU = (newUsername ?? "").Trim();
+        using var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.TryGetProperty("app_username", out var u) && u.ValueKind == JsonValueKind.String)
+            return u.GetString() ?? safeNewU;
+        return safeNewU;
     }
 
     public async Task<SubUsersOverviewDto> LogoutSubUserDeviceAsync(string sessionToken, string deviceId, int subId)

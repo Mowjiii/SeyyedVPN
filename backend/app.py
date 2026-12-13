@@ -1359,6 +1359,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 "raw_plan_used_bytes": max(0, int(fresh_acc["sub_used_bytes"] or 0)),
                 "adblock_enabled": bool(fresh_acc["adblock_enabled"]),
                 "family_safe_enabled": bool(fresh_acc["family_safe_enabled"]),
+                "sub_url": "",
             }
         else:
             q_info = compute_owner_quota_breakdown(db, fresh_acc, pg_raw_used, pg_raw_total)
@@ -1380,6 +1381,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 "raw_plan_used_bytes": pg_raw_used,
                 "adblock_enabled": bool(fresh_acc["adblock_enabled"]),
                 "family_safe_enabled": bool(fresh_acc["family_safe_enabled"]),
+                "sub_url": str(fresh_acc["sub_url"] or ""),
             }
 
     return {
@@ -1771,6 +1773,56 @@ async def auth_logout(
             db.execute("DELETE FROM devices WHERE id = ?", (dev["id"],))
             db.commit()
     return {"ok": True}
+
+class ClientUpdateCredentialsRequest(BaseModel):
+    current_password: str
+    new_username: Optional[str] = None
+    new_password: Optional[str] = None
+
+@app.post("/api/v1/client/account/credentials")
+async def client_update_credentials(
+    req: ClientUpdateCredentialsRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="نشست کاربری معتبر نیست / Unauthorized")
+    tok = authorization[7:].strip()
+    cur_pw = req.current_password or ""
+    new_u = (req.new_username or "").strip()
+    new_pw = req.new_password or ""
+    if not new_u and not new_pw:
+        raise HTTPException(status_code=400, detail="نام کاربری یا رمز عبور جدید را وارد کنید")
+    if new_u:
+        if len(new_u) < 3 or len(new_u) > 32 or not re.match(r"^[A-Za-z0-9_.-]+$", new_u):
+            raise HTTPException(status_code=400, detail="نام کاربری باید ۳ تا ۳۲ کاراکتر (حروف انگلیسی، عدد، _ . -) باشد")
+    if new_pw and len(new_pw) < 4:
+        raise HTTPException(status_code=400, detail="رمز عبور جدید باید حداقل ۴ کاراکتر باشد")
+
+    with get_db() as db:
+        dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
+        if not dev:
+            raise HTTPException(status_code=401, detail="نشست کاربری منقضی شده است")
+        acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
+        if not acc:
+            raise HTTPException(status_code=404, detail="حساب کاربری یافت نشد")
+        if not verify_password(cur_pw, acc["password_hash"]):
+            raise HTTPException(status_code=400, detail="رمز عبور فعلی اشتباه است / Wrong current password")
+
+        final_username = acc["app_username"] or acc["pg_username"]
+        if new_u and new_u.lower() != (acc["app_username"] or "").lower():
+            dup = db.execute(
+                "SELECT id FROM accounts WHERE LOWER(app_username) = ? AND id != ?",
+                (new_u.lower(), acc["id"])
+            ).fetchone()
+            if dup:
+                raise HTTPException(status_code=409, detail="این نام کاربری قبلاً انتخاب شده است / Username already taken")
+            db.execute("UPDATE accounts SET app_username = ? WHERE id = ?", (new_u, acc["id"]))
+            final_username = new_u
+        if new_pw:
+            db.execute("UPDATE accounts SET password_hash = ? WHERE id = ?", (hash_password(new_pw), acc["id"]))
+        db.commit()
+
+    return {"ok": True, "app_username": final_username}
 
 @app.post("/api/v1/client/sync")
 async def client_sync(

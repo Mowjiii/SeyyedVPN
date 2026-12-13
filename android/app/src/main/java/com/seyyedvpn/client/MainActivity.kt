@@ -270,6 +270,10 @@ class MainActivity : Activity() {
     private lateinit var upSpeedText: TextView
     private lateinit var bypassIrSwitchBg: FrameLayout
     private lateinit var bypassIrSwitchKnob: View
+    private lateinit var dpiOffBtn: TextView
+    private lateinit var dpiMciBtn: TextView
+    private lateinit var dpiIrancellBtn: TextView
+    private lateinit var dpiAutoBtn: TextView
     private lateinit var warpOffBtn: TextView
     private lateinit var warpSmartBtn: TextView
     private lateinit var warpFullBtn: TextView
@@ -1048,6 +1052,7 @@ class MainActivity : Activity() {
         refreshVisibleServers()
         updateBypassSwitchUi()
         updateWarpModeUi()
+        updateAntiDpiModeUi()
         updateSmartAutoBestUi()
         updateActiveHeroCard()
         updateAccountPillUi()
@@ -1437,59 +1442,72 @@ class MainActivity : Activity() {
         speedCard.addView(ulGroup)
         root.addView(speedCard)
 
-        // Compact Split-Tunnel (.ir) + Kill Switch Strip
-        val quickRow = LinearLayout(this).apply {
+        // Anti-DPI Smart Shield Bar on Home (Off | MCI/OOB | Irancell/fragA | Auto + Help Popup)
+        val dpiRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 13f)
+            setPadding(dp(8f), dp(4f), dp(6f), dp(4f))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10f)
+                bottomMargin = dp(8f)
             }
         }
-        tourQuickRow = quickRow
-        val splitPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = makeRoundedBox(bgCard, borderCol, 12f)
-            setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
-            setOnClickListener { toggleBypassIranQuick() }
-        }
-        splitPill.addView(CountryFlagView(this).apply {
-            countryCode = "IR"
-            isCircular = false
-            layoutParams = LinearLayout.LayoutParams(dp(19f), dp(13f)).apply { marginEnd = dp(6f) }
-        })
-        splitPill.addView(makeLabel(T("BypassIr"), 10.8f, txtPrimary, bold = true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        bypassIrSwitchBg = FrameLayout(this).apply {
-            background = makeRoundedBox("#223354", "#223354", 9f)
-            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(18f))
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
-        }
-        bypassIrSwitchKnob = View(this).apply {
-            background = makeCircle("#CBD5E1")
-            layoutParams = FrameLayout.LayoutParams(dp(14f), dp(14f), Gravity.START or Gravity.CENTER_VERTICAL)
-        }
-        bypassIrSwitchBg.addView(bypassIrSwitchKnob)
-        splitPill.addView(bypassIrSwitchBg)
-        quickRow.addView(splitPill)
-
-        homeTunAppsChip = makeChip(
-            T("TunAppsShort"),
-            if (settings.isLightTheme) "#1410B981" else "#1A10B981",
-            "#4810B981",
-            if (settings.isLightTheme) "#059669" else "#34D399"
-        ).apply {
-            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        tourQuickRow = dpiRow
+        val dpiInfoBtn = TextView(this).apply {
+            text = if (settings.language == "fa") "؟" else "?"
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#38BDF8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            background = makeRoundedBox("#1E38BDF8", "#6638BDF8", 11f)
+            layoutParams = LinearLayout.LayoutParams(dp(24f), dp(24f)).apply {
                 marginEnd = dp(6f)
             }
-            setOnClickListener { navigateToScreenAnimated("TunApps") }
+            setOnClickListener { showAntiDpiInfoDialog() }
         }
-        quickRow.addView(homeTunAppsChip)
-        root.addView(quickRow)
+        dpiRow.addView(dpiInfoBtn)
+        val dpiSegBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val isFaNow = settings.language == "fa"
+        dpiOffBtn = makeChip(if (isFaNow) "خاموش" else "Off", bgCard, bgCard, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
+            setOnClickListener { setAntiDpiMode("off") }
+        }
+        dpiMciBtn = makeChip(if (isFaNow) "همراه اول" else "MCI", bgCard, bgCard, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply {
+                marginStart = dp(2f)
+            }
+            setOnClickListener { setAntiDpiMode("oob") }
+        }
+        dpiIrancellBtn = makeChip(if (isFaNow) "ایرانسل" else "Irancell", bgCard, bgCard, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f).apply {
+                marginStart = dp(2f)
+            }
+            setOnClickListener { setAntiDpiMode("fragA") }
+        }
+        dpiAutoBtn = makeChip(if (isFaNow) "خودکار" else "Auto", bgCard, bgCard, txtSecondary).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f).apply {
+                marginStart = dp(2f)
+            }
+            setOnClickListener { setAntiDpiMode("auto") }
+        }
+        dpiSegBox.addView(dpiOffBtn)
+        dpiSegBox.addView(dpiMciBtn)
+        dpiSegBox.addView(dpiIrancellBtn)
+        dpiSegBox.addView(dpiAutoBtn)
+        dpiRow.addView(dpiSegBox)
+        root.addView(dpiRow)
 
         // Cloudflare WARP Chain Bar (Off | Smart WARP | Full WARP — Matches Windows 1-to-1!)
         val warpRow = LinearLayout(this).apply {
@@ -4895,6 +4913,7 @@ class MainActivity : Activity() {
                     settings.warpMode = 0
                     storage.saveSettings(settings)
                     updateWarpModeUi()
+        updateAntiDpiModeUi()
                     updateActiveHeroCard()
                     toast(notice)
                 }
@@ -5058,6 +5077,109 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun updateAntiDpiModeUi() {
+        if (!::dpiOffBtn.isInitialized) return
+        val m = settings.oobDpiMode.trim().lowercase()
+        val norm = when (m) {
+            "oob", "mci", "on" -> "oob"
+            "fraga", "irancell" -> "fragA"
+            "auto" -> "auto"
+            else -> "off"
+        }
+        val activeBg = makeAccentGradient(9f)
+        val idleBg = makeRoundedBox("#00000000", "#00000000", 9f)
+        dpiOffBtn.background = if (norm == "off") activeBg else idleBg
+        dpiOffBtn.setTextColor(if (norm == "off") Color.WHITE else Color.parseColor(txtSecondary))
+
+        dpiMciBtn.background = if (norm == "oob") makeAccentGradient(9f) else idleBg
+        dpiMciBtn.setTextColor(if (norm == "oob") Color.WHITE else Color.parseColor(txtSecondary))
+
+        dpiIrancellBtn.background = if (norm == "fragA") makeAccentGradient(9f) else idleBg
+        dpiIrancellBtn.setTextColor(if (norm == "fragA") Color.WHITE else Color.parseColor(txtSecondary))
+
+        dpiAutoBtn.background = if (norm == "auto") makeAccentGradient(9f) else idleBg
+        dpiAutoBtn.setTextColor(if (norm == "auto") Color.WHITE else Color.parseColor(txtSecondary))
+    }
+
+    private fun setAntiDpiMode(nextMode: String) {
+        if (settings.oobDpiMode.equals(nextMode, ignoreCase = true)) return
+        settings.oobDpiMode = nextMode
+        storage.saveSettings(settings)
+        com.seyyedvpn.client.core.XrayConfigBuilder.overrideAntiDpiProfile = null
+        updateAntiDpiModeUi()
+        val isFa = settings.language == "fa"
+        val msg = when (nextMode.lowercase()) {
+            "oob" -> if (isFa) "🛡 حالت همراه اول و پیشگامان (OOB) فعال شد" else "🛡 MCI & Pishgaman (OOB) enabled"
+            "fraga" -> if (isFa) "🛡 حالت ایرانسل و مخابرات (fragA) فعال شد" else "🛡 Irancell & TCI (fragA) enabled"
+            "auto" -> if (isFa) "🛡 حالت تشخیص خودکار اپراتور فعال شد" else "🛡 Auto ISP Anti-DPI enabled"
+            else -> if (isFa) "حالت ضد فیلترینگ خاموش شد (اتصال استاندارد)" else "Anti-DPI disabled (Standard mode)"
+        }
+        toast(msg)
+        if (latestSnapshot.state == TunnelState.CONNECTED) {
+            val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
+            if (activeId.isNotBlank()) launchVpnService(activeId)
+        }
+    }
+
+    private fun showAntiDpiInfoDialog() {
+        val isFa = settings.language == "fa"
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox("#F50C1022", "#6638BDF8", 22f)
+            setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
+        }
+        card.addView(TextView(this).apply {
+            text = if (isFa) "🛡 راهنمای سپر عبور از فیلترینگ" else "🛡 Anti-DPI Shield Guide"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#38BDF8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        })
+        val bodyText = if (isFa) {
+            "این بخش روش عبور بسته‌های اتصال از فایروال اپراتور شما را تعیین می‌کند:\n\n" +
+                "• خاموش (پیش‌فرض): اتصال عادی و پایدار بدون تغییر در بسته‌ها؛ مناسب اینترنت‌هایی که اختلال DPI ندارند.\n\n" +
+                "• همراه اول (OOB): تکنیک ویژه TCP OOB برای باز کردن اتصال روی اینترنت همراه اول و پیشگامان.\n\n" +
+                "• ایرانسل (fragA): تکه‌تکه‌سازی چندمرحله‌ای بسته‌ها برای عبور پایدار روی اینترنت ایرانسل و مخابرات.\n\n" +
+                "• خودکار: اپراتور اینترنت شما را تشخیص می‌دهد و به‌صورت هوشمند بهترین حالت را انتخاب می‌کند."
+        } else {
+            "Controls how encrypted traffic bypasses carrier DPI firewalls:\n\n" +
+                "• Off (Default): Clean standard connection with best stability.\n\n" +
+                "• MCI (OOB): Specialized TCP OOB shield for Hamrah-e-Aval & Pishgaman.\n\n" +
+                "• Irancell (fragA): Multi-stage TLS fragment shield for Irancell & TCI.\n\n" +
+                "• Auto: Automatically detects your carrier and selects the matching shield."
+        }
+        card.addView(TextView(this).apply {
+            text = bodyText
+            typeface = AppFonts.regular(this@MainActivity)
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+            setLineSpacing(dpF(3f), 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14f)
+            }
+        })
+        card.addView(TextView(this).apply {
+            text = if (isFa) "متوجه شدم" else "Got it"
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = makeAccentGradient(12f)
+            setPadding(0, dp(10f), 0, dp(10f))
+            setOnClickListener { dlg.dismiss() }
+        })
+        dlg.setContentView(card)
+        dlg.window?.setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dlg.show()
+    }
+
     private fun updateWarpModeUi() {
         if (!::warpOffBtn.isInitialized) return
         val m = settings.warpMode.coerceIn(0, 2)
@@ -5111,6 +5233,7 @@ class MainActivity : Activity() {
         settings.warpMode = m
         storage.saveSettings(settings)
         updateWarpModeUi()
+        updateAntiDpiModeUi()
         updateActiveHeroCard()
 
         val msg = if (settings.language == "fa") {
@@ -7273,17 +7396,14 @@ class MainActivity : Activity() {
         }
 
         val (lanRow, lanSw) = makeSwitchRow(if (isFa) "عبور مستقیم شبکه محلی (Bypass LAN)" else "Bypass Local Network (LAN)", settings.bypassLan)
-        val (irRow, irSw) = makeSwitchRow(if (isFa) "عبور مستقیم ایران + مخفی‌سازی از بانک‌ها" else "Bypass Iran & Banking Apps", settings.bypassIran)
+        val (irRow, irSw) = makeSwitchRow(if (isFa) "عبور مستقیم ایران (.ir) + مخفی‌سازی از بانک‌ها" else "Bypass Iran (.ir) & Banking Apps", settings.bypassIran)
         val (radarRow, radarSw) = makeSwitchRow(if (isFa) "مشارکت ناشناس در رادار وضعیت اینترنت" else "Anonymous Internet Radar Contribution", settings.radarOptIn)
         box.addView(lanRow); box.addView(irRow); box.addView(radarRow)
 
-        var pickedShieldMode = settings.oobDpiMode.ifBlank { "auto" }
-        fun shieldModeLabel(m: String): String = when (m.lowercase()) {
-            "on" -> if (isFa) "🛡 سپر عبور هوشمند از فیلترینگ: همیشه روشن" else "🛡 Smart Anti-DPI Shield: Always On"
-            "off" -> if (isFa) "🛡 سپر عبور هوشمند از فیلترینگ: خاموش" else "🛡 Smart Anti-DPI Shield: Off"
-            else -> if (isFa) "🛡 سپر عبور هوشمند از فیلترینگ: خودکار (همراه اول و پیشگامان)" else "🛡 Smart Anti-DPI Shield: Auto (MCI & Pishgaman)"
-        }
-        val smartShieldBtn = makeChip(shieldModeLabel(pickedShieldMode), "#248B5CF6", "#8B5CF6", "#EDE9FE").apply {
+        val perAppBypassBtn = makeChip(
+            if (isFa) "📱 مدیریت برنامه‌های عبوری (دیما، صادرات و بانک‌ها)" else "📱 Manage Bypassed Apps (Banks & IR)",
+            "#1E10B981", "#10B981", "#6EE7B7"
+        ).apply {
             gravity = Gravity.CENTER
             setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -7291,17 +7411,59 @@ class MainActivity : Activity() {
                 bottomMargin = dp(8f)
             }
             setOnClickListener {
-                pickedShieldMode = when (pickedShieldMode.lowercase()) {
-                    "auto" -> "off"
-                    "off" -> "on"
-                    else -> "auto"
-                }
-                text = shieldModeLabel(pickedShieldMode)
+                dlg.dismiss()
+                navigateToScreenAnimated("TunApps")
             }
         }
-        val perAppBypassBtn = makeChip(
-            if (isFa) "📱 مدیریت برنامه‌های عبوری (دیما، صادرات و بانک‌ها)" else "📱 Manage Bypassed Apps (Banks & IR)",
-            "#1E10B981", "#10B981", "#6EE7B7"
+        box.addView(perAppBypassBtn)
+
+        // Copy Subscription Link Button (for main accounts)
+        if (vault.account?.isSubUser != true) {
+            val copySubBtn = makeChip(
+                if (isFa) "📋 کپی لینک اشتراک (Subscription)" else "📋 Copy Subscription Link",
+                "#1E38BDF8", "#38BDF8", "#7DD3FC"
+            ).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8f)
+                }
+                setOnClickListener {
+                    val existing = vault.account?.subUrl.orEmpty().trim()
+                    if (existing.isNotEmpty()) {
+                        copyTextToClipboard("Seyyed Sub", existing)
+                        toast(if (isFa) "لینک اشتراک کپی شد ✓" else "Subscription link copied ✓")
+                    } else if (vault.sessionToken.isNotBlank()) {
+                        isEnabled = false
+                        uiScope.launch {
+                            try {
+                                val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                                val res = BackendApi.syncSession(vault.sessionToken, devId, forceFresh = false)
+                                vault.account = res.account
+                                storage.saveVault(vault)
+                                val fresh = res.account.subUrl.trim()
+                                if (fresh.isNotEmpty()) {
+                                    copyTextToClipboard("Seyyed Sub", fresh)
+                                    toast(if (isFa) "لینک اشتراک کپی شد ✓" else "Subscription link copied ✓")
+                                } else {
+                                    toast(if (isFa) "لینک اشتراک برای این حساب ثبت نشده است" else "No subscription URL available")
+                                }
+                            } catch (e: Exception) {
+                                toast(e.message ?: "Error")
+                            } finally {
+                                isEnabled = true
+                            }
+                        }
+                    }
+                }
+            }
+            box.addView(copySubBtn)
+        }
+
+        // Change Username & Password Button
+        val changeCredsBtn = makeChip(
+            if (isFa) "🔐 تغییر نام کاربری و رمز عبور" else "🔐 Change Username & Password",
+            "#248B5CF6", "#8B5CF6", "#DDD6FE"
         ).apply {
             gravity = Gravity.CENTER
             setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
@@ -7310,11 +7472,10 @@ class MainActivity : Activity() {
             }
             setOnClickListener {
                 dlg.dismiss()
-                navigateToScreenAnimated("TunApps")
+                showChangeCredentialsDialog()
             }
         }
-        box.addView(smartShieldBtn)
-        box.addView(perAppBypassBtn)
+        box.addView(changeCredsBtn)
 
         val warpLbl = makeLabel(T("WarpCustomLabel"), 11f, "#94A3B8").apply {
             setPadding(dp(4f), dp(2f), dp(4f), dp(4f))
@@ -7379,7 +7540,6 @@ class MainActivity : Activity() {
                 settings.bypassLan = lanSw.isChecked
                 settings.bypassIran = irSw.isChecked
                 settings.radarOptIn = radarSw.isChecked
-                settings.oobDpiMode = pickedShieldMode
                 settings.customWarpDomains = warpCustomIn.text?.toString()?.trim().orEmpty()
                 storage.saveSettings(settings)
                 updateBypassSwitchUi()
@@ -7410,6 +7570,133 @@ class MainActivity : Activity() {
             (resources.displayMetrics.widthPixels * 0.92f).toInt(),
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
+        dlg.show()
+        animateDialogCardEntrance(card)
+    }
+
+    private fun copyTextToClipboard(label: String, text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+    }
+
+    private fun showChangeCredentialsDialog() {
+        val isFa = settings.language == "fa"
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox("#F50C1022", "#668B5CF6", 22f)
+            setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
+        }
+        card.addView(TextView(this).apply {
+            text = if (isFa) "🔐 تغییر نام کاربری و رمز عبور" else "🔐 Change Username & Password"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        })
+
+        card.addView(makeLabel(if (isFa) "رمز عبور فعلی *" else "Current Password *", 10.8f, "#94A3B8").apply { setPadding(dp(4f), 0, 0, dp(4f)) })
+        val curPwIn = makeEdit(if (isFa) "رمز عبور فعلی را وارد کنید" else "Current password", ltr = true).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        card.addView(curPwIn)
+
+        card.addView(makeLabel(if (isFa) "نام کاربری جدید (اختیاری)" else "New Username (optional)", 10.8f, "#94A3B8").apply { setPadding(dp(4f), dp(10f), 0, dp(4f)) })
+        val newUserIn = makeEdit(if (isFa) "حروف انگلیسی و عدد" else "New username", ltr = true).apply {
+            setText(vault.account?.appUsername.orEmpty())
+        }
+        card.addView(newUserIn)
+
+        card.addView(makeLabel(if (isFa) "رمز عبور جدید (اختیاری - حداقل ۴ کاراکتر)" else "New Password (optional - 4+ chars)", 10.8f, "#94A3B8").apply { setPadding(dp(4f), dp(10f), 0, dp(4f)) })
+        val newPwIn = makeEdit(if (isFa) "اگر نمی‌خواهید عوض شود خالی بگذارید" else "Leave empty to keep current", ltr = true).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        card.addView(newPwIn)
+
+        val errTv = TextView(this).apply {
+            setTextColor(Color.parseColor("#F87171"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8f)
+            }
+        }
+        card.addView(errTv)
+
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(14f)
+            }
+        }
+        val submitBtn = TextView(this).apply {
+            text = if (isFa) "ثبت تغییرات" else "Update"
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = makeAccentGradient(13f)
+            setPadding(0, dp(10f), 0, dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply {
+                if (isFa) leftMargin = dp(8f) else rightMargin = dp(8f)
+            }
+        }
+        val cancelBtn = TextView(this).apply {
+            text = if (isFa) "انصراف" else "Cancel"
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = makeRoundedBox("#181E38", "#338B5CF6", 13f)
+            setPadding(0, dp(10f), 0, dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
+            setOnClickListener { dlg.dismiss() }
+        }
+        submitBtn.setOnClickListener {
+            val curPw = curPwIn.text?.toString().orEmpty()
+            val newU = newUserIn.text?.toString()?.trim().orEmpty()
+            val newPw = newPwIn.text?.toString().orEmpty()
+            if (curPw.isEmpty()) {
+                errTv.text = if (isFa) "رمز عبور فعلی را وارد کنید" else "Enter current password"
+                errTv.visibility = View.VISIBLE
+                return@setOnClickListener
+            }
+            if (newU.isEmpty() && newPw.isEmpty()) {
+                errTv.text = if (isFa) "نام کاربری یا رمز عبور جدید را وارد کنید" else "Enter new username or password"
+                errTv.visibility = View.VISIBLE
+                return@setOnClickListener
+            }
+            submitBtn.isEnabled = false
+            errTv.visibility = View.GONE
+            uiScope.launch {
+                try {
+                    val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
+                    val updatedUser = BackendApi.updateAccountCredentials(vault.sessionToken, devId, curPw, newU, newPw)
+                    vault.account = vault.account?.copy(appUsername = updatedUser)
+                    storage.saveVault(vault)
+                    updateAccountPillUi()
+                    toast(if (isFa) "اطلاعات حساب با موفقیت بروزرسانی شد ✓" else "Account updated ✓")
+                    dlg.dismiss()
+                } catch (e: Exception) {
+                    errTv.text = e.message ?: "Error"
+                    errTv.visibility = View.VISIBLE
+                } finally {
+                    submitBtn.isEnabled = true
+                }
+            }
+        }
+        footer.addView(submitBtn)
+        footer.addView(cancelBtn)
+        card.addView(footer)
+
+        dlg.setContentView(card)
+        dlg.window?.setLayout((resources.displayMetrics.widthPixels * 0.90f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         dlg.show()
         animateDialogCardEntrance(card)
     }
@@ -8232,6 +8519,7 @@ class MainActivity : Activity() {
             settings.warpMode = 1
             storage.saveSettings(settings)
             updateWarpModeUi()
+        updateAntiDpiModeUi()
         }
         selectedProfile = target
         settings.selectedServerId = target.id
@@ -8643,6 +8931,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateBypassSwitchUi() {
+        if (!::bypassIrSwitchBg.isInitialized || !::bypassIrSwitchKnob.isInitialized) return
         val lp = bypassIrSwitchKnob.layoutParams as FrameLayout.LayoutParams
         if (settings.bypassIran) {
             bypassIrSwitchBg.background = makeRoundedBox("#22C55E", "#22C55E", 9f)
@@ -13292,6 +13581,7 @@ class MainActivity : Activity() {
                 storage.saveSettings(settings)
                 updateActiveHeroCard()
                 updateWarpModeUi()
+        updateAntiDpiModeUi()
 
                 requestAndStartVpn(chosen)
 
@@ -13331,6 +13621,7 @@ class MainActivity : Activity() {
                     selectedProfile = allProfiles.firstOrNull { it.id == prevServerId } ?: allProfiles.firstOrNull()
                     updateActiveHeroCard()
                     updateWarpModeUi()
+        updateAntiDpiModeUi()
                     startService(Intent(this@MainActivity, SeyyedVpnService::class.java).apply {
                         action = SeyyedVpnService.ACTION_DISCONNECT
                     })

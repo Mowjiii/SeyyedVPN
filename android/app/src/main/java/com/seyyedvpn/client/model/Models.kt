@@ -81,7 +81,8 @@ data class AccountQuota(
     val rawPlanTotalBytes: Long = 0L,
     val rawPlanUsedBytes: Long = 0L,
     val adblockEnabled: Boolean = false,
-    val familySafeEnabled: Boolean = false
+    val familySafeEnabled: Boolean = false,
+    val subUrl: String = ""
 )
 
 data class SubUserActiveDevice(
@@ -419,7 +420,7 @@ data class AppSettings(
     var selectedServerId: String = "",
     var smartAutoBest: Boolean = false,
     var warpMode: Int = 0, // 0 = Off, 1 = Smart WARP, 2 = Full WARP
-    var oobDpiMode: String = "auto", // "auto" (MCI & Pishgaman), "on", "off"
+    var oobDpiMode: String = "off", // "off", "oob" (MCI), "fragA" (Irancell), "auto"
     var customWarpDomains: String = "",
     var customBypassPackages: String = "",
     var excludedAutoBypassPackages: String = "",

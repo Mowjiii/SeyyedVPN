@@ -80,6 +80,7 @@ struct AccountQuota: Codable {
     var activeSubUsersCount: Int = 0
     var adblockEnabled: Bool = false
     var familySafeEnabled: Bool = false
+    var subUrl: String = ""
 
     var remainingDays: Int {
         guard expireUnix > 0 else { return 0 }
@@ -184,7 +185,7 @@ struct AppSettings: Codable {
     var language: String = "fa" // fa, en
     var selectedServerId: String = ""
     var bypassIran: Bool = true
-    var antiDpiMode: String = "auto" // auto, oob, fragA, off
+    var antiDpiMode: String = "off" // off, oob, fragA, auto
     var warpMode: Int = 0 // 0 Off, 1 Smart, 2 Full
     var smartAutoBest: Bool = false
     var lanShareEnabled: Bool = false

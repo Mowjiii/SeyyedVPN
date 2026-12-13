@@ -62,9 +62,10 @@ public static class XrayWinConfigBuilder
     /// </summary>
     public static string ResolveAntiDpiProfile(AppSettings settings)
     {
-        string mode = (settings.OobDpiMode ?? "auto").Trim().ToLowerInvariant();
-        if (mode == "on") return "oob";
-        if (mode == "off") return "none";
+        string mode = (settings.OobDpiMode ?? "off").Trim().ToLowerInvariant();
+        if (mode is "oob" or "mci" or "on") return "oob";
+        if (mode is "fraga" or "irancell") return "fragA";
+        if (mode != "auto") return "none";
         string isp = (LastDetectedIspKey ?? "").Trim().ToLowerInvariant();
         if (isp.Contains("mci") || isp.Contains("hamrah") || isp.Contains("pishgaman"))
             return "oob";
@@ -79,7 +80,9 @@ public static class XrayWinConfigBuilder
     {
         var sockopt = new JsonObject
         {
-            ["tcpUserTimeout"] = 4000,
+            ["tcpUserTimeout"] = 15000,
+            ["tcpKeepAliveInterval"] = 25,
+            ["tcpKeepAliveIdle"] = 45,
             ["domainStrategy"] = "ForceIP",
             ["happyEyeballs"] = new JsonObject
             {
@@ -147,7 +150,9 @@ public static class XrayWinConfigBuilder
         var sockopt = new JsonObject
         {
             ["dialMode"] = "oob.0,0",
-            ["tcpUserTimeout"] = 4000,
+            ["tcpUserTimeout"] = 15000,
+            ["tcpKeepAliveInterval"] = 25,
+            ["tcpKeepAliveIdle"] = 45,
             ["domainStrategy"] = "ForceIP",
             ["happyEyeballs"] = new JsonObject
             {

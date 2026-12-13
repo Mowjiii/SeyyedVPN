@@ -290,6 +290,7 @@ struct AuthView: View {
 
 struct HomeDashboardView: View {
     @ObservedObject var vm: AppViewModel
+    @State private var showDpiHelp = false
 
     var orbAccent: Color {
         switch vm.tunnelState {
@@ -554,32 +555,38 @@ struct HomeDashboardView: View {
             }
             .padding(.horizontal, 16)
 
-            // 8. Control Deck (IR Bypass + LAN Share, Anti-DPI Shield, WARP)
+            // 8. Control Deck (Anti-DPI Shield with ? Popup + WARP)
             VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    togglePill(
-                        label: vm.isFa ? "🇮🇷 عبور مستقیم .ir" : "🇮🇷 Bypass .ir",
-                        isOn: vm.settings.bypassIran,
-                        accent: SeyyedTheme.neonEmerald
-                    ) { vm.setBypassIran(!vm.settings.bypassIran) }
-
-                    togglePill(
-                        label: vm.isFa ? "📡 اشتراک Wi-Fi" : "📡 LAN Share",
-                        isOn: vm.settings.lanShareEnabled,
-                        accent: SeyyedTheme.neonCyan
-                    ) { vm.setLanShare(!vm.settings.lanShareEnabled) }
-                }
-
                 // Anti-DPI Smart Shield Bar
                 HStack(spacing: 4) {
-                    Text(vm.isFa ? "🛡 سپر" : "🛡 DPI")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundColor(SeyyedTheme.neonCyan)
-                        .padding(.horizontal, 6)
-                    dpiSegment("auto", vm.isFa ? "خودکار" : "Auto")
-                    dpiSegment("oob", "OOB")
-                    dpiSegment("fragA", "fragA")
+                    Button { showDpiHelp = true } label: {
+                        Text(vm.isFa ? "؟" : "?")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(SeyyedTheme.neonCyan)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(SeyyedTheme.neonCyan.opacity(0.16)))
+                            .overlay(Circle().stroke(SeyyedTheme.neonCyan.opacity(0.5), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showDpiHelp) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(vm.isFa ? "🛡 راهنمای سپر عبور از فیلترینگ" : "🛡 Anti-DPI Shield Guide")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(SeyyedTheme.neonCyan)
+                            Text(vm.isFa
+                                 ? "• خاموش (پیش‌فرض): اتصال عادی و پایدار.\n• همراه اول (OOB): بهینه برای همراه اول و پیشگامان.\n• ایرانسل (fragA): فرگمنت چندمرحله‌ای برای ایرانسل و مخابرات.\n• خودکار: تشخیص هوشمند اپراتور و انتخاب خودکار."
+                                 : "• Off (Default): Standard stable connection.\n• MCI (OOB): Optimized for MCI & Pishgaman.\n• Irancell (fragA): Multi-stage fragment for Irancell & TCI.\n• Auto: Auto-detects your carrier.")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.white)
+                        }
+                        .padding(14)
+                        .frame(width: 280)
+                        .background(SeyyedTheme.bgSurface)
+                    }
                     dpiSegment("off", vm.isFa ? "خاموش" : "Off")
+                    dpiSegment("oob", vm.isFa ? "همراه اول" : "MCI")
+                    dpiSegment("fragA", vm.isFa ? "ایرانسل" : "Irancell")
+                    dpiSegment("auto", vm.isFa ? "خودکار" : "Auto")
                 }
                 .padding(4)
                 .background(RoundedRectangle(cornerRadius: 12).fill(SeyyedTheme.bgCard))

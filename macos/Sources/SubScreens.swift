@@ -1000,6 +1000,12 @@ struct LogsScreenView: View {
 struct SettingsScreenView: View {
     @ObservedObject var vm: AppViewModel
     @State private var portText: String = ""
+    @State private var showCredsForm: Bool = false
+    @State private var curPw: String = ""
+    @State private var newUser: String = ""
+    @State private var newPw: String = ""
+    @State private var credsErr: String = ""
+    @State private var credsBusy: Bool = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1102,6 +1108,87 @@ struct SettingsScreenView: View {
                                         .background(RoundedRectangle(cornerRadius: 8).fill(SeyyedTheme.neonAmber.opacity(0.14)))
                                 }
                                 .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    // Copy Subscription Link & Change Credentials Card
+                    GlassCard(cornerRadius: 14, borderColor: SeyyedTheme.neonViolet.opacity(0.4), padding: 14) {
+                        VStack(spacing: 10) {
+                            if !vm.vault.quota.isSubUser {
+                                Button {
+                                    let sub = vm.vault.quota.subUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if !sub.isEmpty {
+                                        vm.copyToClipboard(sub, toast: vm.isFa ? "لینک اشتراک کپی شد ✓" : "Subscription link copied ✓")
+                                    } else {
+                                        Task {
+                                            await vm.syncSubscription(silent: true)
+                                            let fresh = vm.vault.quota.subUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                                            if !fresh.isEmpty {
+                                                vm.copyToClipboard(fresh, toast: vm.isFa ? "لینک اشتراک کپی شد ✓" : "Subscription link copied ✓")
+                                            } else {
+                                                vm.showToast(vm.isFa ? "لینک اشتراک ثبت نشده است" : "No subscription URL")
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    Text(vm.isFa ? "📋 کپی لینک اشتراک (Subscription)" : "📋 Copy Subscription Link")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .foregroundColor(SeyyedTheme.neonCyan)
+                                        .frame(maxWidth: .infinity).padding(.vertical, 9)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(SeyyedTheme.neonCyan.opacity(0.14)))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(SeyyedTheme.neonCyan.opacity(0.4), lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Button {
+                                newUser = vm.vault.username
+                                showCredsForm.toggle()
+                                credsErr = ""
+                            } label: {
+                                Text(vm.isFa ? "🔐 تغییر نام کاربری و رمز عبور" : "🔐 Change Username & Password")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 9)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(SeyyedTheme.neonViolet.opacity(0.28)))
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(SeyyedTheme.neonViolet.opacity(0.55), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+
+                            if showCredsForm {
+                                VStack(spacing: 8) {
+                                    SecureField(vm.isFa ? "رمز عبور فعلی *" : "Current Password *", text: $curPw)
+                                        .textFieldStyle(.roundedBorder)
+                                    TextField(vm.isFa ? "نام کاربری جدید (اختیاری)" : "New Username (optional)", text: $newUser)
+                                        .textFieldStyle(.roundedBorder)
+                                    SecureField(vm.isFa ? "رمز عبور جدید (اختیاری)" : "New Password (optional)", text: $newPw)
+                                        .textFieldStyle(.roundedBorder)
+                                    if !credsErr.isEmpty {
+                                        Text(credsErr).font(.system(size: 11)).foregroundColor(SeyyedTheme.neonRed)
+                                    }
+                                    Button {
+                                        credsBusy = true; credsErr = ""
+                                        Task {
+                                            defer { credsBusy = false }
+                                            do {
+                                                try await vm.updateCredentials(currentPassword: curPw, newUsername: newUser, newPassword: newPw)
+                                                curPw = ""; newPw = ""; showCredsForm = false
+                                            } catch {
+                                                credsErr = error.localizedDescription
+                                            }
+                                        }
+                                    } label: {
+                                        Text(vm.isFa ? "ثبت تغییرات" : "Save Credentials")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .frame(maxWidth: .infinity).padding(.vertical, 8)
+                                            .background(RoundedRectangle(cornerRadius: 9).fill(SeyyedTheme.emeraldGradient))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(credsBusy)
+                                }
+                                .padding(.top, 4)
                             }
                         }
                     }

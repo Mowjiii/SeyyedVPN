@@ -435,8 +435,11 @@ class SeyyedVpnService : VpnService() {
         }
     }
 
-    private suspend fun startTunnelInternal(requestedId: String) {
+    private suspend fun startTunnelInternal(requestedId: String, isRetryAttempt: Boolean = false) {
         try {
+            if (!isRetryAttempt) {
+                XrayConfigBuilder.overrideAntiDpiProfile = null
+            }
             // Stop existing tunnel cleanly if hot-switching servers or toggling WARP
             stopCoreAndInterfaceOnly()
 
@@ -510,6 +513,9 @@ class SeyyedVpnService : VpnService() {
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     b.setMetered(false)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                    try { b.setUnderlyingNetworks(null) } catch (_: Exception) {}
                 }
                 return b.establish()
                     ?: throw IllegalStateException("Android VpnService permission was not granted or establish() returned null")
@@ -861,6 +867,10 @@ class SeyyedVpnService : VpnService() {
                 )
             }
             SeyyedVpnWidgetProvider.refreshAll(this@SeyyedVpnService)
+            if (isRetryAttempt) {
+                // Watchdog retry loop owns service lifecycle; never kill service mid-retry!
+                return
+            }
             if (s.smartAutoBest && !userDisconnectedExplicitly) {
                 ensureSmartWatchdogRunning()
             } else {
@@ -898,7 +908,7 @@ class SeyyedVpnService : VpnService() {
                 }
 
                 lastLiveBps = downDelta + upDelta
-                if (downDelta > 2048L) {
+                if (downDelta + upDelta > 0L) {
                     lastTrafficActiveAtMs = System.currentTimeMillis()
                 }
                 UsageAnalyticsManager.recordTrafficTick(this@SeyyedVpnService, profile, upDelta, downDelta, warpActive)
@@ -977,7 +987,7 @@ class SeyyedVpnService : VpnService() {
         smartWatchdogJob = serviceScope.launch {
             var healthTicks = 0
             while (isActive && !userDisconnectedExplicitly) {
-                delay(8_000L)
+                delay(25_000L)
                 if (!isActive || userDisconnectedExplicitly) break
 
                 val storage = StorageManager(this@SeyyedVpnService)
@@ -1011,17 +1021,26 @@ class SeyyedVpnService : VpnService() {
                     break
                 }
 
-                // Case B: Connected -> Live Tunnel Drop Detection (Works in BOTH Manual Mode AND Smart Auto-Best Mode!)
-                val hadRecentInbound = (System.currentTimeMillis() - lastTrafficActiveAtMs) <= 4000L
-                val delay1 = if (hadRecentInbound) 100L else measureActiveDelayMs()
+                // Skip active HTTP probes when phone screen is OFF (Android Doze/idle) — never kill idle background VPN!
+                val pm = try { getSystemService(android.os.PowerManager::class.java) } catch (_: Exception) { null }
+                val isScreenOn = pm?.isInteractive ?: true
+                if (!isScreenOn) continue
+
+                // Case B: Connected & Screen ON -> Conservative 3-strike drop detection (never kills transient mobile dips!)
+                val hadRecentTraffic = (System.currentTimeMillis() - lastTrafficActiveAtMs) <= 15_000L
+                val delay1 = if (hadRecentTraffic) 100L else measureActiveDelayMs()
                 if (delay1 <= 0L) {
-                    delay(1800L)
-                    val inboundArrived = (System.currentTimeMillis() - lastTrafficActiveAtMs) <= 2000L
-                    val delay2 = if (inboundArrived) 100L else measureActiveDelayMs()
-                    if (delay2 <= 0L && !userDisconnectedExplicitly) {
+                    var confirmedDead = true
+                    for (strike in 2..3) {
+                        delay(3_500L)
+                        if (userDisconnectedExplicitly || !isActive) { confirmedDead = false; break }
+                        if ((System.currentTimeMillis() - lastTrafficActiveAtMs) <= 5_000L) { confirmedDead = false; break }
+                        if (measureActiveDelayMs() > 0L) { confirmedDead = false; break }
+                    }
+                    if (confirmedDead && !userDisconnectedExplicitly) {
                         val isFa = s.language == "fa"
                         val fName = snap.activeServerName
-                        VpnStateBus.appendLog("[HEALTH] Active tunnel '$fName' stopped passing traffic.")
+                        VpnStateBus.appendLog("[HEALTH] Active tunnel '$fName' stopped passing traffic after 3 probes.")
 
                         if (s.smartAutoBest) {
                             val flashMsg = if (isFa) "✕ قطعی لینک «$fName» — سوییچ خودکار..." else "✕ '$fName' dropped — auto-switching..."
@@ -1039,7 +1058,7 @@ class SeyyedVpnService : VpnService() {
                             performSmartFailoverInService(snap.activeServerId)
                             continue
                         } else {
-                            // Auto-reconnect with Smart 3-Step Anti-DPI Fallback: Primary -> Alternate -> Direct (none)!
+                            // Auto-reconnect with Smart 3-Step Anti-DPI Fallback (safe under tunnelMutex, never stopSelf mid-retry!)
                             val targetServerId = snap.activeServerId
                             val primaryDpi = XrayConfigBuilder.resolveAntiDpiProfile(s)
                             val fallbackChain = when (primaryDpi) {
@@ -1047,7 +1066,6 @@ class SeyyedVpnService : VpnService() {
                                 "fragA" -> listOf("fragA", "oob", "none")
                                 else -> listOf("none", "oob", "fragA")
                             }
-                            stopCoreAndInterfaceOnly()
                             var reconnected = false
                             try {
                                 for (attempt in 1..3) {
@@ -1067,8 +1085,9 @@ class SeyyedVpnService : VpnService() {
                                     SeyyedVpnWidgetProvider.updateAllWidgets(applicationContext)
                                     delay(2000L)
                                     if (userDisconnectedExplicitly) break
-                                    startTunnelInternal(targetServerId)
-                                    delay(1800L)
+                                    tunnelMutex.withLock {
+                                        startTunnelInternal(targetServerId, isRetryAttempt = true)
+                                    }
                                     if (VpnStateBus.snapshot.value.state == TunnelState.CONNECTED && coreController?.isRunning == true) {
                                         reconnected = true
                                         VpnStateBus.appendLog("[HEALTH] Auto-reconnected to '$fName' on attempt $attempt/3 (mode: $stepDpi).")
@@ -1076,7 +1095,7 @@ class SeyyedVpnService : VpnService() {
                                     }
                                 }
                             } finally {
-                                if (!reconnected) XrayConfigBuilder.overrideAntiDpiProfile = null
+                                XrayConfigBuilder.overrideAntiDpiProfile = null
                             }
                             if (reconnected) {
                                 continue
@@ -1102,12 +1121,12 @@ class SeyyedVpnService : VpnService() {
                     }
                 }
 
-                // Case C: Periodic Background "Better Speed / Better Ping" Optimizer (~every 80s when Smart Auto-Best is ON)
+                // Case C: Periodic Background "Better Speed / Better Ping" Optimizer (~every 100s when Smart Auto-Best is ON)
                 healthTicks++
                 if (s.smartAutoBest &&
-                    healthTicks % 10 == 0 &&
+                    healthTicks % 4 == 0 &&
                     lastLiveBps < 1_200_000L &&
-                    (System.currentTimeMillis() - lastSmartSwitchAtMs) >= 48_000L
+                    (System.currentTimeMillis() - lastSmartSwitchAtMs) >= 60_000L
                 ) {
                     checkAndUpgradeBetterLinkInService()
                 }

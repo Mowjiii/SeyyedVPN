@@ -3302,6 +3302,7 @@ public partial class MainWindow : Window
 
     private void UpdateWarpPillsUi()
     {
+        UpdateAntiDpiPillsUi();
         var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
         var warpGrad = new LinearGradientBrush(
             (Color)ColorConverter.ConvertFromString("#F59E0B"),
@@ -3327,6 +3328,218 @@ public partial class MainWindow : Window
             HomeWarpBadge.Visibility = Visibility.Visible;
             HomeWarpBadgeText.Text = _settings.WarpMode == WarpRoutingMode.Full ? "WARP+" : "WARP";
         }
+    }
+
+    private void UpdateAntiDpiPillsUi()
+    {
+        if (DpiOffPill == null || DpiMciPill == null || DpiIrancellPill == null || DpiAutoPill == null) return;
+        bool isFa = _settings.Language == "fa";
+        DpiOffText.Text = isFa ? "خاموش" : "Off";
+        DpiMciText.Text = isFa ? "همراه اول" : "MCI";
+        DpiIrancellText.Text = isFa ? "ایرانسل" : "Irancell";
+        DpiAutoText.Text = isFa ? "خودکار" : "Auto";
+
+        string raw = (_settings.OobDpiMode ?? "off").Trim().ToLowerInvariant();
+        string norm = raw switch
+        {
+            "oob" or "mci" or "on" => "oob",
+            "fraga" or "irancell" => "fragA",
+            "auto" => "auto",
+            _ => "off"
+        };
+        var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        var transparent = System.Windows.Media.Brushes.Transparent;
+        var muted = (System.Windows.Media.Brush)FindResource("ThemeTextSecondary");
+
+        void StylePill(Border b, TextBlock tb, bool active)
+        {
+            b.Background = active ? accentGrad : transparent;
+            tb.Foreground = active ? System.Windows.Media.Brushes.White : muted;
+        }
+        StylePill(DpiOffPill, DpiOffText, norm == "off");
+        StylePill(DpiMciPill, DpiMciText, norm == "oob");
+        StylePill(DpiIrancellPill, DpiIrancellText, norm == "fragA");
+        StylePill(DpiAutoPill, DpiAutoText, norm == "auto");
+    }
+
+    private async void SelectDpiOff_Click(object sender, MouseButtonEventArgs e) => await SetAntiDpiModeAsync("off");
+    private async void SelectDpiMci_Click(object sender, MouseButtonEventArgs e) => await SetAntiDpiModeAsync("oob");
+    private async void SelectDpiIrancell_Click(object sender, MouseButtonEventArgs e) => await SetAntiDpiModeAsync("fragA");
+    private async void SelectDpiAuto_Click(object sender, MouseButtonEventArgs e) => await SetAntiDpiModeAsync("auto");
+
+    private async Task SetAntiDpiModeAsync(string nextMode)
+    {
+        if (string.Equals(_settings.OobDpiMode, nextMode, StringComparison.OrdinalIgnoreCase)) return;
+        _settings.OobDpiMode = nextMode;
+        _storage.SaveSettings(_settings);
+        CoreProcessService.OverrideAntiDpiProfile = null;
+        UpdateAntiDpiPillsUi();
+        bool isFa = _settings.Language == "fa";
+        ShowToast(nextMode.ToLowerInvariant() switch
+        {
+            "oob" => isFa ? "🛡 حالت همراه اول و پیشگامان (OOB) فعال شد" : "🛡 MCI & Pishgaman (OOB) enabled",
+            "fraga" => isFa ? "🛡 حالت ایرانسل و مخابرات (fragA) فعال شد" : "🛡 Irancell & TCI (fragA) enabled",
+            "auto" => isFa ? "🛡 حالت تشخیص خودکار اپراتور فعال شد" : "🛡 Auto ISP Anti-DPI enabled",
+            _ => isFa ? "حالت ضد فیلترینگ خاموش شد (اتصال استاندارد)" : "Anti-DPI disabled (Standard mode)"
+        });
+        var target = _connectedProfile ?? _selectedProfile;
+        if ((_isConnected || _isConnecting) && target != null)
+            await ConnectAsync(target, allowInterruptConnecting: true);
+    }
+
+    private void AntiDpiHelp_Click(object sender, MouseButtonEventArgs e)
+    {
+        bool isFa = _settings.Language == "fa";
+        string title = isFa ? "🛡 راهنمای سپر عبور از فیلترینگ" : "🛡 Anti-DPI Shield Guide";
+        string body = isFa
+            ? "• خاموش (پیش‌فرض): اتصال عادی و پایدار بدون تغییر بسته‌ها.\n\n• همراه اول (OOB): تکنیک ویژه TCP OOB برای همراه اول و پیشگامان.\n\n• ایرانسل (fragA): فرگمنت چندمرحله‌ای برای ایرانسل و مخابرات.\n\n• خودکار: تشخیص هوشمند اپراتور و انتخاب بهترین سپر."
+            : "• Off (Default): Standard stable connection.\n\n• MCI (OOB): TCP OOB shield for MCI & Pishgaman.\n\n• Irancell (fragA): Multi-stage fragment for Irancell & TCI.\n\n• Auto: Auto-detects carrier and picks the best shield.";
+        ShowDarkGlassInfoModal(title, body, isFa ? "متوجه شدم" : "Got it");
+    }
+
+    private void ShowDarkGlassInfoModal(string title, string body, string okLabel)
+    {
+        bool isFa = _settings.Language == "fa";
+        var w = new Window
+        {
+            Owner = this,
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = System.Windows.Media.Brushes.Transparent,
+            SizeToContent = SizeToContent.Height,
+            Width = 370,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight
+        };
+        var root = new Border
+        {
+            Background = BrushHex("#F50C1022"),
+            BorderBrush = BrushHex("#6638BDF8"),
+            BorderThickness = new Thickness(1.3),
+            CornerRadius = new CornerRadius(18),
+            Padding = new Thickness(18)
+        };
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock { Text = title, Foreground = BrushHex("#38BDF8"), FontSize = 14.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
+        sp.Children.Add(new TextBlock { Text = body, Foreground = BrushHex("#E2E8F0"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 14) });
+        var btn = new System.Windows.Controls.Button { Content = okLabel, Style = (Style)FindResource("GoldPrimaryButton"), HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch };
+        btn.Click += (_, _) => w.Close();
+        sp.Children.Add(btn);
+        root.Child = sp;
+        w.Content = root;
+        w.ShowDialog();
+    }
+
+    private async void CopySubUrlFromSettings_Click(object sender, RoutedEventArgs e)
+    {
+        bool isFa = _settings.Language == "fa";
+        if (_vault.Account?.IsSubUser == true)
+        {
+            ShowToast(isFa ? "لینک اشتراک فقط برای حساب اصلی در دسترس است" : "Only available for main account");
+            return;
+        }
+        string sub = (_vault.Account?.SubUrl ?? "").Trim();
+        if (string.IsNullOrEmpty(sub) && !string.IsNullOrWhiteSpace(_vault.SessionToken))
+        {
+            try
+            {
+                var devId = string.IsNullOrWhiteSpace(_vault.BoundDeviceId) ? _settings.DeviceId : _vault.BoundDeviceId;
+                var synced = await _apiClient.SyncSessionAsync(_vault.SessionToken, devId, forceFresh: false);
+                if (synced.Account != null)
+                {
+                    _vault.Account = synced.Account;
+                    _storage.SaveVault(_vault);
+                    sub = (_vault.Account.SubUrl ?? "").Trim();
+                }
+            }
+            catch { }
+        }
+        if (string.IsNullOrEmpty(sub))
+        {
+            ShowToast(isFa ? "لینک اشتراک برای این حساب ثبت نشده است" : "No subscription link found");
+            return;
+        }
+        System.Windows.Clipboard.SetText(sub);
+        ShowToast(isFa ? "لینک اشتراک کپی شد ✓" : "Subscription link copied ✓");
+    }
+
+    private void OpenChangeCredentials_Click(object sender, RoutedEventArgs e)
+    {
+        bool isFa = _settings.Language == "fa";
+        var w = new Window
+        {
+            Owner = this,
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = System.Windows.Media.Brushes.Transparent,
+            SizeToContent = SizeToContent.Height,
+            Width = 375,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight
+        };
+        var root = new Border
+        {
+            Background = BrushHex("#F50C1022"),
+            BorderBrush = BrushHex("#668B5CF6"),
+            BorderThickness = new Thickness(1.3),
+            CornerRadius = new CornerRadius(18),
+            Padding = new Thickness(18)
+        };
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock { Text = isFa ? "🔐 تغییر نام کاربری و رمز عبور" : "🔐 Change Username & Password", Foreground = System.Windows.Media.Brushes.White, FontSize = 14.5, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 12) });
+
+        sp.Children.Add(new TextBlock { Text = isFa ? "رمز عبور فعلی *" : "Current Password *", Foreground = BrushHex("#94A3B8"), FontSize = 11, Margin = new Thickness(0, 0, 0, 4) });
+        var curPw = new PasswordBox { FlowDirection = System.Windows.FlowDirection.LeftToRight, Padding = new Thickness(8, 6, 8, 6), Background = BrushHex("#0B0E1D"), Foreground = System.Windows.Media.Brushes.White, BorderBrush = BrushHex("#334155"), Margin = new Thickness(0, 0, 0, 10) };
+        sp.Children.Add(curPw);
+
+        sp.Children.Add(new TextBlock { Text = isFa ? "نام کاربری جدید (اختیاری)" : "New Username (optional)", Foreground = BrushHex("#94A3B8"), FontSize = 11, Margin = new Thickness(0, 0, 0, 4) });
+        var newU = new System.Windows.Controls.TextBox { Text = _vault.Account?.AppUsername ?? "", FlowDirection = System.Windows.FlowDirection.LeftToRight, Style = (Style)FindResource("DarkInputBox"), Margin = new Thickness(0, 0, 0, 10) };
+        sp.Children.Add(newU);
+
+        sp.Children.Add(new TextBlock { Text = isFa ? "رمز عبور جدید (اختیاری - حداقل ۴ کاراکتر)" : "New Password (optional - 4+ chars)", Foreground = BrushHex("#94A3B8"), FontSize = 11, Margin = new Thickness(0, 0, 0, 4) });
+        var newPw = new PasswordBox { FlowDirection = System.Windows.FlowDirection.LeftToRight, Padding = new Thickness(8, 6, 8, 6), Background = BrushHex("#0B0E1D"), Foreground = System.Windows.Media.Brushes.White, BorderBrush = BrushHex("#334155"), Margin = new Thickness(0, 0, 0, 8) };
+        sp.Children.Add(newPw);
+
+        var errTb = new TextBlock { Foreground = BrushHex("#F87171"), FontSize = 11.2, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
+        sp.Children.Add(errTb);
+
+        var btnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
+        var cancelBtn = new System.Windows.Controls.Button { Content = isFa ? "انصراف" : "Cancel", Style = (Style)FindResource("FlatActionButton"), Margin = new Thickness(0, 0, 8, 0) };
+        cancelBtn.Click += (_, _) => w.Close();
+        var saveBtn = new System.Windows.Controls.Button { Content = isFa ? "ثبت تغییرات" : "Update", Style = (Style)FindResource("GoldPrimaryButton") };
+        saveBtn.Click += async (_, _) =>
+        {
+            if (string.IsNullOrEmpty(curPw.Password))
+            {
+                errTb.Text = isFa ? "رمز عبور فعلی را وارد کنید" : "Enter current password";
+                errTb.Visibility = Visibility.Visible;
+                return;
+            }
+            saveBtn.IsEnabled = false;
+            errTb.Visibility = Visibility.Collapsed;
+            try
+            {
+                var devId = string.IsNullOrWhiteSpace(_vault.BoundDeviceId) ? _settings.DeviceId : _vault.BoundDeviceId;
+                string updated = await _apiClient.UpdateAccountCredentialsAsync(_vault.SessionToken, devId, curPw.Password, newU.Text.Trim(), newPw.Password);
+                if (_vault.Account != null) _vault.Account.AppUsername = updated;
+                _storage.SaveVault(_vault);
+                UpdateAccountQuotaUi();
+                ShowToast(isFa ? "اطلاعات حساب کاربری بروزرسانی شد ✓" : "Account updated ✓");
+                w.Close();
+            }
+            catch (Exception ex)
+            {
+                errTb.Text = ex.Message;
+                errTb.Visibility = Visibility.Visible;
+            }
+            finally { saveBtn.IsEnabled = true; }
+        };
+        btnRow.Children.Add(cancelBtn);
+        btnRow.Children.Add(saveBtn);
+        sp.Children.Add(btnRow);
+        root.Child = sp;
+        w.Content = root;
+        w.ShowDialog();
     }
 
     private async void SelectWarpOff_Click(object sender, MouseButtonEventArgs e) => await SetWarpModeAsync(WarpRoutingMode.Off);
