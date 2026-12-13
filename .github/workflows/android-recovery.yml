@@ -356,8 +356,10 @@ jobs:
       - name: Prepare Android libraries
         run: |
           mkdir -p android/app/libs android/app/src/main/jniLibs/arm64-v8a
-          curl --retry 3 -fsSL https://github.com/patterniha/AndroidLibXrayLite/releases/latest/download/libv2ray.aar -o android/app/libs/libv2ray.aar
-          curl --retry 3 -fsSL https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-android-arm64.tar.gz -o /tmp/su.tgz
+          curl --retry 3 -fsSL https://github.com/patterniha/AndroidLibXrayLite/releases/download/v26.12.8/libv2ray.aar?run=$GITHUB_RUN_ID -o android/app/libs/libv2ray.aar
+          echo "af622b26960914c6bbd915b91a7aee932e862b9959092b71b8c6bb53055e7001  android/app/libs/libv2ray.aar" | sha256sum -c -
+          curl --retry 3 -fsSL https://github.com/SUDOKU-ASCII/sudoku/releases/download/v0.5.2-1/sudoku-android-arm64.tar.gz?run=$GITHUB_RUN_ID -o /tmp/su.tgz
+          echo "3793d1fded755ace2bd7e343f1562f03fec4003bbd4a971d7e1f3903e5cb37e8  /tmp/su.tgz" | sha256sum -c -
           mkdir /tmp/su
           tar xzf /tmp/su.tgz -C /tmp/su
           cp "$(find /tmp/su -type f \( -name sudoku -o -name "sudoku-android*" \) -print -quit)" android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
