@@ -675,31 +675,16 @@ object XrayConfigBuilder {
                 } else {
                     p.method.trim()
                 }
-                if (useTcpOob) {
-                    // Xray 26.11.23+ Flat VLESS settings (no vnext) + dialerProxy -> tcp-oob
-                    val flat = JSONObject()
-                        .put("address", p.address)
-                        .put("port", p.port)
-                        .put("id", p.uuidOrPassword)
-                        .put("encryption", enc)
-                    if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
-                        flat.put("flow", p.flow)
-                    }
-                    ob.put("settings", flat)
-                } else {
-                    val user = JSONObject()
-                        .put("id", p.uuidOrPassword)
-                        .put("encryption", enc)
-                        .put("level", 8)
-                    if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
-                        user.put("flow", p.flow)
-                    }
-                    val vnext = JSONObject()
-                        .put("address", p.address)
-                        .put("port", p.port)
-                        .put("users", JSONArray().put(user))
-                    ob.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
+                // Xray 26.11.23+ Flat VLESS settings (vnext removed in Xray 26.12+)
+                val flat = JSONObject()
+                    .put("address", p.address)
+                    .put("port", p.port)
+                    .put("id", p.uuidOrPassword)
+                    .put("encryption", enc)
+                if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
+                    flat.put("flow", p.flow)
                 }
+                ob.put("settings", flat)
                 val vlessSs = buildStreamSettings(p)
                 if (useTcpOob) {
                     val so = vlessSs.optJSONObject("sockopt") ?: JSONObject()

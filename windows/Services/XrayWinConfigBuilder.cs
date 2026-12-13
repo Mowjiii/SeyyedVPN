@@ -554,43 +554,18 @@ public static class XrayWinConfigBuilder
                     ? "none"
                     : p.Method.Trim();
 
-                if (useTcpOob)
+                // Xray 26.11.23+ Flat VLESS settings (vnext removed in Xray 26.12+)
+                var flatSettings = new JsonObject
                 {
-                    // Xray 26.11.23+ Flat VLESS settings (no vnext) + dialerProxy -> tcp-oob
-                    var flatSettings = new JsonObject
-                    {
-                        ["address"] = p.Address,
-                        ["port"] = p.Port,
-                        ["id"] = p.UuidOrPassword,
-                        ["encryption"] = enc
-                    };
-                    if (!string.IsNullOrWhiteSpace(p.Flow) && p.Network == "tcp" && p.Security is "tls" or "reality")
-                        flatSettings["flow"] = p.Flow;
-                    ob["settings"] = flatSettings;
-                }
-                else
-                {
-                    var user = new JsonObject
-                    {
-                        ["id"] = p.UuidOrPassword,
-                        ["encryption"] = enc
-                    };
-                    if (!string.IsNullOrWhiteSpace(p.Flow) && p.Network == "tcp" && p.Security is "tls" or "reality")
-                        user["flow"] = p.Flow;
+                    ["address"] = p.Address,
+                    ["port"] = p.Port,
+                    ["id"] = p.UuidOrPassword,
+                    ["encryption"] = enc
+                };
+                if (!string.IsNullOrWhiteSpace(p.Flow) && p.Network == "tcp" && p.Security is "tls" or "reality")
+                    flatSettings["flow"] = p.Flow;
+                ob["settings"] = flatSettings;
 
-                    ob["settings"] = new JsonObject
-                    {
-                        ["vnext"] = new JsonArray
-                        {
-                            new JsonObject
-                            {
-                                ["address"] = p.Address,
-                                ["port"] = p.Port,
-                                ["users"] = new JsonArray { user }
-                            }
-                        }
-                    };
-                }
                 var vlessSs = BuildStreamSettings(p);
                 if (useTcpOob)
                 {
