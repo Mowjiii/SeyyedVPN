@@ -7606,16 +7606,119 @@ public partial class MainWindow : Window
     private void BackFromUsageAnalytics_Click(object sender, RoutedEventArgs e) =>
         NavigateToTabAnimated("Home");
 
+    private bool ShowDarkConfirmDialog(string title, string message, string confirmText, string cancelText, bool isDanger = true)
+    {
+        bool fa = _settings.Language == "fa";
+        bool confirmed = false;
+        var dlg = new Window
+        {
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            WindowStyle = WindowStyle.None,
+            AllowsTransparency = true,
+            Background = Brushes.Transparent,
+            ResizeMode = ResizeMode.NoResize,
+            Width = 370,
+            SizeToContent = SizeToContent.Height,
+            ShowInTaskbar = false,
+            FontFamily = (System.Windows.Media.FontFamily)FindResource("VazirFont")
+        };
+
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(22),
+            Background = BrushHex("#F50C1022"),
+            BorderBrush = BrushHex(isDanger ? "#66EF4444" : "#558B5CF6"),
+            BorderThickness = new Thickness(1.2),
+            Padding = new Thickness(20, 18, 20, 18),
+            Margin = new Thickness(10),
+            FlowDirection = fa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight
+        };
+
+        var root = new StackPanel();
+        var header = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        header.Children.Add(new Border
+        {
+            Width = 32, Height = 32, CornerRadius = new CornerRadius(10),
+            Background = BrushHex(isDanger ? "#2AEF4444" : "#2A8B5CF6"),
+            Margin = new Thickness(0, 0, 10, 0),
+            Child = new TextBlock
+            {
+                Text = isDanger ? "⚠" : "?",
+                Foreground = BrushHex(isDanger ? "#FCA5A5" : "#C4B5FD"),
+                FontSize = 15, FontWeight = FontWeights.Bold,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            }
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = title,
+            Foreground = BrushHex("#F8FAFC"),
+            FontSize = 14.5, FontWeight = FontWeights.Bold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        root.Children.Add(header);
+
+        root.Children.Add(new TextBlock
+        {
+            Text = message,
+            Foreground = BrushHex("#CBD5E1"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 20,
+            Margin = new Thickness(0, 0, 0, 18)
+        });
+
+        var btnGrid = new Grid();
+        btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
+        btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+        btnGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.9, GridUnitType.Star) });
+
+        var okBtn = new Button
+        {
+            Content = confirmText,
+            Style = (Style)FindResource("FlatActionButton"),
+            Background = BrushHex(isDanger ? "#DC2626" : "#7C3AED"),
+            BorderBrush = BrushHex(isDanger ? "#F87171" : "#A855F7"),
+            Foreground = Brushes.White,
+            FontWeight = FontWeights.Bold,
+            Padding = new Thickness(12, 9, 12, 9)
+        };
+        okBtn.Click += (_, _) => { confirmed = true; dlg.Close(); };
+        Grid.SetColumn(okBtn, 0);
+
+        var cancelBtn = new Button
+        {
+            Content = cancelText,
+            Style = (Style)FindResource("FlatActionButton"),
+            Background = BrushHex("#1B223C"),
+            BorderBrush = BrushHex("#3394A3B8"),
+            Foreground = BrushHex("#CBD5E1"),
+            FontWeight = FontWeights.SemiBold,
+            Padding = new Thickness(12, 9, 12, 9)
+        };
+        cancelBtn.Click += (_, _) => dlg.Close();
+        Grid.SetColumn(cancelBtn, 2);
+
+        btnGrid.Children.Add(okBtn);
+        btnGrid.Children.Add(cancelBtn);
+        root.Children.Add(btnGrid);
+        card.Child = root;
+        dlg.Content = card;
+        dlg.ShowDialog();
+        return confirmed;
+    }
+
     private void ResetUsageStats_Click(object sender, RoutedEventArgs e)
     {
         bool fa = _settings.Language == "fa";
-        var ans = MessageBox.Show(
-            this,
-            fa ? "آیا مطمئن هستید که تمام تاریخچه و نمودارهای مصرف ثبت‌شده در برنامه صفر شود؟" : "Reset all locally recorded traffic and per-link usage history?",
+        bool ok = ShowDarkConfirmDialog(
             fa ? "بازنشانی آمار مصرف" : "Reset Usage Analytics",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-        if (ans == MessageBoxResult.Yes)
+            fa ? "آیا مطمئن هستید که تمام تاریخچه و نمودارهای مصرف ثبت‌شده در برنامه صفر شود؟" : "Reset all locally recorded traffic and per-link usage history?",
+            fa ? "بله، صفر شود" : "Yes, Reset",
+            fa ? "انصراف" : "Cancel",
+            isDanger: false);
+        if (ok)
         {
             _usageService.ResetAll();
             RefreshUsageAnalyticsUi();
@@ -8521,16 +8624,16 @@ public partial class MainWindow : Window
 
         string usedStr = FormatSmartQuota(vm.Raw.UsedBytes);
         string freeReturnStr = FormatSmartQuota(Math.Max(0, vm.Raw.QuotaBytes - vm.Raw.UsedBytes));
-        var ans = MessageBox.Show(
-            this,
+        bool ok = ShowDarkConfirmDialog(
+            fa ? "حذف کاربر زیرمجموعه" : "Delete Sub-User",
             fa
                 ? $"آیا از حذف کاربر زیرمجموعه «{vm.Raw.Username}» اطمینان دارید؟\n\n• حجم مصرف‌شده ({usedStr}) از اشتراک کل شما کسر باقی می‌ماند.\n• حجم مصرف‌نشده ({freeReturnStr}) به سهم شخصی شما بازگردانده می‌شود و اتصال او فوراً قطع می‌گردد."
                 : $"Delete sub-user '{vm.Raw.Username}'?\n\n• Already consumed traffic ({usedStr}) stays deducted from your plan.\n• Unused allocated quota ({freeReturnStr}) returns to your personal balance and their VPN disconnects immediately.",
-            fa ? "حذف کاربر زیرمجموعه" : "Delete Sub-User",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
+            fa ? "بله، حذف شود" : "Delete",
+            fa ? "انصراف" : "Cancel",
+            isDanger: true);
 
-        if (ans != MessageBoxResult.Yes) return;
+        if (!ok) return;
 
         _subUsersActionBusy = true;
         try

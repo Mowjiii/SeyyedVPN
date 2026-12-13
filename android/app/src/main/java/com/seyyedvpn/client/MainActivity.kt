@@ -11556,17 +11556,71 @@ class MainActivity : Activity() {
         val usedStr = formatSmartQuota(su.usedBytes)
         val freeReturnStr = formatSmartQuota((su.quotaBytes - su.usedBytes).coerceAtLeast(0L))
 
-        @Suppress("DEPRECATION")
-        AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle(if (isFa) "حذف کاربر زیرمجموعه" else "Delete Sub-User")
-            .setMessage(
-                if (isFa) {
-                    "آیا از حذف کاربر زیرمجموعه «${su.username}» اطمینان دارید؟\n\n• حجم مصرف‌شده ($usedStr) از اشتراک کل شما کسر باقی می‌ماند.\n• حجم مصرف‌نشده ($freeReturnStr) به سهم شخصی شما بازگردانده می‌شود و اتصال او فوراً قطع می‌گردد."
-                } else {
-                    "Delete sub-user '${su.username}'?\n\n• Already consumed traffic ($usedStr) stays deducted from your plan.\n• Unused allocated quota ($freeReturnStr) returns to your personal balance and their VPN disconnects immediately."
-                }
-            )
-            .setPositiveButton(if (isFa) "🗑 بله، حذف شود" else "🗑 Delete") { _, _ ->
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox("#F50C1022", "#66EF4444", 22f)
+            setPadding(dp(20f), dp(18f), dp(20f), dp(18f))
+        }
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10f) }
+        }
+        val warnIcon = TextView(this).apply {
+            text = "⚠"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#FCA5A5"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            background = makeRoundedBox("#2AEF4444", "#55EF4444", 10f)
+            layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f)).apply {
+                if (isFa) leftMargin = dp(10f) else rightMargin = dp(10f)
+            }
+        }
+        val titleTv = TextView(this).apply {
+            text = if (isFa) "حذف کاربر زیرمجموعه" else "Delete Sub-User"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        }
+        hdr.addView(warnIcon); hdr.addView(titleTv)
+        card.addView(hdr)
+
+        val msgTv = TextView(this).apply {
+            text = if (isFa) {
+                "آیا از حذف کاربر زیرمجموعه «${su.username}» اطمینان دارید؟\n\n• حجم مصرف‌شده ($usedStr) از اشتراک کل شما کسر باقی می‌ماند.\n• حجم مصرف‌نشده ($freeReturnStr) به سهم شخصی شما بازگردانده می‌شود و اتصال او فوراً قطع می‌گردد."
+            } else {
+                "Delete sub-user '${su.username}'?\n\n• Already consumed traffic ($usedStr) stays deducted from your plan.\n• Unused allocated quota ($freeReturnStr) returns to your personal balance and their VPN disconnects immediately."
+            }
+            typeface = AppFonts.regular(this@MainActivity)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.3f)
+            setLineSpacing(dpF(3f), 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(16f) }
+        }
+        card.addView(msgTv)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val delBtn = TextView(this).apply {
+            text = if (isFa) "🗑 بله، حذف شود" else "🗑 Delete"
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
+            background = makeRoundedBox("#DC2626", "#F87171", 13f)
+            setPadding(0, dp(10f), 0, dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f).apply {
+                if (isFa) leftMargin = dp(8f) else rightMargin = dp(8f)
+            }
+            setOnClickListener {
+                dlg.dismiss()
                 subUsersActionBusy = true
                 uiScope.launch {
                     try {
@@ -11583,8 +11637,24 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            .setNegativeButton(if (isFa) "انصراف" else "Cancel", null)
-            .show()
+        }
+        val cancelBtn = TextView(this).apply {
+            text = if (isFa) "انصراف" else "Cancel"
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
+            background = makeRoundedBox("#1B223C", "#3394A3B8", 13f)
+            setPadding(0, dp(10f), 0, dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
+            setOnClickListener { dlg.dismiss() }
+        }
+        btnRow.addView(delBtn); btnRow.addView(cancelBtn)
+        card.addView(btnRow)
+        dlg.setContentView(card)
+        dlg.window?.setLayout((resources.displayMetrics.widthPixels * 0.90f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dlg.show()
+        animateDialogCardEntrance(card)
     }
 
     // ==================== LIVE TUN PROCESS / APP ROUTING & USAGE STUDIO ====================
