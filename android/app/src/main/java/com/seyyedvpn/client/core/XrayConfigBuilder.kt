@@ -40,15 +40,70 @@ object XrayConfigBuilder {
     @Volatile
     var lastDetectedIspKey: String = ""
 
-    fun shouldEnableTcpOob(settings: AppSettings): Boolean {
+    fun resolveAntiDpiProfile(settings: AppSettings): String {
         return when (settings.oobDpiMode.trim().lowercase()) {
-            "on" -> true
-            "off" -> false
+            "on" -> "oob"
+            "off" -> "none"
             else -> {
                 val isp = (lastDetectedIspKey.ifBlank { BackendApi.latestDetectedIspId }).trim().lowercase()
-                isp.contains("mci") || isp.contains("hamrah") || isp.contains("pishgaman")
+                when {
+                    isp.contains("mci") || isp.contains("hamrah") || isp.contains("pishgaman") -> "oob"
+                    isp.contains("irancell") || isp.contains("mtn") || isp.contains("tci") || isp.contains("mokhaberat") -> "fragA"
+                    else -> "none"
+                }
             }
         }
+    }
+
+    fun shouldEnableTcpOob(settings: AppSettings): Boolean = resolveAntiDpiProfile(settings) != "none"
+
+    private fun buildTcpFragAOutbound(): JSONObject {
+        val mergeObj = JSONObject()
+            .put("type", "merge")
+            .put(
+                "settings",
+                JSONObject()
+                    .put("times", 100)
+                    .put("delayMs", 30)
+                    .put("maxBytes", 16384)
+            )
+        val frag1 = JSONObject()
+            .put("type", "fragment")
+            .put(
+                "settings",
+                JSONObject()
+                    .put("packets", "tlshello")
+                    .put("lengths", JSONArray().put("6").put("32").put("1"))
+                    .put("delays", JSONArray().put("0"))
+                    .put("maxSplit", "0")
+            )
+        val frag2 = JSONObject()
+            .put("type", "fragment")
+            .put(
+                "settings",
+                JSONObject()
+                    .put("packets", "1-1")
+                    .put("lengths", JSONArray().put("48").put("1"))
+                    .put("delays", JSONArray().put("1"))
+                    .put("maxSplit", "11")
+            )
+        val happyEyeballs = JSONObject()
+            .put("tryDelayMs", 300)
+            .put("prioritizeIPv6", true)
+            .put("interleave", 4)
+            .put("assuranceFirstInterleave", true)
+            .put("maxConcurrentTry", 32)
+        val sockopt = JSONObject()
+            .put("tcpUserTimeout", 4000)
+            .put("domainStrategy", "ForceIP")
+            .put("happyEyeballs", happyEyeballs)
+        val ss = JSONObject()
+            .put("finalmask", JSONObject().put("tcp", JSONArray().put(mergeObj).put(frag1).put(frag2)))
+            .put("sockopt", sockopt)
+        return JSONObject()
+            .put("tag", "tcp-fragment-tls")
+            .put("protocol", "direct")
+            .put("streamSettings", ss)
     }
 
     private fun buildTcpOobOutbound(): JSONObject {
@@ -266,18 +321,25 @@ object XrayConfigBuilder {
 
         // Outbounds
         val outbounds = JSONArray()
-        val useTcpOob = shouldEnableTcpOob(settings) && profile.protocol.equals("vless", ignoreCase = true)
+        val antiDpi = if (profile.protocol.equals("vless", ignoreCase = true)) resolveAntiDpiProfile(settings) else "none"
+        val dialerTag = when (antiDpi) {
+            "fragA" -> "tcp-fragment-tls"
+            "oob" -> "tcp-oob"
+            else -> null
+        }
         if (enableWarp && settings.warpMode == 2) {
             // Full WARP Chain: default unmatched traffic exits via warp-out -> dialerProxy: proxy
             outbounds.put(buildWarpOutbound(warpAccount!!, dialerTag = "proxy", overrideWarpHost = overrideWarpHost, overrideWarpPort = overrideWarpPort))
-            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr, useTcpOob = useTcpOob))
+            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr, useTcpOob = dialerTag != null, antiDpiDialerTag = dialerTag))
         } else {
-            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr, useTcpOob = useTcpOob))
+            outbounds.put(buildProxyOutbound(profile, tag = "proxy", useInternalDns = isDomainProfileAddr, useTcpOob = dialerTag != null, antiDpiDialerTag = dialerTag))
             if (enableWarp) {
                 outbounds.put(buildWarpOutbound(warpAccount!!, dialerTag = "proxy", overrideWarpHost = overrideWarpHost, overrideWarpPort = overrideWarpPort))
             }
         }
-        if (useTcpOob) {
+        if (dialerTag == "tcp-fragment-tls") {
+            outbounds.put(buildTcpFragAOutbound())
+        } else if (dialerTag == "tcp-oob") {
             outbounds.put(buildTcpOobOutbound())
         }
         outbounds.put(
@@ -654,7 +716,8 @@ object XrayConfigBuilder {
         p: ServerProfile,
         tag: String = "proxy",
         useInternalDns: Boolean = false,
-        useTcpOob: Boolean = false
+        useTcpOob: Boolean = false,
+        antiDpiDialerTag: String? = null
     ): JSONObject {
         val ob = JSONObject()
             .put("tag", tag)
@@ -688,9 +751,9 @@ object XrayConfigBuilder {
                     .put("users", JSONArray().put(user))
                 ob.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
                 val vlessSs = buildStreamSettings(p)
-                if (useTcpOob) {
+                if (useTcpOob || !antiDpiDialerTag.isNullOrBlank()) {
                     val so = vlessSs.optJSONObject("sockopt") ?: JSONObject()
-                    so.put("dialerProxy", "tcp-oob")
+                    so.put("dialerProxy", antiDpiDialerTag?.takeIf { it.isNotBlank() } ?: "tcp-oob")
                     vlessSs.put("sockopt", so)
                 }
                 ob.put("streamSettings", vlessSs)

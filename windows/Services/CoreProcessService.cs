@@ -426,9 +426,9 @@ public partial class CoreProcessService : IDisposable
             if (xrayBridgePort == settings.ClashApiPort)
                 xrayBridgePort = FindFreeLocalPort(16200, exclude: settings.ClashApiPort);
 
-            bool useTcpOob = XrayWinConfigBuilder.ShouldEnableTcpOob(settings);
-            if (useTcpOob && profile.Protocol.Equals("vless", StringComparison.OrdinalIgnoreCase))
-                EmitLog("[OOB-DPI] TCP OOB + Fragment (finalmask) enabled for MCI/Pishgaman firewall bypass.");
+            string antiDpi = XrayWinConfigBuilder.ResolveAntiDpiProfile(settings);
+            if (antiDpi != "none" && profile.Protocol.Equals("vless", StringComparison.OrdinalIgnoreCase))
+                EmitLog($"[ANTI-DPI] Smart Shield '{antiDpi}' enabled for detected ISP.");
 
             string xrayJson = XrayWinConfigBuilder.BuildSingleBridgeConfig(
                 profile,
@@ -436,7 +436,8 @@ public partial class CoreProcessService : IDisposable
                 socksWithUdp: true,
                 outboundInterfaceName: settings.Mode == ConnectionMode.Tun ? physNic : null,
                 preResolvedServerIp: preResolvedIp,
-                enableTcpOob: useTcpOob);
+                enableTcpOob: antiDpi != "none",
+                antiDpiProfile: antiDpi);
             ephemeralXrayCfg = Path.Combine(Path.GetTempPath(), $"~svpn_xr_{Guid.NewGuid():N}.json");
             await File.WriteAllTextAsync(ephemeralXrayCfg, xrayJson, Utf8NoBom, ct);
         }

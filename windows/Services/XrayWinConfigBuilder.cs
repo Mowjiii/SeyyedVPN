@@ -57,14 +57,89 @@ public static class XrayWinConfigBuilder
 
     public static string LastDetectedIspKey { get; set; } = "";
 
-    public static bool ShouldEnableTcpOob(AppSettings settings)
+    /// <summary>
+    /// Returns "oob" (MCI/Pishgaman or forced "on"), "fragA" (Irancell/TCI), or "none" ("off" or other ISPs).
+    /// </summary>
+    public static string ResolveAntiDpiProfile(AppSettings settings)
     {
         string mode = (settings.OobDpiMode ?? "auto").Trim().ToLowerInvariant();
-        if (mode == "on") return true;
-        if (mode == "off") return false;
-        // "auto": enable automatically on MCI (Hamrah-e Aval) & Pishgaman firewalls
+        if (mode == "on") return "oob";
+        if (mode == "off") return "none";
         string isp = (LastDetectedIspKey ?? "").Trim().ToLowerInvariant();
-        return isp.Contains("mci") || isp.Contains("hamrah") || isp.Contains("pishgaman");
+        if (isp.Contains("mci") || isp.Contains("hamrah") || isp.Contains("pishgaman"))
+            return "oob";
+        if (isp.Contains("irancell") || isp.Contains("mtn") || isp.Contains("tci") || isp.Contains("mokhaberat"))
+            return "fragA";
+        return "none";
+    }
+
+    public static bool ShouldEnableTcpOob(AppSettings settings) => ResolveAntiDpiProfile(settings) != "none";
+
+    private static JsonObject BuildTcpFragAOutbound(string? outboundInterfaceName = null)
+    {
+        var sockopt = new JsonObject
+        {
+            ["tcpUserTimeout"] = 4000,
+            ["domainStrategy"] = "ForceIP",
+            ["happyEyeballs"] = new JsonObject
+            {
+                ["tryDelayMs"] = 300,
+                ["prioritizeIPv6"] = true,
+                ["interleave"] = 4,
+                ["assuranceFirstInterleave"] = true,
+                ["maxConcurrentTry"] = 32
+            }
+        };
+        if (!string.IsNullOrWhiteSpace(outboundInterfaceName))
+            sockopt["interface"] = outboundInterfaceName;
+
+        return new JsonObject
+        {
+            ["tag"] = "tcp-fragment-tls",
+            ["protocol"] = "direct",
+            ["streamSettings"] = new JsonObject
+            {
+                ["finalmask"] = new JsonObject
+                {
+                    ["tcp"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["type"] = "merge",
+                            ["settings"] = new JsonObject
+                            {
+                                ["times"] = 100,
+                                ["delayMs"] = 30,
+                                ["maxBytes"] = 16384
+                            }
+                        },
+                        new JsonObject
+                        {
+                            ["type"] = "fragment",
+                            ["settings"] = new JsonObject
+                            {
+                                ["packets"] = "tlshello",
+                                ["lengths"] = new JsonArray("6", "32", "1"),
+                                ["delays"] = new JsonArray("0"),
+                                ["maxSplit"] = "0"
+                            }
+                        },
+                        new JsonObject
+                        {
+                            ["type"] = "fragment",
+                            ["settings"] = new JsonObject
+                            {
+                                ["packets"] = "1-1",
+                                ["lengths"] = new JsonArray("48", "1"),
+                                ["delays"] = new JsonArray("1"),
+                                ["maxSplit"] = "11"
+                            }
+                        }
+                    }
+                },
+                ["sockopt"] = sockopt
+            }
+        };
     }
 
     private static JsonObject BuildTcpOobOutbound(string? outboundInterfaceName = null)
@@ -130,7 +205,8 @@ public static class XrayWinConfigBuilder
         bool socksWithUdp = true,
         string? outboundInterfaceName = null,
         string? preResolvedServerIp = null,
-        bool enableTcpOob = false)
+        bool enableTcpOob = false,
+        string antiDpiProfile = "none")
     {
         var inbound = new JsonObject
         {
@@ -158,8 +234,10 @@ public static class XrayWinConfigBuilder
         string cleanAddr = (p.Address ?? "").Trim().Trim('[', ']');
         bool isDomainAddr = !string.IsNullOrWhiteSpace(cleanAddr) && !System.Net.IPAddress.TryParse(cleanAddr, out _);
 
-        bool useOob = enableTcpOob && (p.Protocol ?? "").Trim().Equals("vless", StringComparison.OrdinalIgnoreCase);
-        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr, useTcpOob: useOob);
+        string effectiveProfile = antiDpiProfile != "none" ? antiDpiProfile : (enableTcpOob ? "oob" : "none");
+        bool isVless = (p.Protocol ?? "").Trim().Equals("vless", StringComparison.OrdinalIgnoreCase);
+        string? dialerTag = isVless ? (effectiveProfile == "fragA" ? "tcp-fragment-tls" : (effectiveProfile == "oob" ? "tcp-oob" : null)) : null;
+        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr, useTcpOob: dialerTag != null, antiDpiDialerTag: dialerTag);
         var directOb = new JsonObject
         {
             ["protocol"] = "freedom",
@@ -174,10 +252,10 @@ public static class XrayWinConfigBuilder
         }
 
         var outboundsArr = new JsonArray { proxyOb };
-        if (useOob)
-        {
+        if (dialerTag == "tcp-fragment-tls")
+            outboundsArr.Add(BuildTcpFragAOutbound(outboundInterfaceName));
+        else if (dialerTag == "tcp-oob")
             outboundsArr.Add(BuildTcpOobOutbound(outboundInterfaceName));
-        }
         outboundsArr.Add(directOb);
 
         var singleDnsServers = new JsonArray("tcp://8.8.8.8", "tcp://1.1.1.1");
@@ -255,7 +333,8 @@ public static class XrayWinConfigBuilder
         string? overrideWarpHost = null,
         int overrideWarpPort = 0,
         bool warpInboundAsMixedHttp = false,
-        bool enableTcpOob = false)
+        bool enableTcpOob = false,
+        string antiDpiProfile = "none")
     {
         string cleanAddr = (p.Address ?? "").Trim().Trim('[', ']');
         bool isDomainAddr = !string.IsNullOrWhiteSpace(cleanAddr) && !System.Net.IPAddress.TryParse(cleanAddr, out _);
@@ -317,8 +396,10 @@ public static class XrayWinConfigBuilder
             }
         };
 
-        bool useOob = enableTcpOob && (p.Protocol ?? "").Trim().Equals("vless", StringComparison.OrdinalIgnoreCase);
-        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr, useTcpOob: useOob);
+        string effectiveProfile = antiDpiProfile != "none" ? antiDpiProfile : (enableTcpOob ? "oob" : "none");
+        bool isVless = (p.Protocol ?? "").Trim().Equals("vless", StringComparison.OrdinalIgnoreCase);
+        string? dialerTag = isVless ? (effectiveProfile == "fragA" ? "tcp-fragment-tls" : (effectiveProfile == "oob" ? "tcp-oob" : null)) : null;
+        var proxyOb = BuildOutbound(p, "proxy", outboundInterfaceName, useResolvedIpStrategy: isDomainAddr, useTcpOob: dialerTag != null, antiDpiDialerTag: dialerTag);
         var directOb = new JsonObject
         {
             ["protocol"] = "freedom",
@@ -333,10 +414,10 @@ public static class XrayWinConfigBuilder
         }
 
         var outboundsArr = new JsonArray { proxyOb };
-        if (useOob)
-        {
+        if (dialerTag == "tcp-fragment-tls")
+            outboundsArr.Add(BuildTcpFragAOutbound(outboundInterfaceName));
+        else if (dialerTag == "tcp-oob")
             outboundsArr.Add(BuildTcpOobOutbound(outboundInterfaceName));
-        }
         outboundsArr.Add(directOb);
 
         var inbounds = new JsonArray();
@@ -537,7 +618,8 @@ public static class XrayWinConfigBuilder
         string tag,
         string? outboundInterfaceName = null,
         bool useResolvedIpStrategy = false,
-        bool useTcpOob = false)
+        bool useTcpOob = false,
+        string? antiDpiDialerTag = null)
     {
         string proto = (p.Protocol ?? "vless").Trim().ToLowerInvariant();
         var ob = new JsonObject
@@ -576,10 +658,10 @@ public static class XrayWinConfigBuilder
                 };
 
                 var vlessSs = BuildStreamSettings(p);
-                if (useTcpOob)
+                if (useTcpOob || !string.IsNullOrWhiteSpace(antiDpiDialerTag))
                 {
                     var so = vlessSs["sockopt"] as JsonObject ?? new JsonObject();
-                    so["dialerProxy"] = "tcp-oob";
+                    so["dialerProxy"] = string.IsNullOrWhiteSpace(antiDpiDialerTag) ? "tcp-oob" : antiDpiDialerTag;
                     vlessSs["sockopt"] = so;
                 }
                 ob["streamSettings"] = vlessSs;
