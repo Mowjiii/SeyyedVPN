@@ -195,7 +195,7 @@ public partial class CoreProcessService : IDisposable
             if (!dlOk) return (false, dlErr);
         }
 
-        statusCallback?.Invoke("STARTING TUNNEL...");
+        statusCallback?.Invoke(settings.Language == "fa" ? "در حال راه‌اندازی تونل..." : "STARTING TUNNEL...");
 
         // Auto-avoid port conflict if another client (e.g. v2rayN on 10808) is already listening
         if (!IsLocalPortAvailable(settings.MixedPort))

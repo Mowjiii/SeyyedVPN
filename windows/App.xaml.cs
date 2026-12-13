@@ -17,6 +17,11 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // Global WPF UI crash shield: prevent transient async/cancellation exceptions from terminating the app
+        DispatcherUnhandledException += (_, args) =>
+        {
+            args.Handled = true;
+        };
         LaunchArgs = e.Args;
 
         if (e.Args.Any(a => a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)))

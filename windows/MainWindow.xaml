@@ -101,9 +101,6 @@
                                 </Button>
 
                                 <Border Width="31" Height="31" CornerRadius="8" FlowDirection="LeftToRight" BorderBrush="#88A855F7" BorderThickness="1.2" Margin="0,0,8,0">
-                                    <Border.Effect>
-                                        <DropShadowEffect Color="#8B5CF6" BlurRadius="10" ShadowDepth="0" Opacity="0.65"/>
-                                    </Border.Effect>
                                     <Border.Background>
                                         <ImageBrush ImageSource="pack://application:,,,/Assets/logo_192.png" Stretch="UniformToFill"/>
                                     </Border.Background>
@@ -390,9 +387,6 @@
                                                             Background="{TemplateBinding Background}"
                                                             BorderBrush="{TemplateBinding BorderBrush}"
                                                             BorderThickness="2.4">
-                                                        <Border.Effect>
-                                                            <DropShadowEffect Color="#8B5CF6" BlurRadius="32" ShadowDepth="0" Opacity="0.62"/>
-                                                        </Border.Effect>
                                                         <Grid Width="38" Height="38">
                                                             <Path Data="M 10,9 A 14,14 0 1 0 28,9"
                                                                   Stroke="{TemplateBinding Foreground}"
