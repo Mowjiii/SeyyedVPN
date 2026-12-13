@@ -71,8 +71,17 @@ public static class XrayWinConfigBuilder
     {
         var sockopt = new JsonObject
         {
-            ["tcpNoDelay"] = true,
-            ["domainStrategy"] = "UseIP"
+            ["dialMode"] = "oob.0,0",
+            ["tcpUserTimeout"] = 4000,
+            ["domainStrategy"] = "ForceIP",
+            ["happyEyeballs"] = new JsonObject
+            {
+                ["tryDelayMs"] = 300,
+                ["prioritizeIPv6"] = true,
+                ["interleave"] = 4,
+                ["assuranceFirstInterleave"] = true,
+                ["maxConcurrentTry"] = 32
+            }
         };
         if (!string.IsNullOrWhiteSpace(outboundInterfaceName))
             sockopt["interface"] = outboundInterfaceName;
@@ -80,19 +89,36 @@ public static class XrayWinConfigBuilder
         return new JsonObject
         {
             ["tag"] = "tcp-oob",
-            ["protocol"] = "freedom",
-            ["settings"] = new JsonObject
-            {
-                ["domainStrategy"] = "UseIP",
-                ["fragment"] = new JsonObject
-                {
-                    ["packets"] = "tlshello",
-                    ["length"] = "10-50",
-                    ["interval"] = "10-30"
-                }
-            },
+            ["protocol"] = "direct",
             ["streamSettings"] = new JsonObject
             {
+                ["finalmask"] = new JsonObject
+                {
+                    ["tcp"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["type"] = "merge",
+                            ["settings"] = new JsonObject
+                            {
+                                ["times"] = 100,
+                                ["delayMs"] = 30,
+                                ["maxBytes"] = 16384
+                            }
+                        },
+                        new JsonObject
+                        {
+                            ["type"] = "fragment",
+                            ["settings"] = new JsonObject
+                            {
+                                ["packets"] = "1-1",
+                                ["lengths"] = new JsonArray("43"),
+                                ["delays"] = new JsonArray("30"),
+                                ["maxSplit"] = "2"
+                            }
+                        }
+                    }
+                },
                 ["sockopt"] = sockopt
             }
         };
