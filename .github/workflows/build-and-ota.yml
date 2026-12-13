@@ -380,9 +380,97 @@ jobs:
           name: android-binaries
           path: dist-android/*
 
+  build-macos:
+    name: Build macOS (.app & .dmg)
+    needs: prepare-version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Native SwiftUI macOS App & Package DMG
+        env:
+          VER_NAME: ${{ needs.prepare-version.outputs.version_name }}
+          VER_CODE: ${{ needs.prepare-version.outputs.version_code }}
+        run: |
+          set -e
+          cd macos
+          swift build -c release
+          BIN_PATH=$(swift build -c release --show-bin-path)/Seyyed
+          cd ..
+
+          APP_DIR="dist-macos/Seyyed.app"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources/core"
+          cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/Seyyed"
+          chmod +x "$APP_DIR/Contents/MacOS/Seyyed"
+
+          # Download patterniha/Xray-core v26.12.8 macOS arm64
+          XRAY_URL=$(curl -fsSL https://api.github.com/repos/patterniha/Xray-core/releases/latest | python3 -c "import sys,json; a=json.load(sys.stdin)['assets']; print([x['browser_download_url'] for x in a if x['name']=='Xray-macos-arm64-v8a.zip'][0])")
+          curl -fsSL "$XRAY_URL" -o /tmp/xray-mac.zip
+          unzip -o /tmp/xray-mac.zip -d /tmp/xray-mac
+          cp /tmp/xray-mac/xray "$APP_DIR/Contents/Resources/core/xray"
+          chmod +x "$APP_DIR/Contents/Resources/core/xray"
+
+          # Download SUDOKU macOS arm64 (best-effort)
+          SUDOKU_URL=$(curl -fsSL https://api.github.com/repos/SUDOKU-ASCII/sudoku/releases/latest | python3 -c "import sys,json; a=json.load(sys.stdin)['assets']; m=[x['browser_download_url'] for x in a if 'darwin-arm64' in x['name']]; print(m[0] if m else '')" || true)
+          if [ -n "$SUDOKU_URL" ]; then
+            curl -fsSL "$SUDOKU_URL" -o /tmp/sudoku-mac.zip
+            unzip -o /tmp/sudoku-mac.zip -d /tmp/sudoku-mac
+            SUDOKU_BIN=$(find /tmp/sudoku-mac -type f -name 'sudoku*' | head -n 1)
+            if [ -n "$SUDOKU_BIN" ]; then
+              cp "$SUDOKU_BIN" "$APP_DIR/Contents/Resources/core/sudoku"
+              chmod +x "$APP_DIR/Contents/Resources/core/sudoku"
+            fi
+          fi
+
+          # Generate macOS AppIcon.icns from 512x512 logo
+          mkdir -p /tmp/AppIcon.iconset
+          for sz in 16 32 64 128 256 512; do
+            sips -z $sz $sz windows/Assets/logo_512.png --out /tmp/AppIcon.iconset/icon_${sz}x${sz}.png >/dev/null
+          done
+          cp /tmp/AppIcon.iconset/icon_32x32.png /tmp/AppIcon.iconset/icon_16x16@2x.png
+          cp /tmp/AppIcon.iconset/icon_64x64.png /tmp/AppIcon.iconset/icon_32x32@2x.png
+          cp /tmp/AppIcon.iconset/icon_256x256.png /tmp/AppIcon.iconset/icon_128x128@2x.png
+          cp /tmp/AppIcon.iconset/icon_512x512.png /tmp/AppIcon.iconset/icon_256x256@2x.png
+          cp windows/Assets/logo_512.png /tmp/AppIcon.iconset/icon_512x512@2x.png
+          iconutil -c icns /tmp/AppIcon.iconset -o "$APP_DIR/Contents/Resources/AppIcon.icns"
+
+          cat > "$APP_DIR/Contents/Info.plist" << PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Seyyed</string>
+            <key>CFBundleDisplayName</key><string>Seyyed</string>
+            <key>CFBundleIdentifier</key><string>com.seyyedvpn.macos</string>
+            <key>CFBundleVersion</key><string>${VER_CODE}</string>
+            <key>CFBundleShortVersionString</key><string>${VER_NAME}</string>
+            <key>CFBundleExecutable</key><string>Seyyed</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+
+          # Ad-hoc sign so macOS Apple Silicon runs cleanly
+          codesign --force --deep --sign - "$APP_DIR"
+
+          # Create DMG installer with /Applications shortcut
+          mkdir -p /tmp/dmg-stage
+          cp -R "$APP_DIR" /tmp/dmg-stage/
+          ln -s /Applications /tmp/dmg-stage/Applications
+          hdiutil create -volname "Seyyed" -srcfolder /tmp/dmg-stage -ov -format UDZO "dist-macos/Seyyed-macOS-arm64-v${VER_NAME}-code${VER_CODE}.dmg"
+          rm -rf "$APP_DIR"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-binaries
+          path: dist-macos/*.dmg
+
   publish-release-and-ota:
     name: Publish GitHub Release & Push Direct OTA Update
-    needs: [prepare-version, build-windows, build-android]
+    needs: [prepare-version, build-windows, build-android, build-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Download Built Artifacts
