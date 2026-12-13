@@ -1,0 +1,196 @@
+name: Android 424 DNS ping device test
+on:
+  push:
+    branches: [test/ping-dns424]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4a9f76fd49657b28277cf3abf58bb357c880c83d
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Apply DNS ping fix
+        run: |
+          git apply --whitespace=nowarn - <<'PATCH'
+          diff --git a/android/app/src/main/java/com/seyyedvpn/client/core/InternetProviderLookup.kt b/android/app/src/main/java/com/seyyedvpn/client/core/InternetProviderLookup.kt
+          index ccf6c74..88740d5 100644
+          --- a/android/app/src/main/java/com/seyyedvpn/client/core/InternetProviderLookup.kt
+          +++ b/android/app/src/main/java/com/seyyedvpn/client/core/InternetProviderLookup.kt
+          @@ -44,6 +44,10 @@ internal class InternetProviderLookup(private val context: Context) {
+                   }.groupBy { it.first.size }
+               }
+           
+          +    fun physicalDnsServers(): List<String> = physicalNetwork()?.let { network ->
+          +        connectivity.getLinkProperties(network)?.dnsServers?.mapNotNull { it.hostAddress }
+          +    }.orEmpty()
+          +
+               @Suppress("DEPRECATION")
+               fun physicalNetwork(): Network? {
+                   val active = connectivity.activeNetwork
+          diff --git a/android/app/src/main/java/com/seyyedvpn/client/core/StorageAndNetwork.kt b/android/app/src/main/java/com/seyyedvpn/client/core/StorageAndNetwork.kt
+          index 729c5d8..64d842c 100644
+          --- a/android/app/src/main/java/com/seyyedvpn/client/core/StorageAndNetwork.kt
+          +++ b/android/app/src/main/java/com/seyyedvpn/client/core/StorageAndNetwork.kt
+          @@ -2249,6 +2249,8 @@ object NetworkTester {
+               }
+           
+               private fun physicalNetworkKey(): Long? = networkLookup?.physicalNetwork()?.networkHandle
+          +
+          +    private fun pingDnsServers(): List<String> = networkLookup?.physicalDnsServers().orEmpty()
+               private const val CF_DOWN_URL = "https://speed.cloudflare.com/__down?bytes=16000000"
+               private const val CF_UP_URL = "https://speed.cloudflare.com/__up"
+           
+          @@ -2315,7 +2317,7 @@ object NetworkTester {
+                           var startedBatch = false
+           
+                           try {
+          -                    val batchCfg = XrayConfigBuilder.buildBatchPingConfig(items)
+          +                    val batchCfg = XrayConfigBuilder.buildBatchPingConfig(items, pingDnsServers())
+                               ctrl.startLoop(batchCfg, 0)
+                               startedBatch = ctrl.isRunning && waitForLocalPort(items[0].second, 2500L)
+           
+          @@ -2401,7 +2403,7 @@ object NetworkTester {
+                       try {
+                           if (ctrl.isRunning) ctrl.stopLoop()
+                       } catch (_: Exception) {}
+          -            val cfg = XrayConfigBuilder.buildMinimalTestConfig(profile, httpPort = port)
+          +            val cfg = XrayConfigBuilder.buildMinimalTestConfig(profile, httpPort = port, dnsServers = pingDnsServers())
+                       ctrl.startLoop(cfg, 0)
+                       if (!ctrl.isRunning || !waitForLocalPort(port, 1000L)) return 0
+                       measureWarmTunnelHttp204(port, 5600)
+          @@ -2588,7 +2590,8 @@ object NetworkTester {
+                               proxyPort = tempHttp
+                               val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(
+                                   profile = profile,
+          -                        httpPort = tempHttp
+          +                        httpPort = tempHttp,
+          +                        dnsServers = pingDnsServers()
+                               )
+                               ctrl = getOrCreateSpeedController()
+                               try {
+          @@ -2979,7 +2982,7 @@ object NetworkTester {
+                           if (!useActiveHttpProxy) {
+                               val tempHttp = allocateFreePort()
+                               proxyPort = tempHttp
+          -                    val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(profile = profile, httpPort = tempHttp)
+          +                    val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(profile = profile, httpPort = tempHttp, dnsServers = pingDnsServers())
+                               ctrl = getOrCreateSpeedController()
+                               try {
+                                   if (ctrl.isRunning) ctrl.stopLoop()
+          diff --git a/android/app/src/main/java/com/seyyedvpn/client/core/XrayConfigBuilder.kt b/android/app/src/main/java/com/seyyedvpn/client/core/XrayConfigBuilder.kt
+          index e999d8c..988f906 100644
+          --- a/android/app/src/main/java/com/seyyedvpn/client/core/XrayConfigBuilder.kt
+          +++ b/android/app/src/main/java/com/seyyedvpn/client/core/XrayConfigBuilder.kt
+          @@ -620,7 +620,12 @@ object XrayConfigBuilder {
+                * Ultra-lightweight routing-free Xray config for pinging and speed testing.
+                * Avoids allocating DNS/geosite/domain-matcher tables in Go native memory so batch tests NEVER OOM!
+                */
+          -    fun buildMinimalTestConfig(profile: ServerProfile, httpPort: Int = 0): String {
+          +    private fun pingDnsArray(systemDns: List<String>): JSONArray = JSONArray().apply {
+          +        (systemDns.filter { it.matches(Regex("[0-9.]+|[0-9a-fA-F:]+")) }
+          +            .take(2) + listOf("8.8.8.8", "1.1.1.1")).distinct().forEach { put("tcp://$it") }
+          +    }
+          +
+          +    fun buildMinimalTestConfig(profile: ServerProfile, httpPort: Int = 0, dnsServers: List<String> = emptyList()): String {
+                   val root = JSONObject()
+                   root.put("log", JSONObject().put("loglevel", "none"))
+                   root.put(
+          @@ -629,7 +634,7 @@ object XrayConfigBuilder {
+                           .put("tag", "dns-internal")
+                           .put(
+                               "servers",
+          -                    JSONArray().put("tcp://8.8.8.8").put("tcp://1.1.1.1")
+          +                    pingDnsArray(dnsServers)
+                           )
+                   )
+           
+          @@ -671,7 +676,7 @@ object XrayConfigBuilder {
+                * Maps local HTTP port_i -> out_i so all servers can be tested concurrently with warm keep-alive HTTP 204 RTT
+                * inside one single reusable CoreController without spawning multiple Go Xray instances!
+                */
+          -    fun buildBatchPingConfig(items: List<Pair<ServerProfile, Int>>): String {
+          +    fun buildBatchPingConfig(items: List<Pair<ServerProfile, Int>>, dnsServers: List<String> = emptyList()): String {
+                   val inbounds = JSONArray()
+                   val outbounds = JSONArray()
+                   val rules = JSONArray()
+          @@ -712,7 +717,7 @@ object XrayConfigBuilder {
+                               .put("tag", "dns-internal")
+                               .put(
+                                   "servers",
+          -                        JSONArray().put("tcp://8.8.8.8").put("tcp://1.1.1.1")
+          +                        pingDnsArray(dnsServers)
+                               )
+                       )
+                       .put("inbounds", inbounds)
+          PATCH
+      - name: Prepare Android libraries
+        run: |
+          mkdir -p android/app/libs android/app/src/main/jniLibs/arm64-v8a
+          curl --retry 3 -fsSL https://github.com/patterniha/AndroidLibXrayLite/releases/download/v26.12.8/libv2ray.aar?run=$GITHUB_RUN_ID -o android/app/libs/libv2ray.aar
+          echo "af622b26960914c6bbd915b91a7aee932e862b9959092b71b8c6bb53055e7001  android/app/libs/libv2ray.aar" | sha256sum -c -
+          curl --retry 2 --max-time 150 -fsSL "https://github.com/Mowjiii/SeyyedVPN/releases/download/v4.2.4-pre/SeyyedVPN-Android-arm64-v4.2.4-code424.apk?run=$GITHUB_RUN_ID" -o /tmp/base.apk
+          echo "c0f79b3bf7dda7fb8493561b90ff0f80b94debabc82c902303f6a2e21d6a29cb  /tmp/base.apk" | sha256sum -c -
+          unzip -p /tmp/base.apk lib/arm64-v8a/libsudoku.so > android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
+          echo "dbdd8c50fcb0099c5042dfab45c28b11545ff54e439a667757e017723efda4a4  android/app/src/main/jniLibs/arm64-v8a/libsudoku.so" | sha256sum -c -
+      - name: Assemble signed test update
+        working-directory: android
+        env:
+          SIGNING_JKS_BASE64: ${{ secrets.SIGNING_JKS_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SEYYEDVPN_PEPPER: ${{ secrets.SEYYEDVPN_PEPPER }}
+          SIGNING_STORE_FILE: seyyedvpn-release.jks
+        run: |
+          set -eu
+          test -n "$SEYYEDVPN_PEPPER"
+          test "$SEYYEDVPN_PEPPER" != OPEN_SOURCE_DEV_PEPPER
+          trap 'rm -f app/seyyedvpn-release.jks' EXIT
+          printf %s "$SIGNING_JKS_BASE64" | tr -d '[:space:]' | base64 -d > app/seyyedvpn-release.jks
+          unset SIGNING_JKS_BASE64
+          bash gradlew :app:assembleRelease --no-daemon
+      - name: Verify and encrypt phone build
+        run: |
+          apk=android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep -F '07956ee393ace2ad70e72de6a383fd9237daf2419d61e95325ab618f0e0937a7'
+          cat > /tmp/recipient.crt <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEHzCCAoegAwIBAgIUZoUMym6MzHKmxQqKlWf71BTlFuIwDQYJKoZIhvcNAQEL
+          BQAwHzEdMBsGA1UEAwwUQW5kcm9pZFJlY292ZXJ5QnVpbGQwHhcNMjYxMjEzMjEw
+          MTAxWhcNMjYxMjE1MjEwMTAxWjAfMR0wGwYDVQQDDBRBbmRyb2lkUmVjb3ZlcnlC
+          dWlsZDCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAJpRNAbXuj9RGuhI
+          J4uyyLPsOAiSoceHxxl0jsnfHjd65qBAIXbT9sFvI6DN8Sbq6gM6tpPoJCKhx4nz
+          8soby9sOs7/Rf/rNK2bJq4H8xadc6hdTiQZhsTbZpSzEdCYzpJr5W18zi5TYvDiD
+          2vQ8I5r0CVTpURHEsRGKUFASl7y5PBkgdLSt45FbUPHP0cDwiouJ7pzmoEDp7vI/
+          fA0FBaikDMqriHsDP0E8FJruWVPHnQesOIbcsg0n4jRKCKcYB0bVcVlcMV9zHpW9
+          /TiXBVDBsfchfL6GrKoUQ7ENKPkEGH99veDeF7Bc9fYcCCEsKXMpcICzfVQA+K43
+          gKPmxb7nBDXhFnaoHYzDWrCeITeuxVUXYW+b3Vg07c9Y6aimGneS6IL9zehbV+9i
+          YfqWQzekZgjCPiIkGSPhMOQCGHjt1mkUgbGSGTpa/Qk5bSVV5pZtTKWjUzRI6h8V
+          7GpQDkyp4eieBLjlEEl9LYS+pi8o8MVjLfBoIm5ANAJPuz1pAwIDAQABo1MwUTAd
+          BgNVHQ4EFgQUG/lDGZ1D6WT/69QkH6SIyOyojaowHwYDVR0jBBgwFoAUG/lDGZ1D
+          6WT/69QkH6SIyOyojaowDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+          AYEAD6wI7jXpcyPjsTJ8+YuVlLhRqtMrZJfzHPROeceCRVcTDiuQzPujyfElpMxs
+          zxIOhnL4n1HKJSA4wMiooBwhV36FtHVh3DWQUc1yDztcaKPeTgfa6n47h9UuyS1R
+          5TtaQyEfaAsE3SynoOeTQpSh8mEpal3yED46tiVb9tI7wl7oBIbZG2fqTzN1Qa+M
+          6UAQ7DSkTu/55+JDOWkDADCUnmTCfugNPHkBiGU6MWPSIOeKGqKipW7XqODu8dxV
+          RDsHatRCafWr/spwYTZFIQESqs71DC5txbQJXqnWYO+EEn+lmxh7yh7x/8CHpxUm
+          /wOn0LKDBm4RUTW2q4oYMINKgH+RuN8Cq5iXILRxQpif+8q3rKcPaDCg+k4yYP5D
+          kJDVLJRZ+XpakpUWF4dLveaErNedXC2cW2cG9mNvOCCvL6VfIhBWh2kbXnOL3ouk
+          koimvCmKz2+8urUi1i93s7RwvvNSyUk34MQgDkz+t1IKtY/lPRMMV15JFwf1u9HN
+          nClN
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-cbc -in "$apk" -outform DER -out ping424.cms /tmp/recipient.crt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ping424
+          path: ping424.cms
+          retention-days: 1
