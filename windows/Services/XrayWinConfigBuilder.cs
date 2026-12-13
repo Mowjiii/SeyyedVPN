@@ -71,17 +71,8 @@ public static class XrayWinConfigBuilder
     {
         var sockopt = new JsonObject
         {
-            ["dialMode"] = "oob.0,0",
-            ["tcpUserTimeout"] = 4000,
-            ["domainStrategy"] = "ForceIP",
-            ["happyEyeballs"] = new JsonObject
-            {
-                ["tryDelayMs"] = 300,
-                ["prioritizeIPv6"] = true,
-                ["interleave"] = 4,
-                ["assuranceFirstInterleave"] = true,
-                ["maxConcurrentTry"] = 32
-            }
+            ["tcpNoDelay"] = true,
+            ["domainStrategy"] = "UseIP"
         };
         if (!string.IsNullOrWhiteSpace(outboundInterfaceName))
             sockopt["interface"] = outboundInterfaceName;
@@ -89,36 +80,19 @@ public static class XrayWinConfigBuilder
         return new JsonObject
         {
             ["tag"] = "tcp-oob",
-            ["protocol"] = "direct",
+            ["protocol"] = "freedom",
+            ["settings"] = new JsonObject
+            {
+                ["domainStrategy"] = "UseIP",
+                ["fragment"] = new JsonObject
+                {
+                    ["packets"] = "tlshello",
+                    ["length"] = "10-50",
+                    ["interval"] = "10-30"
+                }
+            },
             ["streamSettings"] = new JsonObject
             {
-                ["finalmask"] = new JsonObject
-                {
-                    ["tcp"] = new JsonArray
-                    {
-                        new JsonObject
-                        {
-                            ["type"] = "merge",
-                            ["settings"] = new JsonObject
-                            {
-                                ["times"] = 100,
-                                ["delayMs"] = 30,
-                                ["maxBytes"] = 16384
-                            }
-                        },
-                        new JsonObject
-                        {
-                            ["type"] = "fragment",
-                            ["settings"] = new JsonObject
-                            {
-                                ["packets"] = "1-1",
-                                ["lengths"] = new JsonArray("43"),
-                                ["delays"] = new JsonArray("30"),
-                                ["maxSplit"] = "2"
-                            }
-                        }
-                    }
-                },
                 ["sockopt"] = sockopt
             }
         };
@@ -554,17 +528,26 @@ public static class XrayWinConfigBuilder
                     ? "none"
                     : p.Method.Trim();
 
-                // Xray 26.11.23+ Flat VLESS settings (vnext removed in Xray 26.12+)
-                var flatSettings = new JsonObject
+                var user = new JsonObject
                 {
-                    ["address"] = p.Address,
-                    ["port"] = p.Port,
                     ["id"] = p.UuidOrPassword,
                     ["encryption"] = enc
                 };
                 if (!string.IsNullOrWhiteSpace(p.Flow) && p.Network == "tcp" && p.Security is "tls" or "reality")
-                    flatSettings["flow"] = p.Flow;
-                ob["settings"] = flatSettings;
+                    user["flow"] = p.Flow;
+
+                ob["settings"] = new JsonObject
+                {
+                    ["vnext"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["address"] = p.Address,
+                            ["port"] = p.Port,
+                            ["users"] = new JsonArray { user }
+                        }
+                    }
+                };
 
                 var vlessSs = BuildStreamSettings(p);
                 if (useTcpOob)

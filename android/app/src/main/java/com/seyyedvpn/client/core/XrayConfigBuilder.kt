@@ -52,43 +52,21 @@ object XrayConfigBuilder {
     }
 
     private fun buildTcpOobOutbound(): JSONObject {
-        val mergeObj = JSONObject()
-            .put("type", "merge")
-            .put(
-                "settings",
-                JSONObject()
-                    .put("times", 100)
-                    .put("delayMs", 30)
-                    .put("maxBytes", 16384)
-            )
-        val fragObj = JSONObject()
-            .put("type", "fragment")
-            .put(
-                "settings",
-                JSONObject()
-                    .put("packets", "1-1")
-                    .put("lengths", JSONArray().put("43"))
-                    .put("delays", JSONArray().put("30"))
-                    .put("maxSplit", "2")
-            )
-        val happyEyeballs = JSONObject()
-            .put("tryDelayMs", 300)
-            .put("prioritizeIPv6", true)
-            .put("interleave", 4)
-            .put("assuranceFirstInterleave", true)
-            .put("maxConcurrentTry", 32)
+        val fragSettings = JSONObject()
+            .put("packets", "tlshello")
+            .put("length", "10-50")
+            .put("interval", "10-30")
+        val settings = JSONObject()
+            .put("domainStrategy", "UseIP")
+            .put("fragment", fragSettings)
         val sockopt = JSONObject()
-            .put("dialMode", "oob.0,0")
-            .put("tcpUserTimeout", 4000)
-            .put("domainStrategy", "ForceIP")
-            .put("happyEyeballs", happyEyeballs)
-        val ss = JSONObject()
-            .put("finalmask", JSONObject().put("tcp", JSONArray().put(mergeObj).put(fragObj)))
-            .put("sockopt", sockopt)
+            .put("tcpNoDelay", true)
+            .put("domainStrategy", "UseIP")
         return JSONObject()
             .put("tag", "tcp-oob")
-            .put("protocol", "direct")
-            .put("streamSettings", ss)
+            .put("protocol", "freedom")
+            .put("settings", settings)
+            .put("streamSettings", JSONObject().put("sockopt", sockopt))
     }
 
     fun buildConfig(
@@ -675,16 +653,18 @@ object XrayConfigBuilder {
                 } else {
                     p.method.trim()
                 }
-                // Xray 26.11.23+ Flat VLESS settings (vnext removed in Xray 26.12+)
-                val flat = JSONObject()
-                    .put("address", p.address)
-                    .put("port", p.port)
+                val user = JSONObject()
                     .put("id", p.uuidOrPassword)
                     .put("encryption", enc)
+                    .put("level", 8)
                 if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
-                    flat.put("flow", p.flow)
+                    user.put("flow", p.flow)
                 }
-                ob.put("settings", flat)
+                val vnext = JSONObject()
+                    .put("address", p.address)
+                    .put("port", p.port)
+                    .put("users", JSONArray().put(user))
+                ob.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
                 val vlessSs = buildStreamSettings(p)
                 if (useTcpOob) {
                     val so = vlessSs.optJSONObject("sockopt") ?: JSONObject()
