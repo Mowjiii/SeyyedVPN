@@ -1,0 +1,417 @@
+name: Android 406 recovery device test
+on:
+  push:
+    branches: [test/reconnect406]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0b53c50e81cca5e5ff14dd54d98bc999f5361396
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Apply network recovery changes
+        run: |
+          git apply --whitespace=nowarn - <<'PATCH'
+          diff --git a/android/app/src/main/java/com/seyyedvpn/client/service/SeyyedVpnService.kt b/android/app/src/main/java/com/seyyedvpn/client/service/SeyyedVpnService.kt
+          index 79a9705..5a46ac3 100644
+          --- a/android/app/src/main/java/com/seyyedvpn/client/service/SeyyedVpnService.kt
+          +++ b/android/app/src/main/java/com/seyyedvpn/client/service/SeyyedVpnService.kt
+          @@ -8,6 +8,14 @@ import android.content.Context
+           import android.content.Intent
+           import android.content.pm.ServiceInfo
+           import android.net.VpnService
+          +import android.net.ConnectivityManager
+          +import android.net.Network
+          +import android.net.NetworkCapabilities
+          +import android.net.NetworkRequest
+          +import kotlinx.coroutines.channels.Channel
+          +import kotlinx.coroutines.currentCoroutineContext
+          +import kotlinx.coroutines.ensureActive
+          +import kotlinx.coroutines.withTimeoutOrNull
+           import android.os.Build
+           import android.os.ParcelFileDescriptor
+           import android.util.Base64
+          @@ -150,6 +158,7 @@ class SeyyedVpnService : VpnService() {
+               private var tunnelLaunchJob: Job? = null
+               private var smartWatchdogJob: Job? = null
+               private var vpnInterface: ParcelFileDescriptor? = null
+          +    @Volatile
+               private var coreController: CoreController? = null
+               private var statsJob: Job? = null
+               private val heartbeatBusy = AtomicBoolean(false)
+          @@ -167,8 +176,42 @@ class SeyyedVpnService : VpnService() {
+               @Volatile
+               private var lastLiveBps = 0L
+           
+          +    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+          +    private val networkEvents = Channel<Unit>(Channel.CONFLATED)
+          +    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+          +        private val states = mutableMapOf<Network, Pair<Boolean, Boolean>>()
+          +
+          +        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+          +            val state = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) to usable(caps)
+          +            if (states.put(network, state) != state) networkEvents.trySend(Unit)
+          +        }
+          +
+          +        override fun onLost(network: Network) {
+          +            states.remove(network)
+          +            networkEvents.trySend(Unit)
+          +        }
+          +    }
+          +
+          +    // Validation can fail on networks that block Android's own connectivity probe.
+          +    private fun usable(caps: NetworkCapabilities) =
+          +        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+          +        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+          +        (android.os.Build.VERSION.SDK_INT < 28 ||
+          +            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED))
+          +
+          +    @Suppress("DEPRECATION")
+          +    private fun hasUplink() = runCatching {
+          +        connectivity.allNetworks.any { connectivity.getNetworkCapabilities(it)?.let(::usable) == true }
+          +    }.getOrDefault(true)
+          +
+               override fun onCreate() {
+                   super.onCreate()
+          +        val request = NetworkRequest.Builder()
+          +            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+          +            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+          +            .build()
+          +        runCatching { connectivity.registerNetworkCallback(request, networkCallback) }
+          +            .onFailure { VpnStateBus.appendLog("[HEALTH] Network callbacks unavailable; polling") }
+                   ensureCoreInitialized(this)
+                   createNotificationChannel()
+               }
+          @@ -199,13 +242,15 @@ class SeyyedVpnService : VpnService() {
+                                   checkAndUpgradeBetterLinkInService()
+                               }
+                           }
+          -            } else if (!s.smartAutoBest && curState != TunnelState.CONNECTED) {
+          +            } else if (!s.smartAutoBest && curState != TunnelState.CONNECTED && curState != TunnelState.CONNECTING) {
+                           smartWatchdogJob?.cancel()
+                           smartWatchdogJob = null
+                       }
+                       return START_STICKY
+                   }
+           
+          +        smartWatchdogJob?.cancel()
+          +        smartWatchdogJob = null
+                   userDisconnectedExplicitly = false
+                   val requestedId = intent?.getStringExtra(EXTRA_SERVER_ID).orEmpty()
+                   startForegroundCompat(buildNotification("Seyyed • Connecting...", "Establishing encrypted tunnel"))
+          @@ -435,7 +480,9 @@ class SeyyedVpnService : VpnService() {
+                   }
+               }
+           
+          -    private suspend fun startTunnelInternal(requestedId: String) {
+          +    private suspend fun startTunnelInternal(requestedId: String, recovering: Boolean = false) {
+          +        currentCoroutineContext().ensureActive()
+          +        if (userDisconnectedExplicitly) return
+                   try {
+                       // Stop existing tunnel cleanly if hot-switching servers or toggling WARP
+                       stopCoreAndInterfaceOnly()
+          @@ -761,6 +808,7 @@ class SeyyedVpnService : VpnService() {
+                           }
+                       }
+           
+          +            currentCoroutineContext().ensureActive()
+                       val now = System.currentTimeMillis()
+                       lastSmartSwitchAtMs = now
+                       lastTrafficActiveAtMs = now
+          @@ -850,6 +898,16 @@ class SeyyedVpnService : VpnService() {
+                       }
+                       VpnStateBus.appendLog("[ERROR] Tunnel start failed: $rawMsg")
+                       stopCoreAndInterfaceOnly()
+          +            currentCoroutineContext().ensureActive()
+          +            if (recovering) {
+          +                val hint = if (s.language == "fa") "در انتظار اتصال مجدد…" else "Waiting to reconnect…"
+          +                VpnStateBus.update {
+          +                    it.copy(state = TunnelState.CONNECTING, connectingHint = hint, downBps = 0L, upBps = 0L)
+          +                }
+          +                updateNotification("SeyyedVPN", hint)
+          +                SeyyedVpnWidgetProvider.refreshAll(this)
+          +                return
+          +            }
+                       VpnStateBus.update {
+                           it.copy(
+                               state = TunnelState.ERROR,
+          @@ -972,136 +1030,79 @@ class SeyyedVpnService : VpnService() {
+                   }
+               }
+           
+          +    @Synchronized
+               private fun ensureSmartWatchdogRunning() {
+                   if (smartWatchdogJob?.isActive == true) return
+                   smartWatchdogJob = serviceScope.launch {
+                       var healthTicks = 0
+          +            var failures = 0
+                       while (isActive && !userDisconnectedExplicitly) {
+          -                delay(8_000L)
+          +                val waitMs = if (failures == 0) 8000L else minOf(30000L, 1000L shl minOf(failures, 5))
+          +                val changed = withTimeoutOrNull(waitMs) { networkEvents.receive() } != null
+          +                if (changed) {
+          +                    delay(300)
+          +                    networkEvents.tryReceive()
+          +                }
+                           if (!isActive || userDisconnectedExplicitly) break
+          -
+          -                val storage = StorageManager(this@SeyyedVpnService)
+          -                val s = storage.loadSettings()
+          +                if (smartBusy.get() || tunnelLaunchJob?.isActive == true) continue
+          +                val s = StorageManager(this@SeyyedVpnService).loadSettings()
+                           val snap = VpnStateBus.snapshot.value
+          -
+          -                if (snap.state == TunnelState.CONNECTING || smartBusy.get()) continue
+          -
+          +                if (snap.state == TunnelState.CONNECTING && failures == 0) continue
+          +                if (snap.state == TunnelState.DISCONNECTED && !s.smartAutoBest) break
+          +                if (!hasUplink()) {
+          +                    // Keep the existing TUN while offline. No retries are consumed.
+          +                    continue
+          +                }
+                           val ctrl = coreController
+          -                // Case A: Not connected right now -> if Smart Auto-Best is ON, auto-recover; otherwise exit monitor
+          -                if (snap.state != TunnelState.CONNECTED || ctrl == null || !ctrl.isRunning) {
+          -                    if (s.smartAutoBest) {
+          -                        performSmartFailoverInService(snap.activeServerId)
+          -                        continue
+          -                    } else if (snap.state == TunnelState.CONNECTED) {
+          -                        // Core crashed mid-session in manual mode -> Turn VIVID RED immediately!
+          -                        val dropMsg = if (s.language == "fa") "✕ ارتباط با «${snap.activeServerName}» قطع شد!" else "✕ Connection dropped!"
+          -                        stopCoreAndInterfaceOnly()
+          -                        VpnStateBus.update {
+          -                            it.copy(
+          -                                state = TunnelState.ERROR,
+          -                                downBps = 0L,
+          -                                upBps = 0L,
+          -                                lastError = dropMsg,
+          -                                smartSwitchNotice = dropMsg
+          -                            )
+          -                        }
+          -                        stopForegroundCompat()
+          -                        stopSelf()
+          -                    }
+          -                    break
+          +                if (snap.state != TunnelState.CONNECTED && failures == 0) {
+          +                    if (s.smartAutoBest) performSmartFailoverInService(snap.activeServerId)
+          +                    continue
+                           }
+          -
+          -                // Case B: Connected -> Live Tunnel Drop Detection (Works in BOTH Manual Mode AND Smart Auto-Best Mode!)
+          -                val hadRecentInbound = (System.currentTimeMillis() - lastTrafficActiveAtMs) <= 4000L
+          -                val delay1 = if (hadRecentInbound) 100L else measureActiveDelayMs()
+          -                if (delay1 <= 0L) {
+          -                    delay(1800L)
+          -                    val inboundArrived = (System.currentTimeMillis() - lastTrafficActiveAtMs) <= 2000L
+          -                    val delay2 = if (inboundArrived) 100L else measureActiveDelayMs()
+          -                    if (delay2 <= 0L && !userDisconnectedExplicitly) {
+          -                        val isFa = s.language == "fa"
+          -                        val fName = snap.activeServerName
+          -                        VpnStateBus.appendLog("[HEALTH] Active tunnel '$fName' stopped passing traffic.")
+          -
+          -                        if (s.smartAutoBest) {
+          -                            val flashMsg = if (isFa) "✕ قطعی لینک «$fName» — سوییچ خودکار..." else "✕ '$fName' dropped — auto-switching..."
+          -                            stopCoreAndInterfaceOnly()
+          -                            VpnStateBus.update {
+          -                                it.copy(
+          -                                    state = TunnelState.ERROR,
+          -                                    downBps = 0L,
+          -                                    upBps = 0L,
+          -                                    lastError = flashMsg,
+          -                                    smartSwitchNotice = flashMsg
+          -                                )
+          -                            }
+          -                            delay(950L)
+          -                            performSmartFailoverInService(snap.activeServerId)
+          -                            continue
+          +                val running = runCatching { ctrl?.isRunning == true }.getOrDefault(false)
+          +                val recent = System.currentTimeMillis() - lastTrafficActiveAtMs <= 4000L
+          +                if (!running || ((!recent || changed) && measureActiveDelayMs() <= 0L)) {
+          +                    if (running) {
+          +                        delay(1200)
+          +                        if (!hasUplink() || System.currentTimeMillis() - lastTrafficActiveAtMs < 1200L ||
+          +                            measureActiveDelayMs() > 0L) continue
+          +                    }
+          +                    if (!isActive || userDisconnectedExplicitly || ctrl !== coreController) continue
+          +                    val id = snap.activeServerId
+          +                    if (id.isBlank()) continue
+          +                    val primary = XrayConfigBuilder.resolveAntiDpiProfile(s)
+          +                    val modes = when (primary) {
+          +                        "oob" -> listOf("oob", "fragA", "none")
+          +                        "fragA" -> listOf("fragA", "oob", "none")
+          +                        else -> listOf("none", "oob", "fragA")
+          +                    }
+          +                    tunnelMutex.withLock {
+          +                        currentCoroutineContext().ensureActive()
+          +                        if (userDisconnectedExplicitly || coreController !== ctrl || !hasUplink()) return@withLock
+          +                        if (VpnService.prepare(this@SeyyedVpnService) != null) {
+          +                            disconnectTunnel()
+          +                            return@withLock
+          +                        }
+          +                        VpnStateBus.appendLog("[HEALTH] Restoring tunnel, attempt ${failures + 1}")
+          +                        val previous = XrayConfigBuilder.overrideAntiDpiProfile
+          +                        XrayConfigBuilder.overrideAntiDpiProfile = modes[failures % modes.size]
+          +                        try {
+          +                            startTunnelInternal(id, recovering = true)
+          +                        } finally {
+          +                            XrayConfigBuilder.overrideAntiDpiProfile = previous
+          +                        }
+          +                        if (VpnStateBus.snapshot.value.state == TunnelState.CONNECTED) {
+          +                            failures = 0
+          +                            VpnStateBus.appendLog("[HEALTH] Tunnel verified")
+                                   } else {
+          -                            // Auto-reconnect with Smart 3-Step Anti-DPI Fallback: Primary -> Alternate -> Direct (none)!
+          -                            val targetServerId = snap.activeServerId
+          -                            val primaryDpi = XrayConfigBuilder.resolveAntiDpiProfile(s)
+          -                            val fallbackChain = when (primaryDpi) {
+          -                                "oob" -> listOf("oob", "fragA", "none")
+          -                                "fragA" -> listOf("fragA", "oob", "none")
+          -                                else -> listOf("none", "oob", "fragA")
+          -                            }
+          -                            stopCoreAndInterfaceOnly()
+          -                            var reconnected = false
+          -                            try {
+          -                                for (attempt in 1..3) {
+          -                                    if (userDisconnectedExplicitly) break
+          -                                    val stepDpi = fallbackChain[attempt - 1]
+          -                                    XrayConfigBuilder.overrideAntiDpiProfile = stepDpi
+          -                                    val retryMsg = if (isFa) "تلاش مجدد ($attempt/3) • ${if (stepDpi == "none") "مستقیم" else "سپر $stepDpi"}..." else "Reconnecting ($attempt/3) • $stepDpi..."
+          -                                    VpnStateBus.update {
+          -                                        it.copy(
+          -                                            state = TunnelState.CONNECTING,
+          -                                            downBps = 0L,
+          -                                            upBps = 0L,
+          -                                            lastError = "",
+          -                                            smartSwitchNotice = retryMsg
+          -                                        )
+          -                                    }
+          -                                    SeyyedVpnWidgetProvider.updateAllWidgets(applicationContext)
+          -                                    delay(2000L)
+          -                                    if (userDisconnectedExplicitly) break
+          -                                    startTunnelInternal(targetServerId)
+          -                                    delay(1800L)
+          -                                    if (VpnStateBus.snapshot.value.state == TunnelState.CONNECTED && coreController?.isRunning == true) {
+          -                                        reconnected = true
+          -                                        VpnStateBus.appendLog("[HEALTH] Auto-reconnected to '$fName' on attempt $attempt/3 (mode: $stepDpi).")
+          -                                        break
+          -                                    }
+          -                                }
+          -                            } finally {
+          -                                if (!reconnected) XrayConfigBuilder.overrideAntiDpiProfile = null
+          -                            }
+          -                            if (reconnected) {
+          -                                continue
+          -                            }
+          -                            if (!userDisconnectedExplicitly) {
+          -                                val dropMsg = if (isFa) "✕ ارتباط با «$fName» قطع شد!" else "✕ Connection to '$fName' dropped!"
+          -                                stopCoreAndInterfaceOnly()
+          -                                VpnStateBus.update {
+          -                                    it.copy(
+          -                                        state = TunnelState.ERROR,
+          -                                        downBps = 0L,
+          -                                        upBps = 0L,
+          -                                        lastError = dropMsg,
+          -                                        smartSwitchNotice = dropMsg
+          -                                    )
+          -                                }
+          -                                SeyyedVpnWidgetProvider.updateAllWidgets(applicationContext)
+          -                                stopForegroundCompat()
+          -                                stopSelf()
+          -                            }
+          -                            break
+          +                            failures++
+                                   }
+                               }
+          +                    if (failures > 0 && s.smartAutoBest && hasUplink() && isActive && !userDisconnectedExplicitly) {
+          +                        performSmartFailoverInService(id)
+          +                        if (VpnStateBus.snapshot.value.state == TunnelState.CONNECTED) failures = 0
+          +                    }
+          +                    continue
+                           }
+          -
+                           // Case C: Periodic Background "Better Speed / Better Ping" Optimizer (~every 80s when Smart Auto-Best is ON)
+                           healthTicks++
+                           if (s.smartAutoBest &&
+          @@ -1319,8 +1320,10 @@ class SeyyedVpnService : VpnService() {
+               }
+           
+               override fun onDestroy() {
+          -        stopCoreAndInterfaceOnly()
+          +        userDisconnectedExplicitly = true
+                   serviceScope.cancel()
+          +        runCatching { connectivity.unregisterNetworkCallback(networkCallback) }
+          +        stopCoreAndInterfaceOnly()
+                   super.onDestroy()
+               }
+           
+          PATCH
+      - name: Prepare Android libraries
+        run: |
+          mkdir -p android/app/libs android/app/src/main/jniLibs/arm64-v8a
+          curl --retry 3 -fsSL https://github.com/patterniha/AndroidLibXrayLite/releases/latest/download/libv2ray.aar -o android/app/libs/libv2ray.aar
+          curl --retry 3 -fsSL https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-android-arm64.tar.gz -o /tmp/su.tgz
+          mkdir /tmp/su
+          tar xzf /tmp/su.tgz -C /tmp/su
+          cp "$(find /tmp/su -type f \( -name sudoku -o -name "sudoku-android*" \) -print -quit)" android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
+      - name: Assemble signed test update
+        working-directory: android
+        env:
+          SIGNING_JKS_BASE64: ${{ secrets.SIGNING_JKS_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          SEYYEDVPN_PEPPER: ${{ secrets.SEYYEDVPN_PEPPER }}
+          SIGNING_STORE_FILE: seyyedvpn-release.jks
+        run: |
+          set -eu
+          test -n "$SEYYEDVPN_PEPPER"
+          test "$SEYYEDVPN_PEPPER" != OPEN_SOURCE_DEV_PEPPER
+          trap 'rm -f app/seyyedvpn-release.jks' EXIT
+          printf %s "$SIGNING_JKS_BASE64" | tr -d '[:space:]' | base64 -d > app/seyyedvpn-release.jks
+          unset SIGNING_JKS_BASE64
+          bash gradlew :app:assembleRelease --no-daemon
+      - name: Verify and encrypt phone build
+        run: |
+          apk=android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep -F '07956ee393ace2ad70e72de6a383fd9237daf2419d61e95325ab618f0e0937a7'
+          cat > /tmp/recipient.crt <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEHzCCAoegAwIBAgIUZoUMym6MzHKmxQqKlWf71BTlFuIwDQYJKoZIhvcNAQEL
+          BQAwHzEdMBsGA1UEAwwUQW5kcm9pZFJlY292ZXJ5QnVpbGQwHhcNMjYxMjEzMjEw
+          MTAxWhcNMjYxMjE1MjEwMTAxWjAfMR0wGwYDVQQDDBRBbmRyb2lkUmVjb3ZlcnlC
+          dWlsZDCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBAJpRNAbXuj9RGuhI
+          J4uyyLPsOAiSoceHxxl0jsnfHjd65qBAIXbT9sFvI6DN8Sbq6gM6tpPoJCKhx4nz
+          8soby9sOs7/Rf/rNK2bJq4H8xadc6hdTiQZhsTbZpSzEdCYzpJr5W18zi5TYvDiD
+          2vQ8I5r0CVTpURHEsRGKUFASl7y5PBkgdLSt45FbUPHP0cDwiouJ7pzmoEDp7vI/
+          fA0FBaikDMqriHsDP0E8FJruWVPHnQesOIbcsg0n4jRKCKcYB0bVcVlcMV9zHpW9
+          /TiXBVDBsfchfL6GrKoUQ7ENKPkEGH99veDeF7Bc9fYcCCEsKXMpcICzfVQA+K43
+          gKPmxb7nBDXhFnaoHYzDWrCeITeuxVUXYW+b3Vg07c9Y6aimGneS6IL9zehbV+9i
+          YfqWQzekZgjCPiIkGSPhMOQCGHjt1mkUgbGSGTpa/Qk5bSVV5pZtTKWjUzRI6h8V
+          7GpQDkyp4eieBLjlEEl9LYS+pi8o8MVjLfBoIm5ANAJPuz1pAwIDAQABo1MwUTAd
+          BgNVHQ4EFgQUG/lDGZ1D6WT/69QkH6SIyOyojaowHwYDVR0jBBgwFoAUG/lDGZ1D
+          6WT/69QkH6SIyOyojaowDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+          AYEAD6wI7jXpcyPjsTJ8+YuVlLhRqtMrZJfzHPROeceCRVcTDiuQzPujyfElpMxs
+          zxIOhnL4n1HKJSA4wMiooBwhV36FtHVh3DWQUc1yDztcaKPeTgfa6n47h9UuyS1R
+          5TtaQyEfaAsE3SynoOeTQpSh8mEpal3yED46tiVb9tI7wl7oBIbZG2fqTzN1Qa+M
+          6UAQ7DSkTu/55+JDOWkDADCUnmTCfugNPHkBiGU6MWPSIOeKGqKipW7XqODu8dxV
+          RDsHatRCafWr/spwYTZFIQESqs71DC5txbQJXqnWYO+EEn+lmxh7yh7x/8CHpxUm
+          /wOn0LKDBm4RUTW2q4oYMINKgH+RuN8Cq5iXILRxQpif+8q3rKcPaDCg+k4yYP5D
+          kJDVLJRZ+XpakpUWF4dLveaErNedXC2cW2cG9mNvOCCvL6VfIhBWh2kbXnOL3ouk
+          koimvCmKz2+8urUi1i93s7RwvvNSyUk34MQgDkz+t1IKtY/lPRMMV15JFwf1u9HN
+          nClN
+          -----END CERTIFICATE-----
+          CERT
+          openssl cms -encrypt -binary -aes-256-cbc -in "$apk" -outform DER -out recovery.cms /tmp/recipient.crt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovery406
+          path: recovery.cms
+          retention-days: 1
