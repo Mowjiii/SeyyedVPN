@@ -738,18 +738,16 @@ object XrayConfigBuilder {
                 } else {
                     p.method.trim()
                 }
-                val user = JSONObject()
-                    .put("id", p.uuidOrPassword)
-                    .put("encryption", enc)
-                    .put("level", 8)
-                if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
-                    user.put("flow", p.flow)
-                }
-                val vnext = JSONObject()
+                // patterniha Xray 26.12.8: Flat VLESS settings (settings.vnext removed)
+                val flat = JSONObject()
                     .put("address", p.address)
                     .put("port", p.port)
-                    .put("users", JSONArray().put(user))
-                ob.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
+                    .put("id", p.uuidOrPassword)
+                    .put("encryption", enc)
+                if (p.flow.isNotBlank() && p.network == "tcp" && p.security in listOf("tls", "reality")) {
+                    flat.put("flow", p.flow)
+                }
+                ob.put("settings", flat)
                 val vlessSs = buildStreamSettings(p)
                 if (useTcpOob || !antiDpiDialerTag.isNullOrBlank()) {
                     val so = vlessSs.optJSONObject("sockopt") ?: JSONObject()

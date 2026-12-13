@@ -636,26 +636,17 @@ public static class XrayWinConfigBuilder
                     ? "none"
                     : p.Method.Trim();
 
-                var user = new JsonObject
+                // patterniha Xray 26.12.8: Flat VLESS settings (settings.vnext removed)
+                var flatSettings = new JsonObject
                 {
+                    ["address"] = p.Address,
+                    ["port"] = p.Port,
                     ["id"] = p.UuidOrPassword,
                     ["encryption"] = enc
                 };
                 if (!string.IsNullOrWhiteSpace(p.Flow) && p.Network == "tcp" && p.Security is "tls" or "reality")
-                    user["flow"] = p.Flow;
-
-                ob["settings"] = new JsonObject
-                {
-                    ["vnext"] = new JsonArray
-                    {
-                        new JsonObject
-                        {
-                            ["address"] = p.Address,
-                            ["port"] = p.Port,
-                            ["users"] = new JsonArray { user }
-                        }
-                    }
-                };
+                    flatSettings["flow"] = p.Flow;
+                ob["settings"] = flatSettings;
 
                 var vlessSs = BuildStreamSettings(p);
                 if (useTcpOob || !string.IsNullOrWhiteSpace(antiDpiDialerTag))
