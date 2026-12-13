@@ -666,7 +666,7 @@ public partial class MainWindow : Window
 
             _introFinished = false;
             SkipIntroBtn.Content = T("SkipIntro");
-            IntroLoadingLabel.Text = _settings.Language == "en" ? "Loading SeyyedVPN..." : "در حال آماده‌سازی...";
+            IntroLoadingLabel.Text = _settings.Language == "en" ? "Loading Seyyed..." : "در حال آماده‌سازی...";
             IntroLoadingPct.Text = "0%";
             IntroProgressFill.Width = 0;
             IntroVideoOverlay.Opacity = 1;
@@ -1101,7 +1101,7 @@ public partial class MainWindow : Window
             sync.EncryptedPayload,
             _vault.SessionToken,
             _settings.DeviceId,
-            "SeyyedVPN");
+            "Seyyed");
 
         foreach (var p in freshLocked)
         {
@@ -1245,7 +1245,7 @@ public partial class MainWindow : Window
 
                 _trayIcon?.ShowBalloonTip(
                     4000,
-                    "SeyyedVPN",
+                    "Seyyed",
                     msg,
                     System.Windows.Forms.ToolTipIcon.Warning);
             }
@@ -1825,7 +1825,7 @@ public partial class MainWindow : Window
                     {
                         _trayIcon?.ShowBalloonTip(
                             3000,
-                            "SeyyedVPN Update",
+                            "Seyyed Update",
                             $"نسخه جدید v{res.VersionName} منتشر شد!",
                             System.Windows.Forms.ToolTipIcon.Info);
                     }
@@ -2483,14 +2483,14 @@ public partial class MainWindow : Window
         _trayConnectItem = new System.Windows.Forms.ToolStripMenuItem("Connect / Disconnect", null, (_, _) =>
             Dispatcher.Invoke(() => PowerButton_Click(this, new RoutedEventArgs())));
         menu.Items.Add(_trayConnectItem);
-        menu.Items.Add("Open SeyyedVPN", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
+        menu.Items.Add("Open Seyyed", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        menu.Items.Add("Quit SeyyedVPN", null, (_, _) => Dispatcher.Invoke(ExitApplicationCleanly));
+        menu.Items.Add("Quit Seyyed", null, (_, _) => Dispatcher.Invoke(ExitApplicationCleanly));
 
         _trayIcon = new System.Windows.Forms.NotifyIcon
         {
             Icon = _iconDisconnected,
-            Text = "SeyyedVPN",
+            Text = "Seyyed",
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -2534,8 +2534,8 @@ public partial class MainWindow : Window
             ? _iconConnecting
             : (_isConnected ? _iconConnected : (_hasConnectionError ? _iconError : _iconDisconnected));
         _trayIcon.Text = _isConnecting
-            ? "SeyyedVPN - Connecting..."
-            : (_isConnected ? "SeyyedVPN - Connected" : (_hasConnectionError ? "SeyyedVPN - Connection Dropped / Error" : "SeyyedVPN - Disconnected"));
+            ? "Seyyed - Connecting..."
+            : (_isConnected ? "Seyyed - Connected" : (_hasConnectionError ? "Seyyed - Connection Dropped / Error" : "Seyyed - Disconnected"));
     }
 
     private bool _powerClickBusy;
@@ -2661,7 +2661,7 @@ public partial class MainWindow : Window
             UpdateActiveServerHeroUi();
             UpdateTrayStatus();
 
-            AppendLog($"[SEYYEDVPN] Connecting to '{profile.Name}' ({profile.ProtocolBadge} • {_settings.Mode})...");
+            AppendLog($"[SEYYED] Connecting to '{profile.Name}' ({profile.ProtocolBadge} • {_settings.Mode})...");
 
             List<System.Net.IPAddress> serverIps = [];
             if (_settings.KillSwitchEnabled && _settings.Mode == ConnectionMode.SystemProxy && AdminHelper.IsAdministrator())
@@ -8381,8 +8381,8 @@ public partial class MainWindow : Window
                 {
                     long qBytes = (long)Math.Round(quotaGb * 1073741824.0);
                     string clip = fa
-                        ? $"🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: {uname}\n🔑 رمز عبور: {pwd}\n📦 حجم اختصاصی: {FormatSmartQuota(qBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال"
-                        : $"🔐 SeyyedVPN Dedicated Access\n👤 Username: {uname}\n🔑 Password: {pwd}\n📦 Quota: {FormatSmartQuota(qBytes)}\n📱💻 Active on 1 device at a time";
+                        ? $"🔐 اشتراک اختصاصی Seyyed\n👤 نام کاربری: {uname}\n🔑 رمز عبور: {pwd}\n📦 حجم اختصاصی: {FormatSmartQuota(qBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال"
+                        : $"🔐 Seyyed Dedicated Access\n👤 Username: {uname}\n🔑 Password: {pwd}\n📦 Quota: {FormatSmartQuota(qBytes)}\n📱💻 Active on 1 device at a time";
                     System.Windows.Clipboard.SetText(clip);
                 }
                 catch { }
@@ -8422,8 +8422,8 @@ public partial class MainWindow : Window
             ? cachedPwd
             : (fa ? "(رمز تعیین‌شده توسط شما)" : "(Password set by you)");
         string text = fa
-            ? $"🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: {vm.Raw.Username}\n🔑 رمز عبور: {pwdPart}\n📦 حجم اختصاصی: {FormatSmartQuota(vm.Raw.QuotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
-            : $"🔐 SeyyedVPN Dedicated Access\n👤 Username: {vm.Raw.Username}\n🔑 Password: {pwdPart}\n📦 Quota: {FormatSmartQuota(vm.Raw.QuotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)";
+            ? $"🔐 اشتراک اختصاصی Seyyed\n👤 نام کاربری: {vm.Raw.Username}\n🔑 رمز عبور: {pwdPart}\n📦 حجم اختصاصی: {FormatSmartQuota(vm.Raw.QuotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
+            : $"🔐 Seyyed Dedicated Access\n👤 Username: {vm.Raw.Username}\n🔑 Password: {pwdPart}\n📦 Quota: {FormatSmartQuota(vm.Raw.QuotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)";
         try
         {
             System.Windows.Clipboard.SetText(text);

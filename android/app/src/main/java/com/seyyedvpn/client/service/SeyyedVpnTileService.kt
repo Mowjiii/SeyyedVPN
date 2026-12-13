@@ -145,7 +145,7 @@ class SeyyedVpnTileService : TileService() {
         val isFa = settings.language == "fa"
 
         tile.icon = Icon.createWithResource(this, R.drawable.ic_seyyed_notif)
-        tile.label = "SeyyedVPN"
+        tile.label = "Seyyed"
 
         when (snap.state) {
             TunnelState.CONNECTED -> {

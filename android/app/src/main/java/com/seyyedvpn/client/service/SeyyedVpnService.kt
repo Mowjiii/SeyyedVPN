@@ -208,7 +208,7 @@ class SeyyedVpnService : VpnService() {
 
         userDisconnectedExplicitly = false
         val requestedId = intent?.getStringExtra(EXTRA_SERVER_ID).orEmpty()
-        startForegroundCompat(buildNotification("SeyyedVPN • Connecting...", "Establishing encrypted tunnel"))
+        startForegroundCompat(buildNotification("Seyyed • Connecting...", "Establishing encrypted tunnel"))
 
         tunnelLaunchJob?.cancel()
         tunnelLaunchJob = serviceScope.launch {
@@ -248,7 +248,7 @@ class SeyyedVpnService : VpnService() {
         VpnStateBus.update {
             it.copy(state = TunnelState.CONNECTING, connectingHint = hint, lastError = "")
         }
-        updateNotification("SeyyedVPN • Best Ping", hint)
+        updateNotification("Seyyed • Best Ping", hint)
         SeyyedVpnWidgetProvider.refreshLiveTelemetry(this)
 
         val pingMap = try {
@@ -311,7 +311,7 @@ class SeyyedVpnService : VpnService() {
         VpnStateBus.update {
             it.copy(state = TunnelState.CONNECTING, connectingHint = hint, lastError = "")
         }
-        updateNotification("SeyyedVPN • Best Speed", hint)
+        updateNotification("Seyyed • Best Speed", hint)
         SeyyedVpnWidgetProvider.refreshLiveTelemetry(this)
 
         val best = try {
@@ -383,7 +383,7 @@ class SeyyedVpnService : VpnService() {
                 lastError = ""
             )
         }
-        updateNotification("SeyyedVPN • Smart Auto", initHint)
+        updateNotification("Seyyed • Smart Auto", initHint)
 
         val best = try {
             NetworkTester.findBestSmartServer(
@@ -483,7 +483,7 @@ class SeyyedVpnService : VpnService() {
 
             fun establishTunFd(): ParcelFileDescriptor {
                 val b = Builder()
-                    .setSession("SeyyedVPN")
+                    .setSession("Seyyed")
                     .setMtu(settings.mtu.coerceIn(1280, 9000))
                     .addAddress("10.10.14.1", 30)
                     .addRoute("0.0.0.0", 0)

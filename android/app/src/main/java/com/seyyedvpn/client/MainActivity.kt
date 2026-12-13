@@ -166,7 +166,7 @@ class MainActivity : Activity() {
     private var introSurface: Surface? = null
     private var introSafetyRunnable: Runnable? = null
 
-    // SeyyedVPN Obsidian-Neon Glass Palette (Matched to 3D Violet S Brand)
+    // Seyyed Obsidian-Neon Glass Palette (Matched to 3D Violet S Brand)
     private val bgCanvas get() = if (settings.isLightTheme) "#F4F5F8" else "#070914"
     private val bgCard get() = if (settings.isLightTheme) "#FFFFFF" else "#D910152B"
     private val bgCardElevated get() = if (settings.isLightTheme) "#FFFFFF" else "#EB161C38"
@@ -2760,7 +2760,7 @@ class MainActivity : Activity() {
             }
         }
         val loadingLabelTv = TextView(this).apply {
-            text = if (settings.language == "en") "Loading SeyyedVPN..." else "در حال آماده‌سازی..."
+            text = if (settings.language == "en") "Loading Seyyed..." else "در حال آماده‌سازی..."
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.parseColor("#C4B5FD"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
@@ -4240,8 +4240,8 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             pendingInstallApkFile = apkFile
             toast(
-                if (settings.language == "fa") "برای نصب آپدیت، مجوز «نصب برنامه‌های ناشناس» را برای SeyyedVPN فعال کنید"
-                else "Please allow installing updates from SeyyedVPN"
+                if (settings.language == "fa") "برای نصب آپدیت، مجوز «نصب برنامه‌های ناشناس» را برای Seyyed فعال کنید"
+                else "Please allow installing updates from Seyyed"
             )
             try {
                 val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")).apply {
@@ -4674,7 +4674,7 @@ class MainActivity : Activity() {
             progressFill.layoutParams = FrameLayout.LayoutParams(dp(8f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
 
             val updatesDir = File(cacheDir, "updates")
-            val targetApk = File(updatesDir, "SeyyedVPN-v${upd.versionName}-code${upd.versionCode}.apk")
+            val targetApk = File(updatesDir, "Seyyed-v${upd.versionName}-code${upd.versionCode}.apk")
             if (isValidDownloadedApk(targetApk)) {
                 downloadedReadyFile = targetApk
                 dlStatusText.setTextColor(Color.parseColor("#6EE7B7"))
@@ -5345,11 +5345,11 @@ class MainActivity : Activity() {
         val instructions = if (fa) {
             "در تنظیمات گوشی به اتصالات، سپس شبکه‌های تلفن همراه و «نام‌های نقطه دسترسی» بروید. " +
                 "APN سیم‌کارت اینترنت را باز کنید. " +
-                "گزینهٔ APN protocol را روی IPv4/IPv6 بگذارید، ذخیره کنید و به SeyyedVPN برگردید."
+                "گزینهٔ APN protocol را روی IPv4/IPv6 بگذارید، ذخیره کنید و به Seyyed برگردید."
         } else {
             "In phone settings, go to Connections, Mobile networks, then Access Point Names. " +
                 "Choose the APN for your data SIM. " +
-                "Set APN protocol to IPv4/IPv6, save it, then return to SeyyedVPN."
+                "Set APN protocol to IPv4/IPv6, save it, then return to Seyyed."
         }
         card.addView(makeLabel(instructions, 13f, txtSecondary).apply {
             setLineSpacing(dpF(4f), 1f)
@@ -5643,7 +5643,7 @@ class MainActivity : Activity() {
 
     private fun openAndroidSystemKillSwitch() {
         try {
-            toast("Enable Always-on VPN & Block connections without VPN for SeyyedVPN")
+            toast("Enable Always-on VPN & Block connections without VPN for Seyyed")
             startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
         } catch (_: Exception) {}
     }
@@ -7164,46 +7164,136 @@ class MainActivity : Activity() {
     }
 
     private fun showSettingsDialog() {
+        val isFa = settings.language == "fa"
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox("#F20C1022", "#558B5CF6", 24f)
+            setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
+        }
+
+        // Custom Header Row
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(14f)
+            }
+        }
+        val titleTv = TextView(this).apply {
+            text = if (isFa) "⚙ تنظیمات Seyyed" else "⚙ Seyyed Settings"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = makeRoundedBox("#1C2340", "#388B5CF6", 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f))
+            setOnClickListener { dlg.dismiss() }
+        }
+        header.addView(titleTv)
+        header.addView(closeBtn)
+        card.addView(header)
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#101A2D"))
-            setPadding(dp(18f), dp(16f), dp(18f), dp(10f))
         }
-        val dnsIn = makeEdit("DNS", ltr = true).apply { setText(settings.remoteDns) }
-        val mtuIn = makeEdit("MTU", ltr = true).apply {
+
+        // 2-Column DNS + MTU Row
+        val netRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        }
+        val dnsCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply { rightMargin = dp(8f) }
+        }
+        dnsCol.addView(makeLabel(if (isFa) "سرور DNS" else "Remote DNS", 10.5f, "#94A3B8").apply { setPadding(dp(4f), 0, 0, dp(4f)) })
+        val dnsIn = makeEdit("8.8.8.8", ltr = true).apply { setText(settings.remoteDns) }
+        dnsCol.addView(dnsIn)
+
+        val mtuCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
+        }
+        mtuCol.addView(makeLabel("MTU", 10.5f, "#94A3B8").apply { setPadding(dp(4f), 0, 0, dp(4f)) })
+        val mtuIn = makeEdit("1400", ltr = true).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(settings.mtu.toString())
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) }
         }
-        val lanChk = CheckBox(this).apply {
-            text = "Bypass LAN"; typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.WHITE); isChecked = settings.bypassLan
+        mtuCol.addView(mtuIn)
+        netRow.addView(dnsCol)
+        netRow.addView(mtuCol)
+        box.addView(netRow)
+
+        // Sleek glass switch rows (replaces invisible dark CheckBoxes!)
+        fun makeSwitchRow(label: String, checked: Boolean): Pair<LinearLayout, android.widget.Switch> {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBox("#141932", "#2C8B5CF6", 14f)
+                setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8f)
+                }
+            }
+            val tv = TextView(this).apply {
+                text = label
+                typeface = AppFonts.regular(this@MainActivity)
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            @Suppress("UseSwitchCompatOrMaterialCode")
+            val sw = android.widget.Switch(this).apply {
+                isChecked = checked
+                thumbDrawable?.setTint(Color.WHITE)
+                trackDrawable?.setTint(if (checked) Color.parseColor("#8B5CF6") else Color.parseColor("#334155"))
+                setOnCheckedChangeListener { _, isOn ->
+                    trackDrawable?.setTint(if (isOn) Color.parseColor("#8B5CF6") else Color.parseColor("#334155"))
+                }
+            }
+            row.setOnClickListener { sw.toggle() }
+            row.addView(tv)
+            row.addView(sw)
+            return row to sw
         }
-        val irChk = CheckBox(this).apply {
-            text = if (settings.language == "fa") "عبور مستقیم ایران + مخفی‌سازی VPN از اپ بانک‌ها" else "Bypass Iran & Banking Apps (Hide VPN)"
-            typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.WHITE); isChecked = settings.bypassIran
-        }
-        val radarChk = CheckBox(this).apply {
-            text = if (settings.language == "fa") "مشارکت ناشناس در وضعیت اینترنت من (رادار شبکه)" else "Anonymous contribution to Internet Status Radar"
-            typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.WHITE); isChecked = settings.radarOptIn
-        }
+
+        val (lanRow, lanSw) = makeSwitchRow(if (isFa) "عبور مستقیم شبکه محلی (Bypass LAN)" else "Bypass Local Network (LAN)", settings.bypassLan)
+        val (irRow, irSw) = makeSwitchRow(if (isFa) "عبور مستقیم ایران + مخفی‌سازی از بانک‌ها" else "Bypass Iran & Banking Apps", settings.bypassIran)
+        val (radarRow, radarSw) = makeSwitchRow(if (isFa) "مشارکت ناشناس در رادار وضعیت اینترنت" else "Anonymous Internet Radar Contribution", settings.radarOptIn)
+        box.addView(lanRow); box.addView(irRow); box.addView(radarRow)
+
         var pickedShieldMode = settings.oobDpiMode.ifBlank { "auto" }
         fun shieldModeLabel(m: String): String = when (m.lowercase()) {
-            "on" -> if (settings.language == "fa") "🛡 سپر عبور هوشمند از فیلترینگ: همیشه روشن" else "🛡 Smart Anti-DPI Shield: Always On"
-            "off" -> if (settings.language == "fa") "🛡 سپر عبور هوشمند از فیلترینگ: خاموش" else "🛡 Smart Anti-DPI Shield: Off"
-            else -> if (settings.language == "fa") "🛡 سپر عبور هوشمند از فیلترینگ: خودکار (همراه اول و پیشگامان)" else "🛡 Smart Anti-DPI Shield: Auto (MCI & Pishgaman)"
+            "on" -> if (isFa) "🛡 سپر عبور هوشمند از فیلترینگ: همیشه روشن" else "🛡 Smart Anti-DPI Shield: Always On"
+            "off" -> if (isFa) "🛡 سپر عبور هوشمند از فیلترینگ: خاموش" else "🛡 Smart Anti-DPI Shield: Off"
+            else -> if (isFa) "🛡 سپر عبور هوشمند از فیلترینگ: خودکار (همراه اول و پیشگامان)" else "🛡 Smart Anti-DPI Shield: Auto (MCI & Pishgaman)"
         }
-        val smartShieldBtn = makeChip(
-            shieldModeLabel(pickedShieldMode),
-            "#228B5CF6",
-            "#8B5CF6",
-            "#DDD6FE"
-        ).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6f)
-                bottomMargin = dp(4f)
+        val smartShieldBtn = makeChip(shieldModeLabel(pickedShieldMode), "#248B5CF6", "#8B5CF6", "#EDE9FE").apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+                bottomMargin = dp(8f)
             }
             setOnClickListener {
                 pickedShieldMode = when (pickedShieldMode.lowercase()) {
@@ -7215,34 +7305,42 @@ class MainActivity : Activity() {
             }
         }
         val perAppBypassBtn = makeChip(
-            if (settings.language == "fa") "📱 مدیریت برنامه‌های عبوری (دیما، صادرات و بانک‌ها)" else "📱 Manage Bypassed Apps (Banks & IR)",
-            "#1E10B981",
-            "#10B981",
-            "#34D399"
+            if (isFa) "📱 مدیریت برنامه‌های عبوری (دیما، صادرات و بانک‌ها)" else "📱 Manage Bypassed Apps (Banks & IR)",
+            "#1E10B981", "#10B981", "#6EE7B7"
         ).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(6f)
-                bottomMargin = dp(4f)
+            gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
             }
-            setOnClickListener { showPerAppBypassPickerDialog() }
+            setOnClickListener {
+                dlg.dismiss()
+                navigateToScreenAnimated("TunApps")
+            }
         }
-        val warpLbl = makeLabel(T("WarpCustomLabel"), 11f, txtSecondary).apply {
-            setPadding(0, dp(8f), 0, dp(4f))
+        box.addView(smartShieldBtn)
+        box.addView(perAppBypassBtn)
+
+        val warpLbl = makeLabel(T("WarpCustomLabel"), 11f, "#94A3B8").apply {
+            setPadding(dp(4f), dp(2f), dp(4f), dp(4f))
         }
         val warpCustomIn = makeEdit("openai.com, spotify.com", ltr = true).apply {
             setText(settings.customWarpDomains)
         }
-        val refreshWarpBtn = makeChip(T("WarpRefreshBtn"), "#1FF59E0B", "#F59E0B", "#FBBF24").apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(10f)
+        val refreshWarpBtn = makeChip(T("WarpRefreshBtn"), "#1FF59E0B", "#F59E0B", "#FCD34D").apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(9f), dp(12f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8f)
+                bottomMargin = dp(6f)
             }
             setOnClickListener {
                 isEnabled = false
                 uiScope.launch {
                     try {
-                        toast(if (settings.language == "fa") "در حال ساخت کلید جدید WARP..." else "Registering fresh WARP key...")
+                        toast(if (isFa) "در حال ساخت کلید جدید WARP..." else "Registering fresh WARP key...")
                         val acc = WarpManager.ensureWarpAccount(storage, vault, forceRefresh = true)
-                        toast(if (settings.language == "fa") "کلید جدید WARP ثبت شد (${acc.addressV4}) ✓" else "Fresh WARP key ready (${acc.addressV4}) ✓")
+                        toast(if (isFa) "کلید جدید WARP ثبت شد (${acc.addressV4}) ✓" else "Fresh WARP key ready (${acc.addressV4}) ✓")
                         if (latestSnapshot.state == TunnelState.CONNECTED && settings.warpMode != 0) {
                             val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
                             if (activeId.isNotBlank()) launchVpnService(activeId)
@@ -7255,36 +7353,70 @@ class MainActivity : Activity() {
                 }
             }
         }
-        box.addView(dnsIn); box.addView(mtuIn); box.addView(lanChk); box.addView(irChk); box.addView(radarChk); box.addView(smartShieldBtn); box.addView(perAppBypassBtn)
         box.addView(warpLbl); box.addView(warpCustomIn); box.addView(refreshWarpBtn)
+        scroll.addView(box)
+        card.addView(scroll)
 
-        @Suppress("DEPRECATION")
-        val setDlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setTitle("⚙ SeyyedVPN Settings")
-            .setView(box)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ ->
+        // Custom Neon Footer Buttons (Save + Cancel)
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12f)
+            }
+        }
+        val saveBtn = TextView(this).apply {
+            text = if (isFa) "ذخیره تنظیمات" else "Save Changes"
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#7C3AED"), Color.parseColor("#A855F7"))
+            ).apply { cornerRadius = dpF(14f) }
+            setPadding(0, dp(11f), 0, dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply {
+                if (isFa) leftMargin = dp(8f) else rightMargin = dp(8f)
+            }
+            setOnClickListener {
                 settings.remoteDns = dnsIn.text?.toString()?.trim().orEmpty().ifBlank { "8.8.8.8" }
                 settings.mtu = mtuIn.text?.toString()?.toIntOrNull()?.coerceIn(1280, 9000) ?: 1400
-                settings.bypassLan = lanChk.isChecked
-                settings.bypassIran = irChk.isChecked
-                settings.radarOptIn = radarChk.isChecked
+                settings.bypassLan = lanSw.isChecked
+                settings.bypassIran = irSw.isChecked
+                settings.radarOptIn = radarSw.isChecked
                 settings.oobDpiMode = pickedShieldMode
                 settings.customWarpDomains = warpCustomIn.text?.toString()?.trim().orEmpty()
                 storage.saveSettings(settings)
                 updateBypassSwitchUi()
+                dlg.dismiss()
                 if (latestSnapshot.state == TunnelState.CONNECTED) {
                     val activeId = latestSnapshot.activeServerId.ifBlank { selectedProfile?.id.orEmpty() }
                     if (activeId.isNotBlank()) launchVpnService(activeId)
                 }
             }
-            .create()
-        perAppBypassBtn.setOnClickListener {
-            setDlg.dismiss()
-            navigateToScreenAnimated("TunApps")
         }
-        setDlg.show()
-        animateDialogCardEntrance(box)
+        val cancelBtn = TextView(this).apply {
+            text = if (isFa) "انصراف" else "Cancel"
+            gravity = Gravity.CENTER
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = makeRoundedBox("#181E38", "#338B5CF6", 14f)
+            setPadding(0, dp(11f), 0, dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f)
+            setOnClickListener { dlg.dismiss() }
+        }
+        footer.addView(saveBtn)
+        footer.addView(cancelBtn)
+        card.addView(footer)
+
+        dlg.setContentView(card)
+        dlg.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92f).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        dlg.show()
+        animateDialogCardEntrance(card)
     }
 
     private fun showPerAppBypassPickerDialog() {
@@ -7602,7 +7734,7 @@ class MainActivity : Activity() {
     private fun copyHardwareDeviceCode() {
         try {
             val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cb.setPrimaryClip(android.content.ClipData.newPlainText("SeyyedVPN Device Code", BackendApi.hardwareDeviceCode))
+            cb.setPrimaryClip(android.content.ClipData.newPlainText("Seyyed Device Code", BackendApi.hardwareDeviceCode))
             toast(
                 if (settings.language == "fa") "✓ کد اختصاصی دستگاه کپی شد: ${BackendApi.hardwareDeviceCode}"
                 else "✓ Device code copied: ${BackendApi.hardwareDeviceCode}"
@@ -11333,12 +11465,12 @@ class MainActivity : Activity() {
                                 else -> ""
                             }
                             val clip = if (isFa) {
-                                "🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: $uname\n🔑 رمز عبور: $pwd\n📦 حجم اختصاصی: ${formatSmartQuota(qBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال$shieldLineFa"
+                                "🔐 اشتراک اختصاصی Seyyed\n👤 نام کاربری: $uname\n🔑 رمز عبور: $pwd\n📦 حجم اختصاصی: ${formatSmartQuota(qBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال$shieldLineFa"
                             } else {
-                                "🔐 SeyyedVPN Dedicated Access\n👤 Username: $uname\n🔑 Password: $pwd\n📦 Quota: ${formatSmartQuota(qBytes)}\n📱💻 Active on 1 device at a time$shieldLineEn"
+                                "🔐 Seyyed Dedicated Access\n👤 Username: $uname\n🔑 Password: $pwd\n📦 Quota: ${formatSmartQuota(qBytes)}\n📱💻 Active on 1 device at a time$shieldLineEn"
                             }
                             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("SeyyedVPN Sub-User", clip))
+                            cm?.setPrimaryClip(ClipData.newPlainText("Seyyed Sub-User", clip))
                         } catch (_: Exception) {
                         }
                         toast(if (isFa) "کاربر «$uname» ساخته شد و مشخصات کپی گردید ✓" else "Sub-user '$uname' created & copied ✓")
@@ -11373,13 +11505,13 @@ class MainActivity : Activity() {
         val pwdPart = recentSubPasswords[su.username.lowercase()]
             ?: (if (isFa) "(رمز تعیین‌شده توسط شما)" else "(Password set by you)")
         val text = if (isFa) {
-            "🔐 اشتراک اختصاصی SeyyedVPN\n👤 نام کاربری: ${su.username}\n🔑 رمز عبور: $pwdPart\n📦 حجم اختصاصی: ${formatSmartQuota(su.quotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
+            "🔐 اشتراک اختصاصی Seyyed\n👤 نام کاربری: ${su.username}\n🔑 رمز عبور: $pwdPart\n📦 حجم اختصاصی: ${formatSmartQuota(su.quotaBytes)}\n📱💻 قابل استفاده روی ۱ دستگاه فعال (اندروید یا ویندوز)"
         } else {
-            "🔐 SeyyedVPN Dedicated Access\n👤 Username: ${su.username}\n🔑 Password: $pwdPart\n📦 Quota: ${formatSmartQuota(su.quotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)"
+            "🔐 Seyyed Dedicated Access\n👤 Username: ${su.username}\n🔑 Password: $pwdPart\n📦 Quota: ${formatSmartQuota(su.quotaBytes)}\n📱💻 Active on 1 device at a time (Android or Windows)"
         }
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.setPrimaryClip(ClipData.newPlainText("SeyyedVPN Sub-User", text))
+            cm?.setPrimaryClip(ClipData.newPlainText("Seyyed Sub-User", text))
             toast(if (isFa) "مشخصات کاربر زیرمجموعه کپی شد 📋" else "Sub-user credentials copied 📋")
         } catch (_: Exception) {
         }
@@ -12233,19 +12365,19 @@ class MainActivity : Activity() {
 
         val (ipTile, ipVal) = makeEndpointTile(if (isFa) "آدرس سرور (IP)" else "Server IP", "#38BDF8") {
             val ip = selectedLanShareIp.ifBlank { "192.168.43.1" }
-            copyClipText("SeyyedVPN IP", ip, if (isFa) "آدرس سرور ($ip) کپی شد" else "Copied Server IP ($ip)")
+            copyClipText("Seyyed IP", ip, if (isFa) "آدرس سرور ($ip) کپی شد" else "Copied Server IP ($ip)")
         }
         lanShareIpValueTxt = ipVal
         endpointsCol.addView(ipTile)
 
         val (httpTile, httpVal) = makeEndpointTile(if (isFa) "پورت HTTP" else "HTTP Port", "#34D399") {
-            copyClipText("SeyyedVPN HTTP Port", "10809", if (isFa) "پورت HTTP (10809) کپی شد" else "Copied HTTP Port (10809)")
+            copyClipText("Seyyed HTTP Port", "10809", if (isFa) "پورت HTTP (10809) کپی شد" else "Copied HTTP Port (10809)")
         }
         lanShareHttpPortTxt = httpVal
         endpointsCol.addView(httpTile)
 
         val (socksTile, socksVal) = makeEndpointTile(if (isFa) "پورت SOCKS5" else "SOCKS5 Port", "#A78BFA") {
-            copyClipText("SeyyedVPN SOCKS5 Port", "10808", if (isFa) "پورت SOCKS5 (10808) کپی شد" else "Copied SOCKS5 Port (10808)")
+            copyClipText("Seyyed SOCKS5 Port", "10808", if (isFa) "پورت SOCKS5 (10808) کپی شد" else "Copied SOCKS5 Port (10808)")
         }
         lanShareSocksPortTxt = socksVal
         endpointsCol.addView(socksTile)
@@ -12260,10 +12392,10 @@ class MainActivity : Activity() {
                 val ip = selectedLanShareIp.ifBlank { "192.168.43.1" }
                 if (lanShareTelegramQrMode) {
                     val tgUrl = "https://t.me/socks?server=$ip&port=10808"
-                    copyClipText("SeyyedVPN Telegram Proxy", tgUrl, if (isFa) "لینک اتصال مستقیم تلگرام کپی شد" else "Copied direct Telegram proxy link")
+                    copyClipText("Seyyed Telegram Proxy", tgUrl, if (isFa) "لینک اتصال مستقیم تلگرام کپی شد" else "Copied direct Telegram proxy link")
                 } else {
                     val ep = "$ip:10809"
-                    copyClipText("SeyyedVPN LAN Proxy", ep, if (isFa) "آدرس پراکسی ($ep) کپی شد" else "Copied proxy endpoint ($ep)")
+                    copyClipText("Seyyed LAN Proxy", ep, if (isFa) "آدرس پراکسی ($ep) کپی شد" else "Copied proxy endpoint ($ep)")
                 }
             }
         }

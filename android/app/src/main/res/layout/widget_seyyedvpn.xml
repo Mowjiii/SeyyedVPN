@@ -54,7 +54,7 @@
                         <ImageView
                             android:layout_width="19dp"
                             android:layout_height="19dp"
-                            android:contentDescription="SeyyedVPN"
+                            android:contentDescription="Seyyed"
                             android:scaleType="fitCenter"
                             android:src="@drawable/seyyed_logo" />
 
@@ -63,7 +63,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginStart="6dp"
-                            android:contentDescription="SEYYEDVPN"
+                            android:contentDescription="SEYYED"
                             android:scaleType="centerInside" />
                     </LinearLayout>
 
