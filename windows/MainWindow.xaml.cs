@@ -5588,6 +5588,7 @@ public partial class MainWindow : Window
         SetBypassIranChk.IsChecked = _settings.BypassIran;
         if (SetRadarOptInChk != null)
             SetRadarOptInChk.IsChecked = _settings.RadarOptIn;
+        UpdateSmartShieldBtnUi();
         SetMinimizeTrayChk.IsChecked = _settings.MinimizeToTrayOnClose;
         SetAutoConnectChk.IsChecked = _settings.AutoConnectOnStartup;
         SetCustomWarpDomainsBox.Text = _settings.CustomWarpDomains;
@@ -8892,6 +8893,32 @@ public partial class MainWindow : Window
     {
         DismissHamburgerDrawerImmediate();
         NavigateToTabAnimated("TunApps");
+    }
+
+    private void UpdateSmartShieldBtnUi()
+    {
+        if (SetSmartShieldBtn == null) return;
+        bool isFa = _settings.Language == "fa";
+        string m = (_settings.OobDpiMode ?? "auto").Trim().ToLowerInvariant();
+        SetSmartShieldBtn.Content = m switch
+        {
+            "on" => isFa ? "🛡 سپر عبور هوشمند از فیلترینگ: همیشه روشن" : "🛡 Smart Anti-DPI Shield: Always On",
+            "off" => isFa ? "🛡 سپر عبور هوشمند از فیلترینگ: خاموش" : "🛡 Smart Anti-DPI Shield: Off",
+            _ => isFa ? "🛡 سپر عبور هوشمند از فیلترینگ: خودکار (همراه اول و پیشگامان)" : "🛡 Smart Anti-DPI Shield: Auto (MCI & Pishgaman)"
+        };
+    }
+
+    private void CycleSmartShieldMode_Click(object sender, RoutedEventArgs e)
+    {
+        string m = (_settings.OobDpiMode ?? "auto").Trim().ToLowerInvariant();
+        _settings.OobDpiMode = m switch
+        {
+            "auto" => "off",
+            "off" => "on",
+            _ => "auto"
+        };
+        _storage.SaveSettings(_settings);
+        UpdateSmartShieldBtnUi();
     }
 
     private void OpenTunAppsFromSettings_Click(object sender, RoutedEventArgs e)

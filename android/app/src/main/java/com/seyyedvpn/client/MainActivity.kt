@@ -7189,6 +7189,31 @@ class MainActivity : Activity() {
             typeface = AppFonts.regular(this@MainActivity)
             setTextColor(Color.WHITE); isChecked = settings.radarOptIn
         }
+        var pickedShieldMode = settings.oobDpiMode.ifBlank { "auto" }
+        fun shieldModeLabel(m: String): String = when (m.lowercase()) {
+            "on" -> if (settings.language == "fa") "🛡 سپر عبور هوشمند از فیلترینگ: همیشه روشن" else "🛡 Smart Anti-DPI Shield: Always On"
+            "off" -> if (settings.language == "fa") "🛡 سپر عبور هوشمند از فیلترینگ: خاموش" else "🛡 Smart Anti-DPI Shield: Off"
+            else -> if (settings.language == "fa") "🛡 سپر عبور هوشمند از فیلترینگ: خودکار (همراه اول و پیشگامان)" else "🛡 Smart Anti-DPI Shield: Auto (MCI & Pishgaman)"
+        }
+        val smartShieldBtn = makeChip(
+            shieldModeLabel(pickedShieldMode),
+            "#228B5CF6",
+            "#8B5CF6",
+            "#DDD6FE"
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6f)
+                bottomMargin = dp(4f)
+            }
+            setOnClickListener {
+                pickedShieldMode = when (pickedShieldMode.lowercase()) {
+                    "auto" -> "off"
+                    "off" -> "on"
+                    else -> "auto"
+                }
+                text = shieldModeLabel(pickedShieldMode)
+            }
+        }
         val perAppBypassBtn = makeChip(
             if (settings.language == "fa") "📱 مدیریت برنامه‌های عبوری (دیما، صادرات و بانک‌ها)" else "📱 Manage Bypassed Apps (Banks & IR)",
             "#1E10B981",
@@ -7230,7 +7255,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        box.addView(dnsIn); box.addView(mtuIn); box.addView(lanChk); box.addView(irChk); box.addView(radarChk); box.addView(perAppBypassBtn)
+        box.addView(dnsIn); box.addView(mtuIn); box.addView(lanChk); box.addView(irChk); box.addView(radarChk); box.addView(smartShieldBtn); box.addView(perAppBypassBtn)
         box.addView(warpLbl); box.addView(warpCustomIn); box.addView(refreshWarpBtn)
 
         @Suppress("DEPRECATION")
@@ -7244,6 +7269,7 @@ class MainActivity : Activity() {
                 settings.bypassLan = lanChk.isChecked
                 settings.bypassIran = irChk.isChecked
                 settings.radarOptIn = radarChk.isChecked
+                settings.oobDpiMode = pickedShieldMode
                 settings.customWarpDomains = warpCustomIn.text?.toString()?.trim().orEmpty()
                 storage.saveSettings(settings)
                 updateBypassSwitchUi()

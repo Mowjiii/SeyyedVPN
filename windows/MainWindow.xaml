@@ -4472,6 +4472,15 @@
                                     <CheckBox x:Name="SetBypassLanChk" Content="عبور مستقیم شبکه محلی (LAN)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,6,0,8"/>
                                     <CheckBox x:Name="SetBypassIranChk" Content="عبور مستقیم سایت‌ها و بانک‌های داخلی (.ir)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,8"/>
                                     <CheckBox x:Name="SetRadarOptInChk" Content="مشارکت ناشناس در وضعیت اینترنت من (رادار شبکه)" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,8"/>
+                                    <Button x:Name="SetSmartShieldBtn"
+                                            Content="🛡 سپر عبور هوشمند از فیلترینگ: خودکار (همراه اول و پیشگامان)"
+                                            Style="{StaticResource FlatActionButton}"
+                                            BorderBrush="#8B5CF6"
+                                            Foreground="#DDD6FE"
+                                            HorizontalAlignment="Left"
+                                            Padding="12,5"
+                                            Margin="0,0,0,8"
+                                            Click="CycleSmartShieldMode_Click"/>
                                     <Button x:Name="SetManageTunAppsBtn"
                                             Content="🧩 مدیریت برنامه‌های فعال در حالت TUN"
                                             Style="{StaticResource FlatActionButton}"
