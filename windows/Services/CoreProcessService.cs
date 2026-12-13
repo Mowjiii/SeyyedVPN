@@ -216,31 +216,38 @@ public partial class CoreProcessService : IDisposable
         string? preResolvedIp = null;
         List<string>? tunExcludeCidrs = null;
 
-        try
+        // Only pre-resolve DNS when needed (TUN mode or IP literal); in SystemProxy mode xray resolves directly without 4s stall!
+        if (System.Net.IPAddress.TryParse(profile.Address.Trim(), out var literalIp))
         {
-            var serverIps = await KillSwitchManager.ResolveServerIpsAsync(profile.Address)
-                .WaitAsync(TimeSpan.FromSeconds(4), ct);
-            if (serverIps.Count > 0)
+            preResolvedIp = literalIp.ToString();
+            if (settings.Mode == ConnectionMode.Tun)
+                tunExcludeCidrs = [literalIp.AddressFamily == AddressFamily.InterNetwork ? $"{literalIp}/32" : $"{literalIp}/128"];
+        }
+        else if (settings.Mode == ConnectionMode.Tun)
+        {
+            try
             {
-                preResolvedIp = serverIps.FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)?.ToString()
-                                ?? serverIps.FirstOrDefault()?.ToString();
-                if (settings.Mode == ConnectionMode.Tun)
+                var serverIps = await KillSwitchManager.ResolveServerIpsAsync(profile.Address)
+                    .WaitAsync(TimeSpan.FromMilliseconds(1400), ct);
+                if (serverIps.Count > 0)
                 {
+                    preResolvedIp = serverIps.FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)?.ToString()
+                                    ?? serverIps.FirstOrDefault()?.ToString();
                     tunExcludeCidrs = serverIps
                         .Select(ip => ip.AddressFamily == AddressFamily.InterNetwork ? $"{ip}/32" : $"{ip}/128")
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
                 }
             }
-        }
-        catch
-        {
-            // Proceed cleanly with direct UDP DNS fallback
+            catch
+            {
+                // Proceed cleanly with direct UDP DNS fallback
+            }
         }
 
         if (settings.Mode == ConnectionMode.Tun)
         {
-            (physNic, physDns) = DetectPhysicalNetworkContext();
+            (physNic, physDns) = await Task.Run(DetectPhysicalNetworkContext, ct);
             if (KillSwitchManager.IsAntiSanctionProxyDns(physDns))
                 physDns = "8.8.8.8";
             EmitLog($"[TUN] Physical adapter: '{physNic ?? "auto"}' | Direct DNS ready");

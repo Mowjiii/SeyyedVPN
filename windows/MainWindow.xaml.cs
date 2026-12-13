@@ -2542,18 +2542,20 @@ public partial class MainWindow : Window
 
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
     {
+        // Always allow instant cancellation if currently connecting (never block cancel!)
+        if (_isConnecting)
+        {
+            _userManuallyDisconnected = true;
+            StopSmartAutoWatchdog();
+            try { _connectCts?.Cancel(); } catch { }
+            await DisconnectAsync(userInitiated: true);
+            return;
+        }
+
         if (_powerClickBusy) return;
         _powerClickBusy = true;
         try
         {
-            if (_isConnecting)
-            {
-                _userManuallyDisconnected = true;
-                StopSmartAutoWatchdog();
-                try { _connectCts?.Cancel(); } catch { }
-                await DisconnectAsync(userInitiated: true);
-                return;
-            }
 
             if (_isConnected)
             {
