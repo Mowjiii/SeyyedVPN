@@ -733,7 +733,8 @@ object XrayConfigBuilder {
 
         if (useInternalDns) {
             val ss = ob.optJSONObject("streamSettings") ?: JSONObject().also { ob.put("streamSettings", it) }
-            ss.put("sockopt", JSONObject().put("domainStrategy", "UseIP"))
+            val so = ss.optJSONObject("sockopt") ?: JSONObject().also { ss.put("sockopt", it) }
+            so.put("domainStrategy", "UseIP")
         }
 
         ob.put("mux", JSONObject().put("enabled", false))
