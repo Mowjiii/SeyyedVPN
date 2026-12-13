@@ -170,11 +170,31 @@ jobs:
           $sbExe = Get-ChildItem "$env:TEMP\sb_ext" -Filter "sing-box.exe" -Recurse | Select-Object -First 1
           Copy-Item $sbExe.FullName "windows/core/sing-box.exe" -Force
 
-          # 2b. Latest SUDOKU windows-amd64 (direct release URL, zero API rate-limit)
-          Invoke-WebRequest "https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-windows-amd64.zip" -OutFile "$env:TEMP\sudoku.zip"
-          Expand-Archive "$env:TEMP\sudoku.zip" -DestinationPath "$env:TEMP\sudoku_ext" -Force
-          $suExe = Get-ChildItem "$env:TEMP\sudoku_ext" -Filter "sudoku.exe" -Recurse | Select-Object -First 1
-          Copy-Item $suExe.FullName "windows/core/sudoku.exe" -Force
+          # 2b. Latest SUDOKU windows-amd64 (with verified v4.0.6 Setup fallback if upstream CDN returns 618/503)
+          try {
+            Invoke-WebRequest "https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-windows-amd64.zip" -OutFile "$env:TEMP\sudoku.zip"
+            Expand-Archive "$env:TEMP\sudoku.zip" -DestinationPath "$env:TEMP\sudoku_ext" -Force
+            $suExe = Get-ChildItem "$env:TEMP\sudoku_ext" -Filter "sudoku.exe" -Recurse | Select-Object -First 1
+            Copy-Item $suExe.FullName "windows/core/sudoku.exe" -Force
+          } catch {
+            Write-Host "SUDOKU upstream unavailable ($($_.Exception.Message)); extracting verified sudoku.exe from official v4.0.6 Setup"
+            Invoke-WebRequest "https://github.com/Mowjiii/SeyyedVPN/releases/download/v4.0.6/SeyyedVPN-Setup-v4.0.6-code406.exe" -OutFile "$env:TEMP\setup406.exe"
+            $fs = [IO.File]::OpenRead("$env:TEMP\setup406.exe")
+            $fs.Seek(-16, [IO.SeekOrigin]::End) | Out-Null
+            $tail = New-Object byte[] 16
+            $fs.Read($tail, 0, 16) | Out-Null
+            $zipLen = [BitConverter]::ToInt64($tail, 0)
+            $fs.Seek(-16 - $zipLen, [IO.SeekOrigin]::End) | Out-Null
+            $zipBytes = New-Object byte[] $zipLen
+            $fs.Read($zipBytes, 0, [int]$zipLen) | Out-Null
+            $fs.Close()
+            [IO.File]::WriteAllBytes("$env:TEMP\setup406_payload.zip", $zipBytes)
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $za = [IO.Compression.ZipFile]::OpenRead("$env:TEMP\setup406_payload.zip")
+            $entry = $za.Entries | Where-Object { $_.FullName -like "*sudoku.exe" } | Select-Object -First 1
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $PWD "windows/core/sudoku.exe"), $true)
+            $za.Dispose()
+          }
 
           # 3. Compress cores for Single-File Portable embedding
           foreach ($pair in @(@("windows/core/sing-box.exe","windows/Assets/sing-box.gz"), @("windows/core/xray.exe","windows/Assets/xray.gz"), @("windows/core/sudoku.exe","windows/Assets/sudoku.gz"))) {
