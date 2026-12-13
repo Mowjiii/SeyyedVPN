@@ -24,23 +24,34 @@
         <Border x:Name="RootFrameBorder"
                 CornerRadius="26"
                 Background="{DynamicResource ThemeBgCanvas}"
-                BorderBrush="#2E8B5CF6"
+                BorderBrush="#2AFFFFFF"
                 BorderThickness="1"
                 SizeChanged="RootFrameBorder_SizeChanged"
                 ClipToBounds="True">
 
             <Grid>
-                <!-- Subtle Top-Center Neon Violet Ambient Glow -->
-                <Ellipse Width="340" Height="220"
-                         HorizontalAlignment="Center"
+                <!-- Spatial Depth Ambient Lighting: Top-Left Indigo + Mid-Right Cyan Glow -->
+                <Ellipse Width="340" Height="280"
+                         HorizontalAlignment="Left"
                          VerticalAlignment="Top"
-                         Margin="0,-110,0,0"
+                         Margin="-110,-90,0,0"
                          IsHitTestVisible="False">
                     <Ellipse.Fill>
                         <RadialGradientBrush>
-                            <GradientStop Color="#3A8B5CF6" Offset="0"/>
-                            <GradientStop Color="#1438BDF8" Offset="0.55"/>
-                            <GradientStop Color="#00070914" Offset="1"/>
+                            <GradientStop Color="#2E6366F1" Offset="0"/>
+                            <GradientStop Color="#000B0F1C" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+                <Ellipse Width="320" Height="320"
+                         HorizontalAlignment="Right"
+                         VerticalAlignment="Center"
+                         Margin="0,-60,-120,0"
+                         IsHitTestVisible="False">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#2606B6D4" Offset="0"/>
+                            <GradientStop Color="#000B0F1C" Offset="1"/>
                         </RadialGradientBrush>
                     </Ellipse.Fill>
                 </Ellipse>
@@ -363,11 +374,20 @@
                                                   StrokeEndLineCap="Round"/>
                                         </Canvas>
 
-                                        <!-- Tactile Neon Glowing Inner Power Orb -->
+                                        <!-- Spatial Frosted Glass Power Orb (Cyan-Violet Specular Rim) -->
+                                        <Ellipse Width="168" Height="168" IsHitTestVisible="False">
+                                            <Ellipse.Fill>
+                                                <RadialGradientBrush>
+                                                    <GradientStop Color="#3038BDF8" Offset="0.45"/>
+                                                    <GradientStop Color="#186366F1" Offset="0.72"/>
+                                                    <GradientStop Color="#000B0F1C" Offset="1"/>
+                                                </RadialGradientBrush>
+                                            </Ellipse.Fill>
+                                        </Ellipse>
                                         <Button x:Name="PowerButton"
-                                                Width="114" Height="114"
-                                                BorderBrush="#88A855F7"
-                                                Foreground="#FFFFFF"
+                                                Width="116" Height="116"
+                                                BorderBrush="#8838BDF8"
+                                                Foreground="#F8FAFC"
                                                 Cursor="Hand"
                                                 RenderTransformOrigin="0.5,0.5"
                                                 Click="PowerButton_Click">
@@ -375,9 +395,10 @@
                                                 <ScaleTransform ScaleX="1" ScaleY="1"/>
                                             </Button.RenderTransform>
                                             <Button.Background>
-                                                <RadialGradientBrush GradientOrigin="0.35,0.3">
-                                                    <GradientStop Color="#2B2152" Offset="0"/>
-                                                    <GradientStop Color="#0D1024" Offset="1"/>
+                                                <RadialGradientBrush GradientOrigin="0.32,0.24">
+                                                    <GradientStop Color="#6694A3B8" Offset="0"/>
+                                                    <GradientStop Color="#38334155" Offset="0.52"/>
+                                                    <GradientStop Color="#B8131B2E" Offset="1"/>
                                                 </RadialGradientBrush>
                                             </Button.Background>
                                             <Button.Template>

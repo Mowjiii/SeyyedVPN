@@ -1104,20 +1104,20 @@ class PowerRingButtonView(context: Context) : View(context) {
             TunnelState.CONNECTED -> Triple(34, 197, 94)
             TunnelState.CONNECTING -> Triple(245, 158, 11)
             TunnelState.ERROR -> Triple(239, 68, 68)
-            TunnelState.DISCONNECTED -> Triple(139, 92, 246)
+            TunnelState.DISCONNECTED -> Triple(56, 189, 248)
         }
-        // Soft Neon Ambient Halo Bloom behind the Power Orb
+        // Spatial Frosted Glass Ambient Halo Bloom behind the Power Orb
         innerFillPaint.shader = RadialGradient(
-            cx, cy, maxR * 1.05f,
+            cx, cy, maxR * 1.08f,
             intArrayOf(
-                Color.argb(if (tunnelState == TunnelState.CONNECTED) 92 else 70, guideRgb.first, guideRgb.second, guideRgb.third),
-                Color.argb(24, guideRgb.first, guideRgb.second, guideRgb.third),
+                Color.argb(if (tunnelState == TunnelState.CONNECTED) 96 else 76, guideRgb.first, guideRgb.second, guideRgb.third),
+                Color.argb(26, 99, 102, 241),
                 Color.TRANSPARENT
             ),
-            floatArrayOf(0.35f, 0.72f, 1f),
+            floatArrayOf(0.32f, 0.70f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, maxR * 1.05f, innerFillPaint)
+        canvas.drawCircle(cx, cy, maxR * 1.08f, innerFillPaint)
         innerFillPaint.shader = null
 
         guideRingPaint.color = Color.argb(46, guideRgb.first, guideRgb.second, guideRgb.third)

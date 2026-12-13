@@ -6,44 +6,44 @@
         <!-- Embedded Vazirmatn Persian/English Typography -->
         <FontFamily x:Key="VazirFont">pack://application:,,,/Assets/Fonts/#Vazirmatn</FontFamily>
 
-        <!-- SeyyedVPN Obsidian-Neon Glass Palette (Matched to 3D Violet S Brand) -->
-        <SolidColorBrush x:Key="ThemeBgCanvas" Color="#070914"/>
-        <SolidColorBrush x:Key="ThemeBgCard" Color="#D910152B"/>
-        <SolidColorBrush x:Key="ThemeBgCardElevated" Color="#EB161C38"/>
-        <SolidColorBrush x:Key="ThemeBgInput" Color="#CC0B0F20"/>
-        <SolidColorBrush x:Key="ThemeBgRow" Color="#CC11162E"/>
-        <SolidColorBrush x:Key="ThemeBgRowHover" Color="#E61A2245"/>
-        <SolidColorBrush x:Key="ThemeBgRowSelected" Color="#F0232C58"/>
-        <SolidColorBrush x:Key="ThemeBorder" Color="#3D8B5CF6"/>
-        <SolidColorBrush x:Key="ThemeAccent" Color="#8B5CF6"/>
+        <!-- Dark Glassmorphism & Spatial Depth Palette (Matched to Mockup) -->
+        <SolidColorBrush x:Key="ThemeBgCanvas" Color="#0B0F1C"/>
+        <SolidColorBrush x:Key="ThemeBgCard" Color="#B8161D30"/>
+        <SolidColorBrush x:Key="ThemeBgCardElevated" Color="#D41B243B"/>
+        <SolidColorBrush x:Key="ThemeBgInput" Color="#A60F1526"/>
+        <SolidColorBrush x:Key="ThemeBgRow" Color="#B0151C2F"/>
+        <SolidColorBrush x:Key="ThemeBgRowHover" Color="#CC1E2842"/>
+        <SolidColorBrush x:Key="ThemeBgRowSelected" Color="#DC243152"/>
+        <SolidColorBrush x:Key="ThemeBorder" Color="#26FFFFFF"/>
+        <SolidColorBrush x:Key="ThemeAccent" Color="#38BDF8"/>
         <SolidColorBrush x:Key="ThemeEmerald" Color="#22C55E"/>
         <SolidColorBrush x:Key="ThemeTextPrimary" Color="#F8FAFC"/>
         <SolidColorBrush x:Key="ThemeTextSecondary" Color="#CBD5E1"/>
-        <SolidColorBrush x:Key="ThemeTextMuted" Color="#8B96B8"/>
-        <SolidColorBrush x:Key="ThemeOverlayBg" Color="#F0050712"/>
+        <SolidColorBrush x:Key="ThemeTextMuted" Color="#8A99B8"/>
+        <SolidColorBrush x:Key="ThemeOverlayBg" Color="#F0070B16"/>
 
-        <LinearGradientBrush x:Key="BrandAccentGradient" StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#7C3AED" Offset="0"/>
-            <GradientStop Color="#9333EA" Offset="0.5"/>
-            <GradientStop Color="#38BDF8" Offset="1"/>
+        <LinearGradientBrush x:Key="BrandAccentGradient" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#6366F1" Offset="0"/>
+            <GradientStop Color="#4F8CF7" Offset="0.5"/>
+            <GradientStop Color="#22D3EE" Offset="1"/>
         </LinearGradientBrush>
 
-        <LinearGradientBrush x:Key="EmeraldAccentGradient" StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#059669" Offset="0"/>
-            <GradientStop Color="#22C55E" Offset="0.55"/>
+        <LinearGradientBrush x:Key="EmeraldAccentGradient" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#F59E0B" Offset="0"/>
+            <GradientStop Color="#10B981" Offset="0.55"/>
             <GradientStop Color="#34D399" Offset="1"/>
         </LinearGradientBrush>
 
-        <LinearGradientBrush x:Key="AmberVioletGradient" StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#7C3AED" Offset="0"/>
-            <GradientStop Color="#C026D3" Offset="0.55"/>
-            <GradientStop Color="#F59E0B" Offset="1"/>
+        <LinearGradientBrush x:Key="AmberVioletGradient" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#6366F1" Offset="0"/>
+            <GradientStop Color="#8B5CF6" Offset="0.5"/>
+            <GradientStop Color="#22D3EE" Offset="1"/>
         </LinearGradientBrush>
 
-        <LinearGradientBrush x:Key="CyanVioletGradient" StartPoint="0,0" EndPoint="1,1">
+        <LinearGradientBrush x:Key="CyanVioletGradient" StartPoint="0,0" EndPoint="1,0">
             <GradientStop Color="#38BDF8" Offset="0"/>
-            <GradientStop Color="#8B5CF6" Offset="0.55"/>
-            <GradientStop Color="#C084FC" Offset="1"/>
+            <GradientStop Color="#6366F1" Offset="0.55"/>
+            <GradientStop Color="#8B5CF6" Offset="1"/>
         </LinearGradientBrush>
 
         <!-- Slim Accent ScrollBar -->
