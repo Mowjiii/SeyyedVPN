@@ -726,47 +726,36 @@ public partial class MainWindow : Window
             IntroVideoOverlay.Visibility = Visibility.Visible;
             ShowStartupWindow();
 
-            // Silky 60 FPS native WPF logo motion (zero WMP lag, zero black flash)
             var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
             IntroLogoScale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                new DoubleAnimation(0.74, 1.0, TimeSpan.FromMilliseconds(720)) { EasingFunction = easeOut });
+                new DoubleAnimation(0.84, 1.0, TimeSpan.FromMilliseconds(560)) { EasingFunction = easeOut });
             IntroLogoScale.BeginAnimation(ScaleTransform.ScaleYProperty,
-                new DoubleAnimation(0.74, 1.0, TimeSpan.FromMilliseconds(720)) { EasingFunction = easeOut });
+                new DoubleAnimation(0.84, 1.0, TimeSpan.FromMilliseconds(560)) { EasingFunction = easeOut });
 
             IntroOuterRingRot.BeginAnimation(RotateTransform.AngleProperty,
-                new DoubleAnimation(0, 360, TimeSpan.FromSeconds(5.5)) { RepeatBehavior = RepeatBehavior.Forever });
-            IntroInnerRingRot.BeginAnimation(RotateTransform.AngleProperty,
-                new DoubleAnimation(360, 0, TimeSpan.FromSeconds(4.0)) { RepeatBehavior = RepeatBehavior.Forever });
-
-            IntroHaloGlow.BeginAnimation(OpacityProperty,
-                new DoubleAnimation(0.45, 0.95, TimeSpan.FromMilliseconds(850))
-                {
-                    AutoReverse = true,
-                    RepeatBehavior = RepeatBehavior.Forever,
-                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-                });
+                new DoubleAnimation(0, 180, TimeSpan.FromSeconds(1.4)) { EasingFunction = easeOut });
 
             IntroBrandStack.BeginAnimation(OpacityProperty,
-                new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(580))
+                new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(460))
                 {
-                    BeginTime = TimeSpan.FromMilliseconds(220),
+                    BeginTime = TimeSpan.FromMilliseconds(160),
                     EasingFunction = easeOut
                 });
             IntroBrandSlide.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(14.0, 0.0, TimeSpan.FromMilliseconds(580))
+                new DoubleAnimation(10.0, 0.0, TimeSpan.FromMilliseconds(460))
                 {
-                    BeginTime = TimeSpan.FromMilliseconds(220),
+                    BeginTime = TimeSpan.FromMilliseconds(160),
                     EasingFunction = easeOut
                 });
 
-            const double totalIntroSec = 1.85;
+            const double totalIntroSec = 1.35;
             var playbackStage = Stopwatch.StartNew();
             _introSafetyTimer?.Stop();
-            _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
             _introSafetyTimer.Tick += (_, _) =>
             {
                 double t = Math.Clamp(playbackStage.Elapsed.TotalSeconds / totalIntroSec, 0.0, 1.0);
-                double eased = 1.0 - Math.Pow(1.0 - t, 2.4);
+                double eased = 1.0 - Math.Pow(1.0 - t, 2.2);
                 double trackW = IntroProgressTrack.ActualWidth;
                 if (trackW > 0)
                     IntroProgressFill.Width = trackW * eased;
@@ -803,8 +792,6 @@ public partial class MainWindow : Window
             try
             {
                 IntroOuterRingRot.BeginAnimation(RotateTransform.AngleProperty, null);
-                IntroInnerRingRot.BeginAnimation(RotateTransform.AngleProperty, null);
-                IntroHaloGlow.BeginAnimation(OpacityProperty, null);
             }
             catch { }
 
