@@ -4619,10 +4619,10 @@ class MainActivity : Activity() {
             )
             3 -> SpotlightStepMeta(
                 "#38BDF8", "#240284C7", "🛡",
-                "عبور مستقیم (.ir) و کیل‌سوئیچ ضد نشت",
-                "با روشن بودن «عبور مستقیم .ir»، سایت‌ها و بانک‌های داخلی بدون افت سرعت باز می‌شوند. همچنین «کیل‌سوئیچ» در صورت قطع لحظه‌ای VPN مانع لو رفتن آی‌پی واقعی شما می‌شود.",
-                "Direct .ir Split-Tunnel & Kill Switch",
-                "Keep '.ir Direct' enabled so domestic websites and banking apps open directly at full speed, and arm Kill Switch to prevent any real IP leak if the tunnel drops."
+                "سپر اتصال (عبور هوشمند از اختلال)",
+                "اگر روی اینترنت همراه اول، ایرانسل یا مخابرات اختلال یا قطعی دارید، از اینجا «سپر اتصال» را روی حالت خودکار یا اپراتور خودتان (OOB / fragA) بگذارید تا اتصال شما سریع و پایدار شود.",
+                "Connection Shield (Smart Anti-DPI)",
+                "If you face drops or filtering on MCI, Irancell, or TCI, switch Connection Shield to Auto or your carrier profile (OOB / fragA) for a fast, stable connection."
             )
             4 -> SpotlightStepMeta(
                 "#FBBF24", "#26F59E0B", "☁",
