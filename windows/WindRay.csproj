@@ -34,6 +34,9 @@
     <Resource Include="Assets\Fonts\Vazirmatn-Medium.ttf" />
     <Resource Include="Assets\Fonts\Vazirmatn-Bold.ttf" />
     <Resource Include="Assets\Fonts\Vazirmatn-ExtraBold.ttf" />
+    <Resource Include="Assets\Fonts\SpaceGrotesk-Latin-500.ttf" />
+    <Resource Include="Assets\Fonts\SpaceGrotesk-Latin-700.ttf" />
+    <Resource Include="Assets\art\*.png" />
     <EmbeddedResource Include="Assets\intro.mp4" Condition="Exists('Assets\intro.mp4')" />
     <EmbeddedResource Include="Assets\geosite-ir.srs" Condition="Exists('Assets\geosite-ir.srs')" />
     <EmbeddedResource Include="Assets\geoip-ir.srs" Condition="Exists('Assets\geoip-ir.srs')" />

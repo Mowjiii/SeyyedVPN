@@ -88,6 +88,7 @@ final class CoreManager: @unchecked Sendable {
         let listenPort = settings.mixedPort > 1024 ? settings.mixedPort : 10808
         let listenAddr = settings.lanShareEnabled ? "0.0.0.0" : "127.0.0.1"
         let isSudoku = profile.protocolType.lowercased() == "sudoku"
+        let isSsh = profile.protocolType.lowercased() == "ssh"
 
         guard let xrayBin = Self.locateCoreBinary("xray") else {
             throw NSError(domain: "SeyyedCore", code: 2, userInfo: [NSLocalizedDescriptionKey: "هسته Xray 26.12.8 در بسته برنامه یافت نشد"])
@@ -129,10 +130,55 @@ final class CoreManager: @unchecked Sendable {
                 stopCoreOnly()
                 throw NSError(domain: "SeyyedCore", code: Int(code), userInfo: [NSLocalizedDescriptionKey: "هسته SUDOKU متوقف شد (کد \(code))"])
             }
+        } else if isSsh {
+            guard let sshBin = Self.locateCoreBinary("ssh-bridge") else {
+                throw NSError(domain: "SeyyedCore", code: 1, userInfo: [NSLocalizedDescriptionKey: "هسته SSH در بسته برنامه یافت نشد"])
+            }
+            let bridgePort = Self.findFreePort(startingAt: 16180)
+            let sshUri: String
+            if !profile.rawUri.isEmpty {
+                sshUri = profile.rawUri
+            } else {
+                let u = (profile.method.isEmpty ? "root" : profile.method).addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? "root"
+                let pw = profile.uuidOrPassword.addingPercentEncoding(withAllowedCharacters: .urlPasswordAllowed) ?? ""
+                let tr = profile.network.isEmpty ? "direct" : profile.network.lowercased()
+                let path = (profile.path.isEmpty ? "/ssh-ws" : profile.path).addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "/ssh-ws"
+                let sni = (profile.sni.isEmpty ? profile.address : profile.sni).addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? profile.address
+                sshUri = "ssh://\(u):\(pw)@\(profile.address):\(profile.port)?transport=\(tr)&path=\(path)&sni=\(sni)"
+            }
+            let sp = Process()
+            sp.executableURL = URL(fileURLWithPath: sshBin)
+            sp.arguments = ["-link", sshUri, "-listen", "127.0.0.1:\(bridgePort)"]
+            let sPipe = Pipe()
+            sp.standardOutput = sPipe
+            sp.standardError = sPipe
+            sPipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
+                let d = fh.availableData
+                if d.isEmpty {
+                    fh.readabilityHandler = nil
+                    return
+                }
+                if let txt = String(data: d, encoding: .utf8) {
+                    for line in txt.components(separatedBy: .newlines) where !line.isEmpty {
+                        self?.emit("[SSH] \(line)")
+                    }
+                }
+            }
+            try sp.run()
+            lock.lock(); sudokuProc = sp; lock.unlock()
+            sudokuBridgePort = bridgePort
+            activeAntiDpiProfile = "none"
+            emit("[SSH] Bridge started (\(profile.network)) on 127.0.0.1:\(bridgePort)")
+            Thread.sleep(forTimeInterval: 0.45)
+            if !sp.isRunning {
+                let code = sp.terminationStatus
+                stopCoreOnly()
+                throw NSError(domain: "SeyyedCore", code: Int(code), userInfo: [NSLocalizedDescriptionKey: "اتصال SSH برقرار نشد (کد \(code))"])
+            }
         }
 
         let dpi: String
-        if isSudoku {
+        if isSudoku || isSsh {
             dpi = "none"
         } else if let ov = overrideDpi {
             dpi = ov
@@ -540,8 +586,14 @@ final class CoreManager: @unchecked Sendable {
         ispKey: String,
         onResult: @escaping @Sendable (String, Int) -> Void
     ) async {
-        let xrayProfiles = profiles.filter { $0.protocolType.lowercased() != "sudoku" }
-        let sudokuProfiles = profiles.filter { $0.protocolType.lowercased() == "sudoku" }
+        let xrayProfiles = profiles.filter {
+            let p = $0.protocolType.lowercased()
+            return p != "sudoku" && p != "ssh"
+        }
+        let sudokuProfiles = profiles.filter {
+            let p = $0.protocolType.lowercased()
+            return p == "sudoku" || p == "ssh"
+        }
 
         if !xrayProfiles.isEmpty, let xrayBin = Self.locateCoreBinary("xray") {
             let basePort = Self.findFreePort(startingAt: 22100)

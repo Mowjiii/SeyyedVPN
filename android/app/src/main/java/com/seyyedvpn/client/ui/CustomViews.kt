@@ -247,6 +247,37 @@ class CountryFlagView(context: Context) : View(context) {
             invalidate()
         }
 
+    var trafficMultiplier: Double = 1.0
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val multBandPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val multLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dpF(0.75f)
+        color = Color.argb(120, 255, 255, 255)
+    }
+    private val multTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    private val multRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dpF(1.45f)
+    }
+
+    private fun formatMultLabel(m: Double): String {
+        val raw = if (kotlin.math.abs(m - kotlin.math.round(m)) < 0.01) {
+            "${kotlin.math.round(m).toInt()}x"
+        } else {
+            String.format(java.util.Locale.US, "%.1fx", m)
+        }
+        return com.seyyedvpn.client.model.UiDigitLocalizer.digits(raw)
+    }
+
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)

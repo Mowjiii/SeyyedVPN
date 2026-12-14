@@ -1236,6 +1236,8 @@ public class BackendApiClient
                         p.CustomNameFa = (faEl.GetString() ?? "").Trim();
                     if (m.TryGetProperty("name_en", out var enEl))
                         p.CustomNameEn = (enEl.GetString() ?? "").Trim();
+                    if (m.TryGetProperty("traffic_multiplier", out var tmEl) && tmEl.ValueKind == JsonValueKind.Number && tmEl.TryGetDouble(out var tmVal) && tmVal > 0)
+                        p.TrafficMultiplier = Math.Round(tmVal, 2);
                 }
 
                 // Wipe raw share URI from memory so it can never be copied or extracted

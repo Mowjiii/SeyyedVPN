@@ -70,6 +70,50 @@ public class ServerProfile : INotifyPropertyChanged
     public string CustomNameEn { get; set; } = "";
     public string AdminCountryCode { get; set; } = "";
 
+    private double _trafficMultiplier = 1.0;
+    public double TrafficMultiplier
+    {
+        get => _trafficMultiplier;
+        set
+        {
+            var safe = (double.IsNaN(value) || value <= 0.0) ? 1.0 : Math.Round(value, 2);
+            _trafficMultiplier = safe;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(MultiplierKind));
+            OnPropertyChanged(nameof(MultiplierTagText));
+        }
+    }
+
+    [JsonIgnore]
+    public string MultiplierKind
+    {
+        get
+        {
+            if (TrafficMultiplier < 0.95) return "discount";
+            if (TrafficMultiplier >= 2.5) return "high";
+            if (TrafficMultiplier > 1.05) return "medium";
+            return "none";
+        }
+    }
+
+    [JsonIgnore]
+    public string MultiplierTagText
+    {
+        get
+        {
+            string rawNum = Math.Abs(TrafficMultiplier - Math.Round(TrafficMultiplier)) < 0.01
+                ? $"{(int)Math.Round(TrafficMultiplier)}x"
+                : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{TrafficMultiplier:F1}x");
+            string num = UiDigitLocalizer.Digits(rawNum);
+            return MultiplierKind switch
+            {
+                "discount" => UiDigitLocalizer.IsPersianUi ? $"ضریب کمتر {num}" : $"Lower {num}",
+                "high" or "medium" => UiDigitLocalizer.IsPersianUi ? $"ضریب {num}" : $"{num}",
+                _ => UiDigitLocalizer.IsPersianUi ? "بدون ضریب" : "1x"
+            };
+        }
+    }
+
     private bool _isFavorite;
     public bool IsFavorite
     {
@@ -87,6 +131,7 @@ public class ServerProfile : INotifyPropertyChanged
             _latencyMs = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(LatencyText));
+            OnPropertyChanged(nameof(PingPillText));
             OnPropertyChanged(nameof(LatencyCategory));
             OnPropertyChanged(nameof(PingDisplayLine));
         }
@@ -131,6 +176,9 @@ public class ServerProfile : INotifyPropertyChanged
             _isSpeedTesting = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(SpeedBtnText));
+            OnPropertyChanged(nameof(SingleTestButtonText));
+            OnPropertyChanged(nameof(DownSpeedCellText));
+            OnPropertyChanged(nameof(UpSpeedCellText));
             OnPropertyChanged(nameof(PingDisplayLine));
         }
     }
@@ -146,6 +194,7 @@ public class ServerProfile : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(SpeedBadgeText));
             OnPropertyChanged(nameof(HasSpeedBadge));
+            OnPropertyChanged(nameof(DownSpeedCellText));
             OnPropertyChanged(nameof(PingDisplayLine));
         }
     }
@@ -161,6 +210,7 @@ public class ServerProfile : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(SpeedBadgeText));
             OnPropertyChanged(nameof(HasSpeedBadge));
+            OnPropertyChanged(nameof(UpSpeedCellText));
             OnPropertyChanged(nameof(PingDisplayLine));
         }
     }
@@ -172,6 +222,30 @@ public class ServerProfile : INotifyPropertyChanged
     public string SpeedBadgeText => HasSpeedBadge
         ? UiDigitLocalizer.Digits(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"↓{DownMBps:F1} ↑{UpMBps:F1} MB/s"))
         : "";
+
+    [JsonIgnore]
+    public string PingPillText => LatencyMs switch
+    {
+        -2 => "...",
+        -1 => UiDigitLocalizer.IsPersianUi ? "آماده" : "Ready",
+        0 => "Timeout",
+        _ => UiDigitLocalizer.Digits($"{LatencyMs} ms")
+    };
+
+    [JsonIgnore]
+    public string DownSpeedCellText => DownMBps > 0
+        ? UiDigitLocalizer.Digits(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{DownMBps:F1} MB/s"))
+        : (IsSpeedTesting ? "..." : "—");
+
+    [JsonIgnore]
+    public string UpSpeedCellText => UpMBps > 0
+        ? UiDigitLocalizer.Digits(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{UpMBps:F1} MB/s"))
+        : (IsSpeedTesting ? "..." : "—");
+
+    [JsonIgnore]
+    public string SingleTestButtonText => IsSpeedTesting
+        ? "⏳"
+        : (UiDigitLocalizer.IsPersianUi ? "▶ تست" : "▶ Test");
 
     [JsonIgnore]
     public string SpeedBtnText => IsSpeedTesting ? "⏳" : "⏱";
@@ -290,8 +364,12 @@ public class ServerProfile : INotifyPropertyChanged
     {
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(LatencyText));
+        OnPropertyChanged(nameof(PingPillText));
         OnPropertyChanged(nameof(JitterText));
         OnPropertyChanged(nameof(SpeedBadgeText));
+        OnPropertyChanged(nameof(DownSpeedCellText));
+        OnPropertyChanged(nameof(UpSpeedCellText));
+        OnPropertyChanged(nameof(SingleTestButtonText));
         OnPropertyChanged(nameof(PingDisplayLine));
         OnPropertyChanged(nameof(IspHealthBadgeText));
         OnPropertyChanged(nameof(HasIspHealth));

@@ -25,8 +25,32 @@ struct ServerProfile: Identifiable, Codable, Hashable {
     var mode: String = "auto"
     var isLocked: Bool = true
     var isFavorite: Bool = false
+    var trafficMultiplier: Double = 1.0
     var latencyMs: Int = -1 // -1 untested, -2 testing, 0 timeout, >0 ms
     var speedMbps: Double = 0
+
+    var hasMultiplier: Bool {
+        abs(trafficMultiplier - 1.0) >= 0.05
+    }
+
+    func multiplierShortLabel(isFa: Bool) -> String {
+        let raw = abs(trafficMultiplier - trafficMultiplier.rounded()) < 0.01
+            ? "\(Int(trafficMultiplier.rounded()))x"
+            : String(format: "%.1fx", trafficMultiplier)
+        guard isFa else { return raw }
+        let faDigits = ["۰","۱","۲","۳","۴","۵","۶","۷","۸","۹"]
+        return raw.map { ch in
+            if let v = ch.asciiValue, v >= 48 && v <= 57 { return faDigits[Int(v - 48)] }
+            return String(ch)
+        }.joined()
+    }
+
+    func multiplierPillText(isFa: Bool) -> String {
+        let num = multiplierShortLabel(isFa: isFa)
+        if trafficMultiplier < 0.95 { return isFa ? "ضریب کمتر \(num)" : "Lower \(num)" }
+        if trafficMultiplier > 1.05 { return isFa ? "ضریب \(num)" : num }
+        return isFa ? "بدون ضریب" : "1x"
+    }
 
     var protocolBadge: String {
         protocolType.uppercased()
@@ -154,13 +178,31 @@ struct CloudUsageOverview: Codable {
     var subUsersUsage: [SubUserItem] = []
 }
 
+struct RadarRouteMetric: Identifiable {
+    var id: String { routeKey }
+    var routeKey: String
+    var titleFa: String
+    var titleEn: String
+    var successRate: Int
+    var okCount: Int
+    var totalCount: Int
+    var uniqueDevices: Int
+    var lastOkFa: String
+    var lastOkEn: String
+    var sufficient: Bool
+    var recommended: Bool
+}
+
 struct RadarIspSummary: Identifiable {
     var id: String { ispId }
     var ispId: String
     var nameFa: String
     var nameEn: String
     var onlineCount: Int
-    var topLinks: [(name: String, count: Int)]
+    var isUserIsp: Bool = false
+    var recommendedRouteKey: String = ""
+    var routes: [RadarRouteMetric] = []
+    var topLinks: [(name: String, count: Int)] = []
 }
 
 struct AiPlatformResult: Identifiable {

@@ -43,7 +43,9 @@ public partial class MainWindow : Window
 
     private readonly List<ServerProfile> _allProfiles = [];
     private readonly ObservableCollection<ServerProfile> _visibleProfiles = [];
+    private readonly ObservableCollection<ServerProfile> _speedTestProfiles = [];
     private readonly ObservableCollection<SubscriptionItem> _externalSubs = [];
+    private readonly Dictionary<(string Uri, string State), System.Windows.Media.ImageSource> _recoloredArtCache = new();
 
     private ServerProfile? _selectedProfile;
     private ServerProfile? _connectedProfile;
@@ -147,6 +149,8 @@ public partial class MainWindow : Window
     private DateTime _lastHiddenToTrayUtc = DateTime.MinValue;
 
     private readonly Queue<string> _logBuffer = new();
+    private readonly Queue<double> _uploadSpeedHistory = new();
+    private bool _isCompactLayout;
     private const int MaxLogLines = 300;
 
     public MainWindow()
@@ -207,6 +211,8 @@ public partial class MainWindow : Window
         AdminBadge.Visibility = AdminHelper.IsAdministrator() ? Visibility.Visible : Visibility.Collapsed;
 
         ServersListBox.ItemsSource = _visibleProfiles;
+        if (SideServersListBox != null) SideServersListBox.ItemsSource = _visibleProfiles;
+        if (SpeedTestListBox != null) SpeedTestListBox.ItemsSource = _speedTestProfiles;
         SubsListBox.ItemsSource = _externalSubs;
         TunAppsItemsControl.ItemsSource = _visibleTunProcesses;
 
@@ -220,7 +226,11 @@ public partial class MainWindow : Window
         _coreService.ProcessExited += OnCoreProcessExited;
 
         for (int i = 0; i < MaxSparklinePoints; i++)
+        {
             _speedHistory.Enqueue(0);
+            _uploadSpeedHistory.Enqueue(0);
+        }
+        ClampWindowToWorkArea();
 
         _uiClockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _uiClockTimer.Tick += UiClockTimer_Tick;
@@ -406,18 +416,18 @@ public partial class MainWindow : Window
         }
         else
         {
-            res["ThemeBgCanvas"] = BrushHex("#090B12");
-            res["ThemeBgCard"] = BrushHex("#131724");
-            res["ThemeBgCardElevated"] = BrushHex("#181D2E");
-            res["ThemeBgInput"] = BrushHex("#0D101A");
-            res["ThemeBgRow"] = BrushHex("#131724");
-            res["ThemeBgRowHover"] = BrushHex("#1B2136");
-            res["ThemeBgRowSelected"] = BrushHex("#212844");
-            res["ThemeBorder"] = BrushHex("#262D42");
-            res["ThemeTextPrimary"] = BrushHex("#F4F6FB");
-            res["ThemeTextSecondary"] = BrushHex("#C8D0E4");
-            res["ThemeTextMuted"] = BrushHex("#7C87A4");
-            res["ThemeOverlayBg"] = BrushHex("#EC06080E");
+            res["ThemeBgCanvas"] = BrushHex("#090A12");
+            res["ThemeBgCard"] = BrushHex("#11131F");
+            res["ThemeBgCardElevated"] = BrushHex("#1D1838");
+            res["ThemeBgInput"] = BrushHex("#141624");
+            res["ThemeBgRow"] = BrushHex("#11131F");
+            res["ThemeBgRowHover"] = BrushHex("#18162C");
+            res["ThemeBgRowSelected"] = BrushHex("#1D1838");
+            res["ThemeBorder"] = BrushHex("#25283A");
+            res["ThemeTextPrimary"] = BrushHex("#F6F6FF");
+            res["ThemeTextSecondary"] = BrushHex("#AEB3CC");
+            res["ThemeTextMuted"] = BrushHex("#858AA4");
+            res["ThemeOverlayBg"] = BrushHex("#E606070D");
             ThemeToggleBtn.Content = "☀";
         }
         GlobeBackdrop.IsLightMode = _settings.IsLightTheme;
@@ -441,12 +451,37 @@ public partial class MainWindow : Window
         if (DrawerSubUsersSlotText != null)
             DrawerSubUsersSlotText.Foreground = BrushHex(_settings.IsLightTheme ? "#7E22CE" : "#E9D5FF");
         AiRadarToolbarBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#34D399");
+        var emBrush = AccentEmeraldBrush();
+        var viBrush = AccentVioletBrush();
+        if (DownSpeedText != null) DownSpeedText.Foreground = emBrush;
+        if (DownSparkLine != null) DownSparkLine.Stroke = emBrush;
+        if (UpSpeedText != null) UpSpeedText.Foreground = viBrush;
+        if (UpSparkLine != null) UpSparkLine.Stroke = viBrush;
+        if (SpeedPageCounterText != null) SpeedPageCounterText.Foreground = viBrush;
         foreach (var aiCard in _aiMatrixCards)
             aiCard.SetLanguageAndTheme(_settings.Language, _settings.IsLightTheme);
         UpdateAiWarpModeToggleUi();
         UpdateSmartAutoBestUi();
         UpdateBypassIranUi();
         SetLoginTabUi(_loginMode, _signUpStep);
+        UpdateHeroConnectionStateUi();
+        UpdateTabButtonsStyle(_activeTabName);
+    }
+
+    private SolidColorBrush AccentEmeraldBrush() => BrushHex(_settings.IsLightTheme ? "#047857" : "#4FE4BD");
+    private SolidColorBrush AccentVioletBrush() => BrushHex(_settings.IsLightTheme ? "#6D28D9" : "#AE94FF");
+    private SolidColorBrush AccentAmberBrush() => BrushHex(_settings.IsLightTheme ? "#B45309" : "#FBBF24");
+    private SolidColorBrush AccentRedBrush() => BrushHex(_settings.IsLightTheme ? "#BE123C" : "#FB7185");
+
+    private void UpdateMetricTypography()
+    {
+        var numFont = (System.Windows.Media.FontFamily)FindResource(_settings.Language == "fa" ? "VazirFont" : "SpaceGroteskFont");
+        if (TimerText != null) TimerText.FontFamily = numFont;
+        if (DownSpeedText != null) DownSpeedText.FontFamily = numFont;
+        if (UpSpeedText != null) UpSpeedText.FontFamily = numFont;
+        if (HomeLivePingText != null) HomeLivePingText.FontFamily = numFont;
+        if (TotalTrafficText != null) TotalTrafficText.FontFamily = numFont;
+        if (IntroLoadingPct != null) IntroLoadingPct.FontFamily = numFont;
     }
 
     private void ApplyLocalization()
@@ -492,6 +527,26 @@ public partial class MainWindow : Window
         DrawerContentFlowGrid.FlowDirection = isFa
             ? System.Windows.FlowDirection.RightToLeft
             : System.Windows.FlowDirection.LeftToRight;
+        if (HamburgerDrawerCard != null)
+            HamburgerDrawerCard.HorizontalAlignment = isFa
+                ? System.Windows.HorizontalAlignment.Right
+                : System.Windows.HorizontalAlignment.Left;
+        UpdateMetricTypography();
+        if (NavTabHomeText != null) NavTabHomeText.Text = isFa ? "خانه" : "Home";
+        if (NavTabSpeedTestText != null) NavTabSpeedTestText.Text = isFa ? "تست سرعت" : "Speed Test";
+        if (NavTabRadarText != null) NavTabRadarText.Text = isFa ? "رادار اینترنت" : "Radar";
+        if (NavTabUsageText != null) NavTabUsageText.Text = isFa ? "مصرف" : "Usage";
+        if (NavTabSettingsText != null) NavTabSettingsText.Text = isFa ? "تنظیمات" : "Settings";
+        if (CompactTabHomeText != null) CompactTabHomeText.Text = isFa ? "خانه" : "Home";
+        if (CompactTabServersText != null) CompactTabServersText.Text = isFa ? "سرورها" : "Servers";
+        if (CompactTabSpeedText != null) CompactTabSpeedText.Text = isFa ? "تست سرعت" : "Speed";
+        if (CompactTabRadarText != null) CompactTabRadarText.Text = isFa ? "رادار" : "Radar";
+        if (CompactTabUsageText != null) CompactTabUsageText.Text = isFa ? "مصرف" : "Usage";
+        if (SpeedPageTitleText != null) SpeedPageTitleText.Text = isFa ? "⚡ تست سرعت سرورها" : "⚡ Server Speed Test";
+        if (SpeedPageSubText != null) SpeedPageSubText.Text = isFa ? "سنجش زنده پینگ، دانلود و آپلود همه سرورها" : "Live ping, download & upload across all servers";
+        if (SpeedPageBestConnectBtn != null) SpeedPageBestConnectBtn.Content = isFa ? "🚀 اتصال بهترین سرعت" : "🚀 Connect Best Speed";
+        if (SpeedPageTestAllBtn != null) SpeedPageTestAllBtn.Content = isFa ? "⚡ تست سرعت کلی" : "⚡ Test All Speeds";
+        if (SpeedPageStopBtn != null) SpeedPageStopBtn.Content = isFa ? "■ توقف" : "■ Stop";
         string chev = isFa ? "‹" : "›";
         MenuUsageChev.Text = chev;
         MenuExtSubsChev.Text = chev;
@@ -630,6 +685,8 @@ public partial class MainWindow : Window
         if (e.NewSize.Width > 0 && e.NewSize.Height > 0)
         {
             RootFrameBorder.Clip = new RectangleGeometry(new Rect(0, 0, e.NewSize.Width, e.NewSize.Height), 26, 26);
+            UpdateResponsiveLayout(e.NewSize.Width);
+            RenderSparkline();
         }
     }
 
@@ -657,81 +714,74 @@ public partial class MainWindow : Window
     {
         try
         {
-            string? introPath = StorageService.ResolveAndEnsureIntroVideo();
-            if (string.IsNullOrWhiteSpace(introPath) || !System.IO.File.Exists(introPath))
-            {
-                FinishIntroVideoSplash(immediate: true);
-                return;
-            }
-
             _introFinished = false;
             SkipIntroBtn.Content = T("SkipIntro");
-            IntroLoadingLabel.Text = _settings.Language == "en" ? "Loading Seyyed..." : "در حال آماده‌سازی...";
-            IntroLoadingPct.Text = "0%";
+            IntroLoadingLabel.Text = _settings.Language == "en" ? "Initializing Seyyed..." : "در حال آماده‌سازی...";
+            if (IntroTaglineText != null)
+                IntroTaglineText.Text = _settings.Language == "en" ? "Fast, Smart & Resilient Connection" : "اتصال هوشمند، سریع و پایدار";
+            IntroLoadingPct.Text = UiDigitLocalizer.Digits("0%");
             IntroProgressFill.Width = 0;
             IntroVideoOverlay.Opacity = 1;
             IntroVideoOverlay.IsHitTestVisible = true;
             IntroVideoOverlay.Visibility = Visibility.Visible;
+            ShowStartupWindow();
 
+            // Silky 60 FPS native WPF logo motion (zero WMP lag, zero black flash)
+            var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+            IntroLogoScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(0.74, 1.0, TimeSpan.FromMilliseconds(720)) { EasingFunction = easeOut });
+            IntroLogoScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                new DoubleAnimation(0.74, 1.0, TimeSpan.FromMilliseconds(720)) { EasingFunction = easeOut });
+
+            IntroOuterRingRot.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(0, 360, TimeSpan.FromSeconds(5.5)) { RepeatBehavior = RepeatBehavior.Forever });
+            IntroInnerRingRot.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(360, 0, TimeSpan.FromSeconds(4.0)) { RepeatBehavior = RepeatBehavior.Forever });
+
+            IntroHaloGlow.BeginAnimation(OpacityProperty,
+                new DoubleAnimation(0.45, 0.95, TimeSpan.FromMilliseconds(850))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                });
+
+            IntroBrandStack.BeginAnimation(OpacityProperty,
+                new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(580))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(220),
+                    EasingFunction = easeOut
+                });
+            IntroBrandSlide.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(14.0, 0.0, TimeSpan.FromMilliseconds(580))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(220),
+                    EasingFunction = easeOut
+                });
+
+            const double totalIntroSec = 1.85;
             var playbackStage = Stopwatch.StartNew();
-            bool videoVisible = false;
             _introSafetyTimer?.Stop();
-            _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
+            _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
             _introSafetyTimer.Tick += (_, _) =>
             {
-                if (!videoVisible)
-                {
-                    if (IntroMediaElement.NaturalVideoWidth > 0 && IntroMediaElement.Position.TotalMilliseconds >= 60)
-                    {
-                        videoVisible = true;
-                        ShowStartupWindow();
-                        playbackStage.Restart();
-                    }
-                    else if (playbackStage.Elapsed.TotalSeconds >= 4)
-                    {
-                        FinishIntroVideoSplash(immediate: true);
-                        return;
-                    }
-                }
-                else
-                {
-                    double ratio = 0.0;
-                    if (IntroMediaElement.NaturalDuration.HasTimeSpan && IntroMediaElement.NaturalDuration.TimeSpan.TotalMilliseconds > 100)
-                    {
-                        ratio = Math.Clamp(IntroMediaElement.Position.TotalMilliseconds / IntroMediaElement.NaturalDuration.TimeSpan.TotalMilliseconds, 0.0, 1.0);
-                    }
-                    else
-                    {
-                        ratio = Math.Clamp(playbackStage.Elapsed.TotalSeconds / 3.5, 0.0, 1.0);
-                    }
-                    double trackW = IntroProgressTrack.ActualWidth;
-                    if (trackW > 0)
-                        IntroProgressFill.Width = trackW * ratio;
-                    int pct = (int)Math.Round(ratio * 100.0);
-                    IntroLoadingPct.Text = $"{pct}%";
-
-                    if (playbackStage.Elapsed.TotalSeconds >= 10)
-                    {
-                        FinishIntroVideoSplash(immediate: false);
-                    }
-                }
+                double t = Math.Clamp(playbackStage.Elapsed.TotalSeconds / totalIntroSec, 0.0, 1.0);
+                double eased = 1.0 - Math.Pow(1.0 - t, 2.4);
+                double trackW = IntroProgressTrack.ActualWidth;
+                if (trackW > 0)
+                    IntroProgressFill.Width = trackW * eased;
+                int pct = (int)Math.Round(eased * 100.0);
+                IntroLoadingPct.Text = UiDigitLocalizer.Digits($"{pct}%");
+                if (t >= 1.0)
+                    FinishIntroVideoSplash(immediate: false);
             };
             _introSafetyTimer.Start();
-
-            IntroMediaElement.Source = new Uri(introPath, UriKind.Absolute);
-            IntroMediaElement.Play();
         }
         catch
         {
             FinishIntroVideoSplash(immediate: true);
         }
     }
-
-    private void IntroMediaElement_MediaEnded(object sender, RoutedEventArgs e)
-        => FinishIntroVideoSplash(immediate: false);
-
-    private void IntroMediaElement_MediaFailed(object? sender, ExceptionRoutedEventArgs e)
-        => FinishIntroVideoSplash(immediate: true);
 
     private void SkipIntro_Click(object sender, RoutedEventArgs e)
         => FinishIntroVideoSplash(immediate: false);
@@ -752,9 +802,9 @@ public partial class MainWindow : Window
         {
             try
             {
-                IntroMediaElement.Stop();
-                IntroMediaElement.Close();
-                IntroMediaElement.Source = null;
+                IntroOuterRingRot.BeginAnimation(RotateTransform.AngleProperty, null);
+                IntroInnerRingRot.BeginAnimation(RotateTransform.AngleProperty, null);
+                IntroHaloGlow.BeginAnimation(OpacityProperty, null);
             }
             catch { }
 
@@ -1128,6 +1178,92 @@ public partial class MainWindow : Window
         UpdateActiveServerHeroUi();
         RefreshServerList();
         DisplayLatestAnnouncement(sync.Announcements);
+        _ = CheckWindowsNotificationsAndAlertsAsync();
+    }
+
+    private async Task CheckWindowsNotificationsAndAlertsAsync()
+    {
+        if (!_settings.NotificationsEnabled || string.IsNullOrWhiteSpace(_vault.SessionToken))
+            return;
+
+        bool isFa = _settings.Language == "fa";
+        string todayKey = DateTime.Now.ToString("yyyy-MM-dd");
+
+        // 1. Automatic local subscription expiry / low-quota alerts (once per day)
+        if (_settings.LastNotifAlertDay != todayKey && _vault.Account != null)
+        {
+            var acc = _vault.Account;
+            string? warnTitle = null;
+            string? warnBody = null;
+
+            if (acc.ExpireUnix > 0)
+            {
+                double remDays = (DateTimeOffset.FromUnixTimeSeconds(acc.ExpireUnix) - DateTimeOffset.UtcNow).TotalDays;
+                if (remDays > 0 && remDays <= 3.0)
+                {
+                    int dInt = Math.Max(1, (int)Math.Ceiling(remDays));
+                    warnTitle = isFa ? "⏳ یادآوری تمدید اشتراک" : "⏳ Subscription Expiring Soon";
+                    warnBody = isFa
+                        ? UiDigitLocalizer.Digits($"تنها {dInt} روز تا پایان اشتراک شما باقی مانده است.")
+                        : $"Only {dInt} day(s) remaining on your subscription.";
+                }
+            }
+            if (warnTitle == null && acc.TotalBytes > 0)
+            {
+                long remBytes = Math.Max(0L, acc.TotalBytes - acc.UsedBytes);
+                double remRatio = (double)remBytes / acc.TotalBytes;
+                if (remBytes <= 1073741824L || remRatio <= 0.10)
+                {
+                    double remGb = remBytes / 1073741824.0;
+                    warnTitle = isFa ? "⚠ هشدار حجم باقی‌مانده" : "⚠ Low Data Remaining";
+                    warnBody = isFa
+                        ? UiDigitLocalizer.Digits($"حجم باقی‌مانده اشتراک شما به {remGb:F2} GB رسیده است.")
+                        : $"Only {remGb:F2} GB remaining on your subscription.";
+                }
+            }
+
+            if (warnTitle != null && warnBody != null)
+            {
+                _settings.LastNotifAlertDay = todayKey;
+                _storage.SaveSettings(_settings);
+                _trayIcon?.ShowBalloonTip(5500, warnTitle, warnBody, System.Windows.Forms.ToolTipIcon.Warning);
+                ShowToast($"{warnTitle}: {warnBody}");
+            }
+        }
+
+        // 2. Poll admin push broadcasts (same endpoint as Android)
+        try
+        {
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            http.DefaultRequestHeaders.TryAddWithoutValidation("X-Session-Token", _vault.SessionToken);
+            http.DefaultRequestHeaders.TryAddWithoutValidation("X-Device-Id", _settings.DeviceId);
+            string url = $"{BackendApiClient.ApiBaseUrl.TrimEnd('/')}/api/v1/client/notifications/pending?after_id={_settings.LastSeenPushId}";
+            string json = await http.GetStringAsync(url);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("notifications", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                int maxId = _settings.LastSeenPushId;
+                foreach (var item in arr.EnumerateArray())
+                {
+                    int nid = item.TryGetProperty("id", out var idEl) ? idEl.GetInt32() : 0;
+                    if (nid <= _settings.LastSeenPushId) continue;
+                    string title = item.TryGetProperty("title", out var tEl) ? (tEl.GetString() ?? "Seyyed") : "Seyyed";
+                    string body = item.TryGetProperty("body", out var bEl) ? (bEl.GetString() ?? "") : "";
+                    if (nid > maxId) maxId = nid;
+                    if (!string.IsNullOrWhiteSpace(body))
+                    {
+                        _trayIcon?.ShowBalloonTip(6000, title, body, System.Windows.Forms.ToolTipIcon.Info);
+                        ShowToast($"🔔 {title}: {body}");
+                    }
+                }
+                if (maxId > _settings.LastSeenPushId)
+                {
+                    _settings.LastSeenPushId = maxId;
+                    _storage.SaveSettings(_settings);
+                }
+            }
+        }
+        catch { }
     }
 
     private long _pendingCloudDownBytes;
@@ -1309,6 +1445,9 @@ public partial class MainWindow : Window
         string uName = string.IsNullOrWhiteSpace(acc.AppUsername) ? acc.PgUsername : acc.AppUsername;
         AccountUserText.Text = uName;
         DrawerAccountUserText.Text = uName;
+        if (DesktopAccountNameText != null) DesktopAccountNameText.Text = uName;
+        if (DesktopAvatarInitial != null) DesktopAvatarInitial.Text = string.IsNullOrWhiteSpace(uName) ? "S" : uName.Trim()[0].ToString().ToUpperInvariant();
+        if (ProfileModalUserText != null) ProfileModalUserText.Text = uName;
 
         if (acc.IsSubUser)
         {
@@ -2429,6 +2568,39 @@ public partial class MainWindow : Window
         _pulseStoryboard.Children.Add(scaleY);
         _pulseStoryboard.Children.Add(fade);
 
+        // Living breathing & drifting backdrop wave animation
+        if (HomeWaveScale != null && HomeWaveShift != null)
+        {
+            var breathX = new DoubleAnimation(1.03, 1.09, new Duration(TimeSpan.FromSeconds(5.2)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            var breathY = new DoubleAnimation(1.03, 1.09, new Duration(TimeSpan.FromSeconds(5.2)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            var swayX = new DoubleAnimation(-10.0, 10.0, new Duration(TimeSpan.FromSeconds(7.0)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            var swayY = new DoubleAnimation(-5.0, 5.0, new Duration(TimeSpan.FromSeconds(4.6)))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            HomeWaveScale.BeginAnimation(ScaleTransform.ScaleXProperty, breathX);
+            HomeWaveScale.BeginAnimation(ScaleTransform.ScaleYProperty, breathY);
+            HomeWaveShift.BeginAnimation(TranslateTransform.XProperty, swayX);
+            HomeWaveShift.BeginAnimation(TranslateTransform.YProperty, swayY);
+        }
+
         StartDockIdleFloatAnimation();
     }
 
@@ -3137,91 +3309,214 @@ public partial class MainWindow : Window
         return g;
     }
 
+    private System.Windows.Media.ImageSource GetStateRecoloredArt(string packUri, string state)
+    {
+        var key = (packUri, state);
+        if (_recoloredArtCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var raw = new System.Windows.Media.Imaging.BitmapImage(new Uri(packUri, UriKind.Absolute));
+        if (state == "idle")
+        {
+            _recoloredArtCache[key] = raw;
+            return raw;
+        }
+
+        try
+        {
+            var fmt = new System.Windows.Media.Imaging.FormatConvertedBitmap(raw, PixelFormats.Bgra32, null, 0);
+            int w = fmt.PixelWidth;
+            int h = fmt.PixelHeight;
+            int stride = w * 4;
+            byte[] px = new byte[stride * h];
+            fmt.CopyPixels(px, stride, 0);
+
+            // Pure luminance-based state recoloring (zero purple bleed on Connected/Connecting/Error!)
+            float rR, rG, rB, rAdd, gR, gG, gB, gAdd, bR, bG, bB, bAdd;
+            if (state == "connected")
+            {
+                // Pure Neon Emerald Green
+                rR = 0.08f; rG = 0.14f; rB = 0.06f; rAdd = 0f;
+                gR = 0.46f; gG = 0.80f; gB = 0.30f; gAdd = 14f;
+                bR = 0.28f; bG = 0.48f; bB = 0.22f; bAdd = 10f;
+            }
+            else if (state == "connecting")
+            {
+                // Pure Warm Gold / Amber
+                rR = 0.48f; rG = 0.80f; rB = 0.28f; rAdd = 16f;
+                gR = 0.34f; gG = 0.58f; gB = 0.20f; gAdd = 8f;
+                bR = 0.05f; bG = 0.09f; bB = 0.04f; bAdd = 0f;
+            }
+            else
+            {
+                // Pure Vivid Crimson Red
+                rR = 0.50f; rG = 0.82f; rB = 0.30f; rAdd = 16f;
+                gR = 0.08f; gG = 0.13f; gB = 0.05f; gAdd = 0f;
+                bR = 0.12f; bG = 0.20f; bB = 0.09f; bAdd = 4f;
+            }
+
+            for (int i = 0; i < px.Length; i += 4)
+            {
+                byte a = px[i + 3];
+                if (a == 0) continue;
+                float b = px[i];
+                float g = px[i + 1];
+                float r = px[i + 2];
+
+                float nr = r * rR + g * rG + b * rB + (rAdd * a / 255f);
+                float ng = r * gR + g * gG + b * gB + (gAdd * a / 255f);
+                float nb = r * bR + g * bG + b * bB + (bAdd * a / 255f);
+
+                px[i] = (byte)Math.Clamp((int)nb, 0, 255);
+                px[i + 1] = (byte)Math.Clamp((int)ng, 0, 255);
+                px[i + 2] = (byte)Math.Clamp((int)nr, 0, 255);
+            }
+
+            var wb = new System.Windows.Media.Imaging.WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
+            wb.WritePixels(new Int32Rect(0, 0, w, h), px, stride, 0);
+            wb.Freeze();
+            _recoloredArtCache[key] = wb;
+            return wb;
+        }
+        catch
+        {
+            _recoloredArtCache[key] = raw;
+            return raw;
+        }
+    }
+
+    private string CurrentHeroMoodKey()
+    {
+        if (_isConnecting) return "connecting";
+        if (_isConnected) return "connected";
+        if (_hasConnectionError) return "error";
+        return "idle";
+    }
+
+    private void ApplyHeroWaveArtForCurrentState()
+    {
+        if (HomeWaveImage == null) return;
+        string mood = CurrentHeroMoodKey();
+        string waveUri = _isCompactLayout
+            ? "pack://application:,,,/Assets/art/wave-mobile.png"
+            : "pack://application:,,,/Assets/art/wave-desktop.png";
+        HomeWaveImage.Source = GetStateRecoloredArt(waveUri, mood);
+    }
+
     private void UpdateHeroConnectionStateUi()
     {
         bool isFa = _settings.Language == "fa";
+        bool isLight = _settings.IsLightTheme;
+        string mood = CurrentHeroMoodKey();
         GlobeBackdrop.IsConnected = _isConnected;
+
+        if (PowerOrbArtImage != null)
+        {
+            string artUri = mood == "idle"
+                ? "pack://application:,,,/Assets/art/power-off.png"
+                : "pack://application:,,,/Assets/art/power-on.png";
+            PowerOrbArtImage.Source = GetStateRecoloredArt(artUri, mood);
+        }
+        if (HomeWaveImage != null)
+        {
+            ApplyHeroWaveArtForCurrentState();
+            HomeWaveImage.Opacity = mood switch
+            {
+                "connected" => isLight ? 0.56 : 0.98,
+                "connecting" => isLight ? 0.44 : 0.84,
+                "error" => isLight ? 0.46 : 0.88,
+                _ => isLight ? 0.28 : 0.68
+            };
+        }
+
+        // Pure Full-Panel State Ambient Wash + Border Tint
+        if (AmbientWashStop0 != null && AmbientWashStop1 != null)
+        {
+            var (c0, c1, borderHex, glowHex) = mood switch
+            {
+                "connected" => (isLight ? "#2E10B981" : "#4410B981", isLight ? "#10047857" : "#1A4FE4BD", "#5510B981", "#10B981"),
+                "connecting" => (isLight ? "#2CF59E0B" : "#40F59E0B", isLight ? "#0FB45309" : "#18FBBF24", "#55F59E0B", "#F59E0B"),
+                "error" => (isLight ? "#2CEF4444" : "#42EF4444", isLight ? "#0FBE123C" : "#18FB7185", "#55EF4444", "#EF4444"),
+                _ => (isLight ? "#208B5CFF" : "#348B5CFF", isLight ? "#0A6D28D9" : "#146540E7", "", "#6540E7")
+            };
+            AmbientWashStop0.Color = (Color)ColorConverter.ConvertFromString(c0);
+            AmbientWashStop1.Color = (Color)ColorConverter.ConvertFromString(c1);
+            if (HomeHeroPanelBorder != null && !_isCompactLayout)
+            {
+                if (!string.IsNullOrEmpty(borderHex))
+                    HomeHeroPanelBorder.BorderBrush = BrushHex(borderHex);
+                else
+                    HomeHeroPanelBorder.SetResourceReference(Border.BorderBrushProperty, "ThemeBorder");
+            }
+            if (HomeDockGlowEffect != null)
+                HomeDockGlowEffect.Color = (Color)ColorConverter.ConvertFromString(glowHex);
+        }
+
+        TimerHudPill.BorderBrush = Brushes.Transparent;
 
         if (_isConnecting)
         {
-            // YELLOW / AMBER STATE: Connecting / Switching / Optimizing
+            var amber = AccentAmberBrush();
             GlobeBackdrop.TunnelMood = "connecting";
-            StatusDot.Fill = BrushHex("#FBBF24");
-            TimerHudPill.BorderBrush = BrushHex("#88F59E0B");
-            SecuritySubText.Text = isFa ? "⏳ در حال برقراری اتصال ایمن..." : "⏳ Establishing encrypted tunnel...";
-            SecuritySubText.Foreground = BrushHex("#FBBF24");
-            StatusText.Text = T("Connecting");
-            StatusText.Foreground = BrushHex("#FBBF24");
-            PowerOuterRing.Stroke = BrushHex("#D97706");
-            PulseRing1.Stroke = BrushHex("#F59E0B");
+            StatusDot.Fill = amber;
+            StatusText.Text = isFa ? "در حال اتصال..." : "Connecting...";
+            StatusText.Foreground = amber;
+            SecuritySubText.Text = isFa ? "در حال برقراری تونل امن..." : "Establishing secure tunnel...";
+            SecuritySubText.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
+            SecuritySubText.Visibility = Visibility.Visible;
             SpinnerArcPath.Stroke = BrushHex("#FBBF24");
-            PowerButton.BorderBrush = BrushHex("#F59E0B");
-            PowerButton.Foreground = BrushHex("#FDE68A");
-            PowerButton.Background = MakePowerCircleGradient("#3D2B10", "#171108");
             ConnectingSpinner.Visibility = Visibility.Visible;
+            PulseRing1.Opacity = 0;
             _spinnerStoryboard?.Begin();
-            _pulseStoryboard?.Begin();
+            _pulseStoryboard?.Stop();
         }
         else if (_isConnected)
         {
-            // GREEN STATE: Verified Connected & Healthy
+            var emerald = AccentEmeraldBrush();
             GlobeBackdrop.TunnelMood = "connected";
-            StatusDot.Fill = BrushHex("#22C55E");
-            TimerHudPill.BorderBrush = BrushHex("#7722C55E");
-            SecuritySubText.Text = $"🛡 {T("BrandSub")}";
-            SecuritySubText.Foreground = BrushHex("#4CD08A");
-            StatusText.Text = T("Connected");
-            StatusText.Foreground = BrushHex("#4CD08A");
-            PowerOuterRing.Stroke = BrushHex("#22C55E");
-            PulseRing1.Stroke = BrushHex("#22C55E");
-            PowerButton.BorderBrush = BrushHex("#4CD08A");
-            PowerButton.Foreground = BrushHex("#86EFAC");
-            PowerButton.Background = MakePowerCircleGradient("#153829", "#0B1B14");
+            StatusDot.Fill = emerald;
+            StatusText.Text = isFa ? "متصل شدید ✓" : "Connected ✓";
+            StatusText.Foreground = emerald;
+            SecuritySubText.Text = isFa ? "اتصال امن برقرار است" : "Secure encrypted tunnel active";
+            SecuritySubText.Foreground = (SolidColorBrush)FindResource("ThemeTextMuted");
+            SecuritySubText.Visibility = Visibility.Visible;
             ConnectingSpinner.Visibility = Visibility.Collapsed;
+            PulseRing1.Stroke = BrushHex("#10B981");
             _spinnerStoryboard?.Stop();
             _pulseStoryboard?.Begin();
         }
         else if (_hasConnectionError)
         {
-            // RED STATE: Connection Failed or Dropped Mid-Session!
+            var red = AccentRedBrush();
             GlobeBackdrop.TunnelMood = "error";
-            StatusDot.Fill = BrushHex("#EF4444");
-            TimerHudPill.BorderBrush = BrushHex("#88EF4444");
-            SecuritySubText.Text = isFa ? "⚠ ارتباط قطع شد یا سرور پاسخ نداد" : "⚠ Connection dropped or server unreachable";
-            SecuritySubText.Foreground = BrushHex("#FB7185");
-            StatusText.Text = string.IsNullOrWhiteSpace(_connectionErrorText)
-                ? (isFa ? "✕ ارتباط سرور قطع شد!" : "✕ Connection Dropped!")
+            StatusDot.Fill = red;
+            StatusText.Text = isFa ? "قطع شد • خطای اتصال" : "Connection Error";
+            StatusText.Foreground = red;
+            SecuritySubText.Text = string.IsNullOrWhiteSpace(_connectionErrorText)
+                ? (isFa ? "ارتباط قطع شد یا سرور پاسخ نداد" : "Connection dropped or unreachable")
                 : _connectionErrorText;
-            StatusText.Foreground = BrushHex("#EF4444");
-            PowerOuterRing.Stroke = BrushHex("#EF4444");
-            PulseRing1.Stroke = BrushHex("#EF4444");
-            PowerButton.BorderBrush = BrushHex("#F87171");
-            PowerButton.Foreground = BrushHex("#FCA5A5");
-            PowerButton.Background = MakePowerCircleGradient("#3F141D", "#19090D");
+            SecuritySubText.Foreground = red;
+            SecuritySubText.Visibility = Visibility.Visible;
             ConnectingSpinner.Visibility = Visibility.Collapsed;
+            PulseRing1.Opacity = 0;
             _spinnerStoryboard?.Stop();
-            _pulseStoryboard?.Begin();
+            _pulseStoryboard?.Stop();
+            ClearDualSparklines();
         }
         else
         {
-            // IDLE STATE: Cleanly Disconnected
             GlobeBackdrop.TunnelMood = "idle";
-            StatusDot.Fill = BrushHex("#64748B");
-            TimerHudPill.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
-            SecuritySubText.Text = T("ReadySub");
-            SecuritySubText.Foreground = (SolidColorBrush)FindResource("ThemeTextMuted");
+            StatusDot.Fill = BrushHex("#8B5CFF");
             StatusText.Text = T("Disconnected");
             StatusText.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
-            PowerOuterRing.Stroke = BrushHex("#283B5E");
-            PowerButton.BorderBrush = BrushHex("#44818CF8");
-            PowerButton.Foreground = Brushes.White;
-            PowerButton.Background = MakePowerCircleGradient("#263859", "#111A2E");
+            SecuritySubText.Visibility = Visibility.Collapsed;
             ConnectingSpinner.Visibility = Visibility.Collapsed;
             PulseRing1.Opacity = 0;
             if (string.IsNullOrWhiteSpace(TimerText.Text))
-                TimerText.Text = "00:00:00";
+                TimerText.Text = UiDigitLocalizer.Digits("00:00:00");
             _spinnerStoryboard?.Stop();
             _pulseStoryboard?.Stop();
+            ClearDualSparklines();
         }
 
         UpdateConnectedServerCardUi();
@@ -3238,6 +3533,7 @@ public partial class MainWindow : Window
 
         ConnectedServerHeroCard.Visibility = Visibility.Visible;
         ConnHeroFlag.CountryCode = activeConn.CountryCode;
+        ConnHeroFlag.TrafficMultiplier = activeConn.TrafficMultiplier;
         ConnHeroNameText.Text = activeConn.Name;
         string shownIp = _ipMasked ? "•••.•••.•••.•••" : _currentPublicIp;
         string warpTag = _settings.WarpMode switch
@@ -3259,42 +3555,42 @@ public partial class MainWindow : Window
         if (latencyMs == -2)
         {
             label.Text = "...";
-            label.Foreground = BrushHex("#A78BFA");
+            label.Foreground = AccentVioletBrush();
             pill.Background = BrushHex("#1F818CF8");
             pill.BorderBrush = BrushHex("#66818CF8");
         }
         else if (latencyMs < 0)
         {
             label.Text = T("TapTestPing");
-            label.Foreground = BrushHex("#A78BFA");
+            label.Foreground = AccentVioletBrush();
             pill.Background = BrushHex("#18818CF8");
             pill.BorderBrush = BrushHex("#44818CF8");
         }
         else if (latencyMs == 0)
         {
             label.Text = "Timeout";
-            label.Foreground = BrushHex("#FB7185");
+            label.Foreground = AccentRedBrush();
             pill.Background = BrushHex("#1FFB7185");
             pill.BorderBrush = BrushHex("#55FB7185");
         }
         else if (latencyMs < 180)
         {
             label.Text = UiDigitLocalizer.Digits($"{latencyMs} ms");
-            label.Foreground = BrushHex("#4CD08A");
+            label.Foreground = AccentEmeraldBrush();
             pill.Background = BrushHex("#1A4CD08A");
             pill.BorderBrush = BrushHex("#554CD08A");
         }
         else if (latencyMs < 350)
         {
             label.Text = UiDigitLocalizer.Digits($"{latencyMs} ms");
-            label.Foreground = BrushHex("#FBBF24");
+            label.Foreground = AccentAmberBrush();
             pill.Background = BrushHex("#1AFBBF24");
             pill.BorderBrush = BrushHex("#55FBBF24");
         }
         else
         {
             label.Text = UiDigitLocalizer.Digits($"{latencyMs} ms");
-            label.Foreground = BrushHex("#FB7185");
+            label.Foreground = AccentRedBrush();
             pill.Background = BrushHex("#1AFB7185");
             pill.BorderBrush = BrushHex("#55FB7185");
         }
@@ -3328,6 +3624,7 @@ public partial class MainWindow : Window
             HomeWarpBadge.Visibility = Visibility.Visible;
             HomeWarpBadgeText.Text = _settings.WarpMode == WarpRoutingMode.Full ? "WARP+" : "WARP";
         }
+        UpdateWarpModalAndShortcutsUi();
     }
 
     private void UpdateAntiDpiPillsUi()
@@ -3360,6 +3657,7 @@ public partial class MainWindow : Window
         StylePill(DpiMciPill, DpiMciText, norm == "oob");
         StylePill(DpiIrancellPill, DpiIrancellText, norm == "fragA");
         StylePill(DpiAutoPill, DpiAutoText, norm == "auto");
+        UpdateShieldModalAndShortcutsUi(norm);
     }
 
     private async void SelectDpiOff_Click(object sender, MouseButtonEventArgs e) => await SetAntiDpiModeAsync("off");
@@ -3719,6 +4017,7 @@ public partial class MainWindow : Window
         if (_selectedProfile == null)
         {
             ActiveFlagBadge.CountryCode = "GL";
+            ActiveFlagBadge.TrafficMultiplier = 1.0;
             ActiveServerNameText.Text = _settings.SmartAutoBestEnabled ? T("SmartAutoTitle") : T("NoLocation");
             ActiveServerMetaText.Text = _settings.SmartAutoBestEnabled
                 ? (_settings.Language == "fa" ? "⚡ انتخاب خودکار پینگ و سرعت" : "⚡ Auto Ping + Speed")
@@ -3730,6 +4029,7 @@ public partial class MainWindow : Window
 
         var displayProfile = _isConnected && _connectedProfile != null ? _connectedProfile : _selectedProfile;
         ActiveFlagBadge.CountryCode = _selectedProfile.CountryCode;
+        ActiveFlagBadge.TrafficMultiplier = _selectedProfile.TrafficMultiplier;
         ActiveServerNameText.Text = _selectedProfile.Name;
         string activeShield = _isConnected
             ? _coreService.ActiveAntiDpiProfile
@@ -4055,6 +4355,8 @@ public partial class MainWindow : Window
 
             _speedHistory.Enqueue(downBps);
             while (_speedHistory.Count > MaxSparklinePoints) _speedHistory.Dequeue();
+            _uploadSpeedHistory.Enqueue(upBps);
+            while (_uploadSpeedHistory.Count > MaxSparklinePoints) _uploadSpeedHistory.Dequeue();
             RenderSparkline();
 
             if (UsageAnalyticsPanel.Visibility == Visibility.Visible)
@@ -4068,11 +4370,13 @@ public partial class MainWindow : Window
 
     private void RenderSparkline()
     {
+        RenderSingleSparkCanvas(_speedHistory.ToArray(), DownSparkCanvas, DownSparkLine, DownSparkArea);
+        RenderSingleSparkCanvas(_uploadSpeedHistory.ToArray(), UpSparkCanvas, UpSparkLine, UpSparkArea);
+
         double w = SparklineCanvas.ActualWidth > 10 ? SparklineCanvas.ActualWidth : 400;
         double h = SparklineCanvas.ActualHeight > 10 ? SparklineCanvas.ActualHeight : 46;
         var vals = _speedHistory.ToArray();
         if (vals.Length < 2) return;
-
         double maxV = Math.Max(32 * 1024, vals.Max());
         var pts = new PointCollection(vals.Length);
         double stepX = w / (vals.Length - 1);
@@ -4082,6 +4386,49 @@ public partial class MainWindow : Window
             pts.Add(new Point(i * stepX, h - 3 - r * (h - 8)));
         }
         TrafficSparkline.Points = pts;
+    }
+
+    private void ClearDualSparklines()
+    {
+        _speedHistory.Clear();
+        _uploadSpeedHistory.Clear();
+        for (int i = 0; i < MaxSparklinePoints; i++)
+        {
+            _speedHistory.Enqueue(0);
+            _uploadSpeedHistory.Enqueue(0);
+        }
+        RenderSparkline();
+    }
+
+    private static void RenderSingleSparkCanvas(double[] vals, Canvas? canvas, System.Windows.Shapes.Polyline? line, System.Windows.Shapes.Polygon? area)
+    {
+        if (canvas == null || line == null || area == null || vals.Length < 2) return;
+        double w = canvas.ActualWidth > 10 ? canvas.ActualWidth : 180;
+        double h = canvas.ActualHeight > 6 ? canvas.ActualHeight : 28;
+        double maxSample = vals.Max();
+        double baseY = h - 2;
+
+        if (maxSample <= 0)
+        {
+            line.Points = new PointCollection { new Point(0, baseY), new Point(w, baseY) };
+            area.Points = new PointCollection();
+            return;
+        }
+
+        double maxV = Math.Max(4 * 1024, maxSample);
+        var linePts = new PointCollection(vals.Length);
+        var areaPts = new PointCollection(vals.Length + 2) { new Point(0, baseY) };
+        double stepX = w / (vals.Length - 1);
+        for (int i = 0; i < vals.Length; i++)
+        {
+            double r = Math.Clamp(vals[i] / maxV, 0, 1);
+            var pt = new Point(i * stepX, baseY - r * (h - 6));
+            linePts.Add(pt);
+            areaPts.Add(pt);
+        }
+        areaPts.Add(new Point(w, baseY));
+        line.Points = linePts;
+        area.Points = areaPts;
     }
 
     private void UiClockTimer_Tick(object? sender, EventArgs e)
@@ -4113,6 +4460,7 @@ public partial class MainWindow : Window
 
         var query = _allProfiles.AsEnumerable();
         if (_favoritesOnlyTab) query = query.Where(p => p.IsFavorite);
+        if (_settings.HideTimeoutServers) query = query.Where(p => p.LatencyMs != 0);
         if (!string.IsNullOrEmpty(q))
         {
             query = query.Where(p =>
@@ -4124,11 +4472,34 @@ public partial class MainWindow : Window
 
         _visibleProfiles.Clear();
         foreach (var item in query) _visibleProfiles.Add(item);
+        _speedTestProfiles.Clear();
+        foreach (var item in _allProfiles) _speedTestProfiles.Add(item);
         if (_selectedProfile != null && _visibleProfiles.Contains(_selectedProfile))
             ServersListBox.SelectedItem = _selectedProfile;
+        if (SideServersListBox != null) SideServersListBox.SelectedItem = _selectedProfile;
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshServerList();
+
+    private void ToggleHideTimeout_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.HideTimeoutServers = !_settings.HideTimeoutServers;
+        _storage.SaveSettings(_settings);
+        UpdateHideTimeoutButtonUi();
+        RefreshServerList();
+    }
+
+    private void UpdateHideTimeoutButtonUi()
+    {
+        if (SpeedTestBtn == null) return;
+        bool on = _settings.HideTimeoutServers;
+        bool isFa = _settings.Language == "fa";
+        SpeedTestBtn.Content = on
+            ? (isFa ? "👁 نمایش همه" : "👁 Show All")
+            : (isFa ? "👁 مخفی‌سازی قطع‌ها" : "👁 Hide Timeout");
+        SpeedTestBtn.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(on ? "#F59E0B" : "#3A3F5C"));
+        SpeedTestBtn.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(on ? "#FBBF24" : "#CBD5E1"));
+    }
 
     private static (ScaleTransform Scale, TranslateTransform Translate) EnsureStageTransform(FrameworkElement el)
     {
@@ -4171,20 +4542,22 @@ public partial class MainWindow : Window
     {
         "Home" => 0,
         "Servers" => 1,
-        "AiRadar" => 2,
-        "Usage" => 3,
-        "SubUsers" => 4,
-        "Subs" => 5,
-        "TunApps" => 6,
-        "LanShare" => 7,
-        "InternetStatus" => 8,
-        "Logs" => 9,
+        "SpeedTest" => 2,
+        "AiRadar" => 3,
+        "Usage" => 4,
+        "SubUsers" => 5,
+        "Subs" => 6,
+        "TunApps" => 7,
+        "LanShare" => 8,
+        "InternetStatus" => 9,
+        "Logs" => 10,
         _ => 0
     };
 
     private Grid GetPanelForTab(string tab) => NormalizeTabGroup(tab) switch
     {
         "Servers" => LocationsPanel,
+        "SpeedTest" => SpeedTestPanel,
         "AiRadar" => AiRadarPanel,
         "Usage" => UsageAnalyticsPanel,
         "SubUsers" => SubUsersPanel,
@@ -4267,6 +4640,8 @@ public partial class MainWindow : Window
 
         SetNavRow(MenuHomeBtn, MenuHomeActiveBar, MenuHomeLbl, tab == "Home");
         SetNavRow(MenuServersBtn, MenuServersActiveBar, MenuServersLbl, tab is "All" or "Fav" or "Servers");
+        if (MenuSpeedTestActiveBar != null)
+            SetNavRow(MenuSpeedTestBtn, MenuSpeedTestActiveBar, MenuSpeedTestLbl, tab == "SpeedTest");
         SetNavRow(MenuAiRadarBtn, MenuAiActiveBar, MenuAiLbl, tab == "AiRadar");
         SetNavRow(MenuUsageAnalyticsBtn, MenuUsageActiveBar, MenuUsageLbl, tab == "Usage");
         SetNavRow(MenuSubUsersBtn, MenuSubUsersActiveBar, MenuSubUsersLbl, tab == "SubUsers");
@@ -4275,6 +4650,44 @@ public partial class MainWindow : Window
         SetNavRow(MenuLanShareBtn, MenuLanShareActiveBar, MenuLanShareLbl, tab == "LanShare");
         SetNavRow(MenuInternetStatusBtn, MenuInternetStatusActiveBar, MenuInternetStatusLbl, tab == "InternetStatus");
         SetNavRow(MenuLogsBtn, MenuLogsActiveBar, MenuLogsLbl, tab == "Logs");
+
+        // Sync Top Desktop Nav Pills
+        void StyleTopTab(Border? pill, TextBlock? txt, bool active)
+        {
+            if (pill == null || txt == null) return;
+            if (active)
+            {
+                pill.Background = (System.Windows.Media.Brush)FindResource("ThemeBgRowSelected");
+                pill.BorderBrush = BrushHex(_settings.IsLightTheme ? "#7C5CFC" : "#6D55C7");
+                txt.Foreground = primaryText;
+                txt.FontWeight = FontWeights.Bold;
+            }
+            else
+            {
+                pill.Background = Brushes.Transparent;
+                pill.BorderBrush = Brushes.Transparent;
+                txt.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
+                txt.FontWeight = FontWeights.SemiBold;
+            }
+        }
+        StyleTopTab(NavTabHome, NavTabHomeText, tab == "Home");
+        StyleTopTab(NavTabSpeedTest, NavTabSpeedTestText, tab == "SpeedTest");
+        StyleTopTab(NavTabRadar, NavTabRadarText, tab == "InternetStatus");
+        StyleTopTab(NavTabUsage, NavTabUsageText, tab == "Usage");
+
+        // Sync Compact Bottom Nav Indicator Bars
+        void StyleCompactTab(Border? bar, TextBlock? txt, bool active)
+        {
+            if (bar == null || txt == null) return;
+            bar.Background = active ? BrushHex("#8B5CFF") : Brushes.Transparent;
+            txt.Foreground = active ? primaryText : (SolidColorBrush)FindResource("ThemeTextMuted");
+            txt.FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold;
+        }
+        StyleCompactTab(CompactTabHomeBar, CompactTabHomeText, tab == "Home");
+        StyleCompactTab(CompactTabServersBar, CompactTabServersText, tab is "All" or "Fav" or "Servers");
+        StyleCompactTab(CompactTabSpeedBar, CompactTabSpeedText, tab == "SpeedTest");
+        StyleCompactTab(CompactTabRadarBar, CompactTabRadarText, tab == "InternetStatus");
+        StyleCompactTab(CompactTabUsageBar, CompactTabUsageText, tab == "Usage");
     }
 
     private void HighlightActiveTab(string tab)
@@ -4284,6 +4697,7 @@ public partial class MainWindow : Window
 
         ResetStageElement(HomeViewGrid);
         ResetStageElement(LocationsPanel);
+        ResetStageElement(SpeedTestPanel);
         ResetStageElement(AiRadarPanel);
         ResetStageElement(UsageAnalyticsPanel);
         ResetStageElement(SubUsersPanel);
@@ -4295,6 +4709,7 @@ public partial class MainWindow : Window
 
         HomeViewGrid.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
         LocationsPanel.Visibility = tab is "All" or "Fav" or "Servers" ? Visibility.Visible : Visibility.Collapsed;
+        SpeedTestPanel.Visibility = tab == "SpeedTest" ? Visibility.Visible : Visibility.Collapsed;
         AiRadarPanel.Visibility = tab == "AiRadar" ? Visibility.Visible : Visibility.Collapsed;
         UsageAnalyticsPanel.Visibility = tab == "Usage" ? Visibility.Visible : Visibility.Collapsed;
         SubUsersPanel.Visibility = tab == "SubUsers" ? Visibility.Visible : Visibility.Collapsed;
@@ -4386,7 +4801,7 @@ public partial class MainWindow : Window
 
         UpdateTabButtonsStyle(targetTab);
 
-        foreach (var p in new[] { HomeViewGrid, LocationsPanel, AiRadarPanel, UsageAnalyticsPanel, SubUsersPanel, SubscriptionsPanel, TunAppsPanel, LanSharePanel, InternetStatusPanel, LogsPanel })
+        foreach (var p in new[] { HomeViewGrid, LocationsPanel, SpeedTestPanel, AiRadarPanel, UsageAnalyticsPanel, SubUsersPanel, SubscriptionsPanel, TunAppsPanel, LanSharePanel, InternetStatusPanel, LogsPanel })
         {
             if (!ReferenceEquals(p, outPanel) && !ReferenceEquals(p, inPanel))
             {
@@ -5075,6 +5490,12 @@ public partial class MainWindow : Window
     {
         RefreshDrawerDynamicTelemetry();
         UpdateTabButtonsStyle(_activeTabName);
+        bool isRtl = _settings.Language == "fa";
+        HamburgerDrawerCard.HorizontalAlignment = isRtl
+            ? System.Windows.HorizontalAlignment.Right
+            : System.Windows.HorizontalAlignment.Left;
+        double startX = isRtl ? 305.0 : -305.0;
+        double cascadeX = isRtl ? 16.0 : -16.0;
 
         if (_suppressAnimations)
         {
@@ -5101,10 +5522,10 @@ public partial class MainWindow : Window
         bgSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.974, TimeSpan.FromMilliseconds(260)) { EasingFunction = scrimEase });
         bgSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.974, TimeSpan.FromMilliseconds(260)) { EasingFunction = scrimEase });
 
-        // 3) Damped spring slide-in of drawer dock from left edge (-305 -> 0)
+        // 3) Damped spring slide-in of drawer dock from active edge (Right in FA RTL, Left in EN LTR)
         var (sc, tr) = EnsureStageTransform(HamburgerDrawerCard);
         var springEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.12 };
-        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-305.0, 0.0, TimeSpan.FromMilliseconds(285)) { EasingFunction = springEase });
+        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(startX, 0.0, TimeSpan.FromMilliseconds(285)) { EasingFunction = springEase });
         sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.985, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = scrimEase });
         sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.985, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = scrimEase });
 
@@ -5121,7 +5542,7 @@ public partial class MainWindow : Window
                 el.RenderTransform = itemTt;
             }
             itemTt.BeginAnimation(TranslateTransform.XProperty, null);
-            itemTt.X = -16.0;
+            itemTt.X = cascadeX;
 
             var delay = TimeSpan.FromMilliseconds(24 + visibleIdx * 16);
             var dur = TimeSpan.FromMilliseconds(205);
@@ -5130,7 +5551,7 @@ public partial class MainWindow : Window
                 BeginTime = delay,
                 EasingFunction = scrimEase
             });
-            itemTt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-16.0, 0.0, dur)
+            itemTt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(cascadeX, 0.0, dur)
             {
                 BeginTime = delay,
                 EasingFunction = scrimEase
@@ -5166,9 +5587,10 @@ public partial class MainWindow : Window
         bgSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(bgSc.ScaleX, 1.0, TimeSpan.FromMilliseconds(190)) { EasingFunction = outEase });
         bgSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(bgSc.ScaleY, 1.0, TimeSpan.FromMilliseconds(190)) { EasingFunction = outEase });
 
-        // Glide drawer back off-screen to the left (0 -> -295)
+        // Glide drawer back off-screen to its anchored edge (Right in FA RTL, Left in EN LTR)
+        double exitX = _settings.Language == "fa" ? 295.0 : -295.0;
         var (sc, tr) = EnsureStageTransform(HamburgerDrawerCard);
-        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0.0, -295.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = inEase });
+        tr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0.0, exitX, TimeSpan.FromMilliseconds(180)) { EasingFunction = inEase });
         sc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.985, TimeSpan.FromMilliseconds(180)) { EasingFunction = inEase });
         sc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.985, TimeSpan.FromMilliseconds(180)) { EasingFunction = inEase });
 
@@ -5246,7 +5668,8 @@ public partial class MainWindow : Window
     private void MenuSpeedTest_Click(object sender, RoutedEventArgs e)
     {
         DismissHamburgerDrawerImmediate();
-        OpenSpeedTestModal_Click(sender, e);
+        RefreshServerList();
+        NavigateToTabAnimated("SpeedTest");
     }
 
     private void MenuSettings_Click(object sender, RoutedEventArgs e)
@@ -5324,10 +5747,12 @@ public partial class MainWindow : Window
         _settings.SelectedServerId = p.Id;
         _storage.SaveSettings(_settings);
         ServersListBox.SelectedItem = p;
+        if (SideServersListBox != null) SideServersListBox.SelectedItem = p;
         UpdateActiveServerHeroUi();
         UpdateHeroConnectionStateUi();
 
-        CloseServerListAnimated();
+        if (LocationsPanel.Visibility == Visibility.Visible)
+            CloseServerListAnimated();
 
         // If user is already connected/connecting (or recovering from a drop), hot-switch IMMEDIATELY!
         if (shouldInstantSwitch)
@@ -5594,6 +6019,9 @@ public partial class MainWindow : Window
         RunBatchSpeedBtn.IsEnabled = false;
         if (showInlineBanner)
             InlineSpeedBanner.Visibility = Visibility.Visible;
+        if (SpeedPageProgressBanner != null) SpeedPageProgressBanner.Visibility = Visibility.Visible;
+        if (SpeedPageStopBtn != null) SpeedPageStopBtn.Visibility = Visibility.Visible;
+        if (SpeedPageProgressBar != null) SpeedPageProgressBar.Value = 4;
 
         _speedTestCts?.Cancel();
         _speedTestCts = new CancellationTokenSource();
@@ -5607,6 +6035,9 @@ public partial class MainWindow : Window
                 var srv = queue[i];
                 srv.IsSpeedTesting = true;
                 string prefix = queue.Count > 1 ? $"[{i + 1}/{queue.Count}] " : "";
+                string counterLabel = queue.Count > 1 ? UiDigitLocalizer.Digits($"{i + 1} / {queue.Count}") : UiDigitLocalizer.Digits("1 / 1");
+                double basePct = ((double)i / Math.Max(1, queue.Count)) * 100.0;
+                double slicePct = 100.0 / Math.Max(1, queue.Count);
 
                 try
                 {
@@ -5626,7 +6057,10 @@ public partial class MainWindow : Window
                     SpeedTestProgressBar.Value = 8;
                     SpeedStatusText.Text = prefix + T("SpeedPhasePing");
                     InlineSpeedStatusText.Text = $"{prefix}{srv.Name} — {T("SpeedPhasePing")}";
-                    InlineSpeedProgressBar.Value = (int)(((double)i / Math.Max(1, queue.Count)) * 100);
+                    InlineSpeedProgressBar.Value = (int)basePct;
+                    if (SpeedPageCounterText != null) SpeedPageCounterText.Text = counterLabel;
+                    if (SpeedPageStatusText != null) SpeedPageStatusText.Text = $"{srv.Name} — {T("SpeedPhasePing")}";
+                    if (SpeedPageProgressBar != null) SpeedPageProgressBar.Value = Math.Max(4, basePct + slicePct * 0.12);
 
                     int reusePort = (_isConnected && _connectedProfile?.Id == srv.Id) ? _settings.MixedPort : 0;
 
@@ -5653,26 +6087,38 @@ public partial class MainWindow : Window
                                     SpeedStatusText.Text = prefix + T("SpeedPhasePing");
                                     InlineSpeedStatusText.Text = $"{prefix}{srv.Name}: {srv.LatencyText} (Jitter {srv.JitterText})";
                                     SpeedTestProgressBar.Value = 16;
+                                    if (SpeedPageStatusText != null)
+                                        SpeedPageStatusText.Text = $"{srv.Name} • ⚡ {srv.LatencyText}";
+                                    if (SpeedPageProgressBar != null)
+                                        SpeedPageProgressBar.Value = basePct + slicePct * 0.22;
                                 }
                                 else if (phase == "down")
                                 {
                                     LiveSpeedGauge.Phase = "down";
                                     LiveSpeedGauge.PhaseLabel = "↓ DOWNLOAD";
                                     LiveSpeedGauge.SpeedMBps = dl;
-                                    string msg = $"{prefix}{srv.Name}: ↓ {dl:F1} MB/s";
+                                    string msg = UiDigitLocalizer.Digits($"{prefix}{srv.Name}: ↓ {dl:F1} MB/s");
                                     SpeedStatusText.Text = prefix + T("SpeedPhaseDown");
                                     InlineSpeedStatusText.Text = msg;
                                     SpeedTestProgressBar.Value = Math.Min(56, 20 + dl * 3.0);
+                                    if (SpeedPageStatusText != null)
+                                        SpeedPageStatusText.Text = UiDigitLocalizer.Digits($"{srv.Name} • ↓ {dl:F1} MB/s");
+                                    if (SpeedPageProgressBar != null)
+                                        SpeedPageProgressBar.Value = basePct + slicePct * 0.58;
                                 }
                                 else if (phase == "up")
                                 {
                                     LiveSpeedGauge.Phase = "up";
                                     LiveSpeedGauge.PhaseLabel = "↑ UPLOAD";
                                     LiveSpeedGauge.SpeedMBps = ul;
-                                    string msg = $"{prefix}{srv.Name}: ↓ {dl:F1} ↑ {ul:F1} MB/s";
+                                    string msg = UiDigitLocalizer.Digits($"{prefix}{srv.Name}: ↓ {dl:F1} ↑ {ul:F1} MB/s");
                                     SpeedStatusText.Text = prefix + T("SpeedPhaseUp");
                                     InlineSpeedStatusText.Text = msg;
                                     SpeedTestProgressBar.Value = Math.Min(95, 58 + ul * 5.0);
+                                    if (SpeedPageStatusText != null)
+                                        SpeedPageStatusText.Text = UiDigitLocalizer.Digits($"{srv.Name} • ↓ {dl:F1} • ↑ {ul:F1} MB/s");
+                                    if (SpeedPageProgressBar != null)
+                                        SpeedPageProgressBar.Value = basePct + slicePct * 0.88;
                                 }
                                 else if (phase == "done")
                                 {
@@ -5682,6 +6128,8 @@ public partial class MainWindow : Window
                                     SpeedQueueBadgeText.Text = "DONE ✓";
                                     SpeedStatusText.Text = prefix + T("SpeedPhaseDone");
                                     SpeedTestProgressBar.Value = 100;
+                                    if (SpeedPageProgressBar != null)
+                                        SpeedPageProgressBar.Value = Math.Min(100, basePct + slicePct);
                                     UpdateActiveServerHeroUi();
                                 }
                             });
@@ -5712,6 +6160,8 @@ public partial class MainWindow : Window
             InlineSpeedStatusText.Text = T("SpeedPhaseDone");
             SpeedTestProgressBar.Value = 100;
             SpeedStatusText.Text = T("SpeedPhaseDone");
+            if (SpeedPageProgressBar != null) SpeedPageProgressBar.Value = 100;
+            if (SpeedPageStatusText != null) SpeedPageStatusText.Text = T("SpeedPhaseDone");
         }
         catch (OperationCanceledException)
         {
@@ -5721,6 +6171,8 @@ public partial class MainWindow : Window
             SpeedQueueBadgeText.Text = "IDLE";
             SpeedStatusText.Text = T("SpeedIdleHint");
             SpeedTestProgressBar.Value = 0;
+            if (SpeedPageStatusText != null)
+                SpeedPageStatusText.Text = _settings.Language == "fa" ? "تست سرعت متوقف شد." : "Speed test stopped.";
         }
         finally
         {
@@ -5728,6 +6180,8 @@ public partial class MainWindow : Window
             _isSpeedTesting = false;
             RunSingleSpeedBtn.Content = T("BtnTestSelected");
             InlineSpeedBanner.Visibility = Visibility.Collapsed;
+            if (SpeedPageStopBtn != null) SpeedPageStopBtn.Visibility = Visibility.Collapsed;
+            if (SpeedPageProgressBanner != null) SpeedPageProgressBanner.Visibility = Visibility.Collapsed;
             RunSingleSpeedBtn.IsEnabled = true;
             RunBatchSpeedBtn.IsEnabled = true;
         }
@@ -5807,6 +6261,7 @@ public partial class MainWindow : Window
             SetRadarOptInChk.IsChecked = _settings.RadarOptIn;
         UpdateSmartShieldBtnUi();
         SetMinimizeTrayChk.IsChecked = _settings.MinimizeToTrayOnClose;
+        if (SetNotificationsChk != null) SetNotificationsChk.IsChecked = _settings.NotificationsEnabled;
         SetAutoConnectChk.IsChecked = _settings.AutoConnectOnStartup;
         SetCustomWarpDomainsBox.Text = _settings.CustomWarpDomains;
         ShowModalOverlayAnimated(SettingsOverlay);
@@ -5850,6 +6305,7 @@ public partial class MainWindow : Window
         if (SetRadarOptInChk != null)
             _settings.RadarOptIn = SetRadarOptInChk.IsChecked == true;
         _settings.MinimizeToTrayOnClose = SetMinimizeTrayChk.IsChecked == true;
+        if (SetNotificationsChk != null) _settings.NotificationsEnabled = SetNotificationsChk.IsChecked == true;
         UpdateRadarContextHeaders();
         _settings.AutoConnectOnStartup = SetAutoConnectChk.IsChecked == true;
         _settings.CustomWarpDomains = SetCustomWarpDomainsBox.Text.Trim();
@@ -10923,6 +11379,335 @@ public partial class MainWindow : Window
             Margin = new Thickness(4, 6, 4, 0)
         });
     }
+
+    #endregion
+    #region Responsive Desktop/Compact Layout & Reference Glass Modals
+
+    private void ClampWindowToWorkArea()
+    {
+        try
+        {
+            var wa = SystemParameters.WorkArea;
+            if (wa.Width > 500 && wa.Height > 500)
+            {
+                if (Width > wa.Width - 36) Width = Math.Max(MinWidth, wa.Width - 36);
+                if (Height > wa.Height - 36) Height = Math.Max(MinHeight, wa.Height - 36);
+            }
+        }
+        catch { }
+    }
+
+    private void UpdateResponsiveLayout(double width)
+    {
+        if (HomeHeroCol == null || HomeSideServerCol == null || HomeSpacerCol == null) return;
+        bool compact = width <= 850.0;
+        _isCompactLayout = compact;
+
+        if (compact)
+        {
+            HomeHeroCol.Width = new GridLength(1, GridUnitType.Star);
+            HomeSpacerCol.Width = new GridLength(0);
+            HomeSideServerCol.Width = new GridLength(0);
+            if (HomeSideServerPanel != null) HomeSideServerPanel.Visibility = Visibility.Collapsed;
+            if (DesktopNavTabs != null) DesktopNavTabs.Visibility = Visibility.Collapsed;
+            if (CompactBottomNavBar != null) CompactBottomNavBar.Visibility = Visibility.Visible;
+            if (CompactShortcutRow != null) CompactShortcutRow.Visibility = Visibility.Visible;
+            if (HomeHeroPanelBorder != null)
+            {
+                HomeHeroPanelBorder.Background = Brushes.Transparent;
+                HomeHeroPanelBorder.BorderThickness = new Thickness(0);
+                HomeHeroPanelBorder.Padding = new Thickness(4, 6, 4, 6);
+            }
+            if (TimerText != null) TimerText.FontSize = 34;
+            ApplyHeroWaveArtForCurrentState();
+        }
+        else
+        {
+            double ratio = width > 1070.0 ? 1.56 : 1.38;
+            HomeHeroCol.Width = new GridLength(ratio, GridUnitType.Star);
+            HomeSpacerCol.Width = new GridLength(16);
+            HomeSideServerCol.Width = new GridLength(1, GridUnitType.Star);
+            if (HomeSideServerPanel != null) HomeSideServerPanel.Visibility = Visibility.Visible;
+            if (DesktopNavTabs != null) DesktopNavTabs.Visibility = Visibility.Visible;
+            if (CompactBottomNavBar != null) CompactBottomNavBar.Visibility = Visibility.Collapsed;
+            if (CompactShortcutRow != null) CompactShortcutRow.Visibility = Visibility.Collapsed;
+            if (HomeHeroPanelBorder != null)
+            {
+                HomeHeroPanelBorder.SetResourceReference(Border.BackgroundProperty, "ThemeBgCard");
+                HomeHeroPanelBorder.BorderThickness = new Thickness(1);
+                HomeHeroPanelBorder.Padding = new Thickness(20, 16, 20, 16);
+            }
+            if (TimerText != null) TimerText.FontSize = width > 1070.0 ? 42 : 36;
+            ApplyHeroWaveArtForCurrentState();
+        }
+    }
+
+    private void ToggleMaximizeWindow_Click(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        if (MaxRestoreBtn != null)
+            MaxRestoreBtn.Content = WindowState == WindowState.Maximized ? "❐" : "□";
+    }
+
+    private void NavTabHome_Click(object sender, MouseButtonEventArgs e) => HighlightActiveTab("Home");
+    private void NavTabServers_Click(object sender, MouseButtonEventArgs e) => HighlightActiveTab("Servers");
+    private void NavTabSpeedTest_Click(object sender, MouseButtonEventArgs e)
+    {
+        RefreshServerList();
+        HighlightActiveTab("SpeedTest");
+    }
+    private void NavTabUsage_Click(object sender, MouseButtonEventArgs e) => HighlightActiveTab("Usage");
+    private void NavTabSettings_Click(object sender, MouseButtonEventArgs e) => OpenSettings_Click(sender, new RoutedEventArgs());
+
+    private void SpeedPageStop_Click(object sender, RoutedEventArgs e)
+    {
+        _speedTestCts?.Cancel();
+    }
+
+    private async void SpeedPageSingleRowTest_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ServerProfile target) return;
+        if (_isSpeedTesting)
+        {
+            _speedTestCts?.Cancel();
+            await Task.Delay(120);
+        }
+        await ExecuteSpeedTestQueueAsync([target], showInlineBanner: true);
+    }
+
+    private async void SpeedPageTestAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_allProfiles.Count == 0) return;
+        if (_isSpeedTesting)
+        {
+            _speedTestCts?.Cancel();
+            return;
+        }
+        bool isFa = _settings.Language == "fa";
+        foreach (var p in _allProfiles)
+        {
+            p.DownMBps = 0;
+            p.UpMBps = 0;
+            p.JitterMs = -1;
+        }
+        RefreshServerList();
+
+        if (SpeedPageProgressBanner != null) SpeedPageProgressBanner.Visibility = Visibility.Visible;
+        if (SpeedPageStopBtn != null) SpeedPageStopBtn.Visibility = Visibility.Visible;
+        if (SpeedPageProgressBar != null) SpeedPageProgressBar.Value = 6;
+        if (SpeedPageStatusText != null)
+            SpeedPageStatusText.Text = isFa ? "در حال سنجش پینگ اولیه تمام سرورها..." : "Scanning ping across all servers...";
+
+        await PingService.PingAllAsync(_allProfiles);
+        var candidates = _allProfiles
+            .OrderBy(p => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue)
+            .ToList();
+        RefreshServerList();
+        await ExecuteSpeedTestQueueAsync(candidates, showInlineBanner: true);
+    }
+
+    private async void SpeedPageConnectBest_Click(object sender, RoutedEventArgs e)
+    {
+        if (_allProfiles.Count == 0) return;
+        if (_isSpeedTesting)
+        {
+            _speedTestCts?.Cancel();
+            await Task.Delay(120);
+        }
+        bool isFa = _settings.Language == "fa";
+        if (SpeedPageBestConnectBtn != null) SpeedPageBestConnectBtn.IsEnabled = false;
+        if (SpeedPageTestAllBtn != null) SpeedPageTestAllBtn.IsEnabled = false;
+        try
+        {
+            foreach (var p in _allProfiles)
+            {
+                p.DownMBps = 0;
+                p.UpMBps = 0;
+                p.JitterMs = -1;
+                p.LatencyMs = -2;
+            }
+            RefreshServerList();
+
+            if (SpeedPageProgressBanner != null) SpeedPageProgressBanner.Visibility = Visibility.Visible;
+            if (SpeedPageStopBtn != null) SpeedPageStopBtn.Visibility = Visibility.Visible;
+            if (SpeedPageProgressBar != null) SpeedPageProgressBar.Value = 10;
+            if (SpeedPageStatusText != null)
+                SpeedPageStatusText.Text = isFa ? "مرحله ۱/۲: سنجش پینگ زنده همه سرورها..." : "Step 1/2: Live ping scan across all servers...";
+
+            await PingService.PingAllAsync(_allProfiles);
+            _ = ReportAnonymousIspProbesAsync(_allProfiles, force: true);
+            var responsive = _allProfiles
+                .Where(p => p.LatencyMs > 0)
+                .OrderBy(p => p.LatencyMs)
+                .ToList();
+            if (responsive.Count == 0) responsive = _allProfiles.Take(3).ToList();
+            RefreshServerList();
+
+            await ExecuteSpeedTestQueueAsync(responsive, showInlineBanner: true);
+            if (_speedTestCts?.IsCancellationRequested == true) return;
+
+            var winner = responsive
+                .Where(p => p.DownMBps > 0 || p.UpMBps > 0)
+                .OrderByDescending(p => p.DownMBps)
+                .ThenByDescending(p => p.UpMBps)
+                .ThenBy(p => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue)
+                .FirstOrDefault()
+                ?? responsive.FirstOrDefault(p => p.LatencyMs > 0);
+
+            if (winner == null)
+            {
+                ShowToast(isFa ? "هیچ سروری در دسترس نبود" : "No reachable server found");
+                return;
+            }
+
+            ShowToast(isFa
+                ? $"🚀 اتصال به سریع‌ترین سرور: {winner.Name} (↓ {UiDigitLocalizer.Digits($"{winner.DownMBps:F1}")} MB/s)"
+                : $"🚀 Connecting fastest server: {winner.Name} (↓ {winner.DownMBps:F1} MB/s)");
+            HighlightActiveTab("Home");
+            await ConnectAsync(winner);
+        }
+        finally
+        {
+            if (SpeedPageBestConnectBtn != null) SpeedPageBestConnectBtn.IsEnabled = true;
+            if (SpeedPageTestAllBtn != null) SpeedPageTestAllBtn.IsEnabled = true;
+        }
+    }
+
+    private void SideSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (SideSearchBox == null) return;
+        if (SideSearchPlaceholder != null)
+            SideSearchPlaceholder.Visibility = string.IsNullOrEmpty(SideSearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        if (SearchBox != null && SearchBox.Text != SideSearchBox.Text)
+            SearchBox.Text = SideSearchBox.Text;
+    }
+
+    private async void SideAutoBest_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.SmartAutoBestEnabled = !_settings.SmartAutoBestEnabled;
+        _storage.SaveSettings(_settings);
+        UpdateSmartAutoBestUi();
+        if (SideAutoBestBtn != null)
+            SideAutoBestBtn.BorderBrush = _settings.SmartAutoBestEnabled ? BrushHex("#4FE4BD") : (System.Windows.Media.Brush)FindResource("ThemeBorder");
+        if (_settings.SmartAutoBestEnabled && _isConnected && _selectedProfile != null)
+            await ConnectAsync(_selectedProfile, allowInterruptConnecting: true);
+    }
+
+    private void DisableSmartAutoFromHomeBadge_Click(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        SmartAutoToggleSwitch_Click(sender, e);
+    }
+
+    private void ToggleFavoriteStar_Click(object sender, RoutedEventArgs e) => ToggleFavorite_Click(sender, e);
+
+    private void UpdateShieldModalAndShortcutsUi(string norm)
+    {
+        bool isFa = _settings.Language == "fa";
+        string label = norm switch
+        {
+            "oob" => isFa ? "همراه اول (OOB)" : "MCI (OOB)",
+            "fragA" => isFa ? "ایرانسل (fragA)" : "Irancell (fragA)",
+            "auto" => isFa ? "خودکار (هوشمند)" : "Auto (Smart)",
+            _ => isFa ? "خاموش" : "Off"
+        };
+        var fg = norm == "off" ? (System.Windows.Media.Brush)FindResource("ThemeTextMuted") : BrushHex("#4FE4BD");
+        if (SideShieldValueText != null) { SideShieldValueText.Text = label; SideShieldValueText.Foreground = fg; }
+        if (CompactShieldValueText != null) { CompactShieldValueText.Text = label; CompactShieldValueText.Foreground = fg; }
+
+        void StyleCard(Border? b, bool active)
+        {
+            if (b == null) return;
+            b.Background = active ? (System.Windows.Media.Brush)FindResource("ThemeBgCardElevated") : (System.Windows.Media.Brush)FindResource("ThemeBgInput");
+            b.BorderBrush = active ? BrushHex("#7B5BF2") : (System.Windows.Media.Brush)FindResource("ThemeBorder");
+        }
+        StyleCard(ModalDpiOffCard, norm == "off");
+        StyleCard(ModalDpiAutoCard, norm == "auto");
+        StyleCard(ModalDpiMciCard, norm == "oob");
+        StyleCard(ModalDpiIrancellCard, norm == "fragA");
+    }
+
+    private void UpdateWarpModalAndShortcutsUi()
+    {
+        bool isFa = _settings.Language == "fa";
+        string label = _settings.WarpMode switch
+        {
+            WarpRoutingMode.Smart => isFa ? "هوشمند" : "Smart",
+            WarpRoutingMode.Full => isFa ? "کامل" : "Full",
+            _ => isFa ? "خاموش" : "Off"
+        };
+        var fg = _settings.WarpMode == WarpRoutingMode.Off ? (System.Windows.Media.Brush)FindResource("ThemeTextMuted") : BrushHex("#AE94FF");
+        if (SideWarpValueText != null) { SideWarpValueText.Text = label; SideWarpValueText.Foreground = fg; }
+        if (CompactWarpValueText != null) { CompactWarpValueText.Text = label; CompactWarpValueText.Foreground = fg; }
+
+        void StyleCard(Border? b, bool active)
+        {
+            if (b == null) return;
+            b.Background = active ? (System.Windows.Media.Brush)FindResource("ThemeBgCardElevated") : (System.Windows.Media.Brush)FindResource("ThemeBgInput");
+            b.BorderBrush = active ? BrushHex("#7B5BF2") : (System.Windows.Media.Brush)FindResource("ThemeBorder");
+        }
+        StyleCard(ModalWarpOffCard, _settings.WarpMode == WarpRoutingMode.Off);
+        StyleCard(ModalWarpSmartCard, _settings.WarpMode == WarpRoutingMode.Smart);
+        StyleCard(ModalWarpFullCard, _settings.WarpMode == WarpRoutingMode.Full);
+    }
+
+    private void OpenShieldModal_Click(object sender, MouseButtonEventArgs e)
+    {
+        UpdateAntiDpiPillsUi();
+        if (ShieldModalOverlay != null) ShieldModalOverlay.Visibility = Visibility.Visible;
+    }
+    private void CloseShieldModal_Click(object sender, RoutedEventArgs e)
+    {
+        if (ShieldModalOverlay != null) ShieldModalOverlay.Visibility = Visibility.Collapsed;
+    }
+    private void ModalAntiDpiHelp_Click(object sender, RoutedEventArgs e) => AntiDpiHelp_Click(sender, null!);
+    private async void ModalSelectDpiOff_Click(object sender, MouseButtonEventArgs e) { await SetAntiDpiModeAsync("off"); CloseShieldModal_Click(sender, new RoutedEventArgs()); }
+    private async void ModalSelectDpiAuto_Click(object sender, MouseButtonEventArgs e) { await SetAntiDpiModeAsync("auto"); CloseShieldModal_Click(sender, new RoutedEventArgs()); }
+    private async void ModalSelectDpiMci_Click(object sender, MouseButtonEventArgs e) { await SetAntiDpiModeAsync("oob"); CloseShieldModal_Click(sender, new RoutedEventArgs()); }
+    private async void ModalSelectDpiIrancell_Click(object sender, MouseButtonEventArgs e) { await SetAntiDpiModeAsync("fragA"); CloseShieldModal_Click(sender, new RoutedEventArgs()); }
+
+    private void OpenWarpModal_Click(object sender, MouseButtonEventArgs e)
+    {
+        UpdateWarpPillsUi();
+        if (WarpModalOverlay != null) WarpModalOverlay.Visibility = Visibility.Visible;
+    }
+    private void CloseWarpModal_Click(object sender, RoutedEventArgs e)
+    {
+        if (WarpModalOverlay != null) WarpModalOverlay.Visibility = Visibility.Collapsed;
+    }
+    private async void ModalSelectWarpOff_Click(object sender, MouseButtonEventArgs e) { await SetWarpModeAsync(WarpRoutingMode.Off); CloseWarpModal_Click(sender, new RoutedEventArgs()); }
+    private async void ModalSelectWarpSmart_Click(object sender, MouseButtonEventArgs e) { await SetWarpModeAsync(WarpRoutingMode.Smart); CloseWarpModal_Click(sender, new RoutedEventArgs()); }
+    private async void ModalSelectWarpFull_Click(object sender, MouseButtonEventArgs e) { await SetWarpModeAsync(WarpRoutingMode.Full); CloseWarpModal_Click(sender, new RoutedEventArgs()); }
+
+    private void OpenProfileModal_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (ProfileModalUserText != null) ProfileModalUserText.Text = AccountUserText?.Text ?? "—";
+        if (ProfileModalExpiryText != null) ProfileModalExpiryText.Text = AccountExpiryBadge?.Text ?? "";
+        if (ProfileModalQuotaText != null) ProfileModalQuotaText.Text = HomeAccountQuotaText?.Text ?? "";
+        if (ProfileModalQuotaBar != null && HomeAccountQuotaBar != null) ProfileModalQuotaBar.Value = HomeAccountQuotaBar.Value;
+        if (ProfileModalDeviceCodeText != null) ProfileModalDeviceCodeText.Text = AppSettings.HardwareDeviceCode;
+        if (ProfileModalOverlay != null) ProfileModalOverlay.Visibility = Visibility.Visible;
+    }
+    private void CloseProfileModal_Click(object sender, RoutedEventArgs e)
+    {
+        if (ProfileModalOverlay != null) ProfileModalOverlay.Visibility = Visibility.Collapsed;
+    }
+    private void ProfileCopySub_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); CopySubUrlFromSettings_Click(sender, e); }
+    private void CopyDeviceCode_Click(object sender, MouseButtonEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(AppSettings.HardwareDeviceCode);
+            ShowToast(_settings.Language == "fa" ? "کد دستگاه کپی شد 📋" : "Device code copied 📋");
+        }
+        catch { }
+    }
+    private void ProfileChangeCreds_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); OpenChangeCredentials_Click(sender, e); }
+    private void ProfileOpenSubUsers_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); HighlightActiveTab("SubUsers"); }
+    private void ProfileOpenAiRadar_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); OpenAiRadarScreen_Click(sender, e); }
+    private void ProfileOpenLanShare_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); HighlightActiveTab("LanShare"); }
+    private void ProfileOpenLogs_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); HighlightActiveTab("Logs"); }
+    private void ProfileLogout_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); Logout_Click(sender, e); }
 
     #endregion
 }

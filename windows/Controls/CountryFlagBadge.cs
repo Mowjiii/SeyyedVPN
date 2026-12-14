@@ -30,6 +30,13 @@ public class CountryFlagBadge : FrameworkElement
             typeof(CountryFlagBadge),
             new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty TrafficMultiplierProperty =
+        DependencyProperty.Register(
+            nameof(TrafficMultiplier),
+            typeof(double),
+            typeof(CountryFlagBadge),
+            new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public string CountryCode
     {
         get => (string)GetValue(CountryCodeProperty);
@@ -40,6 +47,12 @@ public class CountryFlagBadge : FrameworkElement
     {
         get => (bool)GetValue(IsCircularProperty);
         set => SetValue(IsCircularProperty, value);
+    }
+
+    public double TrafficMultiplier
+    {
+        get => (double)GetValue(TrafficMultiplierProperty);
+        set => SetValue(TrafficMultiplierProperty, value);
     }
 
     public CountryFlagBadge()

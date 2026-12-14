@@ -649,6 +649,12 @@ public static class SingBoxConfigBuilder
                 ob["congestion_control"] = string.IsNullOrWhiteSpace(p.CongestionControl) ? "bbr" : p.CongestionControl;
                 ApplyTls(ob, p, forceTls: true);
                 break;
+
+            case "ssh":
+                ob["user"] = string.IsNullOrWhiteSpace(p.Method) ? "root" : p.Method;
+                ob["password"] = p.UuidOrPassword ?? "";
+                ob["client_version"] = "SSH-2.0-OpenSSH_9.6";
+                break;
         }
 
         return ob;

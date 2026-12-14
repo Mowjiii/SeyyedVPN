@@ -2441,21 +2441,31 @@ class MainActivity : Activity() {
             card.addView(CountryFlagView(this@MainActivity).apply {
                 countryCode = p.countryCode
                 isCircular = true
+                trafficMultiplier = p.trafficMultiplier
                 layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f)).apply { marginEnd = dp(11f) }
             })
 
-            // Center Column: Server Name + 3 Crisp Neon Animated Metrics (Ping | Download | Upload)
+            // Center Column: Server Name + Multiplier Pill + 3 Crisp Neon Animated Metrics (Ping | Download | Upload)
             val col = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = dp(8f)
                 }
             }
-            col.addView(makeLabel(p.name, 13.8f, txtPrimary, bold = true).apply {
+            val stTitleRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            }
+            stTitleRow.addView(makeLabel(p.name, 13.8f, txtPrimary, bold = true).apply {
                 gravity = Gravity.START
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                maxWidth = dp(126f)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             })
+            stTitleRow.addView(buildMultiplierNeonPill(p.trafficMultiplier, isFa, isLight))
+            col.addView(stTitleRow)
 
             val metricsRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -5861,6 +5871,7 @@ class MainActivity : Activity() {
         }
         connectedHeroCard.visibility = View.VISIBLE
         connHeroFlag.countryCode = activeSrv.countryCode
+        connHeroFlag.trafficMultiplier = activeSrv.trafficMultiplier
         connHeroName.text = activeSrv.name
         val warpTag = when (settings.warpMode) {
             1 -> " • WARP Smart"
@@ -9657,6 +9668,7 @@ class MainActivity : Activity() {
         val p = selectedProfile
         if (p == null) {
             activeFlagView.countryCode = "GL"
+            activeFlagView.trafficMultiplier = 1.0
             activeNameText.text = if (settings.smartAutoBest) T("SmartAutoTitle") else T("NoLocation")
             activeMetaText.text = if (settings.smartAutoBest) {
                 if (settings.language == "fa") "⚡ انتخاب خودکار پینگ و سرعت" else "⚡ Auto Ping + Speed"
@@ -9670,6 +9682,7 @@ class MainActivity : Activity() {
         } else p
 
         activeFlagView.countryCode = p.countryCode
+        activeFlagView.trafficMultiplier = p.trafficMultiplier
         activeNameText.text = p.name
         activeMetaText.text = if (settings.smartAutoBest) "⚡ AUTO • ${p.protocolBadge}" else "🔒 ${p.protocolBadge}"
         applyLivePingCapsuleStyle(homeLivePingPill, homeLivePingText, activeSignalView, displayProfile.latencyMs)
@@ -9899,6 +9912,52 @@ class MainActivity : Activity() {
         updateConnectedHeroCard()
     }
 
+    private fun buildMultiplierNeonPill(mult: Double, isFa: Boolean, isLight: Boolean): TextView {
+        val rawNum = if (kotlin.math.abs(mult - kotlin.math.round(mult)) < 0.01) {
+            "${kotlin.math.round(mult).toInt()}x"
+        } else {
+            String.format(Locale.US, "%.1fx", mult)
+        }
+        val num = com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawNum)
+        val (label, bg, bd, fg) = when {
+            mult < 0.95 -> listOf(
+                if (isFa) "ضریب کمتر $num" else "Lower $num",
+                if (isLight) "#1A047857" else "#2210B981",
+                if (isLight) "#77047857" else "#8834D399",
+                if (isLight) "#047857" else "#4FE4BD"
+            )
+            mult >= 2.5 -> listOf(
+                if (isFa) "ضریب $num" else num,
+                if (isLight) "#1ABE123C" else "#26F43F5E",
+                if (isLight) "#77BE123C" else "#88FB7185",
+                if (isLight) "#BE123C" else "#FDA4AF"
+            )
+            mult > 1.05 -> listOf(
+                if (isFa) "ضریب $num" else num,
+                if (isLight) "#1AB45309" else "#24F59E0B",
+                if (isLight) "#77B45309" else "#88FBBF24",
+                if (isLight) "#B45309" else "#FCD34D"
+            )
+            else -> listOf(
+                if (isFa) "بدون ضریب" else "1x",
+                if (isLight) "#14047857" else "#1C10B981",
+                if (isLight) "#55047857" else "#5534D399",
+                if (isLight) "#047857" else "#4FE4BD"
+            )
+        }
+        return makeLabel(label, 9.6f, fg, bold = true).apply {
+            background = makeRoundedBox(bg, bd, 99f)
+            setPadding(dp(7f), dp(2f), dp(7f), dp(2f))
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(6f)
+            }
+        }
+    }
+
     private inner class ServerListAdapter : BaseAdapter() {
         override fun getCount(): Int = visibleProfiles.size
         override fun getItem(position: Int): ServerProfile = visibleProfiles[position]
@@ -9908,60 +9967,52 @@ class MainActivity : Activity() {
             val p = getItem(position)
             val isSelected = selectedProfile?.id == p.id
             val isActive = latestSnapshot.state != TunnelState.DISCONNECTED && latestSnapshot.activeServerId == p.id
+            val isFaRow = settings.language == "fa"
+            val isLight = settings.isLightTheme
 
+            // Spacious 2-row card so EVERY text (name, multiplier, ISP status, ping) is 100% readable!
             val row = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+                orientation = LinearLayout.VERTICAL
+                layoutDirection = if (isFaRow) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
                 background = if (isSelected || isActive) {
-                    makeRoundedBox(if (settings.isLightTheme) "#EFEAFE" else "#1D1838", "#7B5BF2", 14f)
+                    makeRoundedBox(if (isLight) "#EFEAFE" else "#1D1838", "#7B5BF2", 15f)
                 } else {
-                    makeRoundedBox(bgCard, borderCol, 14f)
+                    makeRoundedBox(bgCard, borderCol, 15f)
                 }
                 setPadding(dp(12f), dp(10.5f), dp(12f), dp(10.5f))
             }
 
-            // Circular Country Flag matching reference design
-            row.addView(CountryFlagView(this@MainActivity).apply {
+            // ── TOP ROW: Pure Circular Flag + Full Server Name + Multiplier Pill + Neon Ping Pill ──
+            val topRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = if (isFaRow) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            }
+
+            topRow.addView(CountryFlagView(this@MainActivity).apply {
                 countryCode = p.countryCode
                 isCircular = true
-                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(12f) }
+                layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(10f) }
             })
 
-            // Clean Country Name + ISP Health Badge (No cluttered speed text!)
-            val col = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
+            val nameWrap = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
-            }
-            col.addView(makeLabel(p.name, 14f, txtPrimary, bold = true).apply {
-                gravity = Gravity.START
-                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-            })
-            val ispBadgeTxt = p.ispHealthBadgeText(settings.language == "fa")
-            if (ispBadgeTxt.isNotBlank()) {
-                val light = settings.isLightTheme
-                val (bBg, bBd, bFg) = when (p.ispHealthStatus) {
-                    "excellent" -> Triple("#1C10B981", "#4410B981", if (light) "#047857" else "#4FE4BD")
-                    "good" -> Triple("#1C38BDF8", "#4438BDF8", if (light) "#0369A1" else "#7DD3FC")
-                    "degraded" -> Triple("#1CF59E0B", "#44F59E0B", if (light) "#B45309" else "#FBBF24")
-                    "outage" -> Triple("#1FF43F5E", "#55F43F5E", if (light) "#BE123C" else "#FB7185")
-                    else -> Triple("#1C10B981", "#4410B981", if (light) "#047857" else "#4FE4BD")
+                layoutDirection = if (isFaRow) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8f)
                 }
-                col.addView(makeLabel(ispBadgeTxt, 9.4f, bFg, bold = true).apply {
-                    gravity = Gravity.START
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    background = makeRoundedBox(bBg, bBd, 6f)
-                    setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(4f)
-                    }
-                })
             }
-            row.addView(col)
+            nameWrap.addView(makeLabel(p.name, 14f, txtPrimary, bold = true).apply {
+                gravity = Gravity.START
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            nameWrap.addView(buildMultiplierNeonPill(p.trafficMultiplier, isFaRow, isLight))
+            topRow.addView(nameWrap)
 
-            // Bold Neon Animated Ping Pill (ONLY Ping — crisp, colorful, alive!)
-            val isLight = settings.isLightTheme
+            // Bold Neon Animated Ping Pill
             val (pingLabel, pingFg, pingBg, pingBorder, shouldPulse) = when {
                 p.latencyMs == -2 -> listOf("...", accentViolet, if (isLight) "#1A6D28D9" else "#268B5CFF", accentIndigo, true)
                 p.latencyMs == 0 -> listOf("Timeout", accentRed, if (isLight) "#18BE123C" else "#24FB7185", accentRed, false)
@@ -9975,16 +10026,11 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
                 background = makeRoundedBox(pingBg as String, pingBorder as String, 11f)
-                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(7f)
-                }
+                setPadding(dp(9f), dp(4.5f), dp(9f), dp(4.5f))
             }
             val neonDot = View(this@MainActivity).apply {
                 background = makeCircle(pingFg as String)
-                layoutParams = LinearLayout.LayoutParams(dp(6.5f), dp(6.5f)).apply {
-                    marginEnd = dp(5f)
-                }
+                layoutParams = LinearLayout.LayoutParams(dp(6f), dp(6f)).apply { marginEnd = dp(5f) }
             }
             if (shouldPulse as Boolean) {
                 ObjectAnimator.ofFloat(neonDot, "alpha", 1f, 0.28f, 1f).apply {
@@ -9993,17 +10039,61 @@ class MainActivity : Activity() {
                     start()
                 }
             }
-            val pingTextView = makeLabel(pingLabel as String, 12.2f, pingFg as String, bold = true).apply {
+            pingPill.addView(neonDot)
+            pingPill.addView(makeLabel(pingLabel as String, 11.8f, pingFg as String, bold = true).apply {
                 typeface = metricTypeface()
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
+            })
+            topRow.addView(pingPill)
+            row.addView(topRow)
+
+            // ── BOTTOM ROW: Full Unclipped ISP Health Badge + Active Tag + Favorite Star + AI Button ──
+            val bottomRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = if (isFaRow) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(7f)
+                }
             }
-            pingPill.addView(neonDot)
-            pingPill.addView(pingTextView)
-            row.addView(pingPill)
+
+            val ispWrap = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = if (isFaRow) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8f)
+                }
+            }
+            val ispBadgeTxt = p.ispHealthBadgeText(isFaRow)
+            if (ispBadgeTxt.isNotBlank()) {
+                val (bBg, bBd, bFg) = when (p.ispHealthStatus) {
+                    "excellent" -> Triple("#1C10B981", "#4410B981", if (isLight) "#047857" else "#4FE4BD")
+                    "good" -> Triple("#1C38BDF8", "#4438BDF8", if (isLight) "#0369A1" else "#7DD3FC")
+                    "degraded" -> Triple("#1CF59E0B", "#44F59E0B", if (isLight) "#B45309" else "#FBBF24")
+                    "outage" -> Triple("#1FF43F5E", "#55F43F5E", if (isLight) "#BE123C" else "#FB7185")
+                    else -> Triple("#1C10B981", "#4410B981", if (isLight) "#047857" else "#4FE4BD")
+                }
+                ispWrap.addView(makeLabel(ispBadgeTxt, 10.2f, bFg, bold = true).apply {
+                    gravity = Gravity.START
+                    maxLines = 1
+                    background = makeRoundedBox(bBg, bBd, 7f)
+                    setPadding(dp(7.5f), dp(2.5f), dp(7.5f), dp(2.5f))
+                })
+            } else if (isActive) {
+                ispWrap.addView(makeLabel(if (isFaRow) "● متصل" else "● Connected", 10.2f, accentEmerald, bold = true).apply {
+                    background = makeRoundedBox(if (isLight) "#18047857" else "#204FE4BD", accentEmerald, 7f)
+                    setPadding(dp(7.5f), dp(2.5f), dp(7.5f), dp(2.5f))
+                })
+            }
+            bottomRow.addView(ispWrap)
 
             // Favorite Star
-            row.addView(makeLabel(if (p.isFavorite) "★" else "☆", 15f, if (isLight) "#D97706" else "#FBBF24", bold = true).apply {
-                setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
+            bottomRow.addView(makeLabel(if (p.isFavorite) "★" else "☆", 15.5f, if (isLight) "#D97706" else "#FBBF24", bold = true).apply {
+                setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(4f)
+                }
                 setOnClickListener {
                     p.isFavorite = !p.isFavorite
                     storage.saveVault(vault)
@@ -10012,7 +10102,7 @@ class MainActivity : Activity() {
             })
 
             // Per-Server Quick AI Compatibility Audit Button
-            row.addView(
+            bottomRow.addView(
                 makeChip(
                     "✦ AI",
                     bgCardElevated,
@@ -10021,33 +10111,14 @@ class MainActivity : Activity() {
                 ).apply {
                     typeface = AppFonts.spaceBold(this@MainActivity)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
-                    setPadding(dp(7f), dp(5f), dp(7f), dp(5f))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        marginEnd = dp(6f)
-                    }
+                    setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
                     setOnClickListener {
                         openAiRadarForProfile(p, autoStart = true, returnScreen = "Servers")
                     }
                 }
             )
 
-            // Subtle Status / Selection Badge
-            val indBg = if (isActive) (if (isLight) "#1E047857" else "#244FE4BD") else bgInput
-            val indBorder = if (isActive) accentEmerald else if (isSelected) accentIndigo else borderCol
-            val indFg = if (isActive) accentEmerald else if (isSelected) accentIndigo else txtMuted
-            val indText = if (isActive) "✓" else "›"
-            row.addView(TextView(this@MainActivity).apply {
-                text = indText
-                typeface = AppFonts.bold(this@MainActivity)
-                setTextColor(Color.parseColor(indFg))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.CENTER
-                background = makeRoundedBox(indBg, indBorder, 12f)
-                layoutParams = LinearLayout.LayoutParams(dp(24f), dp(24f))
-            })
+            row.addView(bottomRow)
 
             // Tactile spring press feel + Tapping a row selects that country and glides smoothly back down to Home Screen!
             row.setOnTouchListener { v, event ->

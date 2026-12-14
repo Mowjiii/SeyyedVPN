@@ -379,13 +379,41 @@ public static class PingService
             return;
         }
 
-        var items = profiles.Select(profile => (Profile: profile, Port: AllocateFreeLoopbackPort())).ToList();
+        var wsBridges = new List<SshWsBridge>();
+        var items = new List<(ServerProfile Profile, int Port)>(profiles.Count);
+        var cfgItems = new List<(ServerProfile Profile, int Port)>(profiles.Count);
+        foreach (var profile in profiles)
+        {
+            int port = AllocateFreeLoopbackPort();
+            items.Add((profile, port));
+            if (profile.Protocol.Equals("ssh", StringComparison.OrdinalIgnoreCase) &&
+                (profile.Network.Equals("ws", StringComparison.OrdinalIgnoreCase) ||
+                 profile.Network.Equals("wss", StringComparison.OrdinalIgnoreCase)))
+            {
+                var br = new SshWsBridge(
+                    profile.Address,
+                    profile.Port,
+                    profile.Network.Equals("wss", StringComparison.OrdinalIgnoreCase),
+                    profile.Path,
+                    profile.Sni,
+                    profile.AllowInsecure);
+                wsBridges.Add(br);
+                var clone = profile.CloneForSilentProbe();
+                clone.Address = "127.0.0.1";
+                clone.Port = br.LocalPort;
+                cfgItems.Add((clone, port));
+            }
+            else
+            {
+                cfgItems.Add((profile, port));
+            }
+        }
         string tmpCfg = Path.Combine(Path.GetTempPath(), $"~svpn_rd_{Guid.NewGuid():N}.tmp");
         Process? proc = null;
 
         try
         {
-            string cfgJson = SingBoxConfigBuilder.BuildBatchDelayTestConfig(items);
+            string cfgJson = SingBoxConfigBuilder.BuildBatchDelayTestConfig(cfgItems);
             await File.WriteAllTextAsync(tmpCfg, cfgJson, Utf8NoBom, ct);
 
             proc = Process.Start(new ProcessStartInfo
@@ -444,6 +472,10 @@ public static class PingService
             {
                 try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
                 proc.Dispose();
+            }
+            foreach (var br in wsBridges)
+            {
+                try { br.Dispose(); } catch { }
             }
         }
     }

@@ -7,7 +7,7 @@ namespace WindRay.Services;
 public static class V2RayLinkParser
 {
     private static readonly string[] SupportedSchemes =
-        ["vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://", "tuic://", "sudoku://"];
+        ["vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://", "tuic://", "sudoku://", "ssh://"];
 
     public static (List<ServerProfile> Profiles, List<string> SubscriptionUrls) ParseInput(
         string rawInput,
@@ -93,6 +93,8 @@ public static class V2RayLinkParser
                 return ParseTuic(link, groupName, subscriptionId);
             if (link.StartsWith("sudoku://", StringComparison.OrdinalIgnoreCase))
                 return ParseSudoku(link, groupName, subscriptionId);
+            if (link.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase))
+                return ParseSsh(link, groupName, subscriptionId);
         }
         catch
         {
@@ -100,6 +102,71 @@ public static class V2RayLinkParser
         }
 
         return null;
+    }
+
+    private static ServerProfile? ParseSsh(string link, string groupName, string subscriptionId)
+    {
+        if (!Uri.TryCreate(link, UriKind.Absolute, out var uri))
+            return null;
+
+        string host = uri.Host.Trim('[', ']');
+        if (string.IsNullOrWhiteSpace(host))
+            return null;
+        int port = uri.Port > 0 ? uri.Port : 22;
+
+        string user = "root";
+        string pass = "";
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            int colon = uri.UserInfo.IndexOf(':');
+            if (colon >= 0)
+            {
+                user = SafeUnescape(uri.UserInfo[..colon]);
+                pass = SafeUnescape(uri.UserInfo[(colon + 1)..]);
+            }
+            else
+            {
+                user = SafeUnescape(uri.UserInfo);
+            }
+        }
+
+        var query = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = part.IndexOf('=');
+            if (eq > 0)
+                query[SafeUnescape(part[..eq])] = SafeUnescape(part[(eq + 1)..]);
+        }
+        string transport = query.TryGetValue("transport", out var tr) ? tr.Trim().ToLowerInvariant() : "direct";
+        if (transport is not ("direct" or "ws" or "wss"))
+            transport = "direct";
+        string wsPath = query.TryGetValue("path", out var wp) && !string.IsNullOrWhiteSpace(wp) ? wp.Trim() : "/ssh-ws";
+        string sni = query.TryGetValue("sni", out var sniVal) && !string.IsNullOrWhiteSpace(sniVal) ? sniVal.Trim() : host;
+        bool insecure = query.TryGetValue("insecure", out var insVal) && (insVal == "1" || insVal.Equals("true", StringComparison.OrdinalIgnoreCase));
+
+        string remark = !string.IsNullOrWhiteSpace(uri.Fragment)
+            ? SafeUnescape(uri.Fragment.TrimStart('#'))
+            : $"SSH ({host})";
+        var (cc, cleanName) = CountryDetector.DetectAndClean(remark, host);
+
+        return new ServerProfile
+        {
+            Name = cleanName,
+            CountryCode = cc,
+            Protocol = "ssh",
+            Address = host,
+            Port = port,
+            Method = string.IsNullOrWhiteSpace(user) ? "root" : user,
+            UuidOrPassword = pass,
+            Network = transport,
+            Path = wsPath,
+            Sni = sni,
+            Security = transport == "wss" ? "tls" : "none",
+            AllowInsecure = insecure,
+            RawUri = link,
+            GroupName = groupName,
+            SubscriptionId = subscriptionId
+        };
     }
 
     private static ServerProfile? ParseSudoku(string link, string groupName, string subscriptionId)

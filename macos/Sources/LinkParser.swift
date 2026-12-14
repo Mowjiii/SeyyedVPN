@@ -24,7 +24,36 @@ enum LinkParser {
         if lower.hasPrefix("vmess://") { return parseVmess(uri) }
         if lower.hasPrefix("ss://") { return parseShadowsocks(uri) }
         if lower.hasPrefix("sudoku://") { return parseSudoku(uri) }
+        if lower.hasPrefix("ssh://") { return parseSsh(uri) }
         return nil
+    }
+
+    private static func parseSsh(_ uri: String) -> ServerProfile? {
+        guard let comps = URLComponents(string: uri),
+              let host = comps.host, !host.isEmpty else { return nil }
+        let port = comps.port ?? 22
+        let user = comps.user?.removingPercentEncoding ?? "root"
+        let pass = comps.password?.removingPercentEncoding ?? ""
+        let q = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name.lowercased(), $0.value ?? "") })
+        let trRaw = (q["transport"] ?? "direct").lowercased()
+        let transport = ["direct", "ws", "wss"].contains(trRaw) ? trRaw : "direct"
+        let wsPath = (q["path"]?.isEmpty == false ? q["path"]! : "/ssh-ws")
+        let sni = (q["sni"]?.isEmpty == false ? q["sni"]! : host)
+        let name = comps.fragment?.removingPercentEncoding?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ServerProfile(
+            id: stableId(uri),
+            name: (name?.isEmpty == false ? name! : "SSH (\(host))"),
+            rawUri: uri,
+            protocolType: "ssh",
+            address: host,
+            port: port,
+            uuidOrPassword: pass,
+            network: transport,
+            security: transport == "wss" ? "tls" : "none",
+            sni: sni,
+            path: wsPath,
+            method: user.isEmpty ? "root" : user
+        )
     }
 
     private static func parseVless(_ uri: String) -> ServerProfile? {

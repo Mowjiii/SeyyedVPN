@@ -28,6 +28,8 @@ final class AppViewModel: ObservableObject {
     @Published var connectedSeconds: Int = 0
     @Published var downSpeedBps: Double = 0
     @Published var upSpeedBps: Double = 0
+    @Published var downHistory: [Double] = Array(repeating: 0, count: 32)
+    @Published var upHistory: [Double] = Array(repeating: 0, count: 32)
     @Published var livePingMs: Int = -1
 
     // Servers tools
@@ -468,6 +470,10 @@ final class AppViewModel: ObservableObject {
         upSpeedBps = 0
         statusHeadline = isFa ? "قطع شده" : "Disconnected"
         appendLog("[SEYYED] Disconnected.")
+        downSpeedBps = 0
+        upSpeedBps = 0
+        downHistory = Array(repeating: 0, count: 32)
+        upHistory = Array(repeating: 0, count: 32)
         let coreRef = core
         Task.detached(priority: .userInitiated) {
             coreRef.stopAll()
@@ -507,6 +513,10 @@ final class AppViewModel: ObservableObject {
         lastTxBytes = cur.tx
         downSpeedBps = Double(dRx)
         upSpeedBps = Double(dTx)
+        downHistory.append(downSpeedBps)
+        if downHistory.count > 32 { downHistory.removeFirst(downHistory.count - 32) }
+        upHistory.append(upSpeedBps)
+        if upHistory.count > 32 { upHistory.removeFirst(upHistory.count - 32) }
         pendingDownDelta += Int64(dRx)
         pendingUpDelta += Int64(dTx)
 

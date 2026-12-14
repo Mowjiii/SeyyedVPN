@@ -120,7 +120,7 @@ jobs:
               or "[pre-release]" in raw_msg_lower
               or "[prerelease]" in raw_msg_lower
           )
-          clean_msg = re.sub(r"\[(force|pre-release|prerelease|android-only|windows-only|macos-only)\]", "", commit_first, flags=re.IGNORECASE).strip()
+          clean_msg = re.sub(r"\[(force|pre-release|prerelease|android-only|windows-only|macos-only|win-and)\]", "", commit_first, flags=re.IGNORECASE).strip()
 
           plat_in = (os.environ.get("INPUT_PLATFORM") or "").strip().lower()
           if "[android-only]" in raw_msg_lower or plat_in == "android":
@@ -129,6 +129,8 @@ jobs:
               b_win, b_and, b_mac = True, False, False
           elif "[macos-only]" in raw_msg_lower or plat_in == "macos":
               b_win, b_and, b_mac = False, False, True
+          elif "[win-and]" in raw_msg_lower or plat_in == "win-and":
+              b_win, b_and, b_mac = True, True, False
           else:
               b_win, b_and, b_mac = True, True, True
 

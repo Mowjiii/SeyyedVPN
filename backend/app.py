@@ -238,6 +238,15 @@ def init_db():
             if col_def[0] not in dev_cols:
                 db.execute(f"ALTER TABLE devices ADD COLUMN {col_def[0]} {col_def[1]}")
 
+        # Non-destructive traffic_multiplier column migrations for server tables
+        for tbl_name in ("server_catalog", "global_extra_links", "ssh_servers"):
+            try:
+                t_cols = {r["name"] for r in db.execute(f"PRAGMA table_info({tbl_name})").fetchall()}
+                if t_cols and "traffic_multiplier" not in t_cols:
+                    db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN traffic_multiplier REAL NOT NULL DEFAULT 1.0")
+            except Exception:
+                pass
+
         # Persistent cross-device & multi-platform usage analytics tables
         db.executescript("""
         CREATE TABLE IF NOT EXISTS usage_device_ledger (
@@ -1199,25 +1208,31 @@ def match_or_register_catalog_row(db: sqlite3.Connection, info: dict) -> sqlite3
     db.commit()
     return db.execute("SELECT * FROM server_catalog WHERE server_key = ?", (key,)).fetchone()
 
-async def discover_pasarguard_servers() -> int:
+async def discover_pasarguard_servers(prune_stale: bool = False) -> tuple[int, int]:
     """
-    Pulls active subscription links from cached accounts & PasarGuard (bounded < 6s)
+    Pulls active subscription links from live PasarGuard (falling back to cache only if live fails)
     and registers all unique connectable servers into server_catalog without overwriting custom names/flags.
+    When prune_stale=True and live links were fetched, removes any catalog rows no longer present in PasarGuard.
     """
     candidates: list[tuple[str, str]] = []
     discovered_infos: list[dict] = []
+    live_endpoints: set[tuple[str, str, int]] = set()
     seen_ep: set[tuple[str, str, int, str]] = set()
+    got_live = False
 
-    def _harvest_links(links_iter):
+    def _harvest_links(links_iter, is_live: bool = False):
         for lnk in links_iter:
             info = parse_share_link_info(lnk)
             if not info or info["is_dummy"]:
                 continue
+            if is_live:
+                live_endpoints.add((info["protocol"].lower(), info["host"].lower(), int(info["port"])))
             sig = (info["protocol"], info["host"], info["port"], info["raw_remark"])
             if sig not in seen_ep:
                 seen_ep.add(sig)
                 discovered_infos.append(info)
 
+    cached_fallback: list[list[str]] = []
     with get_db() as db:
         acc_rows = db.execute(
             "SELECT pg_username, sub_url, cached_links_json FROM accounts WHERE is_blocked = 0 AND parent_account_id IS NULL ORDER BY last_login_at DESC, id DESC LIMIT 6"
@@ -1227,7 +1242,7 @@ async def discover_pasarguard_servers() -> int:
             try:
                 cached = json.loads(r["cached_links_json"] or "[]")
                 if isinstance(cached, list) and cached:
-                    _harvest_links(cached)
+                    cached_fallback.append(cached)
             except Exception:
                 pass
 
@@ -1241,24 +1256,44 @@ async def discover_pasarguard_servers() -> int:
         except Exception:
             pass
 
-    for pg_uname, sub_url in candidates[:2]:
+    for pg_uname, sub_url in candidates[:3]:
         try:
             pg_user = await asyncio.wait_for(pg.get_user(pg_uname), timeout=4.5)
             if not pg_user:
                 continue
             links = await asyncio.wait_for(pg.fetch_links_for_pg_user(pg_user, sub_url), timeout=4.5)
             if links:
-                _harvest_links(links)
+                _harvest_links(links, is_live=True)
+                got_live = True
                 break
         except Exception:
             continue
 
+    if not got_live:
+        for cached in cached_fallback:
+            _harvest_links(cached, is_live=False)
+
+    removed = 0
     with get_db() as db:
         before_count = db.execute("SELECT COUNT(*) AS c FROM server_catalog").fetchone()["c"]
         for info in discovered_infos:
             match_or_register_catalog_row(db, info)
+        if prune_stale and got_live and live_endpoints:
+            all_rows = db.execute("SELECT id, protocol, host, port FROM server_catalog").fetchall()
+            stale_ids = [
+                int(r["id"]) for r in all_rows
+                if ((r["protocol"] or "").lower(), (r["host"] or "").lower(), int(r["port"] or 0)) not in live_endpoints
+            ]
+            if stale_ids:
+                placeholders = ",".join("?" for _ in stale_ids)
+                db.execute(f"DELETE FROM server_catalog WHERE id IN ({placeholders})", stale_ids)
+                removed = len(stale_ids)
+                new_rev = max(int(time.time()), get_servers_rev(db) + 1)
+                db.execute("UPDATE server_catalog SET updated_at = ? WHERE id = (SELECT id FROM server_catalog LIMIT 1)", (new_rev,))
+                db.commit()
         after_count = db.execute("SELECT COUNT(*) AS c FROM server_catalog").fetchone()["c"]
-        return max(0, int(after_count) - int(before_count))
+        added = max(0, int(after_count) + removed - int(before_count))
+        return added, removed
 
 async def _fetch_live_pg_and_cache(account_id: int, pg_username: str, sub_url: str) -> tuple[Optional[dict], list[str]]:
     pg_user = await pg.get_user(pg_username)
@@ -1403,6 +1438,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
             fallback_label = name_fa or name_en or _COUNTRY_BY_CODE[cc]["fa"]
             rewritten = rewrite_share_link_remark(lnk, f"{iso_to_flag_emoji(cc)} {fallback_label}")
 
+            cat_mult = round(float(cat_row["traffic_multiplier"] or 1.0), 2) if "traffic_multiplier" in cat_row.keys() else 1.0
             meta = {
                 "server_key": cat_row["server_key"],
                 "host": info["host"],
@@ -1411,6 +1447,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 "country_code": cc,
                 "name_fa": name_fa,
                 "name_en": name_en,
+                "traffic_multiplier": cat_mult,
             }
             ordered_entries.append((int(cat_row["sort_order"] or 100), int(cat_row["id"]), idx, rewritten, meta))
 
@@ -1441,6 +1478,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 g_proto = g_uri.split("://", 1)[0].lower() if "://" in g_uri else "custom"
                 g_rewritten = rewrite_share_link_remark(g_uri, f"{iso_to_flag_emoji(g_cc)} {g_label}")
                 final_links.append(g_rewritten)
+                g_mult = round(float(gr["traffic_multiplier"] or 1.0), 2) if "traffic_multiplier" in gr.keys() else 1.0
                 final_meta.append({
                     "server_key": f"global_{gr['id']}",
                     "host": "",
@@ -1449,6 +1487,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                     "country_code": g_cc,
                     "name_fa": g_fa,
                     "name_en": g_en,
+                    "traffic_multiplier": g_mult,
                 })
 
             # Append admin-managed SSH Servers (Direct + WebSocket/TLS) personalized per-user for quota accounting
@@ -1467,6 +1506,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 s_label = s_fa or s_en or f"SSH {_COUNTRY_BY_CODE[s_cc]['fa']}"
                 s_uri = build_ssh_share_uri(sr, int(account["id"]), s_label, s_cc)
                 final_links.append(s_uri)
+                s_mult = round(float(sr["traffic_multiplier"] or 1.0), 2) if "traffic_multiplier" in sr.keys() else 1.0
                 final_meta.append({
                     "server_key": f"ssh_{sr['id']}",
                     "host": "",
@@ -1475,6 +1515,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                     "country_code": s_cc,
                     "name_fa": s_fa or s_label,
                     "name_en": s_en or s_label,
+                    "traffic_multiplier": s_mult,
                 })
 
         servers_rev = get_servers_rev(db)
@@ -2931,18 +2972,39 @@ async def admin_list_servers(authorization: Optional[str] = Header(default=None)
     }
 
 @app.post("/api/admin/servers/sync")
-async def admin_sync_servers(authorization: Optional[str] = Header(default=None)):
+async def admin_sync_servers(prune: bool = False, authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
-    added = await discover_pasarguard_servers()
+    added, removed = await discover_pasarguard_servers(prune_stale=prune)
     with get_db() as db:
         rows = db.execute("SELECT * FROM server_catalog ORDER BY sort_order ASC, id ASC").fetchall()
     return {
         "ok": True,
         "added": added,
+        "removed": removed,
         "countries": SUPPORTED_COUNTRIES,
         "servers": [dict(r) for r in rows],
         "servers_rev": get_servers_rev(),
     }
+
+class ServerBulkDeleteReq(BaseModel):
+    ids: list[int]
+
+@app.post("/api/admin/servers/bulk-delete")
+async def admin_bulk_delete_servers(req: ServerBulkDeleteReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    clean_ids = [int(x) for x in (req.ids or []) if int(x) > 0]
+    if not clean_ids:
+        return {"ok": True, "deleted": 0, "servers_rev": get_servers_rev()}
+    now = int(time.time())
+    with get_db() as db:
+        prev_rev = get_servers_rev(db)
+        new_rev = max(now, prev_rev + 1)
+        placeholders = ",".join("?" for _ in clean_ids)
+        cur = db.execute(f"DELETE FROM server_catalog WHERE id IN ({placeholders})", clean_ids)
+        db.execute("UPDATE server_catalog SET updated_at = ? WHERE id = (SELECT id FROM server_catalog LIMIT 1)", (new_rev,))
+        db.commit()
+        rows = db.execute("SELECT * FROM server_catalog ORDER BY sort_order ASC, id ASC").fetchall()
+    return {"ok": True, "deleted": cur.rowcount, "servers_rev": new_rev, "servers": [dict(r) for r in rows]}
 
 class ServerCatalogUpdateItem(BaseModel):
     id: int
@@ -2951,6 +3013,7 @@ class ServerCatalogUpdateItem(BaseModel):
     country_code: str = "GL"
     sort_order: int = 100
     is_enabled: bool = True
+    traffic_multiplier: float = 1.0
 
 class ServerCatalogBulkSaveReq(BaseModel):
     servers: list[ServerCatalogUpdateItem]
@@ -2966,10 +3029,11 @@ async def admin_save_servers(req: ServerCatalogBulkSaveReq, authorization: Optio
             cc = (item.country_code or "GL").strip().upper()
             if cc not in _COUNTRY_BY_CODE:
                 cc = "GL"
+            mult = max(0.1, min(20.0, round(float(item.traffic_multiplier or 1.0), 2)))
             db.execute(
                 """UPDATE server_catalog
                    SET custom_name_fa = ?, custom_name_en = ?, country_code = ?,
-                       sort_order = ?, is_enabled = ?, updated_at = ?
+                       sort_order = ?, is_enabled = ?, traffic_multiplier = ?, updated_at = ?
                    WHERE id = ?""",
                 (
                     item.custom_name_fa.strip(),
@@ -2977,6 +3041,7 @@ async def admin_save_servers(req: ServerCatalogBulkSaveReq, authorization: Optio
                     cc,
                     int(item.sort_order),
                     1 if item.is_enabled else 0,
+                    mult,
                     new_rev,
                     item.id,
                 ),
@@ -4319,6 +4384,7 @@ class GlobalExtraLinkReq(BaseModel):
     country_code: str = "GL"
     is_enabled: bool = True
     sort_order: int = 50
+    traffic_multiplier: float = 1.0
 
 
 @app.get("/api/admin/global-links")
@@ -4336,12 +4402,13 @@ def admin_add_global_link(req: GlobalExtraLinkReq, authorization: Optional[str] 
     if not uri or "://" not in uri:
         raise HTTPException(status_code=400, detail="لینک معتبر نیست (مثلاً sudoku:// یا vless://)")
     cc = (req.country_code or "GL").strip().upper()[:4] or "GL"
+    mult = max(0.1, min(20.0, round(float(req.traffic_multiplier or 1.0), 2)))
     now = int(time.time())
     with get_db() as db:
         db.execute(
-            """INSERT INTO global_extra_links (raw_uri, custom_name_fa, custom_name_en, country_code, is_enabled, sort_order, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (uri, req.custom_name_fa.strip()[:80], req.custom_name_en.strip()[:80], cc, 1 if req.is_enabled else 0, int(req.sort_order), now)
+            """INSERT INTO global_extra_links (raw_uri, custom_name_fa, custom_name_en, country_code, is_enabled, sort_order, traffic_multiplier, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (uri, req.custom_name_fa.strip()[:80], req.custom_name_en.strip()[:80], cc, 1 if req.is_enabled else 0, int(req.sort_order), mult, now)
         )
         db.commit()
         rows = db.execute("SELECT * FROM global_extra_links ORDER BY sort_order ASC, id DESC").fetchall()
@@ -4360,9 +4427,11 @@ def admin_toggle_global_link(link_id: int, req: dict, authorization: Optional[st
         fa = str(req.get("custom_name_fa", row["custom_name_fa"])).strip()[:80]
         en = str(req.get("custom_name_en", row["custom_name_en"])).strip()[:80]
         cc = (str(req.get("country_code", row["country_code"])).strip().upper()[:4] or "GL")
+        cur_mult = float(row["traffic_multiplier"] or 1.0) if "traffic_multiplier" in row.keys() else 1.0
+        mult = max(0.1, min(20.0, round(float(req.get("traffic_multiplier", cur_mult) or 1.0), 2)))
         db.execute(
-            "UPDATE global_extra_links SET is_enabled = ?, custom_name_fa = ?, custom_name_en = ?, country_code = ?, created_at = ? WHERE id = ?",
-            (is_en, fa, en, cc, now, link_id)
+            "UPDATE global_extra_links SET is_enabled = ?, custom_name_fa = ?, custom_name_en = ?, country_code = ?, traffic_multiplier = ?, created_at = ? WHERE id = ?",
+            (is_en, fa, en, cc, mult, now, link_id)
         )
         db.commit()
     return {"ok": True}
@@ -4493,6 +4562,7 @@ class SshServerReq(BaseModel):
     deduct_pasarguard: bool = True
     is_enabled: bool = True
     sort_order: int = 40
+    traffic_multiplier: float = 1.0
 
 
 class SshGatewayAuthReq(BaseModel):
@@ -4680,20 +4750,21 @@ def admin_add_ssh_server(req: SshServerReq, authorization: Optional[str] = Heade
     if not ws_path.startswith("/"):
         ws_path = "/" + ws_path
     cc = (req.country_code or "GL").strip().upper()[:4] or "GL"
+    mult = max(0.1, min(20.0, round(float(req.traffic_multiplier or 1.0), 2)))
     secret = secrets.token_hex(24)
     now_ts = int(time.time())
     with get_db() as db:
         cur = db.execute(
             """INSERT INTO ssh_servers
                (name_fa, name_en, country_code, host, port, transport, ws_path, ws_host, tls_insecure,
-                auth_mode, static_user, static_pass, gateway_secret, deduct_pasarguard, is_enabled, sort_order, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                auth_mode, static_user, static_pass, gateway_secret, deduct_pasarguard, is_enabled, sort_order, traffic_multiplier, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 req.name_fa.strip()[:80], req.name_en.strip()[:80], cc, host, port, transport,
                 ws_path[:80], req.ws_host.strip()[:120], 1 if req.tls_insecure else 0,
                 auth_mode, req.static_user.strip()[:80], req.static_pass.strip()[:160],
                 secret, 1 if req.deduct_pasarguard else 0, 1 if req.is_enabled else 0,
-                int(req.sort_order), now_ts
+                int(req.sort_order), mult, now_ts
             )
         )
         new_id = cur.lastrowid
@@ -4725,12 +4796,14 @@ def admin_update_ssh_server(server_id: int, req: dict, authorization: Optional[s
             ws_path = "/" + ws_path
         ws_host = str(req.get("ws_host", row["ws_host"])).strip()[:120]
         tls_ins = int(bool(req.get("tls_insecure", row["tls_insecure"])))
+        cur_mult = float(row["traffic_multiplier"] or 1.0) if "traffic_multiplier" in row.keys() else 1.0
+        mult = max(0.1, min(20.0, round(float(req.get("traffic_multiplier", cur_mult) or 1.0), 2)))
         db.execute(
             """UPDATE ssh_servers
                SET is_enabled=?, deduct_pasarguard=?, name_fa=?, name_en=?, country_code=?,
-                   host=?, port=?, transport=?, ws_path=?, ws_host=?, tls_insecure=?, created_at=?
+                   host=?, port=?, transport=?, ws_path=?, ws_host=?, tls_insecure=?, traffic_multiplier=?, created_at=?
                WHERE id=?""",
-            (is_en, deduct_pg, name_fa, name_en, cc, host, port, transport, ws_path, ws_host, tls_ins, now_ts, server_id)
+            (is_en, deduct_pg, name_fa, name_en, cc, host, port, transport, ws_path, ws_host, tls_ins, mult, now_ts, server_id)
         )
         db.commit()
     return {"ok": True}

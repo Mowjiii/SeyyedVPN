@@ -21,8 +21,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 424;
-    public const string CurrentVersionName = "4.2.4";
+    public const int CurrentVersionCode = 427;
+    public const string CurrentVersionName = "4.2.7";
 
     private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static readonly Lazy<string> CachedMachineGuid = new(ReadWindowsMachineGuid);
@@ -148,6 +148,10 @@ public class AppSettings
     public bool EnforceAdBlock { get; set; } = false;
     public bool EnforceFamilySafe { get; set; } = false;
     public bool RadarOptIn { get; set; } = true;
+    public bool NotificationsEnabled { get; set; } = true;
+    public bool HideTimeoutServers { get; set; } = false;
+    public string LastNotifAlertDay { get; set; } = "";
+    public int LastSeenPushId { get; set; } = 0;
     public string LastKnownPhysicalNetworkKey { get; set; } = "";
     public string LastKnownIspId { get; set; } = "";
     public string LastKnownIspNameFa { get; set; } = "";

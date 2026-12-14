@@ -406,6 +406,7 @@ class StorageManager(private val context: Context) {
                     .put("customNameEn", p.customNameEn)
                     .put("adminCountryCode", p.adminCountryCode)
                     .put("serverKey", p.serverKey)
+                    .put("trafficMultiplier", p.trafficMultiplier)
                     .put("isFavorite", p.isFavorite)
             )
         }
@@ -451,6 +452,7 @@ class StorageManager(private val context: Context) {
                     customNameEn = o.optString("customNameEn"),
                     adminCountryCode = o.optString("adminCountryCode"),
                     serverKey = o.optString("serverKey"),
+                    trafficMultiplier = o.optDouble("trafficMultiplier", 1.0).takeIf { !it.isNaN() && it > 0.0 } ?: 1.0,
                     isFavorite = o.optBoolean("isFavorite", false)
                 )
             )
@@ -2131,6 +2133,8 @@ object BackendApi {
                     }
                     p.customNameFa = meta.optString("name_fa").trim()
                     p.customNameEn = meta.optString("name_en").trim()
+                    val tm = meta.optDouble("traffic_multiplier", 1.0)
+                    p.trafficMultiplier = if (!tm.isNaN() && tm > 0.0) tm else 1.0
                 }
                 p.rawUri = "" // Wipe raw link so it can never be extracted
                 outList.add(p)

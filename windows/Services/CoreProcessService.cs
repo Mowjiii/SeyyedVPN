@@ -21,6 +21,7 @@ public partial class CoreProcessService : IDisposable
 
     private Process? _process;
     private Process? _xrayProcess;
+    private SshWsBridge? _sshWsBridge;
     private CancellationTokenSource? _trafficCts;
     private IntPtr _jobHandle = IntPtr.Zero;
     private System.Runtime.CompilerServices.StrongBox<bool>? _activeStopBox;
@@ -394,7 +395,26 @@ public partial class CoreProcessService : IDisposable
         string ephemeralXrayCfg = "";
         string sudokuBridgeLink = "";
         bool useSudokuBridge = profile.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase);
-        bool useXrayDualWarp = !useSudokuBridge &&
+        bool useSshWsBridge = profile.Protocol.Equals("ssh", StringComparison.OrdinalIgnoreCase) &&
+                              (profile.Network.Equals("ws", StringComparison.OrdinalIgnoreCase) ||
+                               profile.Network.Equals("wss", StringComparison.OrdinalIgnoreCase));
+        ServerProfile effectiveProfile = profile;
+        if (useSshWsBridge)
+        {
+            bool useTls = profile.Network.Equals("wss", StringComparison.OrdinalIgnoreCase);
+            _sshWsBridge = new SshWsBridge(
+                profile.Address,
+                profile.Port,
+                useTls,
+                profile.Path,
+                profile.Sni,
+                profile.AllowInsecure);
+            EmitLog($"[SSH-WS] Local WebSocket{(useTls ? "/TLS" : "")} bridge listening on 127.0.0.1:{_sshWsBridge.LocalPort}");
+            effectiveProfile = profile.CloneForSilentProbe();
+            effectiveProfile.Address = "127.0.0.1";
+            effectiveProfile.Port = _sshWsBridge.LocalPort;
+        }
+        bool useXrayDualWarp = !useSudokuBridge && !useSshWsBridge &&
                                warpAccount is { IsValid: true } &&
                                settings.WarpMode != WarpRoutingMode.Off &&
                                XrayWinConfigBuilder.IsXrayProtocol(profile) &&
@@ -455,11 +475,11 @@ public partial class CoreProcessService : IDisposable
         }
 
         string configJson = SingBoxConfigBuilder.BuildConfigJson(
-            profile,
+            effectiveProfile,
             settings,
             xrayBridgePort,
             tunExcludeCidrs,
-            preResolvedIp,
+            useSshWsBridge ? null : preResolvedIp,
             physDns,
             warpAccount,
             overrideWarpHost,
@@ -852,6 +872,10 @@ public partial class CoreProcessService : IDisposable
             finally { xProc.Dispose(); }
         }
 
+        var wsBridge = _sshWsBridge;
+        _sshWsBridge = null;
+        try { wsBridge?.Dispose(); } catch { }
+
         if (hadRunningCore)
         {
             // Give Windows Wintun kernel driver a brief moment to release WindRayTUN before hot-restarting
@@ -885,6 +909,10 @@ public partial class CoreProcessService : IDisposable
             catch { }
             finally { xProc.Dispose(); }
         }
+
+        var wsBridge = _sshWsBridge;
+        _sshWsBridge = null;
+        try { wsBridge?.Dispose(); } catch { }
     }
 
     private async Task<(bool Ok, string Output)> ValidateConfigAsync(string cfgPath)

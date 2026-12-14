@@ -86,6 +86,8 @@ enum BackendApi {
                 if let cc = m["country_code"] as? String, !cc.isEmpty { p.countryCode = cc.uppercased() }
                 if let fa = m["name_fa"] as? String, !fa.isEmpty { p.customNameFa = fa }
                 if let en = m["name_en"] as? String, !en.isEmpty { p.customNameEn = en }
+                if let tm = m["traffic_multiplier"] as? Double, tm > 0 { p.trafficMultiplier = tm }
+                else if let tmNum = m["traffic_multiplier"] as? NSNumber, tmNum.doubleValue > 0 { p.trafficMultiplier = tmNum.doubleValue }
             }
             p.isLocked = true
             profiles.append(p)
@@ -263,6 +265,37 @@ enum BackendApi {
         return ("", "نامشخص", "")
     }
 
+    private static func parseRadarIsp(_ item: [String: Any], isUser: Bool) -> RadarIspSummary {
+        var routes: [RadarRouteMetric] = []
+        if let rArr = item["routes"] as? [[String: Any]] {
+            for r in rArr {
+                routes.append(RadarRouteMetric(
+                    routeKey: (r["route_key"] as? String) ?? "",
+                    titleFa: (r["title_fa"] as? String) ?? "",
+                    titleEn: (r["title_en"] as? String) ?? "",
+                    successRate: (r["success_rate"] as? Int) ?? Int((r["success_rate"] as? Double) ?? 0),
+                    okCount: (r["ok_count"] as? Int) ?? 0,
+                    totalCount: (r["total_count"] as? Int) ?? 0,
+                    uniqueDevices: (r["unique_devices"] as? Int) ?? 0,
+                    lastOkFa: (r["last_ok_fa"] as? String) ?? "",
+                    lastOkEn: (r["last_ok_en"] as? String) ?? "",
+                    sufficient: (r["sufficient"] as? Bool) ?? false,
+                    recommended: (r["recommended"] as? Bool) ?? false
+                ))
+            }
+        }
+        return RadarIspSummary(
+            ispId: (item["isp_id"] as? String) ?? "",
+            nameFa: (item["name_fa"] as? String) ?? "",
+            nameEn: (item["name_en"] as? String) ?? "",
+            onlineCount: (item["online_now"] as? Int) ?? (item["online_count"] as? Int) ?? 0,
+            isUserIsp: isUser,
+            recommendedRouteKey: (item["recommended_route_key"] as? String) ?? "",
+            routes: routes,
+            topLinks: []
+        )
+    }
+
     static func fetchLiveRadar(token: String, deviceId: String, deviceCode: String, ispId: String) async -> (totalOnline: Int, topIspFa: String, isps: [RadarIspSummary]) {
         let q = ispId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
         var req = URLRequest(url: URL(string: "\(baseUrl)/api/v1/client/route-radar?isp_id=\(q)&window=15m")!)
@@ -271,24 +304,18 @@ enum BackendApi {
         do {
             let (data, _) = try await URLSession.shared.data(for: req)
             if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                let total = (obj["total_online_now"] as? Int) ?? 0
+                let total = (obj["total_online"] as? Int) ?? (obj["total_online_now"] as? Int) ?? 0
                 let topFa = (obj["top_isp_fa"] as? String) ?? ""
                 var list: [RadarIspSummary] = []
-                if let arr = obj["live_isps"] as? [[String: Any]] {
-                    for item in arr {
-                        var links: [(String, Int)] = []
-                        if let lArr = item["links"] as? [[String: Any]] {
-                            for l in lArr {
-                                links.append(((l["server_name"] as? String) ?? "---", (l["online_count"] as? Int) ?? 0))
-                            }
+                if let userIsp = obj["user_isp"] as? [String: Any] {
+                    list.append(parseRadarIsp(userIsp, isUser: true))
+                }
+                if let others = obj["other_isps"] as? [[String: Any]] {
+                    for item in others {
+                        let parsed = parseRadarIsp(item, isUser: false)
+                        if !list.contains(where: { $0.ispId == parsed.ispId }) {
+                            list.append(parsed)
                         }
-                        list.append(RadarIspSummary(
-                            ispId: (item["isp_id"] as? String) ?? "",
-                            nameFa: (item["name_fa"] as? String) ?? "",
-                            nameEn: (item["name_en"] as? String) ?? "",
-                            onlineCount: (item["online_count"] as? Int) ?? 0,
-                            topLinks: links
-                        ))
                     }
                 }
                 return (total, topFa, list)

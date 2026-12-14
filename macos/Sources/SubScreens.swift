@@ -227,17 +227,40 @@ struct ServerRowCard: View {
 
     var isSelected: Bool { vm.settings.selectedServerId == profile.id }
 
+    private var multAccentColor: Color {
+        if profile.trafficMultiplier < 0.95 { return Color(red: 0.20, green: 0.83, blue: 0.60) }
+        if profile.trafficMultiplier >= 2.5 { return Color(red: 0.98, green: 0.44, blue: 0.52) }
+        if profile.trafficMultiplier > 1.05 { return Color(red: 0.98, green: 0.75, blue: 0.14) }
+        return Color(red: 0.20, green: 0.83, blue: 0.60)
+    }
+
     var body: some View {
         HStack(spacing: 10) {
-            Text(profile.flagEmoji)
-                .font(.system(size: 24))
-                .frame(width: 34)
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(0.06))
+                Text(profile.flagEmoji)
+                    .font(.system(size: 22))
+            }
+            .frame(width: 36, height: 36)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 0.9))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(profile.displayName(isFa: vm.isFa))
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(profile.displayName(isFa: vm.isFa))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+
+                    Text(profile.multiplierPillText(isFa: vm.isFa))
+                        .font(.system(size: 9.0, weight: .bold))
+                        .foregroundColor(multAccentColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(multAccentColor.opacity(0.15)))
+                        .overlay(Capsule().stroke(multAccentColor.opacity(0.55), lineWidth: 0.9))
+                }
 
                 HStack(spacing: 6) {
                     Text(profile.protocolBadge)
@@ -298,10 +321,10 @@ struct ServerRowCard: View {
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(isSelected ? Color(hex: 0x1A1E3A) : SeyyedTheme.bgCard.opacity(0.86))
+                .fill(isSelected ? SeyyedTheme.bgCardElevated : SeyyedTheme.bgInput)
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(isSelected ? SeyyedTheme.neonViolet.opacity(0.85) : SeyyedTheme.borderSubtle, lineWidth: isSelected ? 1.4 : 1)
+                        .stroke(isSelected ? SeyyedTheme.borderActive : SeyyedTheme.borderSubtle, lineWidth: isSelected ? 1.3 : 1)
                 )
         )
         .contentShape(Rectangle())
@@ -488,15 +511,50 @@ struct InternetStatusScreenView: View {
                                             .padding(.vertical, 3)
                                             .background(Capsule().fill(SeyyedTheme.neonEmerald.opacity(0.14)))
                                     }
-                                    ForEach(Array(isp.topLinks.prefix(4).enumerated()), id: \.offset) { _, link in
-                                        HStack {
-                                            Text("• \(link.name)")
-                                                .font(.system(size: 11.5))
-                                                .foregroundColor(SeyyedTheme.textPrimary)
-                                            Spacer()
-                                            Text("\(link.count)")
-                                                .font(.system(size: 11, design: .monospaced))
-                                                .foregroundColor(SeyyedTheme.neonCyan)
+                                    if isp.routes.isEmpty {
+                                        Text(vm.isFa ? "داده کافی در ۱۵ دقیقه اخیر ثبت نشده است" : "Not enough samples in last 15m")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(SeyyedTheme.textMuted)
+                                    } else {
+                                        ForEach(isp.routes) { route in
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                HStack {
+                                                    Text(vm.isFa ? (route.titleFa.isEmpty ? route.routeKey : route.titleFa) : (route.titleEn.isEmpty ? route.routeKey : route.titleEn))
+                                                        .font(.system(size: 12, weight: .bold))
+                                                        .foregroundColor(SeyyedTheme.textPrimary)
+                                                    if route.recommended {
+                                                        Text(vm.isFa ? "پیشنهادی" : "Best")
+                                                            .font(.system(size: 9.5, weight: .bold))
+                                                            .foregroundColor(SeyyedTheme.neonEmerald)
+                                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                                            .background(Capsule().fill(SeyyedTheme.neonEmerald.opacity(0.15)))
+                                                    }
+                                                    Spacer()
+                                                    Text(route.sufficient ? "\(route.successRate)%" : (vm.isFa ? "کم‌داده" : "Low"))
+                                                        .font(SeyyedTheme.timerFont(size: 11.5))
+                                                        .foregroundColor(route.successRate >= 70 ? SeyyedTheme.neonEmerald : (route.successRate >= 40 ? SeyyedTheme.neonAmber : SeyyedTheme.neonRed))
+                                                }
+                                                GeometryReader { rGeo in
+                                                    ZStack(alignment: .leading) {
+                                                        Capsule().fill(SeyyedTheme.bgInput)
+                                                        Capsule()
+                                                            .fill(route.successRate >= 70 ? SeyyedTheme.neonEmerald : (route.successRate >= 40 ? SeyyedTheme.neonAmber : SeyyedTheme.neonRed))
+                                                            .frame(width: max(4, rGeo.size.width * CGFloat(min(100, max(0, route.successRate))) / 100.0))
+                                                    }
+                                                }
+                                                .frame(height: 5)
+                                                HStack {
+                                                    Text("\(route.okCount)/\(route.totalCount) OK • \(route.uniqueDevices) dev")
+                                                        .font(.system(size: 10, design: .monospaced))
+                                                        .foregroundColor(SeyyedTheme.textMuted)
+                                                    Spacer()
+                                                    let lastOk = vm.isFa ? route.lastOkFa : route.lastOkEn
+                                                    if !lastOk.isEmpty {
+                                                        Text(lastOk).font(.system(size: 10)).foregroundColor(SeyyedTheme.textMuted)
+                                                    }
+                                                }
+                                            }
+                                            .padding(.top, 2)
                                         }
                                     }
                                 }

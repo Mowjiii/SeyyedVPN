@@ -1453,7 +1453,9 @@
               <p class="section-desc">پرچم کشور و نام دلخواه فارسی/انگلیسی هر سرور را تنظیم و ذخیره کنید تا بلافاصله در اپلیکیشن ویندوز و اندروید همه کاربران اعمال شود.</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button id="btnSyncPgSrv" type="button" class="btn btn-ghost btn-sm" onclick="syncServersFromPg()">↻ دریافت سرورها از PasarGuard</button>
+              <button id="btnSyncPgSrv" type="button" class="btn btn-ghost btn-sm" onclick="syncServersFromPg(false)">↻ دریافت سرورها از PasarGuard</button>
+              <button id="btnPrunePgSrv" type="button" class="btn btn-danger-soft btn-sm" onclick="syncServersFromPg(true)">🧹 پاک‌سازی لینک‌های اضافی</button>
+              <button id="btnBulkDelSrv" type="button" class="btn btn-danger-soft btn-sm" style="display:none;" onclick="bulkDeleteSelectedServers()">🗑 حذف انتخاب‌شده‌ها (<span id="bulkDelCnt">0</span>)</button>
               <button type="button" class="btn btn-outline btn-sm" onclick="autoFillNamesFromFlags()">🪄 نام‌گذاری خودکار از پرچم</button>
               <button id="btnSaveSrv" type="button" class="btn btn-sm" onclick="saveAllServers()">💾 ذخیره و اعمال در اپ‌ها</button>
             </div>
@@ -1469,11 +1471,12 @@
               </div>
               <button type="button" class="btn btn-ghost btn-sm" onclick="loadGlobalLinks()">↻ بروزرسانی</button>
             </div>
-            <div style="display:grid;grid-template-columns:2fr 1fr 1fr 0.7fr auto;gap:8px;align-items:center;margin-bottom:12px;">
+            <div style="display:grid;grid-template-columns:2fr 1fr 1fr 0.6fr 0.65fr auto;gap:8px;align-items:center;margin-bottom:12px;">
               <input id="gLinkUri" type="text" placeholder="sudoku://... یا vless://..." style="direction:ltr;text-align:left;" />
               <input id="gLinkFa" type="text" placeholder="نام فارسی (مثلاً سودوکو آمریکا)" />
               <input id="gLinkEn" type="text" placeholder="English Name (e.g. Sudoku US)" style="direction:ltr;" />
               <input id="gLinkCc" type="text" placeholder="کد کشور (US)" value="US" maxlength="4" style="direction:ltr;text-align:center;" />
+              <input id="gLinkMult" type="number" step="0.1" min="0.1" max="20" value="1" placeholder="ضریب (1)" title="ضریب مصرف (1 = بدون ضریب)" style="direction:ltr;text-align:center;" />
               <button type="button" class="btn btn-sm" onclick="addGlobalLink()">➕ افزودن برای همه</button>
             </div>
             <div id="globalLinksList" style="display:flex;flex-direction:column;gap:8px;">
@@ -1489,7 +1492,7 @@
               </div>
               <button type="button" class="btn btn-ghost btn-sm" onclick="loadSshServers()">↻ بروزرسانی</button>
             </div>
-            <div style="display:grid;grid-template-columns:1.3fr 0.6fr 0.9fr 1fr 1fr 0.6fr;gap:8px;align-items:center;margin-bottom:8px;">
+            <div style="display:grid;grid-template-columns:1.25fr 0.55fr 0.85fr 0.95fr 0.95fr 0.55fr 0.55fr;gap:8px;align-items:center;margin-bottom:8px;">
               <input id="sshHost" type="text" placeholder="IP یا دامنه سرور (مثلاً de-ssh.itcenter.blog)" style="direction:ltr;text-align:left;" />
               <input id="sshPort" type="number" placeholder="پورت" value="2222" style="direction:ltr;text-align:center;" />
               <select id="sshTransport" onchange="onSshFormModeChange()">
@@ -1500,6 +1503,7 @@
               <input id="sshNameFa" type="text" placeholder="نام فارسی (مثلاً آلمان SSH)" />
               <input id="sshNameEn" type="text" placeholder="English Name (e.g. Germany SSH)" style="direction:ltr;" />
               <input id="sshCc" type="text" placeholder="کشور (DE)" value="DE" maxlength="4" style="direction:ltr;text-align:center;" />
+              <input id="sshMult" type="number" step="0.1" min="0.1" max="20" value="1" placeholder="ضریب" title="ضریب مصرف (1 = بدون ضریب)" style="direction:ltr;text-align:center;" />
             </div>
             <div style="display:grid;grid-template-columns:1.2fr 0.9fr 1fr 0.9fr 0.9fr auto;gap:8px;align-items:center;margin-bottom:10px;">
               <select id="sshAuthMode" onchange="onSshFormModeChange()">
@@ -1524,17 +1528,19 @@
             <table>
               <thead>
                 <tr>
-                  <th style="width:96px;">ترتیب</th>
-                  <th style="min-width:210px;">سرور اصلی در PasarGuard</th>
-                  <th style="min-width:230px;">پرچم و کشور نمایشی</th>
-                  <th style="min-width:185px;">نام نمایشی فارسی</th>
-                  <th style="min-width:175px;">نام نمایشی انگلیسی</th>
-                  <th style="width:80px;text-align:center;">وضعیت</th>
-                  <th style="width:64px;text-align:center;">حذف</th>
+                  <th style="width:36px;text-align:center;"><input id="srvSelectAll" type="checkbox" title="انتخاب همه" onchange="toggleSelectAllServers(this.checked)"></th>
+                  <th style="width:92px;">ترتیب</th>
+                  <th style="min-width:200px;">سرور اصلی در PasarGuard</th>
+                  <th style="min-width:220px;">پرچم و کشور نمایشی</th>
+                  <th style="min-width:170px;">نام نمایشی فارسی</th>
+                  <th style="min-width:165px;">نام نمایشی انگلیسی</th>
+                  <th style="width:108px;text-align:center;">ضریب مصرف</th>
+                  <th style="width:76px;text-align:center;">وضعیت</th>
+                  <th style="width:76px;text-align:center;">حذف</th>
                 </tr>
               </thead>
               <tbody id="serversTbody">
-                <tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-muted);">در حال بارگذاری لیست سرورها...</td></tr>
+                <tr><td colspan="9" style="text-align:center;padding:28px;color:var(--text-muted);">در حال بارگذاری لیست سرورها...</td></tr>
               </tbody>
             </table>
           </div>
@@ -2952,6 +2958,8 @@
       item.country_code = tr.querySelector('.js-srv-cc').value;
       item.custom_name_fa = tr.querySelector('.js-srv-fa').value;
       item.custom_name_en = tr.querySelector('.js-srv-en').value;
+      const multEl = tr.querySelector('.js-srv-mult');
+      item.traffic_multiplier = multEl ? (parseFloat(multEl.value) || 1.0) : (item.traffic_multiplier || 1.0);
       item.is_enabled = tr.querySelector('.js-srv-enab').checked ? 1 : 0;
     });
   }
@@ -2968,23 +2976,63 @@
     }
   }
 
-  async function syncServersFromPg() {
-    const btn = document.getElementById('btnSyncPgSrv');
+  async function syncServersFromPg(prune = false) {
+    if (prune && !confirm('لینک‌هایی که دیگر در پنل PasarGuard وجود ندارند به‌صورت خودکار حذف شوند؟')) return;
+    const btn = document.getElementById(prune ? 'btnPrunePgSrv' : 'btnSyncPgSrv');
+    const origTxt = btn.textContent;
     btn.disabled = true;
-    btn.textContent = '⏳ در حال دریافت...';
+    btn.textContent = prune ? '⏳ در حال پاک‌سازی...' : '⏳ در حال دریافت...';
     try {
       syncDomInputsToState();
-      const res = await api('/api/admin/servers/sync', { method: 'POST' });
+      const res = await api(prune ? '/api/admin/servers/sync?prune=true' : '/api/admin/servers/sync', { method: 'POST' });
       countriesCatalog = res.countries || countriesCatalog;
       serversCatalog = res.servers || [];
       document.getElementById('navCntServers').textContent = serversCatalog.length;
       renderServersTable();
-      showSrvToast(`✅ همگام‌سازی کامل شد: مجموع ${serversCatalog.length} سرور (${res.added} سرور جدید اضافه شد).`);
+      const extra = res.removed ? ` و ${res.removed} لینک قدیمی/اضافی حذف شد` : '';
+      showSrvToast(`✅ همگام‌سازی کامل شد: مجموع ${serversCatalog.length} سرور (${res.added} سرور جدید${extra}).`);
     } catch (e) {
       showToast(e.message, 'err');
     } finally {
       btn.disabled = false;
-      btn.textContent = '↻ دریافت سرورها از PasarGuard';
+      btn.textContent = origTxt;
+    }
+  }
+
+  function toggleSelectAllServers(checked) {
+    document.querySelectorAll('#serversTbody .js-srv-chk').forEach(cb => { cb.checked = checked; });
+    updateBulkDeleteBtn();
+  }
+
+  function updateBulkDeleteBtn() {
+    const selected = document.querySelectorAll('#serversTbody .js-srv-chk:checked').length;
+    const btn = document.getElementById('btnBulkDelSrv');
+    const cnt = document.getElementById('bulkDelCnt');
+    if (cnt) cnt.textContent = selected;
+    if (btn) btn.style.display = selected > 0 ? '' : 'none';
+  }
+
+  async function bulkDeleteSelectedServers() {
+    const ids = Array.from(document.querySelectorAll('#serversTbody .js-srv-chk:checked'))
+      .map(cb => parseInt(cb.value, 10))
+      .filter(n => !isNaN(n) && n > 0);
+    if (!ids.length) return;
+    if (!confirm(`${ids.length} لینک انتخاب‌شده از کاتالوگ حذف شوند؟`)) return;
+    try {
+      syncDomInputsToState();
+      const res = await api('/api/admin/servers/bulk-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids })
+      });
+      serversCatalog = res.servers || serversCatalog.filter(x => !ids.includes(x.id));
+      document.getElementById('navCntServers').textContent = serversCatalog.length;
+      const selAll = document.getElementById('srvSelectAll');
+      if (selAll) selAll.checked = false;
+      renderServersTable();
+      showToast(`🗑 ${res.deleted || ids.length} لینک حذف شد.`);
+    } catch (e) {
+      showToast(e.message, 'err');
     }
   }
 
@@ -3011,9 +3059,10 @@
   function renderServersTable() {
     const tb = document.getElementById('serversTbody');
     if (!serversCatalog.length) {
-      tb.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-muted);">
+      tb.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--text-muted);">
         هنوز سروری در کاتالوگ ثبت نشده است؛ روی دکمه <b>«↻ دریافت سرورها از PasarGuard»</b> کلیک کنید.
       </td></tr>`;
+      updateBulkDeleteBtn();
       return;
     }
 
@@ -3027,6 +3076,9 @@
 
       return `
         <tr data-srv-id="${s.id}" style="${s.is_enabled ? '' : 'opacity:0.52;'}">
+          <td style="text-align:center;">
+            <input type="checkbox" class="js-srv-chk" value="${s.id}" onchange="updateBulkDeleteBtn()">
+          </td>
           <td>
             <div class="ord-group">
               <span class="ord-num">${idx + 1}</span>
@@ -3054,6 +3106,14 @@
             <input class="js-srv-en ltr" value="${escHtml(s.custom_name_en || '')}" placeholder="Default: ${escHtml(autoNames.en)}">
           </td>
           <td style="text-align:center;">
+            <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
+              <input type="number" step="0.1" min="0.1" max="20" class="js-srv-mult ltr"
+                     style="width:70px;text-align:center;font-weight:700;"
+                     value="${Number(s.traffic_multiplier || 1).toString()}" title="1 = بدون ضریب • مثلاً 1.5 یا 2.5 یا 0.5">
+              <span style="font-size:11px;font-weight:800;color:var(--text-muted);">x</span>
+            </div>
+          </td>
+          <td style="text-align:center;">
             <label class="switch">
               <input type="checkbox" class="js-srv-enab" ${s.is_enabled ? 'checked' : ''}
                      onchange="this.closest('tr').style.opacity=this.checked?'1':'0.52'">
@@ -3061,11 +3121,12 @@
             </label>
           </td>
           <td style="text-align:center;">
-            <button type="button" class="btn btn-xs btn-danger-soft" title="حذف از کاتالوگ" onclick="deleteServerRow(${s.id})">🗑</button>
+            <button type="button" class="btn btn-xs btn-danger-soft" title="حذف از کاتالوگ" onclick="deleteServerRow(${s.id})">🗑 حذف</button>
           </td>
         </tr>
       `;
     }).join('');
+    updateBulkDeleteBtn();
   }
 
   function onRowFlagChange(sel) {
@@ -3121,7 +3182,8 @@
           custom_name_en: (s.custom_name_en || '').trim(),
           country_code: (s.country_code || 'GL').toUpperCase(),
           sort_order: (idx + 1) * 10,
-          is_enabled: Boolean(s.is_enabled)
+          is_enabled: Boolean(s.is_enabled),
+          traffic_multiplier: Math.max(0.1, Math.min(20, Number(s.traffic_multiplier || 1.0)))
         }))
       };
       const res = await api('/api/admin/servers/save', {
@@ -3172,7 +3234,10 @@
             <div style="font-weight:700;font-size:13px;">[${it.country_code || 'GL'}] ${it.custom_name_fa || it.custom_name_en || proto} <span style="font-size:11px;color:var(--accent);font-weight:600;">(${proto})</span></div>
             <div style="font-size:11px;color:var(--text-muted);direction:ltr;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${shortUri}</div>
           </div>
-          <div style="display:flex;gap:6px;flex-shrink:0;">
+          <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
+            <input type="number" step="0.1" min="0.1" max="20" value="${Number(it.traffic_multiplier || 1)}" title="ضریب مصرف"
+                   style="width:62px;text-align:center;direction:ltr;padding:4px 6px;font-size:12px;font-weight:700;"
+                   onchange="updateGlobalLinkMult(${it.id}, this.value)" />
             <button type="button" class="btn btn-sm ${it.is_enabled ? '' : 'btn-ghost'}" onclick="toggleGlobalLink(${it.id}, ${it.is_enabled ? 'false' : 'true'})">${it.is_enabled ? '● فعال' : '○ خاموش'}</button>
             <button type="button" class="btn btn-ghost btn-sm" style="color:var(--err);" onclick="deleteGlobalLink(${it.id})">حذف</button>
           </div>
@@ -3188,6 +3253,7 @@
     const fa = (document.getElementById('gLinkFa')?.value || '').trim();
     const en = (document.getElementById('gLinkEn')?.value || '').trim();
     const cc = (document.getElementById('gLinkCc')?.value || 'US').trim().toUpperCase();
+    const mult = parseFloat(document.getElementById('gLinkMult')?.value || '1') || 1.0;
     if (!uri || !uri.includes('://')) {
       showToast('لطفاً یک لینک معتبر (مثلاً sudoku://... یا vless://...) وارد کنید.', 'err');
       return;
@@ -3196,13 +3262,28 @@
       await api('/api/admin/global-links', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ raw_uri: uri, custom_name_fa: fa, custom_name_en: en, country_code: cc, is_enabled: true })
+        body: JSON.stringify({ raw_uri: uri, custom_name_fa: fa, custom_name_en: en, country_code: cc, traffic_multiplier: mult, is_enabled: true })
       });
       document.getElementById('gLinkUri').value = '';
       document.getElementById('gLinkFa').value = '';
       document.getElementById('gLinkEn').value = '';
+      if (document.getElementById('gLinkMult')) document.getElementById('gLinkMult').value = '1';
       await loadGlobalLinks();
       showToast('✅ لینک سراسری اضافه شد و برای همه کاربران فعال ارسال می‌شود.');
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  async function updateGlobalLinkMult(id, val) {
+    const mult = Math.max(0.1, Math.min(20, parseFloat(val) || 1.0));
+    try {
+      await api(`/api/admin/global-links/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ traffic_multiplier: mult })
+      });
+      showToast(`ضریب مصرف به ${mult}x تغییر یافت.`);
     } catch (e) {
       showToast(e.message, 'err');
     }
@@ -3307,7 +3388,10 @@
               ${s.host}:${s.port}${s.transport !== 'direct' ? (s.ws_path || '/ssh-ws') : ''} • مصرف کل: ${totalTraffic}${pgTag}
             </div>
           </div>
-          <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;">
+          <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;align-items:center;">
+            <input type="number" step="0.1" min="0.1" max="20" value="${Number(s.traffic_multiplier || 1)}" title="ضریب مصرف"
+                   style="width:62px;text-align:center;direction:ltr;padding:4px 6px;font-size:12px;font-weight:700;"
+                   onchange="updateSshServerMult(${s.id}, this.value)" />
             ${s.auth_mode === 'gateway' ? `<button type="button" class="btn btn-ghost btn-sm" style="color:#A78BFA;" onclick="copySshInstallCmd(${s.id})">📋 دستور نصب گیت‌وی</button>` : ''}
             <button type="button" class="btn btn-sm ${s.is_enabled ? '' : 'btn-ghost'}" onclick="toggleSshServer(${s.id}, ${s.is_enabled ? 'false' : 'true'})">${s.is_enabled ? '● فعال' : '○ خاموش'}</button>
             <button type="button" class="btn btn-ghost btn-sm" style="color:var(--err);" onclick="deleteSshServer(${s.id})">حذف</button>
@@ -3326,6 +3410,7 @@
     const name_fa = (document.getElementById('sshNameFa')?.value || '').trim();
     const name_en = (document.getElementById('sshNameEn')?.value || '').trim();
     const country_code = (document.getElementById('sshCc')?.value || 'DE').trim().toUpperCase();
+    const traffic_multiplier = parseFloat(document.getElementById('sshMult')?.value || '1') || 1.0;
     const auth_mode = document.getElementById('sshAuthMode')?.value || 'gateway';
     const ws_path = (document.getElementById('sshWsPath')?.value || '/ssh-ws').trim();
     const ws_host = (document.getElementById('sshWsHost')?.value || '').trim();
@@ -3346,7 +3431,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          host, port, transport, name_fa, name_en, country_code,
+          host, port, transport, name_fa, name_en, country_code, traffic_multiplier,
           auth_mode, ws_path, ws_host, static_user, static_pass,
           deduct_pasarguard, is_enabled: true
         })
@@ -3355,8 +3440,23 @@
       document.getElementById('sshNameFa').value = '';
       document.getElementById('sshNameEn').value = '';
       document.getElementById('sshStaticPass').value = '';
+      if (document.getElementById('sshMult')) document.getElementById('sshMult').value = '1';
       await loadSshServers();
       showToast('✅ سرور SSH ثبت شد و بلافاصله در ساب همه کاربران قرار می‌گیرد.');
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  async function updateSshServerMult(id, val) {
+    const mult = Math.max(0.1, Math.min(20, parseFloat(val) || 1.0));
+    try {
+      await api(`/api/admin/ssh-servers/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ traffic_multiplier: mult })
+      });
+      showToast(`ضریب مصرف سرور SSH به ${mult}x تغییر یافت.`);
     } catch (e) {
       showToast(e.message, 'err');
     }

@@ -247,6 +247,7 @@ data class ServerProfile(
     var customNameEn: String = "",
     var adminCountryCode: String = "",
     var serverKey: String = "",
+    var trafficMultiplier: Double = 1.0,
     var isFavorite: Boolean = false,
     var latencyMs: Int = -1,
     var jitterMs: Int = -1,

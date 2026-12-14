@@ -3,29 +3,29 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
-        <!-- Embedded Vazirmatn Persian/English Typography -->
+        <!-- Embedded Vazirmatn & Space Grotesk Typography -->
         <FontFamily x:Key="VazirFont">pack://application:,,,/Assets/Fonts/#Vazirmatn</FontFamily>
+        <FontFamily x:Key="SpaceGroteskFont">pack://application:,,,/Assets/Fonts/#Space Grotesk</FontFamily>
 
-        <!-- Dark Glassmorphism & Spatial Depth Palette (Matched to Mockup) -->
-        <SolidColorBrush x:Key="ThemeBgCanvas" Color="#0B0F1C"/>
-        <SolidColorBrush x:Key="ThemeBgCard" Color="#B8161D30"/>
-        <SolidColorBrush x:Key="ThemeBgCardElevated" Color="#D41B243B"/>
-        <SolidColorBrush x:Key="ThemeBgInput" Color="#A60F1526"/>
-        <SolidColorBrush x:Key="ThemeBgRow" Color="#B0151C2F"/>
-        <SolidColorBrush x:Key="ThemeBgRowHover" Color="#CC1E2842"/>
-        <SolidColorBrush x:Key="ThemeBgRowSelected" Color="#DC243152"/>
-        <SolidColorBrush x:Key="ThemeBorder" Color="#26FFFFFF"/>
-        <SolidColorBrush x:Key="ThemeAccent" Color="#38BDF8"/>
-        <SolidColorBrush x:Key="ThemeEmerald" Color="#22C55E"/>
-        <SolidColorBrush x:Key="ThemeTextPrimary" Color="#F8FAFC"/>
-        <SolidColorBrush x:Key="ThemeTextSecondary" Color="#CBD5E1"/>
-        <SolidColorBrush x:Key="ThemeTextMuted" Color="#8A99B8"/>
-        <SolidColorBrush x:Key="ThemeOverlayBg" Color="#F0070B16"/>
+        <!-- Reference Dark Glass & Spatial Depth Palette -->
+        <SolidColorBrush x:Key="ThemeBgCanvas" Color="#090A12"/>
+        <SolidColorBrush x:Key="ThemeBgCard" Color="#11131F"/>
+        <SolidColorBrush x:Key="ThemeBgCardElevated" Color="#1D1838"/>
+        <SolidColorBrush x:Key="ThemeBgInput" Color="#141624"/>
+        <SolidColorBrush x:Key="ThemeBgRow" Color="#11131F"/>
+        <SolidColorBrush x:Key="ThemeBgRowHover" Color="#18162C"/>
+        <SolidColorBrush x:Key="ThemeBgRowSelected" Color="#1D1838"/>
+        <SolidColorBrush x:Key="ThemeBorder" Color="#25283A"/>
+        <SolidColorBrush x:Key="ThemeAccent" Color="#8B5CFF"/>
+        <SolidColorBrush x:Key="ThemeEmerald" Color="#4FE4BD"/>
+        <SolidColorBrush x:Key="ThemeTextPrimary" Color="#F6F6FF"/>
+        <SolidColorBrush x:Key="ThemeTextSecondary" Color="#AEB3CC"/>
+        <SolidColorBrush x:Key="ThemeTextMuted" Color="#858AA4"/>
+        <SolidColorBrush x:Key="ThemeOverlayBg" Color="#E606070D"/>
 
         <LinearGradientBrush x:Key="BrandAccentGradient" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="#6366F1" Offset="0"/>
-            <GradientStop Color="#4F8CF7" Offset="0.5"/>
-            <GradientStop Color="#22D3EE" Offset="1"/>
+            <GradientStop Color="#6540E7" Offset="0"/>
+            <GradientStop Color="#8B5CFF" Offset="1"/>
         </LinearGradientBrush>
 
         <LinearGradientBrush x:Key="EmeraldAccentGradient" StartPoint="0,0" EndPoint="1,0">
