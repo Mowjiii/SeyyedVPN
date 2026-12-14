@@ -726,36 +726,49 @@ public partial class MainWindow : Window
             IntroVideoOverlay.Visibility = Visibility.Visible;
             ShowStartupWindow();
 
+            var backEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.32 };
             var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+            // 1. Logo spring pop-in
             IntroLogoScale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                new DoubleAnimation(0.84, 1.0, TimeSpan.FromMilliseconds(560)) { EasingFunction = easeOut });
+                new DoubleAnimation(0.58, 1.0, TimeSpan.FromMilliseconds(680)) { EasingFunction = backEase });
             IntroLogoScale.BeginAnimation(ScaleTransform.ScaleYProperty,
-                new DoubleAnimation(0.84, 1.0, TimeSpan.FromMilliseconds(560)) { EasingFunction = easeOut });
+                new DoubleAnimation(0.58, 1.0, TimeSpan.FromMilliseconds(680)) { EasingFunction = backEase });
 
+            // 2. Expanding light shockwave ring
+            IntroShockScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(0.75, 1.72, TimeSpan.FromMilliseconds(920)) { BeginTime = TimeSpan.FromMilliseconds(160), EasingFunction = easeOut });
+            IntroShockScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                new DoubleAnimation(0.75, 1.72, TimeSpan.FromMilliseconds(920)) { BeginTime = TimeSpan.FromMilliseconds(160), EasingFunction = easeOut });
+            IntroShockwave.BeginAnimation(OpacityProperty,
+                new DoubleAnimation(0.82, 0.0, TimeSpan.FromMilliseconds(920)) { BeginTime = TimeSpan.FromMilliseconds(160), EasingFunction = easeOut });
+
+            // 3. Dual counter-rotating sleek neon arcs
             IntroOuterRingRot.BeginAnimation(RotateTransform.AngleProperty,
-                new DoubleAnimation(0, 180, TimeSpan.FromSeconds(1.4)) { EasingFunction = easeOut });
+                new DoubleAnimation(-35, 225, TimeSpan.FromSeconds(2.1)) { EasingFunction = easeOut });
+            IntroInnerRingRot.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(45, -195, TimeSpan.FromSeconds(2.1)) { EasingFunction = easeOut });
 
+            // 4. Glossy light sheen sweeping diagonally across the logo
+            IntroSheenX.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(-80, 155, TimeSpan.FromMilliseconds(760)) { BeginTime = TimeSpan.FromMilliseconds(460), EasingFunction = easeOut });
+
+            // 5. Staggered wordmark + expanding center divider
             IntroBrandStack.BeginAnimation(OpacityProperty,
-                new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(460))
-                {
-                    BeginTime = TimeSpan.FromMilliseconds(160),
-                    EasingFunction = easeOut
-                });
+                new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(540)) { BeginTime = TimeSpan.FromMilliseconds(260), EasingFunction = easeOut });
             IntroBrandSlide.BeginAnimation(TranslateTransform.YProperty,
-                new DoubleAnimation(10.0, 0.0, TimeSpan.FromMilliseconds(460))
-                {
-                    BeginTime = TimeSpan.FromMilliseconds(160),
-                    EasingFunction = easeOut
-                });
+                new DoubleAnimation(14.0, 0.0, TimeSpan.FromMilliseconds(540)) { BeginTime = TimeSpan.FromMilliseconds(260), EasingFunction = easeOut });
+            IntroDividerScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(0.05, 1.0, TimeSpan.FromMilliseconds(620)) { BeginTime = TimeSpan.FromMilliseconds(420), EasingFunction = easeOut });
 
-            const double totalIntroSec = 1.35;
+            const double totalIntroSec = 2.05;
             var playbackStage = Stopwatch.StartNew();
             _introSafetyTimer?.Stop();
             _introSafetyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
             _introSafetyTimer.Tick += (_, _) =>
             {
                 double t = Math.Clamp(playbackStage.Elapsed.TotalSeconds / totalIntroSec, 0.0, 1.0);
-                double eased = 1.0 - Math.Pow(1.0 - t, 2.2);
+                double eased = 1.0 - Math.Pow(1.0 - t, 2.3);
                 double trackW = IntroProgressTrack.ActualWidth;
                 if (trackW > 0)
                     IntroProgressFill.Width = trackW * eased;

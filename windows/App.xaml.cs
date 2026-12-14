@@ -92,7 +92,9 @@ public partial class App : Application
         var mainWin = new MainWindow();
         MainWindow = mainWin;
         mainWin.Show();
+        mainWin.Topmost = true;
         mainWin.Activate();
+        mainWin.Topmost = false;
 
         try
         {

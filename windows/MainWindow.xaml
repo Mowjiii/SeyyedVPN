@@ -6577,104 +6577,204 @@
                 </Grid>
 
                 <!-- ========================================================================= -->
-                <!-- LIGHTWEIGHT SILKY NATIVE DESKTOP LOGO MOTION SPLASH                       -->
+                <!-- CINEMATIC DESKTOP LOGO MOTION SPLASH (ZERO-LAG VECTOR + GLASS SHEEN)      -->
                 <!-- ========================================================================= -->
                 <Grid x:Name="IntroVideoOverlay"
-                      Background="#06070F"
+                      Background="#05060C"
                       Panel.ZIndex="100"
                       SizeChanged="IntroVideoOverlay_SizeChanged"
                       Visibility="Collapsed">
+                    <!-- Dual Off-Center Ambient Nebula Blooms -->
                     <Border IsHitTestVisible="False">
                         <Border.Background>
-                            <RadialGradientBrush Center="0.5,0.44" GradientOrigin="0.5,0.44" RadiusX="0.58" RadiusY="0.58">
-                                <GradientStop Color="#3B7C3AED" Offset="0"/>
-                                <GradientStop Color="#1638BDF8" Offset="0.48"/>
-                                <GradientStop Color="#FF06070F" Offset="1"/>
+                            <RadialGradientBrush Center="0.28,0.28" GradientOrigin="0.28,0.28" RadiusX="0.55" RadiusY="0.55">
+                                <GradientStop Color="#407C3AED" Offset="0"/>
+                                <GradientStop Color="#144F46E5" Offset="0.55"/>
+                                <GradientStop Color="#0005060C" Offset="1"/>
+                            </RadialGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <Border IsHitTestVisible="False">
+                        <Border.Background>
+                            <RadialGradientBrush Center="0.74,0.70" GradientOrigin="0.74,0.70" RadiusX="0.52" RadiusY="0.52">
+                                <GradientStop Color="#2B10B981" Offset="0"/>
+                                <GradientStop Color="#1238BDF8" Offset="0.52"/>
+                                <GradientStop Color="#0005060C" Offset="1"/>
                             </RadialGradientBrush>
                         </Border.Background>
                     </Border>
 
-                    <!-- Centerpiece Crisp Logo + Subtle Static Neon Ring + Staggered Brand Typography -->
+                    <!-- Subtle Geometric Concentric Horizon Rings (Static, Ultra-Fast) -->
+                    <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,54" IsHitTestVisible="False">
+                        <Ellipse Width="420" Height="420" Stroke="#0EFFFFFF" StrokeThickness="1"/>
+                        <Ellipse Width="310" Height="310" Stroke="#14A78BFA" StrokeThickness="1" StrokeDashArray="3 9"/>
+                    </Grid>
+
+                    <!-- Centerpiece Layered Logo Motion Stage -->
                     <StackPanel VerticalAlignment="Center"
                                 HorizontalAlignment="Center"
-                                Margin="0,0,0,44"
+                                Margin="0,0,0,46"
                                 IsHitTestVisible="False">
                         <Grid x:Name="IntroLogoStage"
-                              Width="180" Height="180"
+                              Width="216" Height="216"
                               HorizontalAlignment="Center"
                               RenderTransformOrigin="0.5,0.5">
                             <Grid.RenderTransform>
-                                <ScaleTransform x:Name="IntroLogoScale" ScaleX="0.86" ScaleY="0.86"/>
+                                <ScaleTransform x:Name="IntroLogoScale" ScaleX="0.62" ScaleY="0.62"/>
                             </Grid.RenderTransform>
 
-                            <Ellipse x:Name="IntroHaloGlow" Width="176" Height="176" Opacity="0.75">
+                            <!-- Expanding Impact Shockwave Ring -->
+                            <Ellipse x:Name="IntroShockwave"
+                                     Width="136" Height="136"
+                                     StrokeThickness="2.2"
+                                     Opacity="0"
+                                     RenderTransformOrigin="0.5,0.5">
+                                <Ellipse.Stroke>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#C084FC" Offset="0"/>
+                                        <GradientStop Color="#38BDF8" Offset="0.5"/>
+                                        <GradientStop Color="#4FE4BD" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Ellipse.Stroke>
+                                <Ellipse.RenderTransform>
+                                    <ScaleTransform x:Name="IntroShockScale" ScaleX="0.7" ScaleY="0.7"/>
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+
+                            <!-- Soft Pulsing Core Aura -->
+                            <Ellipse x:Name="IntroHaloGlow" Width="204" Height="204" Opacity="0.82">
                                 <Ellipse.Fill>
                                     <RadialGradientBrush>
-                                        <GradientStop Color="#558B5CF6" Offset="0"/>
-                                        <GradientStop Color="#1E38BDF8" Offset="0.58"/>
+                                        <GradientStop Color="#668B5CF6" Offset="0"/>
+                                        <GradientStop Color="#2438BDF8" Offset="0.52"/>
                                         <GradientStop Color="#00000000" Offset="1"/>
                                     </RadialGradientBrush>
                                 </Ellipse.Fill>
                             </Ellipse>
 
-                            <Ellipse Width="154" Height="154"
-                                     StrokeThickness="1.5"
-                                     RenderTransformOrigin="0.5,0.5"
-                                     Opacity="0.85">
-                                <Ellipse.Stroke>
+                            <!-- Outer Sleek Partial Neon Arc (CW) -->
+                            <Path Width="184" Height="184"
+                                  Stretch="None"
+                                  StrokeThickness="2.4"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Data="M 92,4 A 88,88 0 0 1 180,92 M 92,180 A 88,88 0 0 1 4,92"
+                                  RenderTransformOrigin="0.5,0.5"
+                                  Opacity="0.92">
+                                <Path.Stroke>
                                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                                         <GradientStop Color="#A855F7" Offset="0"/>
                                         <GradientStop Color="#38BDF8" Offset="0.55"/>
                                         <GradientStop Color="#4FE4BD" Offset="1"/>
                                     </LinearGradientBrush>
-                                </Ellipse.Stroke>
-                                <Ellipse.RenderTransform>
-                                    <RotateTransform x:Name="IntroOuterRingRot" Angle="0"/>
-                                </Ellipse.RenderTransform>
-                            </Ellipse>
+                                </Path.Stroke>
+                                <Path.RenderTransform>
+                                    <RotateTransform x:Name="IntroOuterRingRot" Angle="-35"/>
+                                </Path.RenderTransform>
+                            </Path>
 
-                            <Border Width="116" Height="116"
-                                    CornerRadius="58"
-                                    Background="#E8101324"
-                                    BorderBrush="#88A78BFA"
-                                    BorderThickness="1.5"
-                                    Padding="10">
-                                <Ellipse FlowDirection="LeftToRight">
-                                    <Ellipse.Fill>
-                                        <ImageBrush ImageSource="pack://application:,,,/Assets/logo_192.png" Stretch="UniformToFill"/>
-                                    </Ellipse.Fill>
-                                </Ellipse>
+                            <!-- Inner Counter-Rotating Sleek Arc (CCW) -->
+                            <Path Width="156" Height="156"
+                                  Stretch="None"
+                                  StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Data="M 152,78 A 74,74 0 0 1 78,152 M 4,78 A 74,74 0 0 1 78,4"
+                                  RenderTransformOrigin="0.5,0.5"
+                                  Opacity="0.78">
+                                <Path.Stroke>
+                                    <LinearGradientBrush StartPoint="1,0" EndPoint="0,1">
+                                        <GradientStop Color="#4FE4BD" Offset="0"/>
+                                        <GradientStop Color="#C084FC" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Path.Stroke>
+                                <Path.RenderTransform>
+                                    <RotateTransform x:Name="IntroInnerRingRot" Angle="45"/>
+                                </Path.RenderTransform>
+                            </Path>
+
+                            <!-- Dark Specular Glass Medallion + Crisp 512px Logo + Animated Light Sheen Sweep -->
+                            <Border Width="124" Height="124"
+                                    CornerRadius="62"
+                                    Background="#F20C0F1F"
+                                    BorderBrush="#99A78BFA"
+                                    BorderThickness="1.6"
+                                    Padding="11"
+                                    ClipToBounds="True">
+                                <Grid>
+                                    <Ellipse FlowDirection="LeftToRight">
+                                        <Ellipse.Fill>
+                                            <ImageBrush ImageSource="pack://application:,,,/Assets/logo_512.png" Stretch="UniformToFill"/>
+                                        </Ellipse.Fill>
+                                    </Ellipse>
+                                    <!-- Diagonal Specular Sheen Beam Sweeping Across Logo -->
+                                    <Border Width="34" Height="150"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            Opacity="0.45"
+                                            RenderTransformOrigin="0.5,0.5">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                <GradientStop Color="#00FFFFFF" Offset="0"/>
+                                                <GradientStop Color="#CCFFFFFF" Offset="0.5"/>
+                                                <GradientStop Color="#00FFFFFF" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                        <Border.RenderTransform>
+                                            <TransformGroup>
+                                                <RotateTransform Angle="24"/>
+                                                <TranslateTransform x:Name="IntroSheenX" X="-75"/>
+                                            </TransformGroup>
+                                        </Border.RenderTransform>
+                                    </Border>
+                                </Grid>
                             </Border>
                         </Grid>
 
+                        <!-- Staggered Luxury Wordmark + Expanding Neon Divider + Tagline -->
                         <StackPanel x:Name="IntroBrandStack"
                                     HorizontalAlignment="Center"
-                                    Margin="0,14,0,0"
+                                    Margin="0,16,0,0"
                                     Opacity="0">
                             <StackPanel.RenderTransform>
-                                <TranslateTransform x:Name="IntroBrandSlide" Y="10"/>
+                                <TranslateTransform x:Name="IntroBrandSlide" Y="14"/>
                             </StackPanel.RenderTransform>
                             <TextBlock Text="S E Y Y E D"
                                        FontFamily="{StaticResource SpaceGroteskFont}"
-                                       FontSize="28"
+                                       FontSize="32"
                                        FontWeight="ExtraBold"
                                        HorizontalAlignment="Center"
                                        FlowDirection="LeftToRight">
                                 <TextBlock.Foreground>
                                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                        <GradientStop Color="#F8FAFC" Offset="0"/>
-                                        <GradientStop Color="#C4B5FD" Offset="0.5"/>
-                                        <GradientStop Color="#67E8F9" Offset="1"/>
+                                        <GradientStop Color="#FFFFFF" Offset="0"/>
+                                        <GradientStop Color="#C4B5FD" Offset="0.48"/>
+                                        <GradientStop Color="#4FE4BD" Offset="1"/>
                                     </LinearGradientBrush>
                                 </TextBlock.Foreground>
                             </TextBlock>
+
+                            <!-- Expanding Luminous Center Divider -->
+                            <Border Width="148" Height="2" CornerRadius="1" Margin="0,7,0,8" RenderTransformOrigin="0.5,0.5">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="IntroDividerScale" ScaleX="0.05" ScaleY="1"/>
+                                </Border.RenderTransform>
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                        <GradientStop Color="#007C3AED" Offset="0"/>
+                                        <GradientStop Color="#A855F7" Offset="0.32"/>
+                                        <GradientStop Color="#4FE4BD" Offset="0.68"/>
+                                        <GradientStop Color="#004FE4BD" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                            </Border>
+
                             <TextBlock x:Name="IntroTaglineText"
-                                       Text="اتصال هوشمند، سریع و پایدار"
+                                       Text="شبکه هوشمند • اتصال پایدار و نامحدود"
                                        Foreground="#94A3B8"
-                                       FontSize="12.2"
+                                       FontSize="12.5"
                                        FontWeight="SemiBold"
-                                       HorizontalAlignment="Center"
-                                       Margin="0,5,0,0"/>
+                                       HorizontalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>
 
@@ -6700,40 +6800,40 @@
                                 Click="SkipIntro_Click"/>
                     </Grid>
 
-                    <!-- Bottom Neon App Loading Progress Bar -->
+                    <!-- Bottom Ultra-Sleek Loading Progress Capsule -->
                     <StackPanel VerticalAlignment="Bottom"
                                 HorizontalAlignment="Stretch"
-                                MaxWidth="440"
+                                MaxWidth="420"
                                 Margin="38,0,38,40"
                                 FlowDirection="LeftToRight">
                         <Grid Margin="2,0,2,8">
                             <TextBlock x:Name="IntroLoadingLabel"
                                        Text="در حال آماده‌سازی..."
                                        Foreground="#C4B5FD"
-                                       FontSize="11.5"
+                                       FontSize="11.2"
                                        FontWeight="SemiBold"
                                        HorizontalAlignment="Left"/>
                             <TextBlock x:Name="IntroLoadingPct"
                                        Text="0%"
                                        Foreground="#E9D5FF"
-                                       FontSize="11.5"
+                                       FontSize="11.2"
                                        FontWeight="Bold"
                                        HorizontalAlignment="Right"/>
                         </Grid>
                         <Border x:Name="IntroProgressTrack"
-                                Height="5"
-                                CornerRadius="2.5"
-                                Background="#26A78BFA"
+                                Height="4"
+                                CornerRadius="2"
+                                Background="#22A78BFA"
                                 ClipToBounds="True">
                             <Border x:Name="IntroProgressFill"
-                                    Height="5"
+                                    Height="4"
                                     Width="0"
-                                    CornerRadius="2.5"
+                                    CornerRadius="2"
                                     HorizontalAlignment="Left">
                                 <Border.Background>
                                     <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
                                         <GradientStop Color="#7C3AED" Offset="0"/>
-                                        <GradientStop Color="#A855F7" Offset="0.55"/>
+                                        <GradientStop Color="#38BDF8" Offset="0.52"/>
                                         <GradientStop Color="#4FE4BD" Offset="1"/>
                                     </LinearGradientBrush>
                                 </Border.Background>
