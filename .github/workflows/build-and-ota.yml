@@ -34,6 +34,11 @@ on:
         required: false
         default: ''
         type: string
+      target_platform:
+        description: 'Platforms to build: all, android, windows, macos'
+        required: false
+        default: 'all'
+        type: string
 
 permissions:
   contents: write
@@ -52,6 +57,9 @@ jobs:
       release_title: ${{ steps.ver.outputs.release_title }}
       changelog_fa: ${{ steps.ver.outputs.changelog_fa }}
       changelog_en: ${{ steps.ver.outputs.changelog_en }}
+      build_windows: ${{ steps.ver.outputs.build_windows }}
+      build_android: ${{ steps.ver.outputs.build_android }}
+      build_macos: ${{ steps.ver.outputs.build_macos }}
     steps:
       - uses: actions/checkout@v4
 
@@ -63,6 +71,7 @@ jobs:
           INPUT_PRERELEASE: ${{ inputs.is_prerelease }}
           INPUT_FA: ${{ inputs.changelog_fa }}
           INPUT_EN: ${{ inputs.changelog_en }}
+          INPUT_PLATFORM: ${{ inputs.target_platform }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           python3 - << 'EOF'
@@ -111,7 +120,17 @@ jobs:
               or "[pre-release]" in raw_msg_lower
               or "[prerelease]" in raw_msg_lower
           )
-          clean_msg = re.sub(r"\[(force|pre-release|prerelease)\]", "", commit_first, flags=re.IGNORECASE).strip()
+          clean_msg = re.sub(r"\[(force|pre-release|prerelease|android-only|windows-only|macos-only)\]", "", commit_first, flags=re.IGNORECASE).strip()
+
+          plat_in = (os.environ.get("INPUT_PLATFORM") or "").strip().lower()
+          if "[android-only]" in raw_msg_lower or plat_in == "android":
+              b_win, b_and, b_mac = False, True, False
+          elif "[windows-only]" in raw_msg_lower or plat_in == "windows":
+              b_win, b_and, b_mac = True, False, False
+          elif "[macos-only]" in raw_msg_lower or plat_in == "macos":
+              b_win, b_and, b_mac = False, False, True
+          else:
+              b_win, b_and, b_mac = True, True, True
 
           release_tag = f"v{final_name}-pre" if is_prerelease else f"v{final_name}"
           release_title = (
@@ -133,12 +152,16 @@ jobs:
               f.write(f"release_title={release_title}\n")
               f.write(f"changelog_fa={cl_fa}\n")
               f.write(f"changelog_en={cl_en}\n")
-          print(f"Prepared Release: {release_tag} (code {final_code}), force={is_force}, prerelease={is_prerelease}")
+              f.write(f"build_windows={'true' if b_win else 'false'}\n")
+              f.write(f"build_android={'true' if b_and else 'false'}\n")
+              f.write(f"build_macos={'true' if b_mac else 'false'}\n")
+          print(f"Prepared Release: {release_tag} (code {final_code}), force={is_force}, prerelease={is_prerelease}, platforms=(win={b_win}, and={b_and}, mac={b_mac})")
           EOF
 
   build-windows:
     name: Build Windows Setup & Portable
     needs: prepare-version
+    if: ${{ needs.prepare-version.outputs.build_windows == 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -300,6 +323,7 @@ jobs:
   build-android:
     name: Build Signed Android APKs
     needs: prepare-version
+    if: ${{ needs.prepare-version.outputs.build_android == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -407,6 +431,7 @@ jobs:
   build-macos:
     name: Build macOS (.app & .dmg)
     needs: prepare-version
+    if: ${{ needs.prepare-version.outputs.build_macos == 'true' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -485,6 +510,16 @@ jobs:
           cp windows/Assets/logo_512.png /tmp/AppIcon.iconset/icon_512x512@2x.png
           iconutil -c icns /tmp/AppIcon.iconset -o "$APP_DIR/Contents/Resources/AppIcon.icns"
 
+          # Bundle redesigned macOS UI art and typography assets
+          if [ -d macos/Assets/art ]; then
+            mkdir -p "$APP_DIR/Contents/Resources/art"
+            cp -f macos/Assets/art/* "$APP_DIR/Contents/Resources/art/"
+          fi
+          if [ -d macos/Assets/fonts ]; then
+            mkdir -p "$APP_DIR/Contents/Resources/fonts"
+            cp -f macos/Assets/fonts/* "$APP_DIR/Contents/Resources/fonts/"
+          fi
+
           cat > "$APP_DIR/Contents/Info.plist" << PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -522,6 +557,7 @@ jobs:
   publish-release-and-ota:
     name: Publish GitHub Release & Push Direct OTA Update
     needs: [prepare-version, build-windows, build-android, build-macos]
+    if: ${{ always() && needs.prepare-version.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download Built Artifacts

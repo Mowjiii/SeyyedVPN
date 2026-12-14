@@ -35,13 +35,16 @@ fun Context.dpF(value: Float): Float = value * resources.displayMetrics.density
 object AppFonts {
     private var regularTf: Typeface? = null
     private var boldTf: Typeface? = null
+    private var spaceMedTf: Typeface? = null
+    private var spaceBoldTf: Typeface? = null
 
     fun regular(context: Context): Typeface {
         if (regularTf == null) {
             regularTf = try {
-                Typeface.createFromAsset(context.assets, "fonts/Vazirmatn-Regular.ttf")
+                Typeface.createFromAsset(context.assets, "fonts/Vazirmatn-400.ttf")
             } catch (_: Exception) {
-                Typeface.DEFAULT
+                try { Typeface.createFromAsset(context.assets, "fonts/Vazirmatn-Regular.ttf") }
+                catch (_: Exception) { Typeface.DEFAULT }
             }
         }
         return regularTf!!
@@ -50,12 +53,35 @@ object AppFonts {
     fun bold(context: Context): Typeface {
         if (boldTf == null) {
             boldTf = try {
-                Typeface.createFromAsset(context.assets, "fonts/Vazirmatn-Bold.ttf")
+                Typeface.createFromAsset(context.assets, "fonts/Vazirmatn-700.ttf")
             } catch (_: Exception) {
-                Typeface.DEFAULT_BOLD
+                try { Typeface.createFromAsset(context.assets, "fonts/Vazirmatn-Bold.ttf") }
+                catch (_: Exception) { Typeface.DEFAULT_BOLD }
             }
         }
         return boldTf!!
+    }
+
+    fun spaceMedium(context: Context): Typeface {
+        if (spaceMedTf == null) {
+            spaceMedTf = try {
+                Typeface.createFromAsset(context.assets, "fonts/SpaceGrotesk-Latin-500.ttf")
+            } catch (_: Exception) {
+                Typeface.MONOSPACE
+            }
+        }
+        return spaceMedTf!!
+    }
+
+    fun spaceBold(context: Context): Typeface {
+        if (spaceBoldTf == null) {
+            spaceBoldTf = try {
+                Typeface.createFromAsset(context.assets, "fonts/SpaceGrotesk-Latin-700.ttf")
+            } catch (_: Exception) {
+                Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+        }
+        return spaceBoldTf!!
     }
 }
 
@@ -1008,11 +1034,16 @@ class CyberGlobeView(context: Context) : View(context) {
  */
 class PowerRingButtonView(context: Context) : View(context) {
 
+    companion object {
+        private var powerOnBmp: Bitmap? = null
+        private var powerOffBmp: Bitmap? = null
+    }
+
     var tunnelState: TunnelState = TunnelState.DISCONNECTED
         set(value) {
             if (field != value) {
                 field = value
-                if (value != TunnelState.DISCONNECTED) startAnim() else stopAnim()
+                if (value == TunnelState.CONNECTING || value == TunnelState.CONNECTED) startAnim() else stopAnim()
                 invalidate()
             }
         }
@@ -1021,44 +1052,72 @@ class PowerRingButtonView(context: Context) : View(context) {
     private var isTouchDown = false
     private var animator: ValueAnimator? = null
 
-    private val guideRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val greenFilter = android.graphics.ColorMatrixColorFilter(
+        floatArrayOf(
+            0.09f, 0.14f, 0.06f, 0f, 0f,
+            0.44f, 0.78f, 0.30f, 0f, 16f,
+            0.28f, 0.50f, 0.22f, 0f, 10f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    private val yellowFilter = android.graphics.ColorMatrixColorFilter(
+        floatArrayOf(
+            0.46f, 0.78f, 0.30f, 0f, 18f,
+            0.34f, 0.58f, 0.22f, 0f, 10f,
+            0.06f, 0.10f, 0.05f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    private val redFilter = android.graphics.ColorMatrixColorFilter(
+        floatArrayOf(
+            0.48f, 0.80f, 0.30f, 0f, 18f,
+            0.08f, 0.14f, 0.06f, 0f, 0f,
+            0.12f, 0.20f, 0.08f, 0f, 4f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val connectedRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = context.dpF(1f)
+        strokeWidth = context.dpF(3.0f)
+        color = Color.parseColor("#4FE4BD")
     }
-    private val pulsePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = context.dpF(2.4f)
-    }
-    private val ringTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = context.dpF(3.3f)
-    }
-    private val spinArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = context.dpF(4.2f)
-        strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#FBBF24")
-    }
-    private val innerFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-    private val innerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val pulseRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = context.dpF(2.2f)
     }
-    private val iconArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val spinArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = context.dpF(3.2f)
+        strokeWidth = context.dpF(3.4f)
         strokeCap = Paint.Cap.ROUND
+        color = Color.parseColor("#FBBF24")
     }
-
+    private val errorRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dpF(3.0f)
+        color = Color.parseColor("#FB7185")
+    }
     private val arcRect = RectF()
-    private val iconRect = RectF()
+    private val dstRect = RectF()
+
+    private fun ensureBitmaps() {
+        if (powerOnBmp == null) {
+            powerOnBmp = runCatching {
+                BitmapFactory.decodeResource(context.resources, com.seyyedvpn.client.R.drawable.art_power_on)
+            }.getOrNull()
+        }
+        if (powerOffBmp == null) {
+            powerOffBmp = runCatching {
+                BitmapFactory.decodeResource(context.resources, com.seyyedvpn.client.R.drawable.art_power_off)
+            }.getOrNull()
+        }
+    }
 
     private fun startAnim() {
         if (animator?.isRunning == true) return
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 1450L
+            duration = 1200L
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()
             addUpdateListener {
@@ -1079,11 +1138,35 @@ class PowerRingButtonView(context: Context) : View(context) {
         super.onDetachedFromWindow()
     }
 
+    private fun isPointInsideOrb(x: Float, y: Float): Boolean {
+        val cx = width / 2f
+        val cy = height / 2f
+        val orbR = min(width, height) * 0.24f // 40% of full halo canvas + touch forgiveness
+        val dx = x - cx
+        val dy = y - cy
+        return (dx * dx + dy * dy) <= (orbR * orbR)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.action) {
-            MotionEvent.ACTION_DOWN -> { isTouchDown = true; invalidate(); return true }
-            MotionEvent.ACTION_UP -> { isTouchDown = false; invalidate(); performClick(); return true }
-            MotionEvent.ACTION_CANCEL -> { isTouchDown = false; invalidate(); return true }
+            MotionEvent.ACTION_DOWN -> {
+                if (!isPointInsideOrb(event.x, event.y)) return false
+                isTouchDown = true
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val wasDown = isTouchDown
+                isTouchDown = false
+                invalidate()
+                if (wasDown && isPointInsideOrb(event.x, event.y)) performClick()
+                return wasDown
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                isTouchDown = false
+                invalidate()
+                return true
+            }
         }
         return super.onTouchEvent(event)
     }
@@ -1093,93 +1176,181 @@ class PowerRingButtonView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
+        ensureBitmaps()
         val cx = w / 2f
         val cy = h / 2f
-        val maxR = min(w, h) / 2f - context.dpF(2f)
-        if (maxR <= context.dpF(12f)) return
-        val outerR = maxR * 0.72f
-        val innerR = outerR - context.dpF(8f)
+        val baseSize = min(w, h)
+        val scale = if (isTouchDown) 0.965f else 1.0f
+        val drawHalf = (baseSize * 0.5f) * scale
+        val orbR = (baseSize * 0.20f) * scale
+        val breath = (0.5 + 0.5 * sin(phase * 2.0 * PI)).toFloat()
 
-        val guideRgb = when (tunnelState) {
-            TunnelState.CONNECTED -> Triple(34, 197, 94)
-            TunnelState.CONNECTING -> Triple(245, 158, 11)
-            TunnelState.ERROR -> Triple(239, 68, 68)
-            TunnelState.DISCONNECTED -> Triple(56, 189, 248)
+        // Pure state-native radial aura: Idle=Purple, Connecting=Yellow, Connected=Green, Error=Red
+        when (tunnelState) {
+            TunnelState.CONNECTED -> {
+                val auraR = orbR * (2.40f + 0.20f * breath)
+                auraPaint.shader = RadialGradient(
+                    cx, cy, auraR,
+                    intArrayOf(Color.argb(175, 16, 185, 129), Color.argb(85, 79, 228, 189), Color.TRANSPARENT),
+                    floatArrayOf(0.26f, 0.60f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(cx, cy, auraR, auraPaint)
+            }
+            TunnelState.CONNECTING -> {
+                val auraR = orbR * (2.25f + 0.18f * breath)
+                auraPaint.shader = RadialGradient(
+                    cx, cy, auraR,
+                    intArrayOf(Color.argb(165, 251, 191, 36), Color.argb(72, 245, 158, 11), Color.TRANSPARENT),
+                    floatArrayOf(0.26f, 0.60f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(cx, cy, auraR, auraPaint)
+            }
+            TunnelState.ERROR -> {
+                val auraR = orbR * 2.25f
+                auraPaint.shader = RadialGradient(
+                    cx, cy, auraR,
+                    intArrayOf(Color.argb(170, 239, 68, 68), Color.argb(72, 251, 113, 133), Color.TRANSPARENT),
+                    floatArrayOf(0.28f, 0.62f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(cx, cy, auraR, auraPaint)
+            }
+            TunnelState.DISCONNECTED -> {
+                val auraR = orbR * 2.10f
+                auraPaint.shader = RadialGradient(
+                    cx, cy, auraR,
+                    intArrayOf(Color.argb(105, 139, 92, 246), Color.TRANSPARENT),
+                    floatArrayOf(0.30f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(cx, cy, auraR, auraPaint)
+            }
         }
-        // Spatial Frosted Glass Ambient Halo Bloom behind the Power Orb
-        innerFillPaint.shader = RadialGradient(
-            cx, cy, maxR * 1.08f,
-            intArrayOf(
-                Color.argb(if (tunnelState == TunnelState.CONNECTED) 96 else 76, guideRgb.first, guideRgb.second, guideRgb.third),
-                Color.argb(26, 99, 102, 241),
-                Color.TRANSPARENT
-            ),
-            floatArrayOf(0.32f, 0.70f, 1f),
+
+        val useOn = tunnelState != TunnelState.DISCONNECTED
+        val bmp = if (useOn) powerOnBmp else powerOffBmp
+        bmpPaint.colorFilter = when (tunnelState) {
+            TunnelState.CONNECTED -> greenFilter
+            TunnelState.CONNECTING -> yellowFilter
+            TunnelState.ERROR -> redFilter
+            TunnelState.DISCONNECTED -> null
+        }
+        if (bmp != null) {
+            dstRect.set(cx - drawHalf, cy - drawHalf, cx + drawHalf, cy + drawHalf)
+            canvas.drawBitmap(bmp, null, dstRect, bmpPaint)
+        }
+        bmpPaint.colorFilter = null
+
+        when (tunnelState) {
+            TunnelState.CONNECTED -> {
+                // Crisp glowing emerald ring + expanding radar pulse ripple
+                connectedRingPaint.alpha = (195 + (60 * breath).toInt()).coerceIn(0, 255)
+                canvas.drawCircle(cx, cy, orbR * 1.07f, connectedRingPaint)
+                val rippleR = orbR * (1.12f + phase * 0.58f)
+                pulseRingPaint.color = Color.argb(((1f - phase) * 140f).toInt().coerceIn(0, 255), 79, 228, 189)
+                canvas.drawCircle(cx, cy, rippleR, pulseRingPaint)
+            }
+            TunnelState.CONNECTING -> {
+                val ringR = orbR * 1.12f
+                arcRect.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR)
+                canvas.drawArc(arcRect, (phase * 360f) - 90f, 115f, false, spinArcPaint)
+            }
+            TunnelState.ERROR -> {
+                canvas.drawCircle(cx, cy, orbR * 1.08f, errorRingPaint)
+            }
+            TunnelState.DISCONNECTED -> Unit
+        }
+    }
+}
+
+/**
+ * Dual-channel smooth real-time throughput sparkline (1.6dp stroke + vertical alpha gradient fade,
+ * latest sample at right) matching DESIGN.fa.md 1-to-1.
+ */
+class LiveSpeedSparklineView(context: Context, colorHex: String) : View(context) {
+    private val lineColor = Color.parseColor(colorHex)
+    private val samples = FloatArray(32) { 0f }
+    private var hasNonZero = false
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dpF(1.6f)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        color = lineColor
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val linePath = Path()
+    private val fillPath = Path()
+
+    fun setHistory(values: List<Long>) {
+        var maxV = 0f
+        val n = samples.size
+        val start = max(0, values.size - n)
+        val pad = max(0, n - values.size)
+        for (i in 0 until pad) samples[i] = 0f
+        for (i in pad until n) {
+            val v = values[start + (i - pad)].toFloat().coerceAtLeast(0f)
+            samples[i] = v
+            if (v > maxV) maxV = v
+        }
+        hasNonZero = maxV > 0f
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val topPad = context.dpF(4f)
+        val botPad = context.dpF(2f)
+        val usableH = (h - topPad - botPad).coerceAtLeast(1f)
+        val baseY = h - botPad
+
+        if (!hasNonZero) {
+            canvas.drawLine(0f, baseY, w, baseY, strokePaint)
+            return
+        }
+
+        var maxV = 1f
+        for (v in samples) if (v > maxV) maxV = v
+
+        linePath.reset()
+        fillPath.reset()
+        val step = w / (samples.size - 1).toFloat()
+        for (i in samples.indices) {
+            val x = i * step
+            val norm = (samples[i] / maxV).coerceIn(0f, 1f)
+            val y = baseY - (norm * usableH)
+            if (i == 0) {
+                linePath.moveTo(x, y)
+                fillPath.moveTo(x, baseY)
+                fillPath.lineTo(x, y)
+            } else {
+                val prevX = (i - 1) * step
+                val prevNorm = (samples[i - 1] / maxV).coerceIn(0f, 1f)
+                val prevY = baseY - (prevNorm * usableH)
+                val midX = (prevX + x) * 0.5f
+                linePath.cubicTo(midX, prevY, midX, y, x, y)
+                fillPath.cubicTo(midX, prevY, midX, y, x, y)
+            }
+        }
+        fillPath.lineTo(w, baseY)
+        fillPath.close()
+
+        fillPaint.shader = LinearGradient(
+            0f, topPad, 0f, baseY,
+            Color.argb(68, Color.red(lineColor), Color.green(lineColor), Color.blue(lineColor)),
+            Color.argb(0, Color.red(lineColor), Color.green(lineColor), Color.blue(lineColor)),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(cx, cy, maxR * 1.08f, innerFillPaint)
-        innerFillPaint.shader = null
-
-        guideRingPaint.color = Color.argb(46, guideRgb.first, guideRgb.second, guideRgb.third)
-        canvas.drawCircle(cx, cy, maxR, guideRingPaint)
-        guideRingPaint.color = Color.argb(72, guideRgb.first, guideRgb.second, guideRgb.third)
-        canvas.drawCircle(cx, cy, maxR * 0.86f, guideRingPaint)
-
-        if (tunnelState != TunnelState.DISCONNECTED) {
-            val pulseR = outerR + (maxR - outerR) * phase
-            val alpha = ((1f - phase) * 185f).toInt().coerceIn(0, 185)
-            pulsePaint.color = when (tunnelState) {
-                TunnelState.CONNECTED -> Color.argb(alpha, 34, 197, 94)
-                TunnelState.CONNECTING -> Color.argb(alpha, 251, 191, 36)
-                TunnelState.ERROR -> Color.argb(alpha, 239, 68, 68)
-                TunnelState.DISCONNECTED -> Color.TRANSPARENT
-            }
-            canvas.drawCircle(cx, cy, pulseR, pulsePaint)
-        }
-
-        ringTrackPaint.color = when (tunnelState) {
-            TunnelState.CONNECTED -> Color.parseColor("#22C55E")
-            TunnelState.CONNECTING -> Color.parseColor("#D97706")
-            TunnelState.ERROR -> Color.parseColor("#EF4444")
-            TunnelState.DISCONNECTED -> Color.parseColor("#283048")
-        }
-        canvas.drawCircle(cx, cy, outerR, ringTrackPaint)
-
-        if (tunnelState == TunnelState.CONNECTING) {
-            arcRect.set(cx - outerR, cy - outerR, cx + outerR, cy + outerR)
-            canvas.drawArc(arcRect, (phase * 360f) - 90f, 108f, false, spinArcPaint)
-        }
-
-        val scale = if (isTouchDown) 0.96f else 1.0f
-        val rScaled = innerR * scale
-        val (cTop, cBot) = when (tunnelState) {
-            TunnelState.CONNECTED -> Color.parseColor(if (isTouchDown) "#102C20" else "#153829") to Color.parseColor("#0B1B14")
-            TunnelState.CONNECTING -> Color.parseColor(if (isTouchDown) "#2F210C" else "#3D2B10") to Color.parseColor("#171108")
-            TunnelState.ERROR -> Color.parseColor(if (isTouchDown) "#311017" else "#3F141D") to Color.parseColor("#19090D")
-            TunnelState.DISCONNECTED -> Color.parseColor(if (isTouchDown) "#18213A" else "#242D4C") to Color.parseColor("#0F1426")
-        }
-        innerFillPaint.shader = RadialGradient(cx - rScaled * 0.28f, cy - rScaled * 0.28f, rScaled * 1.35f, cTop, cBot, Shader.TileMode.CLAMP)
-        canvas.drawCircle(cx, cy, rScaled, innerFillPaint)
-        innerFillPaint.shader = null
-
-        innerStrokePaint.color = when (tunnelState) {
-            TunnelState.CONNECTED -> Color.parseColor("#4CD08A")
-            TunnelState.CONNECTING -> Color.parseColor("#F59E0B")
-            TunnelState.ERROR -> Color.parseColor("#F87171")
-            TunnelState.DISCONNECTED -> Color.argb(120, 129, 140, 248)
-        }
-        canvas.drawCircle(cx, cy, rScaled, innerStrokePaint)
-
-        val glyphR = rScaled * 0.30f
-        iconRect.set(cx - glyphR, cy - glyphR + context.dpF(1.5f), cx + glyphR, cy + glyphR + context.dpF(1.5f))
-        iconArcPaint.color = when (tunnelState) {
-            TunnelState.CONNECTED -> Color.parseColor("#86EFAC")
-            TunnelState.CONNECTING -> Color.parseColor("#FDE68A")
-            TunnelState.ERROR -> Color.parseColor("#FCA5A5")
-            TunnelState.DISCONNECTED -> Color.WHITE
-        }
-        canvas.drawArc(iconRect, -55f, 290f, false, iconArcPaint)
-        canvas.drawLine(cx, cy - glyphR - context.dpF(3.5f), cx, cy + context.dpF(1.5f), iconArcPaint)
+        canvas.drawPath(fillPath, fillPaint)
+        canvas.drawPath(linePath, strokePaint)
     }
 }
 
@@ -1419,5 +1590,371 @@ class ServerDockShimmerView(context: Context) : View(context) {
         canvas.drawRoundRect(pillRect, context.dpF(1.8f), context.dpF(1.8f), pillPaint)
 
         canvas.restore()
+    }
+}
+
+/**
+ * Full-bleed living animated wave backdrop combining the reference wave artwork
+ * with smooth organic drift, breathing scale, seamless canvas vignette, and live
+ * glowing particle ribbons reactive to VPN tunnel state.
+ */
+class AnimatedWaveBackdropView(context: Context) : View(context) {
+    var isLightMode: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var tunnelState: TunnelState = TunnelState.DISCONNECTED
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    private var waveBmp: Bitmap? = null
+    private var phase: Float = 0f
+    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val waveGreenFilter = android.graphics.ColorMatrixColorFilter(
+        floatArrayOf(
+            0.08f, 0.14f, 0.06f, 0f, 0f,
+            0.46f, 0.80f, 0.30f, 0f, 14f,
+            0.28f, 0.48f, 0.22f, 0f, 10f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    private val waveYellowFilter = android.graphics.ColorMatrixColorFilter(
+        floatArrayOf(
+            0.48f, 0.80f, 0.28f, 0f, 16f,
+            0.34f, 0.58f, 0.20f, 0f, 8f,
+            0.05f, 0.09f, 0.04f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    private val waveRedFilter = android.graphics.ColorMatrixColorFilter(
+        floatArrayOf(
+            0.50f, 0.82f, 0.30f, 0f, 16f,
+            0.08f, 0.13f, 0.05f, 0f, 0f,
+            0.12f, 0.20f, 0.09f, 0f, 4f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val vignettePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val drawMatrix = android.graphics.Matrix()
+    private val ribbonPath = Path()
+
+    private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 14000L
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+        addUpdateListener {
+            phase = it.animatedValue as Float
+            invalidate()
+        }
+    }
+
+    init {
+        isClickable = false
+        isFocusable = false
+    }
+
+    private fun ensureBitmap() {
+        if (waveBmp == null) {
+            waveBmp = runCatching {
+                BitmapFactory.decodeResource(context.resources, com.seyyedvpn.client.R.drawable.art_wave_mobile)
+            }.getOrNull()
+        }
+    }
+
+    private fun syncAnim() {
+        if (isAttachedToWindow && isShown) {
+            if (!animator.isRunning) animator.start()
+        } else {
+            if (animator.isRunning) animator.cancel()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        ensureBitmap()
+        syncAnim()
+    }
+
+    override fun onDetachedFromWindow() {
+        animator.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        syncAnim()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 10f || h <= 10f) return
+        ensureBitmap()
+
+        val ang = phase * 2.0 * PI
+        val speedMul = when (tunnelState) {
+            TunnelState.CONNECTED -> 1.35f
+            TunnelState.CONNECTING -> 2.0f
+            else -> 0.85f
+        }
+        val t = (phase * speedMul) % 1f
+        val tRad = t * 2.0 * PI
+
+        // 0. Full-screen pure state ambient wash: Idle=Purple, Connecting=Yellow, Connected=Green, Error=Red
+        val washCenterY = h * 0.43f
+        val washRadius = max(w, h) * 0.78f
+        val washColors = when (tunnelState) {
+            TunnelState.CONNECTED -> if (isLightMode) {
+                intArrayOf(Color.argb(66, 4, 120, 87), Color.argb(30, 16, 185, 129), Color.TRANSPARENT)
+            } else {
+                intArrayOf(Color.argb(122, 16, 185, 129), Color.argb(64, 79, 228, 189), Color.TRANSPARENT)
+            }
+            TunnelState.CONNECTING -> if (isLightMode) {
+                intArrayOf(Color.argb(60, 180, 83, 9), Color.argb(28, 245, 158, 11), Color.TRANSPARENT)
+            } else {
+                intArrayOf(Color.argb(118, 245, 158, 11), Color.argb(60, 251, 191, 36), Color.TRANSPARENT)
+            }
+            TunnelState.ERROR -> if (isLightMode) {
+                intArrayOf(Color.argb(58, 190, 18, 60), Color.argb(26, 239, 68, 68), Color.TRANSPARENT)
+            } else {
+                intArrayOf(Color.argb(120, 239, 68, 68), Color.argb(58, 251, 113, 133), Color.TRANSPARENT)
+            }
+            TunnelState.DISCONNECTED -> if (isLightMode) {
+                intArrayOf(Color.argb(40, 109, 40, 217), Color.argb(18, 139, 92, 246), Color.TRANSPARENT)
+            } else {
+                intArrayOf(Color.argb(95, 101, 64, 231), Color.argb(46, 139, 92, 246), Color.TRANSPARENT)
+            }
+        }
+        vignettePaint.shader = RadialGradient(
+            w * 0.5f, washCenterY, washRadius,
+            washColors,
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, vignettePaint)
+        vignettePaint.shader = null
+
+        // 1. Full-bleed living wave artwork recolored PURELY to state palette (Zero leftover purple!)
+        waveBmp?.let { bmp ->
+            val baseScale = max(w / bmp.width.toFloat(), (h * 0.72f) / bmp.height.toFloat())
+            val breathScale = baseScale * (1.10f + 0.045f * sin(ang).toFloat())
+            val drawW = bmp.width * breathScale
+            val drawH = bmp.height * breathScale
+            val driftX = (w - drawW) * 0.5f + sin(ang).toFloat() * w * 0.032f
+            val driftY = (h * 0.43f - drawH * 0.5f) + cos(ang * 0.7).toFloat() * h * 0.018f
+
+            drawMatrix.reset()
+            drawMatrix.postScale(breathScale, breathScale)
+            drawMatrix.postTranslate(driftX, driftY)
+
+            bmpPaint.colorFilter = when (tunnelState) {
+                TunnelState.CONNECTED -> waveGreenFilter
+                TunnelState.CONNECTING -> waveYellowFilter
+                TunnelState.ERROR -> waveRedFilter
+                TunnelState.DISCONNECTED -> null
+            }
+            bmpPaint.alpha = when {
+                isLightMode && tunnelState == TunnelState.CONNECTED -> 115
+                isLightMode -> 72
+                tunnelState == TunnelState.CONNECTED -> 252
+                tunnelState == TunnelState.CONNECTING -> 235
+                tunnelState == TunnelState.ERROR -> 235
+                else -> 195
+            }
+            canvas.drawBitmap(bmp, drawMatrix, bmpPaint)
+            bmpPaint.colorFilter = null
+        }
+
+        // 2. Animated flowing neon energy ribbons + drifting luminous particles in pure complementary state colors
+        val (primaryCol, secondaryCol) = when (tunnelState) {
+            TunnelState.CONNECTED -> if (isLightMode) Pair(Color.parseColor("#047857"), Color.parseColor("#10B981")) else Pair(Color.parseColor("#4FE4BD"), Color.parseColor("#10B981"))
+            TunnelState.CONNECTING -> if (isLightMode) Pair(Color.parseColor("#B45309"), Color.parseColor("#F59E0B")) else Pair(Color.parseColor("#FBBF24"), Color.parseColor("#FDE68A"))
+            TunnelState.ERROR -> if (isLightMode) Pair(Color.parseColor("#BE123C"), Color.parseColor("#EF4444")) else Pair(Color.parseColor("#FB7185"), Color.parseColor("#EF4444"))
+            TunnelState.DISCONNECTED -> if (isLightMode) Pair(Color.parseColor("#6D28D9"), Color.parseColor("#8B5CF6")) else Pair(Color.parseColor("#8B5CFF"), Color.parseColor("#AE94FF"))
+        }
+
+        val centerY = h * 0.44f
+        for (layer in 0..2) {
+            ribbonPath.reset()
+            val amp = context.dpF(22f + layer * 13f)
+            val freq = 2.0 * PI / (w * (0.95f - layer * 0.14f))
+            val phaseShift = tRad * (1.0 + layer * 0.45) + layer * 1.4
+            val baseY = centerY + (layer - 1) * context.dpF(24f)
+            val steps = 36
+            for (s in 0..steps) {
+                val x = (s.toFloat() / steps) * w
+                val y = baseY + sin(x * freq + phaseShift).toFloat() * amp + cos(x * freq * 0.5 - phaseShift * 0.7).toFloat() * (amp * 0.35f)
+                if (s == 0) ribbonPath.moveTo(x, y) else ribbonPath.lineTo(x, y)
+            }
+            val baseCol = if (layer % 2 == 0) primaryCol else secondaryCol
+            val ribbonAlpha = if (isLightMode) (30 - layer * 6) else (if (tunnelState == TunnelState.CONNECTED) 58 - layer * 12 else 34 - layer * 7)
+            ribbonPaint.color = Color.argb(ribbonAlpha.coerceIn(10, 90), Color.red(baseCol), Color.green(baseCol), Color.blue(baseCol))
+            ribbonPaint.strokeWidth = context.dpF(1.4f - layer * 0.25f)
+            canvas.drawPath(ribbonPath, ribbonPaint)
+        }
+
+        // Floating luminous micro-particles drifting gently on the wave band
+        val particleCount = 26
+        for (i in 0 until particleCount) {
+            val seed = (i * 0.371f) % 1f
+            val px = ((seed + t * (0.28f + (i % 4) * 0.08f)) % 1f) * w
+            val waveOffset = sin((px / w) * 2.0 * PI + tRad + i * 0.8).toFloat() * context.dpF(42f)
+            val py = centerY + ((i % 7) - 3) * context.dpF(22f) + waveOffset
+            val pulse = 0.45f + 0.55f * sin(tRad * 2.0 + i * 1.1).toFloat()
+            val pCol = if (i % 3 == 0) primaryCol else secondaryCol
+            val alpha = ((if (isLightMode) 60 else 135) * pulse).roundToInt().coerceIn(18, 180)
+            dotPaint.color = Color.argb(alpha, Color.red(pCol), Color.green(pCol), Color.blue(pCol))
+            val radius = context.dpF(1.3f + (i % 3) * 0.65f)
+            canvas.drawCircle(px, py, radius, dotPaint)
+        }
+
+        // 3. Seamless top & bottom vignette blend into canvas color (ZERO rectangular edges!)
+        val bg = Color.parseColor(if (isLightMode) "#F4F5FA" else "#090A12")
+        val bgZero = Color.argb(0, Color.red(bg), Color.green(bg), Color.blue(bg))
+        vignettePaint.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(bg, bgZero, bgZero, bg),
+            floatArrayOf(0f, 0.20f, 0.72f, 0.96f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, vignettePaint)
+        vignettePaint.shader = null
+    }
+}
+
+/**
+ * Crisp 24dp native Canvas vector icons for the 5 Bottom Navigation Bar tabs
+ * (Home, Servers, SpeedTest, InternetStatus/Radar, Usage) with smooth active neon glow.
+ */
+class BottomNavIconView(context: Context, private val iconKey: String) : View(context) {
+    var iconColor: Int = Color.parseColor("#858AA4")
+        set(value) {
+            field = value
+            strokePaint.color = value
+            fillPaint.color = Color.argb(42, Color.red(value), Color.green(value), Color.blue(value))
+            solidPaint.color = value
+            invalidate()
+        }
+
+    var isActiveTab: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = context.dpF(1.85f)
+        color = iconColor
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(42, 139, 92, 246)
+    }
+    private val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = iconColor
+    }
+    private val path = Path()
+    private val rect = RectF()
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 4f || h <= 4f) return
+        val s = min(w, h)
+        val ox = (w - s) * 0.5f
+        val oy = (h - s) * 0.5f
+        fun px(u: Float) = ox + u * s
+        fun py(v: Float) = oy + v * s
+
+        strokePaint.strokeWidth = context.dpF(if (isActiveTab) 2.05f else 1.75f)
+        path.reset()
+
+        when (iconKey) {
+            "Home" -> {
+                // Modern rounded house with doorway accent
+                path.moveTo(px(0.16f), py(0.46f))
+                path.lineTo(px(0.50f), py(0.16f))
+                path.lineTo(px(0.84f), py(0.46f))
+                path.lineTo(px(0.84f), py(0.82f))
+                path.quadTo(px(0.84f), py(0.88f), px(0.76f), py(0.88f))
+                path.lineTo(px(0.24f), py(0.88f))
+                path.quadTo(px(0.16f), py(0.88f), px(0.16f), py(0.82f))
+                path.close()
+                if (isActiveTab) canvas.drawPath(path, fillPaint)
+                canvas.drawPath(path, strokePaint)
+                // Door line
+                canvas.drawLine(px(0.42f), py(0.88f), px(0.42f), py(0.62f), strokePaint)
+                canvas.drawLine(px(0.42f), py(0.62f), px(0.58f), py(0.62f), strokePaint)
+                canvas.drawLine(px(0.58f), py(0.62f), px(0.58f), py(0.88f), strokePaint)
+            }
+            "Servers" -> {
+                // Crisp Globe with latitude & longitude meridians
+                val r = s * 0.35f
+                val cx = px(0.5f)
+                val cy = py(0.5f)
+                if (isActiveTab) canvas.drawCircle(cx, cy, r, fillPaint)
+                canvas.drawCircle(cx, cy, r, strokePaint)
+                rect.set(cx - r * 0.46f, cy - r, cx + r * 0.46f, cy + r)
+                canvas.drawOval(rect, strokePaint)
+                canvas.drawLine(cx - r, cy, cx + r, cy, strokePaint)
+                canvas.drawLine(cx - r * 0.85f, cy - r * 0.44f, cx + r * 0.85f, cy - r * 0.44f, strokePaint)
+                canvas.drawLine(cx - r * 0.85f, cy + r * 0.44f, cx + r * 0.85f, cy + r * 0.44f, strokePaint)
+            }
+            "SpeedTest" -> {
+                // Sleek electric lightning bolt for Speed Test
+                path.moveTo(px(0.56f), py(0.12f))
+                path.lineTo(px(0.22f), py(0.54f))
+                path.lineTo(px(0.48f), py(0.54f))
+                path.lineTo(px(0.42f), py(0.88f))
+                path.lineTo(px(0.78f), py(0.44f))
+                path.lineTo(px(0.52f), py(0.44f))
+                path.close()
+                if (isActiveTab) canvas.drawPath(path, fillPaint)
+                canvas.drawPath(path, strokePaint)
+            }
+            "InternetStatus" -> {
+                // Live Radar concentric signal arcs + glowing center beacon
+                val cx = px(0.5f)
+                val cy = py(0.56f)
+                canvas.drawCircle(cx, cy, s * 0.085f, solidPaint)
+                rect.set(cx - s * 0.21f, cy - s * 0.21f, cx + s * 0.21f, cy + s * 0.21f)
+                canvas.drawArc(rect, 210f, 120f, false, strokePaint)
+                canvas.drawArc(rect, 30f, 120f, false, strokePaint)
+                rect.set(cx - s * 0.36f, cy - s * 0.36f, cx + s * 0.36f, cy + s * 0.36f)
+                canvas.drawArc(rect, 215f, 110f, false, strokePaint)
+                canvas.drawArc(rect, 35f, 110f, false, strokePaint)
+            }
+            else -> {
+                // Usage Analytics: 3 clean rounded bar columns + baseline
+                val bw = s * 0.14f
+                val base = py(0.84f)
+                val bars = listOf(
+                    Triple(0.22f, 0.52f, 0.84f),
+                    Triple(0.43f, 0.24f, 0.84f),
+                    Triple(0.64f, 0.38f, 0.84f)
+                )
+                for ((x0, y0, y1) in bars) {
+                    rect.set(px(x0), py(y0), px(x0) + bw, py(y1))
+                    if (isActiveTab) canvas.drawRoundRect(rect, context.dpF(3f), context.dpF(3f), fillPaint)
+                    canvas.drawRoundRect(rect, context.dpF(3f), context.dpF(3f), strokePaint)
+                }
+                canvas.drawLine(px(0.14f), base, px(0.86f), base, strokePaint)
+            }
+        }
     }
 }

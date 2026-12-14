@@ -90,13 +90,16 @@ import com.seyyedvpn.client.service.VpnUiSnapshot
 import com.seyyedvpn.client.service.SeyyedVpnService
 import com.seyyedvpn.client.ui.AiBrandLogoView
 import com.seyyedvpn.client.ui.AnimatedPullUpOrbView
+import com.seyyedvpn.client.ui.AnimatedWaveBackdropView
 import com.seyyedvpn.client.ui.AppFonts
+import com.seyyedvpn.client.ui.BottomNavIconView
 import com.seyyedvpn.client.ui.CountryFlagView
 import com.seyyedvpn.client.ui.CyberGlobeView
 import com.seyyedvpn.client.core.InternetProvider
 import com.seyyedvpn.client.core.InternetProviderLookup
 import com.seyyedvpn.client.core.InternetProviderLogo
 import com.seyyedvpn.client.ui.I18n
+import com.seyyedvpn.client.ui.LiveSpeedSparklineView
 import com.seyyedvpn.client.ui.PowerRingButtonView
 import com.seyyedvpn.client.ui.ServerDockShimmerView
 import com.seyyedvpn.client.ui.SignalBarsView
@@ -166,15 +169,20 @@ class MainActivity : Activity() {
     private var introSurface: Surface? = null
     private var introSafetyRunnable: Runnable? = null
 
-    // Dark Glassmorphism & Spatial Depth Palette (Matched to Mockup)
-    private val bgCanvas get() = if (settings.isLightTheme) "#F4F5F8" else "#0B0F1C"
-    private val bgCard get() = if (settings.isLightTheme) "#FFFFFF" else "#B8161D30"
-    private val bgCardElevated get() = if (settings.isLightTheme) "#FFFFFF" else "#D41B243B"
-    private val bgInput get() = if (settings.isLightTheme) "#ECEFF6" else "#A60F1526"
-    private val borderCol get() = if (settings.isLightTheme) "#DCE0EC" else "#28FFFFFF"
-    private val txtPrimary get() = if (settings.isLightTheme) "#0F172A" else "#F8FAFC"
-    private val txtSecondary get() = if (settings.isLightTheme) "#334155" else "#CBD5E1"
-    private val txtMuted get() = if (settings.isLightTheme) "#64748B" else "#8A99B8"
+    // Reference Design System Palette (Dark Glass & Spatial Depth + Light Mode)
+    private val bgCanvas get() = if (settings.isLightTheme) "#F4F5FA" else "#090A12"
+    private val bgCard get() = if (settings.isLightTheme) "#FFFFFF" else "#11131F"
+    private val bgCardElevated get() = if (settings.isLightTheme) "#EFEAFE" else "#1D1838"
+    private val bgInput get() = if (settings.isLightTheme) "#ECEFF6" else "#141624"
+    private val borderCol get() = if (settings.isLightTheme) "#DCE0EC" else "#25283A"
+    private val txtPrimary get() = if (settings.isLightTheme) "#0F172A" else "#F6F6FF"
+    private val txtSecondary get() = if (settings.isLightTheme) "#334155" else "#AEB3CC"
+    private val txtMuted get() = if (settings.isLightTheme) "#64748B" else "#858AA4"
+    private val accentEmerald get() = if (settings.isLightTheme) "#047857" else "#4FE4BD"
+    private val accentViolet get() = if (settings.isLightTheme) "#6D28D9" else "#AE94FF"
+    private val accentIndigo get() = if (settings.isLightTheme) "#5B21B6" else "#8B5CFF"
+    private val accentAmber get() = if (settings.isLightTheme) "#B45309" else "#FBBF24"
+    private val accentRed get() = if (settings.isLightTheme) "#BE123C" else "#FB7185"
 
     // Root & Backdrop
     private lateinit var rootStack: FrameLayout
@@ -212,7 +220,7 @@ class MainActivity : Activity() {
     private lateinit var tourServersSearchRow: View
 
     // Screen 1: Home Views
-    private lateinit var homeContainer: LinearLayout
+    private lateinit var homeContainer: FrameLayout
     private lateinit var langBtn: TextView
     private lateinit var themeBtn: TextView
     private lateinit var homeAccDot: View
@@ -268,6 +276,32 @@ class MainActivity : Activity() {
     }
     private lateinit var downSpeedText: TextView
     private lateinit var upSpeedText: TextView
+    private lateinit var homeDownSparkline: LiveSpeedSparklineView
+    private lateinit var homeUpSparkline: LiveSpeedSparklineView
+    private lateinit var homeWaveBgView: AnimatedWaveBackdropView
+    private lateinit var homeAvatarText: TextView
+    private lateinit var homeShieldValueText: TextView
+    private lateinit var homeWarpValueText: TextView
+    private lateinit var bottomNavBar: LinearLayout
+    private val bottomNavIndicators = LinkedHashMap<String, View>()
+    private val bottomNavLabels = LinkedHashMap<String, TextView>()
+    private val bottomNavIcons = LinkedHashMap<String, BottomNavIconView>()
+    private val uploadSpeedRing = ArrayDeque<Long>()
+    private val downloadSpeedRing = ArrayDeque<Long>()
+
+    // Dedicated Full-Screen Live Neon Speed Test Page Views (All Servers List + Top Actions)
+    private lateinit var speedTestContainer: LinearLayout
+    private lateinit var stBestSpeedBtn: TextView
+    private lateinit var stTestAllBtn: TextView
+    private lateinit var stProgressBanner: LinearLayout
+    private lateinit var stPhaseLabel: TextView
+    private lateinit var stStopBtn: TextView
+    private lateinit var stProgressBar: ProgressBar
+    private lateinit var stServersListView: ListView
+    private lateinit var stServersAdapter: SpeedTestListAdapter
+    private var stRunning = false
+    private var stTestingServerId: String? = null
+    private var stLivePhase: String = ""
     private lateinit var bypassIrSwitchBg: FrameLayout
     private lateinit var bypassIrSwitchKnob: View
     private lateinit var dpiOffBtn: TextView
@@ -955,7 +989,7 @@ class MainActivity : Activity() {
     private fun T(key: String) = I18n.t(key, settings.language)
 
     private fun metricTypeface(): android.graphics.Typeface =
-        if (settings.language == "fa") AppFonts.bold(this) else android.graphics.Typeface.MONOSPACE
+        if (settings.language == "fa") AppFonts.bold(this) else AppFonts.spaceBold(this)
 
     private fun requestNotifPermissionIfNeeded() {
         // POST_NOTIFICATIONS removed from manifest so installer shows zero Sensitive permissions;
@@ -983,15 +1017,22 @@ class MainActivity : Activity() {
         globeView = CyberGlobeView(this).apply {
             isLightMode = settings.isLightTheme
             tunnelState = latestSnapshot.state
+            visibility = View.GONE
         }
         rootStack.addView(globeView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        mainContentStack = FrameLayout(this).apply {
+        val appShell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        mainContentStack = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
 
         homeContainer = buildHomeScreen()
         locationsContainer = buildLocationsScreen()
+        speedTestContainer = buildSpeedTestScreen()
         aiRadarContainer = buildAiRadarScreen()
         usageAnalyticsContainer = buildUsageAnalyticsScreen()
         subUsersContainer = buildSubUsersScreen()
@@ -1003,6 +1044,7 @@ class MainActivity : Activity() {
 
         mainContentStack.addView(homeContainer)
         mainContentStack.addView(locationsContainer)
+        mainContentStack.addView(speedTestContainer)
         mainContentStack.addView(aiRadarContainer)
         mainContentStack.addView(usageAnalyticsContainer)
         mainContentStack.addView(subUsersContainer)
@@ -1012,11 +1054,15 @@ class MainActivity : Activity() {
         mainContentStack.addView(internetStatusContainer)
         mainContentStack.addView(logsContainer)
 
+        bottomNavBar = buildBottomNavBar()
+        appShell.addView(mainContentStack)
+        appShell.addView(bottomNavBar)
+
         drawerOverlay = buildSideDrawerOverlay()
         tutorialOverlay = buildTutorialOverlay()
         loginOverlay = buildLoginOverlay()
 
-        rootStack.addView(mainContentStack)
+        rootStack.addView(appShell)
         rootStack.addView(drawerOverlay)
         rootStack.addView(tutorialOverlay)
         rootStack.addView(loginOverlay)
@@ -1068,197 +1114,148 @@ class MainActivity : Activity() {
         }
     }
 
-    // ==================== SCREEN 1: FULL-SCREEN CYBER HOME ====================
+    // ==================== SCREEN 1: REDESIGNED HERO HOME + BOTTOM NAV + GLASS SHEETS ====================
 
-    private fun buildHomeScreen(): LinearLayout {
+    private fun buildHomeScreen(): FrameLayout {
+        val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
+
+        val shell = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            clipChildren = false
+            clipToPadding = false
+        }
+
+        // Full-bleed edge-to-edge living animated wave backdrop behind the entire Home screen
+        homeWaveBgView = AnimatedWaveBackdropView(this).apply {
+            isLightMode = isLight
+            tunnelState = latestSnapshot.state
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        shell.addView(homeWaveBgView)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.TRANSPARENT)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setPadding(dp(18f), dp(12f), dp(18f), dp(16f))
+            clipChildren = false
+            clipToPadding = false
         }
 
-        // Top Minimalist Header (LTR layout for chrome consistency; NO Premium button)
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        // 1. Symmetric Top Bar: Dead-Center [S Logo + SEYYED], Start = Settings, End = Profile Avatar
+        val header = FrameLayout(this).apply {
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(16f), dp(12f), dp(16f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(58f))
         }
 
-        val menuBtn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            background = makeRoundedBox(bgCard, borderCol, 10f)
-            setPadding(dp(10f), 0, dp(10f), 0)
-            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f))
-            addView(View(this@MainActivity).apply {
-                background = makeRoundedBox(txtPrimary, txtPrimary, 1f)
-                layoutParams = LinearLayout.LayoutParams(dp(16f), dp(2f)).apply { bottomMargin = dp(3.5f) }
-            })
-            addView(View(this@MainActivity).apply {
-                background = makeRoundedBox("#818CF8", "#818CF8", 1f)
-                layoutParams = LinearLayout.LayoutParams(dp(11f), dp(2f)).apply { bottomMargin = dp(3.5f) }
-            })
-            addView(View(this@MainActivity).apply {
-                background = makeRoundedBox(txtPrimary, txtPrimary, 1f)
-                layoutParams = LinearLayout.LayoutParams(dp(14f), dp(2f))
-            })
-            setOnClickListener { openSideNavigationDrawer() }
+        val settingsGearBtn = TextView(this).apply {
+            text = "⚙"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(txtSecondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            background = makeRoundedBox(bgCard, borderCol, 18f)
+            layoutParams = FrameLayout.LayoutParams(dp(36f), dp(36f), Gravity.START or Gravity.CENTER_VERTICAL)
+            setOnClickListener { showSettingsDialog() }
         }
-        tourMenuBtn = menuBtn
-        header.addView(menuBtn)
+        header.addView(settingsGearBtn)
 
-        val logoImg = ImageView(this).apply {
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setImageResource(R.drawable.seyyed_logo)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            layoutParams = LinearLayout.LayoutParams(dp(28f), dp(28f)).apply {
-                marginStart = dp(9f)
-                marginEnd = dp(6f)
-            }
-        }
-        header.addView(logoImg)
-
-        val brandRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        brandRow.addView(makeLabel("SEYYED", 15f, txtPrimary, bold = true))
-        brandRow.addView(makeLabel("VPN", 15f, "#818CF8", bold = true))
-        header.addView(brandRow)
-
-        langBtn = makeChip(if (settings.language == "fa") "EN" else "FA", bgCard, borderCol, txtSecondary).apply {
-            setPadding(dp(9f), dp(6f), dp(9f), dp(6f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
-            setOnClickListener {
-                settings.language = if (settings.language == "fa") "en" else "fa"
-                com.seyyedvpn.client.model.UiDigitLocalizer.isPersianUi = (settings.language == "fa")
-                storage.saveSettings(settings)
-                CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
-                rebuildEntireScreen(animateCrossFade = true)
-            }
-        }
-        themeBtn = makeChip(if (settings.isLightTheme) "🌙" else "☀", bgCard, borderCol, "#A78BFA").apply {
-            setPadding(dp(9f), dp(6f), dp(9f), dp(6f))
-            setOnClickListener {
-                settings.isLightTheme = !settings.isLightTheme
-                storage.saveSettings(settings)
-                rebuildEntireScreen(animateCrossFade = true)
-            }
-        }
-        header.addView(langBtn)
-        header.addView(themeBtn)
-        root.addView(header)
-
-        // Dedicated Readable Account Telemetry Card Directly Below Header
-        val homeAccCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = makeRoundedBox(bgCard, borderCol, 16f)
-            setPadding(dp(13f), dp(9f), dp(13f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(9f)
-            }
-        }
-        tourAccCard = homeAccCard
-        val accTopRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(6f))
-        }
-        homeAccDot = View(this).apply {
-            background = makeCircle("#4CD08A")
-            layoutParams = LinearLayout.LayoutParams(dp(7.5f), dp(7.5f)).apply { marginEnd = dp(7f) }
-        }
-        accTopRow.addView(homeAccDot)
-
-        accountPillUserText = makeLabel("user", 13f, txtPrimary, bold = true).apply {
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        accTopRow.addView(accountPillUserText)
-
-        accountExpPillBox = LinearLayout(this).apply {
+        val centerBrand = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = makeRoundedBox("#1E4CD08A", "#554CD08A", 9f)
-            setPadding(dp(8f), dp(2.5f), dp(8f), dp(2.5f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(6f)
-                marginEnd = dp(6f)
-            }
-        }
-        accountPillExpText = makeLabel("", 10.5f, "#4CD08A", bold = true)
-        accountExpPillBox.addView(accountPillExpText)
-        accTopRow.addView(accountExpPillBox)
-
-        accTopRow.addView(makeChip("↻", bgInput, borderCol, "#A78BFA").apply {
-            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
-            setOnClickListener { uiScope.launch { syncAccountSilent(notifyUser = true) } }
-        })
-        homeAccCard.addView(accTopRow)
-
-        val accQuotaRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setPadding(0, 0, 0, dp(4f))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
         }
-        homeQuotaText = makeLabel("0.00 GB / ∞", 11f, txtSecondary, bold = true).apply {
-            typeface = metricTypeface()
-            gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
-            textAlignment = View.TEXT_ALIGNMENT_GRAVITY
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+        val logoImg = ImageView(this).apply {
+            setImageResource(R.drawable.seyyed_logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f)).apply {
                 marginEnd = dp(8f)
             }
         }
-        homeQuotaPctText = makeLabel("", 10.5f, txtMuted, bold = true).apply {
-            typeface = metricTypeface()
+        val brandTitle = makeLabel("SEYYED", 17.5f, txtPrimary, bold = true).apply {
+            typeface = AppFonts.spaceBold(this@MainActivity)
+            letterSpacing = 0.05f
         }
-        accQuotaRow.addView(homeQuotaText)
-        accQuotaRow.addView(homeQuotaPctText)
-        homeAccCard.addView(accQuotaRow)
+        centerBrand.addView(logoImg)
+        centerBrand.addView(brandTitle)
+        header.addView(centerBrand)
 
-        val meterTrack = FrameLayout(this).apply {
-            background = makeRoundedBox(bgInput, bgInput, 3f)
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5f))
+        val avatarCircle = FrameLayout(this).apply {
+            background = makeRoundedBox(if (isLight) "#EDE9FE" else "#1D1838", accentIndigo, 18f)
+            layoutParams = FrameLayout.LayoutParams(dp(36f), dp(36f), Gravity.END or Gravity.CENTER_VERTICAL)
+            setOnClickListener { showProfileBottomSheet() }
         }
-        homeQuotaFillView = View(this).apply {
-            background = makeRoundedBox("#4CD08A", "#4CD08A", 3f)
-            layoutParams = FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        homeAvatarText = TextView(this).apply {
+            text = (vault.account?.appUsername?.firstOrNull()?.uppercaseChar() ?: 'S').toString()
+            gravity = Gravity.CENTER
+            typeface = AppFonts.spaceBold(this@MainActivity)
+            setTextColor(Color.parseColor(if (isLight) "#5B21B6" else "#F6F6FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER)
         }
-        meterTrack.addView(homeQuotaFillView)
-        meterTrack.post {
-            val w = (meterTrack.width * (homeQuotaPctValue / 100f)).toInt().coerceAtLeast(dp(4f))
-            homeQuotaFillView.background = makeRoundedBox(homeQuotaColorHex, homeQuotaColorHex, 3f)
-            homeQuotaFillView.layoutParams = FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        avatarCircle.addView(homeAvatarText)
+        tourAccCard = avatarCircle
+        header.addView(avatarCircle)
+        root.addView(header)
+
+        root.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor(borderCol))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
+        })
+
+        // Keep legacy detached references safely initialized for full compatibility
+        langBtn = makeChip(if (isFa) "EN" else "FA", bgCard, borderCol, txtSecondary)
+        themeBtn = makeChip(if (isLight) "🌙" else "☀", bgCard, borderCol, "#AE94FF")
+        homeAccDot = View(this)
+        accountPillUserText = makeLabel("user", 13f, txtPrimary, bold = true)
+        accountExpPillBox = LinearLayout(this)
+        accountPillExpText = makeLabel("", 10.5f, "#4FE4BD", bold = true)
+        homeQuotaText = makeLabel("0.00 GB / ∞", 11f, txtSecondary, bold = true)
+        homeQuotaPctText = makeLabel("", 10.5f, txtMuted, bold = true)
+        homeQuotaFillView = View(this)
+        dpiOffBtn = makeChip("", bgCard, bgCard, txtSecondary)
+        dpiMciBtn = makeChip("", bgCard, bgCard, txtSecondary)
+        dpiIrancellBtn = makeChip("", bgCard, bgCard, txtSecondary)
+        dpiAutoBtn = makeChip("", bgCard, bgCard, txtSecondary)
+        warpOffBtn = makeChip("", bgCard, bgCard, txtSecondary)
+        warpSmartBtn = makeChip("", bgCard, bgCard, txtSecondary)
+        warpFullBtn = makeChip("", bgCard, bgCard, txtSecondary)
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16f), dp(10f), dp(16f), dp(12f))
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        homeAccCard.addView(meterTrack)
-        root.addView(homeAccCard)
 
         // Announcement Banner
         annBanner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = makeRoundedBox("#264F46E5", "#7C5CFC", 12f)
+            background = makeRoundedBox("#246540E7", "#7B5BF2", 14f)
             setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8f)
+                bottomMargin = dp(8f)
             }
         }
         val annCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        annTitleView = makeLabel("", 11.5f, "#A78BFA", bold = true)
+        annTitleView = makeLabel("", 11.5f, "#AE94FF", bold = true)
         annBodyView = makeLabel("", 11f, txtPrimary)
         annCol.addView(annTitleView)
         annCol.addView(annBodyView)
         annBanner.addView(annCol)
-        annBanner.addView(makeChip("✕", bgCard, borderCol, "#A78BFA").apply {
+        annBanner.addView(makeChip("✕", bgCard, borderCol, "#AE94FF").apply {
             setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
             setOnClickListener {
                 settings.dismissedAnnId = activeAnnId
@@ -1266,337 +1263,182 @@ class MainActivity : Activity() {
                 annBanner.visibility = View.GONE
             }
         })
-        root.addView(annBanner)
+        body.addView(annBanner)
 
-        // Upper-Center Distinctive Chronograph HUD Timer + Security Status (Dead-Centered!)
-        val timerBlock = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(12f), 0, dp(4f))
+        // 2. Corner Utility Row: ISP Carrier Pill (opens Radar) + Tools Drawer Button
+        val utilRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        timerBlock.addView(makeLabel(T("ConnectingTime"), 11.2f, txtMuted, bold = true).apply {
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        })
-
-        timerHudPill = FrameLayout(this).apply {
-            background = makeRoundedBox(bgCard, borderCol, 16f)
-            setPadding(dp(20f), dp(5f), dp(20f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(5f)
-                bottomMargin = dp(6f)
-            }
-        }
-        timerTextView = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits("00:00:00"), 35f, txtPrimary, bold = true).apply {
-            typeface = metricTypeface()
-            letterSpacing = if (settings.language == "fa") 0.03f else 0.06f
-            gravity = Gravity.CENTER
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-        }
-        timerHudPill.addView(timerTextView)
-        timerBlock.addView(timerHudPill)
-
-        val secRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        statusDotView = View(this).apply {
-            background = makeCircle("#64748B")
-            layoutParams = LinearLayout.LayoutParams(dp(8f), dp(8f)).apply { marginEnd = dp(6f) }
-        }
-        securitySubTextView = makeLabel(T("ReadyConn"), 12f, txtMuted, bold = true).apply {
-            gravity = Gravity.CENTER
-        }
-        secRow.addView(statusDotView)
-        secRow.addView(securitySubTextView)
-        timerBlock.addView(secRow)
-        root.addView(timerBlock)
-
-        // Leave fixed room for status, IP, and provider while the power ring fits the available height.
-        val centerArea = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        powerButtonView = PowerRingButtonView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(186f), 0, 1f)
-            setOnClickListener { onPowerButtonClicked() }
-        }
-        centerArea.addView(powerButtonView)
-
-        statusTextView = makeLabel(T("Disconnected"), 16f, txtSecondary, bold = true).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4f), 0, dp(2f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        centerArea.addView(statusTextView)
-
-        publicIpText = makeLabel("🌐 ---.---.---.---", 12f, txtMuted, bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
-            gravity = Gravity.CENTER
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setPadding(dp(10f), dp(2f), dp(10f), dp(4f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            setOnClickListener { ipMasked = !ipMasked; updateIpText() }
-        }
-        centerArea.addView(publicIpText)
-
         val providerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = if (settings.language == "fa") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            background = makeRoundedBox(bgCard, borderCol, 8f)
-            setPadding(dp(7f), dp(2f), dp(7f), dp(2f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(4f)
-            }
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setOnClickListener { navigateToScreenAnimated("InternetStatus") }
         }
         internetProviderLogo = ImageView(this).apply {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(2f), dp(2f), dp(2f), dp(2f))
-            layoutParams = LinearLayout.LayoutParams(dp(42f), dp(20f)).apply { marginEnd = dp(4f) }
+            layoutParams = LinearLayout.LayoutParams(dp(26f), dp(18f)).apply { marginEnd = dp(6f) }
         }
-        internetProviderText = makeLabel("", 11.5f, txtSecondary, bold = true).apply {
-            gravity = Gravity.CENTER
-            maxWidth = dp(270f)
+        internetProviderText = makeLabel("", 11.2f, txtSecondary, bold = true).apply {
+            maxWidth = dp(185f)
             maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
+            ellipsize = TextUtils.TruncateAt.END
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         providerRow.addView(internetProviderLogo)
         providerRow.addView(internetProviderText)
-        providerRow.setOnClickListener { navigateToScreenAnimated("InternetStatus") }
+        utilRow.addView(providerRow)
 
-        internetRadarSummaryPill = makeLabel("", 10.2f, txtMuted, bold = true).apply {
+        utilRow.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(1f), 1f)
+        })
+
+        val menuBtn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
+            background = makeRoundedBox(bgCard, borderCol, 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(34f))
+            addView(View(this@MainActivity).apply {
+                background = makeRoundedBox(txtSecondary, txtSecondary, 1f)
+                layoutParams = LinearLayout.LayoutParams(dp(15f), dp(1.8f)).apply { bottomMargin = dp(3.5f) }
+            })
+            addView(View(this@MainActivity).apply {
+                background = makeRoundedBox("#8B5CFF", "#8B5CFF", 1f)
+                layoutParams = LinearLayout.LayoutParams(dp(11f), dp(1.8f)).apply { bottomMargin = dp(3.5f) }
+            })
+            addView(View(this@MainActivity).apply {
+                background = makeRoundedBox(txtSecondary, txtSecondary, 1f)
+                layoutParams = LinearLayout.LayoutParams(dp(15f), dp(1.8f))
+            })
+            setOnClickListener { openSideNavigationDrawer() }
+        }
+        tourMenuBtn = menuBtn
+        utilRow.addView(menuBtn)
+        body.addView(utilRow)
+
+        internetRadarSummaryPill = makeLabel("", 10f, txtMuted, bold = true).apply {
             visibility = View.GONE
-            maxWidth = dp(310f)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(8f), dp(2f), dp(8f), dp(4f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(4f)
-            }
             setOnClickListener { navigateToScreenAnimated("InternetStatus") }
         }
-        updateInternetProviderUi()
-        root.addView(centerArea)
-        root.addView(providerRow)
-        root.addView(internetRadarSummaryPill)
 
-        // Symmetric Dual Download / Upload Frosted Card
-        val speedCard = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            background = makeRoundedBox(if (settings.isLightTheme) "#FFFFFF" else "#88101A2D", borderCol, 16f)
-            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(9f)
-            }
+        // 3. Hero Status + Floating Space Grotesk Timer
+        val statusBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(6f), 0, dp(2f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-
-        val dlGroup = LinearLayout(this).apply {
+        val statusRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        dlGroup.addView(makeChip("↓", "#1F22C55E", "#1F22C55E", "#22C55E").apply {
-            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) }
-        })
-        val dlCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        dlCol.addView(makeLabel("Download", 10.5f, txtMuted))
-        downSpeedText = makeLabel("0.0 KB/s", 13f, txtPrimary, bold = true)
-        dlCol.addView(downSpeedText)
-        dlGroup.addView(dlCol)
-
-        val divider = View(this).apply {
-            setBackgroundColor(Color.parseColor(borderCol))
-            layoutParams = LinearLayout.LayoutParams(dp(1f), dp(28f))
+        statusDotView = View(this).apply {
+            background = makeCircle("#858AA4")
+            layoutParams = LinearLayout.LayoutParams(dp(8f), dp(8f)).apply { marginEnd = dp(6f) }
         }
-
-        val ulGroup = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        statusTextView = makeLabel(T("Disconnected"), 14.5f, txtSecondary, bold = true).apply {
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        ulGroup.addView(makeChip("↑", "#247C5CFC", "#247C5CFC", "#A78BFA").apply {
-            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8f) }
-        })
-        val ulCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        ulCol.addView(makeLabel("Upload", 10.5f, txtMuted))
-        upSpeedText = makeLabel("0.0 KB/s", 13f, txtPrimary, bold = true)
-        ulCol.addView(upSpeedText)
-        ulGroup.addView(ulCol)
+        statusRow.addView(statusDotView)
+        statusRow.addView(statusTextView)
+        statusBlock.addView(statusRow)
 
-        speedCard.addView(dlGroup)
-        speedCard.addView(divider)
-        speedCard.addView(ulGroup)
-        root.addView(speedCard)
-
-        // Anti-DPI Smart Shield Bar on Home (Off | MCI/OOB | Irancell/fragA | Auto + Help Popup)
-        val dpiRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = makeRoundedBox(bgCard, borderCol, 13f)
-            setPadding(dp(8f), dp(4f), dp(6f), dp(4f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            }
-        }
-        tourQuickRow = dpiRow
-        val dpiInfoBtn = TextView(this).apply {
-            text = if (settings.language == "fa") "؟" else "?"
-            gravity = Gravity.CENTER
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#38BDF8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            background = makeRoundedBox("#1E38BDF8", "#6638BDF8", 11f)
-            layoutParams = LinearLayout.LayoutParams(dp(24f), dp(24f)).apply {
-                marginEnd = dp(6f)
-            }
-            setOnClickListener { showAntiDpiInfoDialog() }
-        }
-        dpiRow.addView(dpiInfoBtn)
-        val dpiSegBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val isFaNow = settings.language == "fa"
-        dpiOffBtn = makeChip(if (isFaNow) "خاموش" else "Off", bgCard, bgCard, txtSecondary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
-            setOnClickListener { setAntiDpiMode("off") }
-        }
-        dpiMciBtn = makeChip(if (isFaNow) "همراه اول" else "MCI", bgCard, bgCard, txtSecondary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply {
-                marginStart = dp(2f)
-            }
-            setOnClickListener { setAntiDpiMode("oob") }
-        }
-        dpiIrancellBtn = makeChip(if (isFaNow) "ایرانسل" else "Irancell", bgCard, bgCard, txtSecondary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f).apply {
-                marginStart = dp(2f)
-            }
-            setOnClickListener { setAntiDpiMode("fragA") }
-        }
-        dpiAutoBtn = makeChip(if (isFaNow) "خودکار" else "Auto", bgCard, bgCard, txtSecondary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            setPadding(dp(4f), dp(5f), dp(4f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f).apply {
-                marginStart = dp(2f)
-            }
-            setOnClickListener { setAntiDpiMode("auto") }
-        }
-        dpiSegBox.addView(dpiOffBtn)
-        dpiSegBox.addView(dpiMciBtn)
-        dpiSegBox.addView(dpiIrancellBtn)
-        dpiSegBox.addView(dpiAutoBtn)
-        dpiRow.addView(dpiSegBox)
-        root.addView(dpiRow)
-
-        // Cloudflare WARP Chain Bar (Off | Smart WARP | Full WARP — Matches Windows 1-to-1!)
-        val warpRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = makeRoundedBox(bgCard, borderCol, 13f)
-            setPadding(dp(11f), dp(4f), dp(6f), dp(4f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            }
-        }
-        tourWarpRow = warpRow
-        warpRow.addView(makeLabel(T("WarpTitle"), 11f, "#F59E0B", bold = true).apply {
+        timerHudPill = FrameLayout(this).apply {
+            background = null
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(8f)
+                topMargin = dp(2f)
             }
-        })
-        val warpSegBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        warpOffBtn = makeChip(T("WarpOff"), bgCard, bgCard, txtSecondary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            setPadding(dp(6f), dp(5f), dp(6f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { setWarpMode(0) }
+        timerTextView = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits("00:00:00"), 35f, txtPrimary, bold = true).apply {
+            typeface = metricTypeface()
+            letterSpacing = if (isFa) 0.02f else 0.05f
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
         }
-        warpSmartBtn = makeChip(T("WarpSmart"), bgCard, bgCard, txtSecondary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            setPadding(dp(6f), dp(5f), dp(6f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(3f)
-                marginEnd = dp(3f)
-            }
-            setOnClickListener { setWarpMode(1) }
-        }
-        warpFullBtn = makeChip(T("WarpFull"), bgCard, bgCard, txtSecondary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            setPadding(dp(6f), dp(5f), dp(6f), dp(5f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { setWarpMode(2) }
-        }
-        warpSegBox.addView(warpOffBtn)
-        warpSegBox.addView(warpSmartBtn)
-        warpSegBox.addView(warpFullBtn)
-        warpRow.addView(warpSegBox)
-        root.addView(warpRow)
+        timerHudPill.addView(timerTextView)
+        statusBlock.addView(timerHudPill)
 
-        // Bottom Animated Frosted Server Selector Dock + Aurora Shimmer + Pull-Up Grabber + Dual-Chevron Orb (Matches Windows 1-to-1!)
-        val dockShimmerView = ServerDockShimmerView(this)
+        securitySubTextView = makeLabel("", 11f, txtMuted, bold = false).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(1f)
+            }
+        }
+        statusBlock.addView(securitySubTextView)
+        body.addView(statusBlock)
+
+        // 4. Center Glowing Orb Power Canvas over the Full-Bleed Animated Wave Backdrop
+        val heroStage = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        powerButtonView = PowerRingButtonView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(276f), dp(276f), Gravity.CENTER)
+            setOnClickListener { onPowerButtonClicked() }
+        }
+        heroStage.addView(powerButtonView)
+        body.addView(heroStage)
+
+        // 5. Public IP Row (Tap copies IP; Long-press toggles privacy mask)
+        publicIpText = makeLabel("🌐 ---.---.---.---", 12.2f, txtSecondary, bold = false).apply {
+            typeface = AppFonts.spaceMedium(this@MainActivity)
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(12f), dp(3f), dp(12f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            setOnClickListener {
+                if (!publicIp.startsWith("---")) {
+                    copyTextToClipboard("Seyyed IP", publicIp)
+                    toast(if (settings.language == "fa") "آی‌پی کپی شد: $publicIp" else "IP copied: $publicIp")
+                } else {
+                    ipMasked = !ipMasked
+                    updateIpText()
+                }
+            }
+            setOnLongClickListener {
+                ipMasked = !ipMasked
+                updateIpText()
+                true
+            }
+        }
+        body.addView(publicIpText)
+
+        // 6. Active Server Card
         val serverSelector = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14f), dp(13f), dp(14f), dp(11f))
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        val serverDockFrame = object : FrameLayout(this) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val w = MeasureSpec.getSize(widthMeasureSpec)
-                serverSelector.measure(
-                    MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-                )
-                val exactH = serverSelector.measuredHeight
-                dockShimmerView.measure(
-                    MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(exactH, MeasureSpec.EXACTLY)
-                )
-                setMeasuredDimension(w, exactH)
-            }
-        }.apply {
-            background = makeRoundedBox(bgCardElevated, "#5E818CF8", 20f)
-            clipChildren = true
-            clipToPadding = true
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+            background = makeRoundedBox(
+                if (isLight) "#FFFFFF" else "#18162C",
+                if (isLight) "#DCE0EC" else "#312B54",
+                18f
             )
-            setOnClickListener { openServersSheetAnimated() }
+            setPadding(dp(13f), dp(11f), dp(13f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+            setOnClickListener { navigateToScreenAnimated("Servers") }
         }
-        tourServerSelector = serverDockFrame
-        serverDockFrame.addView(
-            dockShimmerView,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
+        tourServerSelector = serverSelector
+
         activeFlagView = CountryFlagView(this).apply {
-            isCircular = false
-            layoutParams = LinearLayout.LayoutParams(dp(46f), dp(31f)).apply { marginEnd = dp(12f) }
+            isCircular = true
+            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(11f) }
         }
         serverSelector.addView(activeFlagView)
 
@@ -1609,18 +1451,19 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        activeNameText = makeLabel(T("NoLocation"), 13.8f, txtPrimary, bold = true).apply {
+        activeNameText = makeLabel(T("NoLocation"), 14f, txtPrimary, bold = true).apply {
             gravity = Gravity.START
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
         homeAutoBestBadge = TextView(this).apply {
             text = T("SmartAutoBadge")
             typeface = AppFonts.bold(this@MainActivity)
             includeFontPadding = false
-            setTextColor(Color.parseColor("#4CD08A"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.6f)
-            background = makeRoundedBox("#2210B981", "#8810B981", 7f)
-            setPadding(dp(5.5f), dp(2f), dp(5.5f), dp(2f))
+            setTextColor(Color.parseColor("#4FE4BD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+            background = makeRoundedBox("#224FE4BD", "#664FE4BD", 7f)
+            setPadding(dp(5f), dp(1.5f), dp(5f), dp(1.5f))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(6f)
@@ -1628,17 +1471,17 @@ class MainActivity : Activity() {
             setOnClickListener { disableSmartAutoFromHomeBadge() }
         }
         homeWarpBadge = TextView(this).apply {
-            text = "☁ WARP"
-            typeface = AppFonts.bold(this@MainActivity)
+            text = "WARP"
+            typeface = AppFonts.spaceBold(this@MainActivity)
             includeFontPadding = false
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             setTextColor(Color.parseColor("#FBBF24"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.8f)
-            background = makeRoundedBox("#24F59E0B", "#88F59E0B", 7f)
-            setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+            background = makeRoundedBox("#22F59E0B", "#66F59E0B", 7f)
+            setPadding(dp(5f), dp(1.5f), dp(5f), dp(1.5f))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(6f)
+                marginStart = dp(5f)
             }
         }
         srvTitleRow.addView(activeNameText)
@@ -1650,58 +1493,1005 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(3f)
+                topMargin = dp(2f)
             }
         }
-        activeMetaText = makeLabel("🔒 VLESS", 10.6f, txtMuted, bold = true).apply {
-            typeface = android.graphics.Typeface.MONOSPACE
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        activeMetaText = makeLabel("VLESS", 10.5f, txtMuted, bold = true).apply {
+            typeface = AppFonts.spaceMedium(this@MainActivity)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }
         val dotSep = makeLabel(" • ", 10.5f, txtMuted)
-        sessionTrafficText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 MB"), 10.5f, txtMuted, bold = true).apply {
+        sessionTrafficText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 MB"), 10.5f, txtMuted, bold = false).apply {
             typeface = metricTypeface()
         }
         srvSubRow.addView(activeMetaText)
         srvSubRow.addView(dotSep)
         srvSubRow.addView(sessionTrafficText)
-
         srvInfoCol.addView(srvTitleRow)
         srvInfoCol.addView(srvSubRow)
         serverSelector.addView(srvInfoCol)
 
-        // Interactive Live Ping Capsule Button (Tap anytime to test active tunnel ping!)
         homeLivePingPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            background = makeRoundedBox("#1A818CF8", "#4D818CF8", 12f)
-            setPadding(dp(9f), dp(6f), dp(9f), dp(6f))
+            background = makeRoundedBox("#184FE4BD", "#444FE4BD", 11f)
+            setPadding(dp(8f), dp(5f), dp(8f), dp(5f))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(7f)
-                marginEnd = dp(8f)
+                marginStart = dp(6f)
+                marginEnd = dp(6f)
             }
             setOnClickListener { manualTestActivePing() }
         }
         activeSignalView = SignalBarsView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(13f), dp(10f)).apply { marginEnd = dp(5f) }
+            layoutParams = LinearLayout.LayoutParams(dp(12f), dp(10f)).apply { marginEnd = dp(4f) }
         }
-        homeLivePingText = makeLabel(T("TapTestPing"), 11f, "#A78BFA", bold = true).apply {
+        homeLivePingText = makeLabel(T("TapTestPing"), 11f, accentEmerald, bold = true).apply {
             typeface = metricTypeface()
         }
-        val pingRefreshGlyph = makeLabel(" ↻", 10.2f, txtMuted, bold = true)
         homeLivePingPill.addView(activeSignalView)
         homeLivePingPill.addView(homeLivePingText)
-        homeLivePingPill.addView(pingRefreshGlyph)
         serverSelector.addView(homeLivePingPill)
 
-        val arrowOrb = AnimatedPullUpOrbView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f))
-        }
-        serverSelector.addView(arrowOrb)
-        serverDockFrame.addView(serverSelector)
-        root.addView(serverDockFrame)
+        serverSelector.addView(makeLabel(if (isFa) "‹" else "›", 19f, txtMuted, bold = true).apply {
+            setPadding(dp(2f), 0, dp(2f), 0)
+        })
+        body.addView(serverSelector)
 
+        // 7. Dual Live Speed Sparkline Cards (Theme-Aware Emerald & Violet + Crisp Alignment)
+        val speedRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+
+        val dlCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(5f)
+            }
+        }
+        val dlTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        dlTop.addView(makeLabel(if (isFa) "↓ دانلود" else "↓ Down", 10.8f, txtMuted, bold = true).apply {
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        downSpeedText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s"), 12.4f, accentEmerald, bold = true).apply {
+            typeface = metricTypeface()
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        dlTop.addView(downSpeedText)
+        dlCard.addView(dlTop)
+        homeDownSparkline = LiveSpeedSparklineView(this, accentEmerald).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(26f)).apply {
+                topMargin = dp(5f)
+            }
+        }
+        dlCard.addView(homeDownSparkline)
+
+        val ulCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(11f), dp(9f), dp(11f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(5f)
+            }
+        }
+        val ulTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        ulTop.addView(makeLabel(if (isFa) "↑ آپلود" else "↑ Up", 10.8f, txtMuted, bold = true).apply {
+            gravity = Gravity.START
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        upSpeedText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s"), 12.4f, accentViolet, bold = true).apply {
+            typeface = metricTypeface()
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        ulTop.addView(upSpeedText)
+        ulCard.addView(ulTop)
+        homeUpSparkline = LiveSpeedSparklineView(this, accentViolet).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(26f)).apply {
+                topMargin = dp(5f)
+            }
+        }
+        ulCard.addView(homeUpSparkline)
+
+        speedRow.addView(dlCard)
+        speedRow.addView(ulCard)
+        body.addView(speedRow)
+
+        // 8. Two Bottom Shortcut Cards: Shield (سپر اتصال) + WARP (وارپ)
+        val shortcutRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        val shieldCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(5f)
+            }
+            setOnClickListener { showShieldBottomSheet() }
+        }
+        tourQuickRow = shieldCard
+        val shieldCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        shieldCol.addView(makeLabel(if (isFa) "🛡 سپر اتصال" else "🛡 Shield", 12.2f, txtPrimary, bold = true))
+        homeShieldValueText = makeLabel(if (isFa) "خاموش" else "Off", 10.8f, txtMuted, bold = false).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+            }
+        }
+        shieldCol.addView(homeShieldValueText)
+        shieldCard.addView(shieldCol)
+        shieldCard.addView(makeLabel(if (isFa) "‹" else "›", 16f, txtMuted, bold = true))
+
+        val warpCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox(bgCard, borderCol, 16f)
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(5f)
+            }
+            setOnClickListener { showWarpBottomSheet() }
+        }
+        tourWarpRow = warpCard
+        val warpCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        warpCol.addView(makeLabel(if (isFa) "☁ وارپ" else "☁ WARP", 12.2f, txtPrimary, bold = true))
+        homeWarpValueText = makeLabel(if (isFa) "خاموش" else "Off", 10.8f, txtMuted, bold = false).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+            }
+        }
+        warpCol.addView(homeWarpValueText)
+        warpCard.addView(warpCol)
+        warpCard.addView(makeLabel(if (isFa) "‹" else "›", 16f, txtMuted, bold = true))
+
+        shortcutRow.addView(shieldCard)
+        shortcutRow.addView(warpCard)
+        body.addView(shortcutRow)
+
+        updateInternetProviderUi()
+        root.addView(body)
+        shell.addView(root)
+        return shell
+    }
+
+    private fun buildBottomNavBar(): LinearLayout {
+        val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
+        bottomNavIndicators.clear()
+        bottomNavLabels.clear()
+        bottomNavIcons.clear()
+
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(if (isLight) "#FFFFFF" else "#0C0D18"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        shell.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor(borderCol))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
+        })
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62f))
+        }
+
+        val tabs = listOf(
+            Pair("Home", if (isFa) "خانه" else "Home"),
+            Pair("Servers", if (isFa) "سرورها" else "Servers"),
+            Pair("SpeedTest", if (isFa) "تست سرعت" else "Speed"),
+            Pair("InternetStatus", if (isFa) "رادار" else "Radar"),
+            Pair("Usage", if (isFa) "مصرف" else "Usage")
+        )
+
+        for ((screenKey, label) in tabs) {
+            val tab = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+                setOnClickListener { navigateToScreenAnimated(screenKey) }
+            }
+            val indicator = View(this).apply {
+                background = makeRoundedBox(accentIndigo, accentIndigo, 2f)
+                layoutParams = LinearLayout.LayoutParams(dp(26f), dp(2.5f)).apply {
+                    bottomMargin = dp(6f)
+                }
+            }
+            val iconView = BottomNavIconView(this, screenKey).apply {
+                iconColor = Color.parseColor(txtMuted)
+                layoutParams = LinearLayout.LayoutParams(dp(22f), dp(22f))
+            }
+            val labelTv = makeLabel(label, 10f, txtMuted, bold = true).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(3f)
+                }
+            }
+            tab.addView(indicator)
+            tab.addView(iconView)
+            tab.addView(labelTv)
+            bottomNavIndicators[screenKey] = indicator
+            bottomNavIcons[screenKey] = iconView
+            bottomNavLabels[screenKey] = labelTv
+            row.addView(tab)
+        }
+
+        shell.addView(row)
+        return shell
+    }
+
+    private fun updateBottomNavSelection(screen: String) {
+        if (!::bottomNavBar.isInitialized) return
+        val primaryTabs = setOf("Home", "Servers", "SpeedTest", "InternetStatus", "Usage")
+        bottomNavBar.visibility = if (screen in primaryTabs) View.VISIBLE else View.GONE
+        for ((key, indicator) in bottomNavIndicators) {
+            val active = (key == screen)
+            indicator.visibility = if (active) View.VISIBLE else View.INVISIBLE
+            indicator.background = makeRoundedBox(accentIndigo, accentIndigo, 2f)
+            bottomNavIcons[key]?.let { iv ->
+                iv.isActiveTab = active
+                iv.iconColor = Color.parseColor(if (active) accentIndigo else txtMuted)
+            }
+            bottomNavLabels[key]?.setTextColor(Color.parseColor(if (active) txtPrimary else txtMuted))
+        }
+    }
+
+    private fun showShieldBottomSheet() {
+        val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            window?.setGravity(Gravity.BOTTOM)
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(if (isLight) "#FFFFFF" else "#11131F", borderCol, 24f)
+            setPadding(dp(18f), dp(12f), dp(18f), dp(22f))
+        }
+        sheet.addView(View(this).apply {
+            background = makeRoundedBox(borderCol, borderCol, 3f)
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(4f)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12f)
+            }
+        })
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        }
+        hdr.addView(makeLabel(if (isFa) "🛡 سپر عبور هوشمند (Anti-DPI)" else "🛡 Anti-DPI Shield", 15.5f, txtPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        hdr.addView(makeChip(if (isFa) "راهنما ؟" else "Guide ?", bgInput, borderCol, "#AE94FF").apply {
+            setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+            setOnClickListener { showAntiDpiInfoDialog() }
+        })
+        sheet.addView(hdr)
+
+        val currentNorm = when (settings.oobDpiMode.trim().lowercase()) {
+            "oob", "mci", "on" -> "oob"
+            "fraga", "irancell" -> "fragA"
+            "auto" -> "auto"
+            else -> "off"
+        }
+        val options = listOf(
+            Triple("off", if (isFa) "خاموش (استاندارد)" else "Off (Standard)", if (isFa) "اتصال مستقیم و پایدار بدون تغییر بسته‌ها" else "Direct stable connection without packet changes"),
+            Triple("auto", if (isFa) "خودکار (هوشمند)" else "Auto (Smart)", if (isFa) "تشخیص خودکار اپراتور و انتخاب بهترین سپر" else "Auto-detect carrier and pick optimal shield"),
+            Triple("oob", if (isFa) "همراه اول و پیشگامان (OOB)" else "MCI & Pishgaman (OOB)", if (isFa) "تکنیک TCP OOB مخصوص فایروال همراه اول و پیشگامان" else "TCP OOB bypass for MCI & Pishgaman firewalls"),
+            Triple("fragA", if (isFa) "ایرانسل و مخابرات (fragA)" else "Irancell & TCI (fragA)", if (isFa) "فرگمنت دو مرحله‌ای مخصوص ایرانسل و مخابرات" else "Multi-stage TLS fragment for Irancell & TCI")
+        )
+        for ((modeKey, title, desc) in options) {
+            val active = (modeKey == currentNorm)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBox(
+                    if (active) bgCardElevated else bgInput,
+                    if (active) "#7B5BF2" else borderCol,
+                    15f
+                )
+                setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8f)
+                }
+                setOnClickListener {
+                    setAntiDpiMode(modeKey)
+                    dlg.dismiss()
+                }
+            }
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(makeLabel(title, 13.5f, if (active) txtPrimary else txtSecondary, bold = true))
+            col.addView(makeLabel(desc, 11f, txtMuted).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(2f)
+                }
+            })
+            row.addView(col)
+            if (active) {
+                row.addView(makeLabel("✓", 15f, "#4FE4BD", bold = true).apply {
+                    setPadding(dp(8f), 0, 0, 0)
+                })
+            }
+            sheet.addView(row)
+        }
+
+        dlg.setContentView(sheet)
+        dlg.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dlg.show()
+    }
+
+    private fun showWarpBottomSheet() {
+        val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            window?.setGravity(Gravity.BOTTOM)
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(if (isLight) "#FFFFFF" else "#11131F", borderCol, 24f)
+            setPadding(dp(18f), dp(12f), dp(18f), dp(22f))
+        }
+        sheet.addView(View(this).apply {
+            background = makeRoundedBox(borderCol, borderCol, 3f)
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(4f)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12f)
+            }
+        })
+        sheet.addView(makeLabel(if (isFa) "☁ کلودفلر وارپ (WARP)" else "☁ Cloudflare WARP", 15.5f, txtPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        })
+
+        val currentMode = settings.warpMode.coerceIn(0, 2)
+        val options = listOf(
+            Triple(0, if (isFa) "خاموش" else "Off", if (isFa) "عبور مستقیم ترافیک از آی‌پی سرور انتخابی" else "Use server IP directly without WARP chain"),
+            Triple(1, if (isFa) "هوشمند (Smart WARP)" else "Smart WARP", if (isFa) "مخصوص ChatGPT، Gemini، Claude و سرویس‌های حساس به IP" else "Routes AI & IP-sensitive services via Cloudflare WARP"),
+            Triple(2, if (isFa) "کامل (Full WARP)" else "Full WARP", if (isFa) "عبور تمام ترافیک خروجی از آی‌پی تمیز کلودفلر" else "Routes all outbound traffic through Cloudflare WARP")
+        )
+        for ((modeInt, title, desc) in options) {
+            val active = (modeInt == currentMode)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBox(
+                    if (active) bgCardElevated else bgInput,
+                    if (active) "#7B5BF2" else borderCol,
+                    15f
+                )
+                setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8f)
+                }
+                setOnClickListener {
+                    setWarpMode(modeInt)
+                    dlg.dismiss()
+                }
+            }
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(makeLabel(title, 13.5f, if (active) txtPrimary else txtSecondary, bold = true))
+            col.addView(makeLabel(desc, 11f, txtMuted).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(2f)
+                }
+            })
+            row.addView(col)
+            if (active) {
+                row.addView(makeLabel("✓", 15f, "#4FE4BD", bold = true).apply {
+                    setPadding(dp(8f), 0, 0, 0)
+                })
+            }
+            sheet.addView(row)
+        }
+
+        dlg.setContentView(sheet)
+        dlg.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dlg.show()
+    }
+
+    private fun showProfileBottomSheet() {
+        val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
+        val acc = vault.account
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            window?.setGravity(Gravity.BOTTOM)
+        }
+        val scroll = ScrollView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(if (isLight) "#FFFFFF" else "#11131F", borderCol, 24f)
+            setPadding(dp(18f), dp(12f), dp(18f), dp(22f))
+        }
+        sheet.addView(View(this).apply {
+            background = makeRoundedBox(borderCol, borderCol, 3f)
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(4f)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12f)
+            }
+        })
+
+        val accCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCardElevated, "#4A3F7A", 18f)
+            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        }
+        val accTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        val uname = acc?.appUsername?.ifBlank { acc.pgUsername } ?: "—"
+        accTop.addView(makeLabel(uname, 15.5f, txtPrimary, bold = true).apply {
+            typeface = AppFonts.spaceBold(this@MainActivity)
+            gravity = if (isFa) (Gravity.RIGHT or Gravity.CENTER_VERTICAL) else (Gravity.LEFT or Gravity.CENTER_VERTICAL)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(12f)
+            }
+        })
+        val daysStr = if (acc == null || acc.expireUnix <= 0L) {
+            T("UnlimitedLong")
+        } else {
+            val diff = (acc.expireUnix * 1000L) - System.currentTimeMillis()
+            if (diff <= 0L) T("ExpiredLong")
+            else "${com.seyyedvpn.client.model.UiDigitLocalizer.digits((((diff / (1000L * 3600L * 24L)) + 1L).toInt()).toString())} ${T("DaysLeftLong")}"
+        }
+        accTop.addView(makeChip(daysStr, if (isLight) "#18047857" else "#1F4FE4BD", if (isLight) "#55047857" else "#554FE4BD", accentEmerald).apply {
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(8f)
+            }
+        })
+        accTop.addView(makeChip("↻", bgInput, borderCol, accentViolet).apply {
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+            setOnClickListener {
+                dlg.dismiss()
+                uiScope.launch { syncAccountSilent(notifyUser = true) }
+            }
+        })
+        accCard.addView(accTop)
+
+        val quotaLine = if (acc == null) "0.00 GB / ∞"
+        else if (acc.totalBytes > 0L) "\u200E${SubscriptionItem.formatBytes(acc.usedBytes)} / ${SubscriptionItem.formatBytes(acc.totalBytes)}\u200E"
+        else "\u200E${SubscriptionItem.formatBytes(acc.usedBytes)}\u200E / ${if (isFa) "نامحدود" else "Unlimited"}"
+        val pct = if (acc != null && acc.totalBytes > 0L) ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 15
+        accCard.addView(makeLabel(quotaLine, 12f, txtSecondary, bold = true).apply {
+            typeface = metricTypeface()
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6f)
+            }
+        })
+        val barTrack = FrameLayout(this).apply {
+            background = makeRoundedBox(bgInput, bgInput, 4f)
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6f))
+        }
+        val barColor = if (pct >= 90) accentRed else if (pct >= 75) accentAmber else accentEmerald
+        val barFill = View(this).apply {
+            background = makeRoundedBox(barColor, barColor, 4f)
+            layoutParams = FrameLayout.LayoutParams(dp(12f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        }
+        barTrack.addView(barFill)
+        barTrack.post {
+            val w = (barTrack.width * (pct / 100f)).toInt().coerceAtLeast(dp(6f))
+            barFill.layoutParams = FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        }
+        accCard.addView(barTrack)
+        sheet.addView(accCard)
+
+        fun addActionRow(title: String, accentHex: String = txtPrimary, onClick: () -> Unit) {
+            sheet.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBox(bgInput, borderCol, 13f)
+                setPadding(dp(13f), dp(11f), dp(13f), dp(11f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7f)
+                }
+                addView(makeLabel(title, 13f, accentHex, bold = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                addView(makeLabel(if (isFa) "‹" else "›", 16f, txtMuted, bold = true))
+                setOnClickListener {
+                    dlg.dismiss()
+                    onClick()
+                }
+            })
+        }
+
+        if (acc?.isSubUser != true) {
+            addActionRow(if (isFa) "📋 کپی لینک اشتراک (Subscription)" else "📋 Copy Subscription Link", accentEmerald) {
+                val existing = vault.account?.subUrl.orEmpty().trim()
+                if (existing.isNotEmpty()) {
+                    copyTextToClipboard("Seyyed Sub", existing)
+                    toast(if (isFa) "لینک اشتراک کپی شد ✓" else "Subscription link copied ✓")
+                } else {
+                    uiScope.launch {
+                        syncAccountSilent(notifyUser = false)
+                        val fresh = vault.account?.subUrl.orEmpty().trim()
+                        if (fresh.isNotEmpty()) {
+                            copyTextToClipboard("Seyyed Sub", fresh)
+                            toast(if (isFa) "لینک اشتراک کپی شد ✓" else "Subscription link copied ✓")
+                        } else {
+                            toast(if (isFa) "لینک اشتراک برای این حساب ثبت نشده است" else "No subscription URL available")
+                        }
+                    }
+                }
+            }
+            addActionRow(if (isFa) "👥 مدیریت کاربران زیرمجموعه" else "👥 Sub-Users & Sharing") {
+                navigateToScreenAnimated("SubUsers")
+            }
+        }
+        addActionRow(if (isFa) "🔐 تغییر نام کاربری و رمز عبور" else "🔐 Change Username & Password") {
+            showChangeCredentialsDialog()
+        }
+        addActionRow(if (isFa) "⚡ تست سرعت و پینگ (ارسال و دریافت)" else "⚡ Speed & Ping Test", accentViolet) {
+            navigateToScreenAnimated("SpeedTest")
+        }
+        addActionRow(if (isFa) "🤖 رادار هوش مصنوعی (AI Radar)" else "🤖 AI Compatibility Radar") {
+            navigateToScreenAnimated("AiRadar")
+        }
+        addActionRow(if (isFa) "📡 اشتراک اینترنت روی شبکه (LAN)" else "📡 LAN / Console VPN Share") {
+            navigateToScreenAnimated("LanShare")
+        }
+        addActionRow(if (isFa) "📱 برنامه‌های عبوری (TUN Apps)" else "📱 Bypassed Apps") {
+            navigateToScreenAnimated("TunApps")
+        }
+        addActionRow(if (isFa) "📜 لاگ‌های زنده هسته" else "📜 Live Core Logs") {
+            navigateToScreenAnimated("Logs")
+        }
+
+        val prefRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(2f)
+                bottomMargin = dp(8f)
+            }
+        }
+        prefRow.addView(makeChip(if (isFa) "🌐 زبان: فارسی (EN)" else "🌐 Lang: English (FA)", bgInput, borderCol, txtSecondary).apply {
+            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5f) }
+            setOnClickListener {
+                dlg.dismiss()
+                settings.language = if (settings.language == "fa") "en" else "fa"
+                com.seyyedvpn.client.model.UiDigitLocalizer.isPersianUi = (settings.language == "fa")
+                storage.saveSettings(settings)
+                CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
+                rebuildEntireScreen(animateCrossFade = true)
+            }
+        })
+        prefRow.addView(makeChip(if (isLight) "🌙 تم تیره" else "☀ تم روشن", bgInput, borderCol, "#AE94FF").apply {
+            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(5f) }
+            setOnClickListener {
+                dlg.dismiss()
+                settings.isLightTheme = !settings.isLightTheme
+                storage.saveSettings(settings)
+                rebuildEntireScreen(animateCrossFade = true)
+            }
+        })
+        sheet.addView(prefRow)
+
+        addActionRow(if (isFa) "🚪 خروج از حساب کاربری" else "🚪 Sign Out", accentRed) {
+            performLogout()
+        }
+
+        scroll.addView(sheet)
+        dlg.setContentView(scroll)
+        dlg.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dlg.show()
+    }
+
+    // ==================== DEDICATED FULL-LIST LIVE NEON SPEED TEST SCREEN ====================
+
+    private fun buildSpeedTestScreen(): LinearLayout {
+        val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(bgCanvas))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        // Top Bar
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        hdr.addView(makeLabel(if (isFa) "⚡ تست سرعت سرورها" else "⚡ Server Speed Test", 17f, txtPrimary, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        stStopBtn = makeChip(if (isFa) "■ توقف" else "■ Stop", if (isLight) "#18BE123C" else "#26FB7185", accentRed, accentRed).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+            visibility = View.GONE
+            setOnClickListener { speedTestJob?.cancel() }
+        }
+        hdr.addView(stStopBtn)
+        root.addView(hdr)
+
+        root.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor(borderCol))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
+        })
+
+        // Two Primary Top Action Buttons: Connect Best Speed | Test All Servers
+        val topBtnsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(16f), dp(12f), dp(16f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        stBestSpeedBtn = TextView(this).apply {
+            text = if (isFa) "🚀 اتصال بهترین سرعت" else "🚀 Best Speed"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.6f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(13f)
+            setPadding(dp(8f), dp(11f), dp(8f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6f)
+            }
+            setOnClickListener {
+                if (stRunning) speedTestJob?.cancel()
+                else runSpeedTestQueue(allProfiles.toList(), autoConnectFastest = true)
+            }
+        }
+        stTestAllBtn = TextView(this).apply {
+            text = if (isFa) "⚡ تست سرعت کلی" else "⚡ Test All Speed"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.6f)
+            gravity = Gravity.CENTER
+            background = makeEmeraldGradient(13f)
+            setPadding(dp(8f), dp(11f), dp(8f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                if (stRunning) speedTestJob?.cancel()
+                else runSpeedTestQueue(allProfiles.toList(), autoConnectFastest = false)
+            }
+        }
+        topBtnsRow.addView(stBestSpeedBtn)
+        topBtnsRow.addView(stTestAllBtn)
+        root.addView(topBtnsRow)
+
+        // Live Animated Progress Banner (shown while testing)
+        stProgressBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBox(bgCardElevated, accentIndigo, 14f)
+            setPadding(dp(12f), dp(9f), dp(12f), dp(9f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16f), 0, dp(16f), dp(8f))
+            }
+        }
+        stPhaseLabel = makeLabel("", 11.2f, txtPrimary, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        stProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5f)).apply {
+                topMargin = dp(6f)
+            }
+        }
+        stProgressBanner.addView(stPhaseLabel)
+        stProgressBanner.addView(stProgressBar)
+        root.addView(stProgressBanner)
+
+        // Full Server Speed List (All servers with circular flag, Ping, Download, Upload, and per-row Test button)
+        stServersAdapter = SpeedTestListAdapter()
+        stServersListView = ListView(this).apply {
+            divider = null
+            dividerHeight = dp(9f)
+            setPadding(dp(16f), dp(4f), dp(16f), dp(16f))
+            clipToPadding = false
+            adapter = stServersAdapter
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        root.addView(stServersListView)
         return root
+    }
+
+    private fun syncSpeedTestScreenTarget() {
+        if (::stServersAdapter.isInitialized) {
+            stServersAdapter.notifyDataSetChanged()
+        }
+    }
+
+    private fun runSpeedTestQueue(targetsRaw: List<ServerProfile>, autoConnectFastest: Boolean) {
+        val isFa = settings.language == "fa"
+        if (targetsRaw.isEmpty()) {
+            toast(if (isFa) "هیچ سروری موجود نیست" else "No servers available")
+            return
+        }
+        speedTestJob?.cancel()
+        stRunning = true
+        stStopBtn.visibility = View.VISIBLE
+        stProgressBanner.visibility = View.VISIBLE
+        stProgressBar.progress = 5
+        stPhaseLabel.text = if (isFa) "در حال آماده‌سازی تست سرعت..." else "Preparing speed test..."
+
+        speedTestJob = uiScope.launch {
+            try {
+                ensureFreshParsedProfiles()
+                val queue = targetsRaw.mapNotNull { raw ->
+                    allProfiles.firstOrNull { it.id == raw.id } ?: raw
+                }
+                val total = queue.size
+                for ((idx, srv) in queue.withIndex()) {
+                    if (total > 1 && srv.latencyMs == 0) continue
+                    stTestingServerId = srv.id
+                    stLivePhase = "ping"
+                    srv.isSpeedTesting = true
+                    if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
+                    val stepPrefix = if (total > 1) "${com.seyyedvpn.client.model.UiDigitLocalizer.digits("[${idx + 1}/$total]")} " else ""
+                    stPhaseLabel.text = "$stepPrefix${srv.name} • ${if (isFa) "در حال پینگ..." else "Ping..."}"
+
+                    try {
+                        val reuseActive = (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == srv.id)
+                        NetworkTester.runSpeedTest(srv, settings, reuseActive) { phase, dl, ul ->
+                            stLivePhase = phase
+                            val phaseStr = when (phase) {
+                                "ping" -> if (isFa) "پینگ..." else "Ping..."
+                                "down" -> if (isFa) "دانلود ↓ ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", dl))}" else "Down ↓ ${String.format(Locale.US, "%.1f MB/s", dl)}"
+                                "up" -> if (isFa) "آپلود ↑ ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", ul))}" else "Up ↑ ${String.format(Locale.US, "%.1f MB/s", ul)}"
+                                else -> if (isFa) "تکمیل شد ✓" else "Done ✓"
+                            }
+                            stPhaseLabel.text = "$stepPrefix${srv.name} • $phaseStr"
+                            val basePct = ((idx.toFloat() / total.toFloat()) * 100f).toInt()
+                            val subPct = when (phase) {
+                                "ping" -> 15
+                                "down" -> 50
+                                "up" -> 85
+                                else -> 100
+                            }
+                            stProgressBar.progress = (basePct + (subPct / total)).coerceIn(5, 99)
+                            if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
+                        }
+                    } finally {
+                        srv.isSpeedTesting = false
+                        if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
+                    }
+                }
+
+                if (total > 1) {
+                    allProfiles.sortWith(
+                        compareByDescending<ServerProfile> { it.downMBps }
+                            .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+                    )
+                    refreshVisibleServers()
+                }
+                stProgressBar.progress = 100
+                stPhaseLabel.text = if (isFa) "✓ تست سرعت کامل شد" else "✓ Speed test complete"
+                if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
+
+                if (autoConnectFastest) {
+                    val fastest = allProfiles
+                        .filter { it.downMBps > 0.0 || it.latencyMs > 0 }
+                        .maxWithOrNull(compareBy<ServerProfile> { it.downMBps }.thenByDescending { if (it.latencyMs > 0) -it.latencyMs else Int.MIN_VALUE })
+                    if (fastest != null) {
+                        selectedProfile = fastest
+                        settings.selectedServerId = fastest.id
+                        storage.saveSettings(settings)
+                        updateActiveHeroCard()
+                        toast(
+                            if (isFa) "🚀 اتصال به پرسرعت‌ترین سرور: ${fastest.name}"
+                            else "🚀 Connecting fastest: ${fastest.name}"
+                        )
+                        navigateToScreenAnimated("Home")
+                        if (latestSnapshot.state == TunnelState.CONNECTED || latestSnapshot.state == TunnelState.CONNECTING) {
+                            launchVpnService(fastest.id)
+                        } else {
+                            onPowerButtonClicked()
+                        }
+                    } else {
+                        toast(if (isFa) "سرور سالمی برای اتصال پیدا نشد" else "No responsive server found")
+                    }
+                }
+            } catch (_: CancellationException) {
+                stPhaseLabel.text = if (isFa) "تست سرعت متوقف شد" else "Speed test stopped"
+            } finally {
+                allProfiles.forEach { it.isSpeedTesting = false }
+                stRunning = false
+                stTestingServerId = null
+                stLivePhase = ""
+                stStopBtn.visibility = View.GONE
+                if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
+                if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+                delay(1200L)
+                if (!stRunning) stProgressBanner.visibility = View.GONE
+            }
+        }
+    }
+
+    private inner class SpeedTestListAdapter : BaseAdapter() {
+        override fun getCount(): Int = allProfiles.size
+        override fun getItem(position: Int): ServerProfile = allProfiles[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val p = getItem(position)
+            val isFa = settings.language == "fa"
+            val isLight = settings.isLightTheme
+            val isTestingNow = (stTestingServerId == p.id || p.isSpeedTesting)
+
+            val card = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+                background = makeRoundedBox(
+                    if (isTestingNow) bgCardElevated else bgCard,
+                    if (isTestingNow) accentIndigo else borderCol,
+                    16f
+                )
+                setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            }
+
+            // Circular Country Flag
+            card.addView(CountryFlagView(this@MainActivity).apply {
+                countryCode = p.countryCode
+                isCircular = true
+                layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f)).apply { marginEnd = dp(11f) }
+            })
+
+            // Center Column: Server Name + 3 Crisp Neon Animated Metrics (Ping | Download | Upload)
+            val col = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8f)
+                }
+            }
+            col.addView(makeLabel(p.name, 13.8f, txtPrimary, bold = true).apply {
+                gravity = Gravity.START
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+
+            val metricsRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(5f)
+                }
+            }
+
+            fun addNeonChip(txt: String, fgHex: String, bgHex: String, pulse: Boolean) {
+                val chip = makeLabel(txt, 10.6f, fgHex, bold = true).apply {
+                    typeface = metricTypeface()
+                    background = makeRoundedBox(bgHex, fgHex, 8f)
+                    setPadding(dp(6.5f), dp(2.5f), dp(6.5f), dp(2.5f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(5f)
+                    }
+                }
+                if (pulse) {
+                    ObjectAnimator.ofFloat(chip, "alpha", 1f, 0.42f, 1f).apply {
+                        duration = 700L
+                        repeatCount = ValueAnimator.INFINITE
+                        start()
+                    }
+                }
+                metricsRow.addView(chip)
+            }
+
+            val pingStr = when {
+                isTestingNow && stLivePhase == "ping" -> "⚡ ..."
+                p.latencyMs > 0 -> "⚡ ${com.seyyedvpn.client.model.UiDigitLocalizer.digits("${p.latencyMs}ms")}"
+                p.latencyMs == 0 -> "Timeout"
+                else -> "⚡ —"
+            }
+            val pingFg = when {
+                p.latencyMs in 1..179 -> accentEmerald
+                p.latencyMs in 180..349 -> accentAmber
+                p.latencyMs == 0 || p.latencyMs >= 350 -> accentRed
+                else -> txtMuted
+            }
+            val pingBg = if (isLight) "#14047857" else "#1E4FE4BD"
+            addNeonChip(pingStr, pingFg, if (p.latencyMs <= 0) bgInput else pingBg, isTestingNow && stLivePhase == "ping")
+
+            val dlStr = if (p.downMBps > 0.0 || (isTestingNow && stLivePhase == "down")) {
+                "↓ ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f", p.downMBps))}"
+            } else "↓ —"
+            addNeonChip(dlStr, if (p.downMBps > 0.0 || isTestingNow) accentEmerald else txtMuted, if (isLight) "#14047857" else "#1A4FE4BD", isTestingNow && stLivePhase == "down")
+
+            val ulStr = if (p.upMBps > 0.0 || (isTestingNow && stLivePhase == "up")) {
+                "↑ ${com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f", p.upMBps))}"
+            } else "↑ —"
+            addNeonChip(ulStr, if (p.upMBps > 0.0 || isTestingNow) accentViolet else txtMuted, if (isLight) "#146D28D9" else "#1E8B5CFF", isTestingNow && stLivePhase == "up")
+
+            col.addView(metricsRow)
+            card.addView(col)
+
+            // Right Side: Dedicated Per-Server Single Speed Test Button
+            val rowBtn = TextView(this@MainActivity).apply {
+                text = if (isTestingNow) "■" else (if (isFa) "▶ تست" else "▶ Test")
+                typeface = AppFonts.bold(this@MainActivity)
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                gravity = Gravity.CENTER
+                background = if (isTestingNow) makeRoundedBox(accentRed, accentRed, 11f) else makeAccentGradient(11f)
+                setPadding(dp(11f), dp(8f), dp(11f), dp(8f))
+                setOnClickListener {
+                    if (isTestingNow) {
+                        speedTestJob?.cancel()
+                    } else {
+                        runSpeedTestQueue(listOf(p), autoConnectFastest = false)
+                    }
+                }
+            }
+            card.addView(rowBtn)
+
+            return card
+        }
     }
 
     // ==================== SCREEN 2: FULL-SCREEN SERVER LIST + CONNECTED HERO CARD ====================
@@ -1994,26 +2784,15 @@ class MainActivity : Activity() {
             text = T("BestPingBtn")
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
             gravity = Gravity.CENTER
             background = makeEmeraldGradient(13f)
-            setPadding(dp(8f), dp(9f), dp(8f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6f) }
+            setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { connectBestByPing() }
         }
-        bestSpeedBtn = TextView(this).apply {
-            text = T("BestSpeedBtn")
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.2f)
-            gravity = Gravity.CENTER
-            background = makeAccentGradient(13f)
-            setPadding(dp(8f), dp(9f), dp(8f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { connectBestBySpeed() }
-        }
+        bestSpeedBtn = TextView(this).apply { visibility = View.GONE }
         actionBar.addView(bestPingBtn)
-        actionBar.addView(bestSpeedBtn)
         root.addView(actionBar)
 
         // Live Inline Speed Test Progress Banner
@@ -2070,26 +2849,22 @@ class MainActivity : Activity() {
             setOnClickListener { pingAllAndSort() }
         }
         speedAllBtn = makeChip(T("SpeedShort"), bgCardElevated, "#666D4AFF", txtPrimary).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
-            setPadding(dp(8.5f), dp(9f), dp(8.5f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4f) }
-            setOnClickListener { showSpeedTestDialog() }
+            visibility = View.GONE
         }
         val aiRadarToolbarBtn = makeChip(
             T("AiRadarShort"),
             bgCardElevated,
-            "#6610A37F",
-            if (settings.isLightTheme) "#059669" else "#34D399"
+            if (settings.isLightTheme) "#55047857" else "#6610A37F",
+            accentEmerald
         ).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
-            setPadding(dp(8.5f), dp(9f), dp(8.5f), dp(9f))
+            setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
             setOnClickListener {
                 openAiRadarForProfile(selectedProfile ?: allProfiles.firstOrNull(), autoStart = false, returnScreen = "Servers")
             }
         }
         searchRow.addView(searchBox)
         searchRow.addView(pingAllBtn)
-        searchRow.addView(speedAllBtn)
         searchRow.addView(aiRadarToolbarBtn)
         root.addView(searchRow)
 
@@ -3514,6 +4289,9 @@ class MainActivity : Activity() {
             storage.saveSettings(settings)
         }
         accountPillUserText.text = acc.appUsername.ifBlank { acc.pgUsername }
+        if (::homeAvatarText.isInitialized) {
+            homeAvatarText.text = (acc.appUsername.ifBlank { acc.pgUsername }.firstOrNull()?.uppercaseChar() ?: 'S').toString()
+        }
 
         if (acc.totalBytes > 0L) {
             val pct = ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100)
@@ -4947,52 +5725,77 @@ class MainActivity : Activity() {
     private fun applySnapshotToHero(snap: VpnUiSnapshot) {
         if (!::powerButtonView.isInitialized) return
         val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
         powerButtonView.tunnelState = snap.state
         globeView.tunnelState = snap.state
 
+        if (::homeWaveBgView.isInitialized) {
+            homeWaveBgView.isLightMode = isLight
+            homeWaveBgView.tunnelState = snap.state
+        }
+
+        if (snap.state == TunnelState.CONNECTED) {
+            if (downloadSpeedRing.size >= 32) downloadSpeedRing.removeFirst()
+            downloadSpeedRing.addLast(snap.downBps.coerceAtLeast(0L))
+            if (uploadSpeedRing.size >= 32) uploadSpeedRing.removeFirst()
+            uploadSpeedRing.addLast(snap.upBps.coerceAtLeast(0L))
+            if (::homeDownSparkline.isInitialized) {
+                homeDownSparkline.setHistory(if (snap.sparkline.isNotEmpty()) snap.sparkline else downloadSpeedRing.toList())
+            }
+            if (::homeUpSparkline.isInitialized) {
+                homeUpSparkline.setHistory(uploadSpeedRing.toList())
+            }
+        } else {
+            if (downloadSpeedRing.isNotEmpty()) downloadSpeedRing.clear()
+            if (uploadSpeedRing.isNotEmpty()) uploadSpeedRing.clear()
+            if (::homeDownSparkline.isInitialized) homeDownSparkline.setHistory(emptyList())
+            if (::homeUpSparkline.isInitialized) homeUpSparkline.setHistory(emptyList())
+        }
+
         when (snap.state) {
             TunnelState.CONNECTING -> {
-                // YELLOW / AMBER STATE: Connecting / Switching
-                statusDotView.background = makeCircle("#FBBF24")
-                timerHudPill.background = makeRoundedBox(bgCard, "#88F59E0B", 16f)
-                securitySubTextView.text = if (isFa) "⏳ در حال برقراری اتصال ایمن..." else "⏳ Establishing encrypted tunnel..."
-                securitySubTextView.setTextColor(Color.parseColor("#FBBF24"))
-                statusTextView.text = snap.connectingHint.ifBlank { T("Connecting") }
-                statusTextView.setTextColor(Color.parseColor("#FBBF24"))
+                statusDotView.background = makeCircle(accentAmber)
+                timerHudPill.background = null
+                statusTextView.text = if (isFa) "در حال اتصال..." else "Connecting..."
+                statusTextView.setTextColor(Color.parseColor(accentAmber))
+                val hint = snap.connectingHint.trim()
+                securitySubTextView.text = hint
+                securitySubTextView.setTextColor(Color.parseColor(txtSecondary))
+                securitySubTextView.visibility = if (hint.isNotEmpty()) View.VISIBLE else View.GONE
                 timerTextView.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("00:00:00")
             }
             TunnelState.CONNECTED -> {
-                // GREEN STATE: Verified Connected & Healthy
-                statusDotView.background = makeCircle("#22C55E")
-                timerHudPill.background = makeRoundedBox(bgCard, "#7722C55E", 16f)
-                securitySubTextView.text = T("SecuredConn")
-                securitySubTextView.setTextColor(Color.parseColor("#4CD08A"))
-                statusTextView.text = T("Connected")
-                statusTextView.setTextColor(Color.parseColor("#4CD08A"))
+                statusDotView.background = makeCircle(accentEmerald)
+                timerHudPill.background = null
+                statusTextView.text = if (isFa) "متصل شدید ✓" else "Connected ✓"
+                statusTextView.setTextColor(Color.parseColor(accentEmerald))
+                securitySubTextView.text = if (isFa) "اتصال امن برقرار است" else "Encrypted tunnel active"
+                securitySubTextView.setTextColor(Color.parseColor(accentEmerald))
+                securitySubTextView.visibility = View.VISIBLE
                 downSpeedText.text = "\u200E${SubscriptionItem.formatBytes(snap.downBps)}/s\u200E"
                 upSpeedText.text = "\u200E${SubscriptionItem.formatBytes(snap.upBps)}/s\u200E"
                 sessionTrafficText.text = "\u200E${SubscriptionItem.formatBytes(snap.sessionBytes)}\u200E"
             }
             TunnelState.ERROR -> {
-                // RED STATE: Connection Failed or Dropped Mid-Session!
-                statusDotView.background = makeCircle("#EF4444")
-                timerHudPill.background = makeRoundedBox(bgCard, "#88EF4444", 16f)
-                securitySubTextView.text = if (isFa) "⚠ ارتباط قطع شد یا سرور پاسخ نداد" else "⚠ Connection dropped or server unreachable"
-                securitySubTextView.setTextColor(Color.parseColor("#FB7185"))
-                statusTextView.text = snap.lastError.ifBlank {
-                    if (isFa) "✕ ارتباط سرور قطع شد!" else "✕ Connection Dropped!"
+                statusDotView.background = makeCircle(accentRed)
+                timerHudPill.background = null
+                statusTextView.text = if (isFa) "خطای اتصال" else "Connection Error"
+                statusTextView.setTextColor(Color.parseColor(accentRed))
+                val err = snap.lastError.ifBlank {
+                    if (isFa) "ارتباط قطع شد یا سرور پاسخ نداد" else "Connection dropped or unreachable"
                 }
-                statusTextView.setTextColor(Color.parseColor("#EF4444"))
+                securitySubTextView.text = err
+                securitySubTextView.setTextColor(Color.parseColor(accentRed))
+                securitySubTextView.visibility = View.VISIBLE
                 downSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
                 upSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
             }
             TunnelState.DISCONNECTED -> {
-                statusDotView.background = makeCircle("#64748B")
-                timerHudPill.background = makeRoundedBox(bgCard, borderCol, 16f)
-                securitySubTextView.text = T("ReadyConn")
-                securitySubTextView.setTextColor(Color.parseColor(txtMuted))
+                statusDotView.background = makeCircle(txtMuted)
+                timerHudPill.background = null
                 statusTextView.text = T("Disconnected")
                 statusTextView.setTextColor(Color.parseColor(txtSecondary))
+                securitySubTextView.visibility = View.GONE
                 timerTextView.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("00:00:00")
                 downSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
                 upSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
@@ -5030,36 +5833,37 @@ class MainActivity : Activity() {
         latencyMs: Int
     ) {
         signal.latencyMs = latencyMs
+        val isLight = settings.isLightTheme
         when {
             latencyMs == -2 -> {
                 label.text = "..."
-                label.setTextColor(Color.parseColor("#A78BFA"))
-                pill.background = makeRoundedBox("#1F818CF8", "#66818CF8", 12f)
+                label.setTextColor(Color.parseColor(accentViolet))
+                pill.background = makeRoundedBox(if (isLight) "#186D28D9" else "#1F8B5CFF", if (isLight) "#556D28D9" else "#668B5CFF", 12f)
             }
             latencyMs < 0 -> {
                 label.text = T("TapTestPing")
-                label.setTextColor(Color.parseColor("#A78BFA"))
-                pill.background = makeRoundedBox("#18818CF8", "#44818CF8", 12f)
+                label.setTextColor(Color.parseColor(accentViolet))
+                pill.background = makeRoundedBox(if (isLight) "#146D28D9" else "#188B5CFF", if (isLight) "#446D28D9" else "#448B5CFF", 12f)
             }
             latencyMs == 0 -> {
                 label.text = "Timeout"
-                label.setTextColor(Color.parseColor("#FB7185"))
-                pill.background = makeRoundedBox("#1FFB7185", "#55FB7185", 12f)
+                label.setTextColor(Color.parseColor(accentRed))
+                pill.background = makeRoundedBox(if (isLight) "#18BE123C" else "#1FFB7185", if (isLight) "#55BE123C" else "#55FB7185", 12f)
             }
             latencyMs < 180 -> {
                 label.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$latencyMs ms")
-                label.setTextColor(Color.parseColor("#4CD08A"))
-                pill.background = makeRoundedBox("#1A4CD08A", "#554CD08A", 12f)
+                label.setTextColor(Color.parseColor(accentEmerald))
+                pill.background = makeRoundedBox(if (isLight) "#18047857" else "#1A4FE4BD", if (isLight) "#55047857" else "#554FE4BD", 12f)
             }
             latencyMs < 350 -> {
                 label.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$latencyMs ms")
-                label.setTextColor(Color.parseColor("#FBBF24"))
-                pill.background = makeRoundedBox("#1AFBBF24", "#55FBBF24", 12f)
+                label.setTextColor(Color.parseColor(accentAmber))
+                pill.background = makeRoundedBox(if (isLight) "#18B45309" else "#1AFBBF24", if (isLight) "#55B45309" else "#55FBBF24", 12f)
             }
             else -> {
                 label.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$latencyMs ms")
-                label.setTextColor(Color.parseColor("#FB7185"))
-                pill.background = makeRoundedBox("#1AFB7185", "#55FB7185", 12f)
+                label.setTextColor(Color.parseColor(accentRed))
+                pill.background = makeRoundedBox(if (isLight) "#18BE123C" else "#1AFB7185", if (isLight) "#55BE123C" else "#55FB7185", 12f)
             }
         }
     }
@@ -5099,6 +5903,17 @@ class MainActivity : Activity() {
 
         dpiAutoBtn.background = if (norm == "auto") makeAccentGradient(9f) else idleBg
         dpiAutoBtn.setTextColor(if (norm == "auto") Color.WHITE else Color.parseColor(txtSecondary))
+
+        if (::homeShieldValueText.isInitialized) {
+            val isFa = settings.language == "fa"
+            homeShieldValueText.text = when (norm) {
+                "oob" -> if (isFa) "همراه اول (OOB)" else "MCI (OOB)"
+                "fragA" -> if (isFa) "ایرانسل (fragA)" else "Irancell (fragA)"
+                "auto" -> if (isFa) "خودکار (هوشمند)" else "Auto (Smart)"
+                else -> if (isFa) "خاموش" else "Off"
+            }
+            homeShieldValueText.setTextColor(Color.parseColor(if (norm == "off") txtMuted else accentEmerald))
+        }
     }
 
     private fun setAntiDpiMode(nextMode: String) {
@@ -5199,6 +6014,15 @@ class MainActivity : Activity() {
                 homeWarpBadge.visibility = View.VISIBLE
                 homeWarpBadge.text = if (m == 2) "WARP+" else "WARP"
             }
+        }
+        if (::homeWarpValueText.isInitialized) {
+            val isFa = settings.language == "fa"
+            homeWarpValueText.text = when (m) {
+                1 -> if (isFa) "هوشمند" else "Smart"
+                2 -> if (isFa) "کامل" else "Full"
+                else -> if (isFa) "خاموش" else "Off"
+            }
+            homeWarpValueText.setTextColor(Color.parseColor(if (m == 0) txtMuted else accentViolet))
         }
     }
 
@@ -6966,6 +7790,7 @@ class MainActivity : Activity() {
         hdrRow.addView(queueBadge)
         container.addView(hdrRow)
 
+        var activeTarget = target0
         val srvRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -6977,14 +7802,14 @@ class MainActivity : Activity() {
         }
         val targetFlag = CountryFlagView(this).apply {
             countryCode = target0.countryCode
-            isCircular = false
-            layoutParams = LinearLayout.LayoutParams(dp(44f), dp(29f)).apply { marginEnd = dp(11f) }
+            isCircular = true
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(10f) }
         }
         val targetCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val targetNameView = makeLabel(target0.name, 13f, txtPrimary, bold = true).apply {
+        val targetNameView = makeLabel(target0.name, 13.5f, txtPrimary, bold = true).apply {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
         val targetMetaView = makeLabel(target0.transportSummary, 10.2f, txtMuted).apply {
@@ -6993,8 +7818,13 @@ class MainActivity : Activity() {
         }
         targetCol.addView(targetNameView)
         targetCol.addView(targetMetaView)
+        val pickSrvChip = makeChip(if (isFa) "تغییر سرور ▾" else "Switch ▾", bgCard, borderCol, accentViolet).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+        }
         srvRow.addView(targetFlag)
         srvRow.addView(targetCol)
+        srvRow.addView(pickSrvChip)
         container.addView(srvRow)
 
         // cc_ui_lab Radial Stage housing 180-Degree Semicircular SpeedGaugeView
@@ -7112,18 +7942,17 @@ class MainActivity : Activity() {
             }
         }
         val btnSingle = TextView(this).apply {
-            text = T("BtnTestOne")
+            text = if (isFa) "▶ شروع تست سرعت (دریافت و ارسال)" else "▶ Start Speed Test (DL & UL)"
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
             gravity = Gravity.CENTER
-            background = makeAccentGradient(12f)
-            setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5f) }
+            background = makeAccentGradient(13f)
+            setPadding(dp(10f), dp(11f), dp(10f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val btnAll = makeChip(T("SpeedAllBtn"), bgInput, "#6D4AFF", txtPrimary).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(5f) }
-            setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
+            visibility = View.GONE
         }
         actionsRow.addView(btnSingle); actionsRow.addView(btnAll)
         container.addView(actionsRow)
@@ -7257,15 +8086,40 @@ class MainActivity : Activity() {
                 } finally {
                     queue.forEach { it.isSpeedTesting = false }
                     modalRunning = false
-                    btnSingle.text = T("BtnTestOne")
+                    btnSingle.text = if (isFa) "▶ شروع تست سرعت (دریافت و ارسال)" else "▶ Start Speed Test (DL & UL)"
                     btnAll.isEnabled = true
                     serverAdapter.notifyDataSetChanged()
                 }
             }
         }
 
+        srvRow.setOnClickListener {
+            if (modalRunning || allProfiles.isEmpty()) return@setOnClickListener
+            val names = allProfiles.map { srv ->
+                val pTxt = if (srv.latencyMs > 0) " (${srv.latencyMs} ms)" else ""
+                "${srv.name}$pTxt"
+            }.toTypedArray()
+            @Suppress("DEPRECATION")
+            AlertDialog.Builder(
+                this,
+                if (settings.isLightTheme) AlertDialog.THEME_DEVICE_DEFAULT_LIGHT else AlertDialog.THEME_DEVICE_DEFAULT_DARK
+            )
+                .setTitle(if (isFa) "انتخاب سرور برای تست سرعت" else "Select Server to Test")
+                .setItems(names) { _, which ->
+                    val chosen = allProfiles.getOrNull(which) ?: return@setItems
+                    activeTarget = chosen
+                    targetFlag.countryCode = chosen.countryCode
+                    targetNameView.text = chosen.name
+                    targetMetaView.text = chosen.transportSummary
+                    targetPingView.text = chosen.latencyText
+                    targetJitterView.text = chosen.jitterText
+                    updateGaugeUi(chosen.downMBps, chosen.upMBps)
+                }
+                .show()
+        }
+
         btnSingle.setOnClickListener {
-            if (modalRunning) speedTestJob?.cancel() else runModalQueue(listOf(target0))
+            if (modalRunning) speedTestJob?.cancel() else runModalQueue(listOf(activeTarget))
         }
         btnAll.setOnClickListener {
             val all = allProfiles.sortedBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
@@ -7288,10 +8142,10 @@ class MainActivity : Activity() {
             window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
         }
 
-        val card = LinearLayout(this).apply {
+            val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            background = makeRoundedBox("#F20C1022", "#558B5CF6", 24f)
+            background = makeRoundedBox(bgCard, if (settings.isLightTheme) borderCol else "#558B5CF6", 24f)
             setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
         }
 
@@ -8542,6 +9396,7 @@ class MainActivity : Activity() {
 
     private fun getScreenContainer(screen: String): View = when (screen) {
         "Servers" -> locationsContainer
+        "SpeedTest" -> speedTestContainer
         "AiRadar" -> aiRadarContainer
         "Usage" -> usageAnalyticsContainer
         "SubUsers" -> subUsersContainer
@@ -8556,14 +9411,15 @@ class MainActivity : Activity() {
     private fun getScreenRank(screen: String): Int = when (screen) {
         "Home" -> 0
         "Servers" -> 1
-        "AiRadar" -> 2
-        "Usage" -> 3
-        "SubUsers" -> 4
-        "Subs" -> 5
-        "TunApps" -> 6
-        "LanShare" -> 7
-        "InternetStatus" -> 8
-        "Logs" -> 9
+        "SpeedTest" -> 2
+        "InternetStatus" -> 3
+        "Usage" -> 4
+        "AiRadar" -> 5
+        "SubUsers" -> 6
+        "Subs" -> 7
+        "TunApps" -> 8
+        "LanShare" -> 9
+        "Logs" -> 10
         else -> 0
     }
 
@@ -8590,6 +9446,7 @@ class MainActivity : Activity() {
 
         resetPageTransforms(homeContainer)
         resetPageTransforms(locationsContainer)
+        resetPageTransforms(speedTestContainer)
         resetPageTransforms(aiRadarContainer)
         resetPageTransforms(usageAnalyticsContainer)
         resetPageTransforms(subUsersContainer)
@@ -8601,6 +9458,7 @@ class MainActivity : Activity() {
 
         homeContainer.visibility = if (screen == "Home") View.VISIBLE else View.GONE
         locationsContainer.visibility = if (screen == "Servers") View.VISIBLE else View.GONE
+        speedTestContainer.visibility = if (screen == "SpeedTest") View.VISIBLE else View.GONE
         aiRadarContainer.visibility = if (screen == "AiRadar") View.VISIBLE else View.GONE
         usageAnalyticsContainer.visibility = if (screen == "Usage") View.VISIBLE else View.GONE
         subUsersContainer.visibility = if (screen == "SubUsers") View.VISIBLE else View.GONE
@@ -8609,6 +9467,7 @@ class MainActivity : Activity() {
         lanShareContainer.visibility = if (screen == "LanShare") View.VISIBLE else View.GONE
         internetStatusContainer.visibility = if (screen == "InternetStatus") View.VISIBLE else View.GONE
         logsContainer.visibility = if (screen == "Logs") View.VISIBLE else View.GONE
+        updateBottomNavSelection(screen)
 
         setTunAppsLivePolling(screen == "TunApps")
 
@@ -8627,6 +9486,8 @@ class MainActivity : Activity() {
             updateFavFilterButtonUi()
             updateConnectedHeroCard()
             refreshVisibleServers()
+        } else if (screen == "SpeedTest") {
+            syncSpeedTestScreenTarget()
         } else if (screen == "AiRadar") {
             ensureAiRadarReadyUi()
         } else if (screen == "Usage") {
@@ -8667,8 +9528,9 @@ class MainActivity : Activity() {
         val gen = ++pageTransitionGen
         isSheetTransitioning = false
         currentScreen = target
+        updateBottomNavSelection(target)
 
-        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, tunAppsContainer, lanShareContainer, internetStatusContainer, logsContainer)) {
+        for (v in listOf(homeContainer, locationsContainer, speedTestContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, tunAppsContainer, lanShareContainer, internetStatusContainer, logsContainer)) {
             if (v !== outView && v !== inView) {
                 v.visibility = View.GONE
                 resetPageTransforms(v)
@@ -8690,6 +9552,8 @@ class MainActivity : Activity() {
             updateFavFilterButtonUi()
             updateConnectedHeroCard()
             refreshVisibleServers()
+        } else if (target == "SpeedTest") {
+            syncSpeedTestScreenTarget()
         } else if (target == "AiRadar") {
             ensureAiRadarReadyUi()
         } else if (target == "Usage") {
@@ -8772,12 +9636,14 @@ class MainActivity : Activity() {
         favFilterOnly = false
         val gen = ++pageTransitionGen
         currentScreen = "Servers"
+        updateBottomNavSelection("Servers")
         dockFloatAnimator?.cancel()
         if (::tourServerSelector.isInitialized) {
             tourServerSelector.translationY = 0f
             tourServerSelector.scaleX = 1f
             tourServerSelector.scaleY = 1f
         }
+        speedTestContainer.visibility = View.GONE
         aiRadarContainer.visibility = View.GONE
         usageAnalyticsContainer.visibility = View.GONE
         subUsersContainer.visibility = View.GONE
@@ -8849,6 +9715,7 @@ class MainActivity : Activity() {
         if (isSheetTransitioning) return
         val gen = ++pageTransitionGen
         currentScreen = "Home"
+        updateBottomNavSelection("Home")
         val h = resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(dpF(500f))
         isSheetTransitioning = true
 
@@ -9145,7 +10012,11 @@ class MainActivity : Activity() {
     }
 
     private fun updateIpText() {
-        publicIpText.text = if (ipMasked) "🌐 •••.•••.•••.•••" else "🌐 $publicIp"
+        publicIpText.text = when {
+            ipMasked -> "🌐 •••.•••.•••.•••"
+            publicIp.startsWith("---") -> "🌐 $publicIp"
+            else -> "🌐 $publicIp  📋"
+        }
         updateConnectedHeroCard()
     }
 
@@ -9163,78 +10034,96 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = if (isSelected || isActive) {
-                    makeRoundedBox(if (settings.isLightTheme) "#E7E4FF" else "#212844", "#818CF8", 16f)
+                    makeRoundedBox(if (settings.isLightTheme) "#EFEAFE" else "#1D1838", "#7B5BF2", 14f)
                 } else {
-                    makeRoundedBox(bgCard, borderCol, 16f)
+                    makeRoundedBox(bgCard, borderCol, 14f)
                 }
                 setPadding(dp(12f), dp(10.5f), dp(12f), dp(10.5f))
             }
 
-            // Uncropped 3:2 Country Flag (12dp clean gap from Persian/English Country Name!)
+            // Circular Country Flag matching reference design
             row.addView(CountryFlagView(this@MainActivity).apply {
                 countryCode = p.countryCode
-                isCircular = false
-                layoutParams = LinearLayout.LayoutParams(dp(44f), dp(29f)).apply { marginEnd = dp(12f) }
+                isCircular = true
+                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(12f) }
             })
 
-            // Clean Country Name + Calm Monospace Ping & Speed Subtitle (100% Windows Image 4 Parity!)
+            // Clean Country Name + ISP Health Badge (No cluttered speed text!)
             val col = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
             }
-            col.addView(makeLabel(p.name, 13.5f, txtPrimary, bold = true).apply {
+            col.addView(makeLabel(p.name, 14f, txtPrimary, bold = true).apply {
                 gravity = Gravity.START
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-            })
-            val pingCol = when {
-                p.isSpeedTesting -> "#A78BFA"
-                p.latencyMs == 0 -> "#EF4444"
-                !p.hasSpeedBadge && p.latencyMs in 1..180 -> "#4CD08A"
-                else -> txtMuted
-            }
-            col.addView(makeLabel("\u2066${p.pingDisplayLine}\u2069", 10.5f, pingCol, bold = true).apply {
-                typeface = metricTypeface()
-                gravity = Gravity.START
-                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(3f)
-                }
             })
             val ispBadgeTxt = p.ispHealthBadgeText(settings.language == "fa")
             if (ispBadgeTxt.isNotBlank()) {
                 val light = settings.isLightTheme
                 val (bBg, bBd, bFg) = when (p.ispHealthStatus) {
-                    "excellent" -> Triple("#1C10B981", "#4410B981", if (light) "#047857" else "#34D399")
+                    "excellent" -> Triple("#1C10B981", "#4410B981", if (light) "#047857" else "#4FE4BD")
                     "good" -> Triple("#1C38BDF8", "#4438BDF8", if (light) "#0369A1" else "#7DD3FC")
                     "degraded" -> Triple("#1CF59E0B", "#44F59E0B", if (light) "#B45309" else "#FBBF24")
                     "outage" -> Triple("#1FF43F5E", "#55F43F5E", if (light) "#BE123C" else "#FB7185")
-                    else -> Triple("#1C10B981", "#4410B981", if (light) "#047857" else "#34D399")
+                    else -> Triple("#1C10B981", "#4410B981", if (light) "#047857" else "#4FE4BD")
                 }
-                col.addView(makeLabel(ispBadgeTxt, 9.2f, bFg, bold = true).apply {
+                col.addView(makeLabel(ispBadgeTxt, 9.4f, bFg, bold = true).apply {
                     gravity = Gravity.START
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     background = makeRoundedBox(bBg, bBd, 6f)
-                    setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
+                    setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(3.5f)
+                        topMargin = dp(4f)
                     }
                 })
             }
             row.addView(col)
 
-            // 4-Bar Cellular Signal Indicator
-            row.addView(SignalBarsView(this@MainActivity).apply {
-                latencyMs = p.latencyMs
-                layoutParams = LinearLayout.LayoutParams(dp(16f), dp(13f)).apply {
-                    marginStart = dp(4f)
+            // Bold Neon Animated Ping Pill (ONLY Ping — crisp, colorful, alive!)
+            val isLight = settings.isLightTheme
+            val (pingLabel, pingFg, pingBg, pingBorder, shouldPulse) = when {
+                p.latencyMs == -2 -> listOf("...", accentViolet, if (isLight) "#1A6D28D9" else "#268B5CFF", accentIndigo, true)
+                p.latencyMs == 0 -> listOf("Timeout", accentRed, if (isLight) "#18BE123C" else "#24FB7185", accentRed, false)
+                p.latencyMs in 1..179 -> listOf(com.seyyedvpn.client.model.UiDigitLocalizer.digits("${p.latencyMs} ms"), accentEmerald, if (isLight) "#18047857" else "#204FE4BD", accentEmerald, true)
+                p.latencyMs in 180..349 -> listOf(com.seyyedvpn.client.model.UiDigitLocalizer.digits("${p.latencyMs} ms"), accentAmber, if (isLight) "#18B45309" else "#20FBBF24", accentAmber, true)
+                p.latencyMs >= 350 -> listOf(com.seyyedvpn.client.model.UiDigitLocalizer.digits("${p.latencyMs} ms"), accentRed, if (isLight) "#18BE123C" else "#20FB7185", accentRed, false)
+                else -> listOf("—", txtMuted, bgInput, borderCol, false)
+            }
+            val pingPill = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                background = makeRoundedBox(pingBg as String, pingBorder as String, 11f)
+                setPadding(dp(9f), dp(5f), dp(9f), dp(5f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(7f)
                 }
-            })
+            }
+            val neonDot = View(this@MainActivity).apply {
+                background = makeCircle(pingFg as String)
+                layoutParams = LinearLayout.LayoutParams(dp(6.5f), dp(6.5f)).apply {
+                    marginEnd = dp(5f)
+                }
+            }
+            if (shouldPulse as Boolean) {
+                ObjectAnimator.ofFloat(neonDot, "alpha", 1f, 0.28f, 1f).apply {
+                    duration = if (p.latencyMs == -2) 620L else 1450L
+                    repeatCount = ValueAnimator.INFINITE
+                    start()
+                }
+            }
+            val pingTextView = makeLabel(pingLabel as String, 12.2f, pingFg as String, bold = true).apply {
+                typeface = metricTypeface()
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }
+            pingPill.addView(neonDot)
+            pingPill.addView(pingTextView)
+            row.addView(pingPill)
 
             // Favorite Star
-            row.addView(makeLabel(if (p.isFavorite) "★" else "☆", 14.5f, "#F59E0B", bold = true).apply {
+            row.addView(makeLabel(if (p.isFavorite) "★" else "☆", 15f, if (isLight) "#D97706" else "#FBBF24", bold = true).apply {
                 setPadding(dp(6f), dp(4f), dp(6f), dp(4f))
                 setOnClickListener {
                     p.isFavorite = !p.isFavorite
@@ -9243,25 +10132,15 @@ class MainActivity : Activity() {
                 }
             })
 
-            // Per-Server Individual Speedometer Studio Button
-            row.addView(makeChip(p.speedBtnText, bgCardElevated, borderCol, txtPrimary).apply {
-                setPadding(dp(8f), dp(5f), dp(8f), dp(5f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(2f)
-                    marginEnd = dp(4f)
-                }
-                setOnClickListener { runSingleRowSpeedTest(p) }
-            })
-
             // Per-Server Quick AI Compatibility Audit Button
             row.addView(
                 makeChip(
                     "✦ AI",
                     bgCardElevated,
-                    "#5510A37F",
-                    if (settings.isLightTheme) "#059669" else "#34D399"
+                    if (isLight) "#55047857" else "#554FE4BD",
+                    accentEmerald
                 ).apply {
-                    typeface = android.graphics.Typeface.MONOSPACE
+                    typeface = AppFonts.spaceBold(this@MainActivity)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
                     setPadding(dp(7f), dp(5f), dp(7f), dp(5f))
                     layoutParams = LinearLayout.LayoutParams(
@@ -9276,10 +10155,10 @@ class MainActivity : Activity() {
                 }
             )
 
-            // Subtle Status / Selection Badge (NO Connect Button!)
-            val indBg = if (isActive) "#244CD08A" else bgInput
-            val indBorder = if (isActive) "#4CD08A" else if (isSelected) "#818CF8" else borderCol
-            val indFg = if (isActive) "#4CD08A" else if (isSelected) "#818CF8" else txtMuted
+            // Subtle Status / Selection Badge
+            val indBg = if (isActive) (if (isLight) "#1E047857" else "#244FE4BD") else bgInput
+            val indBorder = if (isActive) accentEmerald else if (isSelected) accentIndigo else borderCol
+            val indFg = if (isActive) accentEmerald else if (isSelected) accentIndigo else txtMuted
             val indText = if (isActive) "✓" else "›"
             row.addView(TextView(this@MainActivity).apply {
                 text = indText
