@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1009086785679",
+    "project_id": "seyyedvpn-84b67",
+    "storage_bucket": "seyyedvpn-84b67.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1009086785679:android:4b2a808d62e127ac3da8fa",
+        "android_client_info": {
+          "package_name": "com.seyyedvpn.client"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB7sJjlHd2tlthYG18rwUm5CNyS-ag5d7g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
