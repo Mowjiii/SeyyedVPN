@@ -361,6 +361,12 @@ jobs:
           fi
           chmod +x android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
 
+          # Cross-compile Seyyed SSH Bridge (Direct + WS/WSS) for Android arm64-v8a
+          if [ -d ssh-gateway ]; then
+            (cd ssh-gateway && go mod tidy && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o ../android/app/src/main/jniLibs/arm64-v8a/libsshbridge.so ./cmd/client)
+            chmod +x android/app/src/main/jniLibs/arm64-v8a/libsshbridge.so
+          fi
+
       - name: Restore Release Keystore, Stamp Version & Build APKs
         env:
           SIGNING_JKS_BASE64: ${{ secrets.SIGNING_JKS_BASE64 }}
@@ -496,6 +502,12 @@ jobs:
               cp "$SUDOKU_BIN" "$APP_DIR/Contents/Resources/core/sudoku"
               chmod +x "$APP_DIR/Contents/Resources/core/sudoku"
             fi
+          fi
+
+          # Compile Seyyed SSH Bridge (Direct + WS/WSS) for macOS Apple Silicon (arm64)
+          if [ -d ssh-gateway ] && command -v go >/dev/null 2>&1; then
+            (cd ssh-gateway && go mod tidy && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o "../$APP_DIR/Contents/Resources/core/ssh-bridge" ./cmd/client) || true
+            chmod +x "$APP_DIR/Contents/Resources/core/ssh-bridge" 2>/dev/null || true
           fi
 
           # Generate macOS AppIcon.icns from 512x512 logo

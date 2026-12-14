@@ -22,7 +22,7 @@ from typing import Optional
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import FastAPI, HTTPException, Header, UploadFile, File, Form, Request
-from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, StreamingResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, StreamingResponse, JSONResponse, Response, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -129,6 +129,62 @@ def init_db():
             created_at INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS ssh_servers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name_fa TEXT NOT NULL DEFAULT '',
+            name_en TEXT NOT NULL DEFAULT '',
+            country_code TEXT NOT NULL DEFAULT 'GL',
+            host TEXT NOT NULL,
+            port INTEGER NOT NULL DEFAULT 2222,
+            transport TEXT NOT NULL DEFAULT 'direct',
+            ws_path TEXT NOT NULL DEFAULT '/ssh-ws',
+            ws_host TEXT NOT NULL DEFAULT '',
+            tls_insecure INTEGER NOT NULL DEFAULT 0,
+            auth_mode TEXT NOT NULL DEFAULT 'gateway',
+            static_user TEXT NOT NULL DEFAULT '',
+            static_pass TEXT NOT NULL DEFAULT '',
+            gateway_secret TEXT NOT NULL DEFAULT '',
+            deduct_pasarguard INTEGER NOT NULL DEFAULT 1,
+            is_enabled INTEGER NOT NULL DEFAULT 1,
+            sort_order INTEGER NOT NULL DEFAULT 40,
+            total_down_bytes INTEGER NOT NULL DEFAULT 0,
+            total_up_bytes INTEGER NOT NULL DEFAULT 0,
+            active_sessions INTEGER NOT NULL DEFAULT 0,
+            last_seen_at INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS ssh_usage_batches (
+            batch_id TEXT PRIMARY KEY,
+            server_id INTEGER NOT NULL,
+            account_id INTEGER NOT NULL,
+            bytes_total INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS push_notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'promo',
+            target_account_id INTEGER DEFAULT NULL,
+            target_platform TEXT NOT NULL DEFAULT 'android',
+            sent_fcm_count INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS push_alert_state (
+            account_id INTEGER NOT NULL,
+            alert_key TEXT NOT NULL,
+            sent_at INTEGER NOT NULL,
+            PRIMARY KEY (account_id, alert_key)
+        );
+
+        CREATE TABLE IF NOT EXISTS push_settings (
+            k TEXT PRIMARY KEY,
+            v TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS server_catalog (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             server_key TEXT UNIQUE NOT NULL,
@@ -158,6 +214,9 @@ def init_db():
             ("deleted_sub_used_bytes", "INTEGER NOT NULL DEFAULT 0"),
             ("adblock_enabled", "INTEGER NOT NULL DEFAULT 0"),
             ("family_safe_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("ext_used_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("ssh_pg_pending_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("ssh_pg_deducted_bytes", "INTEGER NOT NULL DEFAULT 0"),
         ]:
             if col_def[0] not in existing_cols:
                 db.execute(f"ALTER TABLE accounts ADD COLUMN {col_def[0]} {col_def[1]}")
@@ -174,6 +233,7 @@ def init_db():
             ("created_at", "INTEGER NOT NULL DEFAULT 0"),
             ("is_whitelisted", "INTEGER NOT NULL DEFAULT 0"),
             ("last_batch_id", "TEXT NOT NULL DEFAULT ''"),
+            ("fcm_token", "TEXT NOT NULL DEFAULT ''"),
         ]:
             if col_def[0] not in dev_cols:
                 db.execute(f"ALTER TABLE devices ADD COLUMN {col_def[0]} {col_def[1]}")
@@ -442,6 +502,48 @@ class PasarGuardClient:
         except httpx.HTTPError:
             raise HTTPException(status_code=503, detail="ارتباط با پنل پاسارگارد کند است؛ دوباره تلاش کنید / PasarGuard timeout")
 
+    async def deduct_user_data_limit(self, pg_username: str, delta_bytes: int) -> int:
+        """
+        Safely deducts SSH consumed traffic directly from a PasarGuard user's remaining data_limit.
+        Returns actual bytes deducted from PasarGuard (0 if unlimited plan or API unavailable).
+        """
+        if not pg_username or delta_bytes <= 0:
+            return 0
+        try:
+            u = await self.get_user(pg_username)
+            if not u:
+                return 0
+            cur_limit = safe_int(u.get("data_limit"))
+            cur_used = safe_int(u.get("used_traffic"))
+            if cur_limit <= 0:
+                return 0  # Unlimited plan in PasarGuard
+            min_floor = max(1024, cur_used + 1024)
+            new_limit = max(min_floor, cur_limit - delta_bytes)
+            actual_deducted = max(0, cur_limit - new_limit)
+            if actual_deducted <= 0:
+                return 0
+
+            tok = await self.get_token()
+            encoded = urllib.parse.quote(pg_username, safe="")
+            r = await self._client().put(
+                f"{PG_BASE_URL}/api/user/{encoded}",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={"data_limit": int(new_limit)},
+            )
+            if r.status_code == 401:
+                self._token = ""
+                tok = await self.get_token()
+                r = await self._client().put(
+                    f"{PG_BASE_URL}/api/user/{encoded}",
+                    headers={"Authorization": f"Bearer {tok}"},
+                    json={"data_limit": int(new_limit)},
+                )
+            if r.status_code in (200, 201, 204):
+                return actual_deducted
+            return 0
+        except Exception:
+            return 0
+
     async def resolve_sub_url(self, raw_sub_url: str) -> tuple[str, str, list[str]]:
         """
         Validates a PasarGuard subscription URL, extracts pg_username from content-disposition,
@@ -511,10 +613,48 @@ def decode_sub_links(body: str) -> list[str]:
             text = base64.b64decode(s).decode("utf-8", "ignore")
         except Exception:
             return []
-    schemes = ("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://", "sudoku://")
+    schemes = ("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://", "sudoku://", "ssh://")
     return [line.strip() for line in text.splitlines() if line.strip().lower().startswith(schemes)]
 
 pg = PasarGuardClient()
+
+def make_ssh_user_token(account_id: int, gateway_secret: str) -> str:
+    """Deterministic per-user, per-server HMAC password for seyyed-ssh-gw (no manual Linux accounts needed)."""
+    msg = f"seyyed-ssh-v1:{int(account_id)}:{gateway_secret}".encode("utf-8")
+    return hmac.new(CLIENT_TRANSPORT_PEPPER.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:32]
+
+def build_ssh_share_uri(srv: sqlite3.Row, account_id: int, label: str, country_code: str) -> str:
+    host = (srv["host"] or "").strip()
+    port = int(srv["port"] or 2222)
+    transport = (srv["transport"] or "direct").strip().lower()
+    if transport not in ("direct", "ws", "wss"):
+        transport = "direct"
+    ws_path = (srv["ws_path"] or "/ssh-ws").strip()
+    if not ws_path.startswith("/"):
+        ws_path = "/" + ws_path
+    ws_host = (srv["ws_host"] or "").strip()
+    insecure = 1 if int(srv["tls_insecure"] or 0) else 0
+    auth_mode = (srv["auth_mode"] or "gateway").strip().lower()
+
+    if auth_mode == "static":
+        user = (srv["static_user"] or "root").strip()
+        pwd = (srv["static_pass"] or "").strip()
+    else:
+        user = f"svpn_{int(account_id)}"
+        pwd = make_ssh_user_token(int(account_id), str(srv["gateway_secret"] or ""))
+
+    u_enc = urllib.parse.quote(user, safe="")
+    p_enc = urllib.parse.quote(pwd, safe="")
+    params = [f"transport={transport}"]
+    if transport in ("ws", "wss"):
+        params.append(f"path={urllib.parse.quote(ws_path, safe='/')}")
+        if ws_host:
+            params.append(f"sni={urllib.parse.quote(ws_host, safe='')}")
+        if insecure:
+            params.append("insecure=1")
+    query_str = "&".join(params)
+    remark = urllib.parse.quote(f"{iso_to_flag_emoji(country_code)} {label}", safe="")
+    return f"ssh://{u_enc}:{p_enc}@{host}:{port}?{query_str}#{remark}"
 
 # ==================== SESSION & DEVICE HELPER ====================
 
@@ -1311,11 +1451,37 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                     "name_en": g_en,
                 })
 
+            # Append admin-managed SSH Servers (Direct + WebSocket/TLS) personalized per-user for quota accounting
+            ssh_rows = db.execute(
+                "SELECT * FROM ssh_servers WHERE is_enabled = 1 ORDER BY sort_order ASC, id ASC"
+            ).fetchall()
+            for sr in ssh_rows:
+                s_host = (sr["host"] or "").strip()
+                if not s_host:
+                    continue
+                s_cc = (sr["country_code"] or "GL").strip().upper()
+                if s_cc not in _COUNTRY_BY_CODE:
+                    s_cc = "GL"
+                s_fa = (sr["name_fa"] or "").strip()
+                s_en = (sr["name_en"] or "").strip()
+                s_label = s_fa or s_en or f"SSH {_COUNTRY_BY_CODE[s_cc]['fa']}"
+                s_uri = build_ssh_share_uri(sr, int(account["id"]), s_label, s_cc)
+                final_links.append(s_uri)
+                final_meta.append({
+                    "server_key": f"ssh_{sr['id']}",
+                    "host": "",
+                    "port": 0,
+                    "protocol": "ssh",
+                    "country_code": s_cc,
+                    "name_fa": s_fa or s_label,
+                    "name_en": s_en or s_label,
+                })
+
         servers_rev = get_servers_rev(db)
         try:
             g_rev = int(db.execute("SELECT COALESCE(MAX(created_at), 0) FROM global_extra_links").fetchone()[0] or 0)
-            if g_rev > servers_rev:
-                servers_rev = g_rev
+            s_rev = int(db.execute("SELECT COALESCE(MAX(created_at), 0) FROM ssh_servers").fetchone()[0] or 0)
+            servers_rev = max(servers_rev, g_rev, s_rev)
         except Exception:
             pass
 
@@ -1737,11 +1903,30 @@ def _record_device_traffic_delta(
             "UPDATE accounts SET sub_used_bytes = sub_used_bytes + ? WHERE id = ?",
             (down_d + up_d, acc["id"])
         )
-    elif not acc["parent_account_id"] and (down_d + up_d) > 0 and (x_active_server_key or "").strip().startswith("global_"):
-        db.execute(
-            "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ? WHERE id = ?",
-            (down_d + up_d, acc["id"])
-        )
+    elif not acc["parent_account_id"] and (down_d + up_d) > 0:
+        sk = (x_active_server_key or "").strip()
+        if sk.startswith("global_"):
+            db.execute(
+                "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ? WHERE id = ?",
+                (down_d + up_d, acc["id"])
+            )
+        elif sk.startswith("ssh_"):
+            # Static-mode SSH servers are accounted via client heartbeat; gateway-mode SSH servers are accounted server-side
+            try:
+                sid = int(sk[4:])
+                srow = db.execute("SELECT auth_mode, deduct_pasarguard FROM ssh_servers WHERE id = ?", (sid,)).fetchone()
+                if srow and (srow["auth_mode"] or "gateway") == "static":
+                    delta_b = down_d + up_d
+                    db.execute(
+                        "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ?, ssh_pg_pending_bytes = COALESCE(ssh_pg_pending_bytes, 0) + ? WHERE id = ?",
+                        (delta_b, delta_b if int(srow["deduct_pasarguard"] or 0) else 0, acc["id"])
+                    )
+                    db.execute(
+                        "UPDATE ssh_servers SET total_down_bytes = total_down_bytes + ?, total_up_bytes = total_up_bytes + ? WHERE id = ?",
+                        (down_d, up_d, sid)
+                    )
+            except Exception:
+                pass
 
 @app.post("/api/v1/auth/logout")
 async def auth_logout(
@@ -4188,6 +4373,771 @@ def admin_delete_global_link(link_id: int, authorization: Optional[str] = Header
     verify_admin_header(authorization)
     with get_db() as db:
         db.execute("DELETE FROM global_extra_links WHERE id = ?", (link_id,))
+        db.commit()
+    return {"ok": True}
+
+
+# ==================== SSH SERVERS & SERVER-SIDE QUOTA ACCOUNTING ====================
+
+_ssh_pg_sync_locks: dict[int, asyncio.Lock] = {}
+
+def _get_ssh_pg_lock(root_account_id: int) -> asyncio.Lock:
+    lk = _ssh_pg_sync_locks.get(root_account_id)
+    if lk is None:
+        lk = asyncio.Lock()
+        _ssh_pg_sync_locks[root_account_id] = lk
+    return lk
+
+async def sync_pending_ssh_to_pasarguard(root_account_id: int, min_chunk_bytes: int = 5 * 1024 * 1024) -> int:
+    """
+    Deducts accumulated ssh_pg_pending_bytes from the user's PasarGuard data_limit in clean batches,
+    moving deducted bytes out of ext_used_bytes -> ssh_pg_deducted_bytes so we NEVER double-count.
+    """
+    lock = _get_ssh_pg_lock(root_account_id)
+    async with lock:
+        with get_db() as db:
+            acc = db.execute(
+                "SELECT id, pg_username, ext_used_bytes, ssh_pg_pending_bytes FROM accounts WHERE id = ?",
+                (root_account_id,)
+            ).fetchone()
+            if not acc:
+                return 0
+            pending = max(0, int(acc["ssh_pg_pending_bytes"] or 0))
+            pg_username = (acc["pg_username"] or "").strip()
+            if pending < min_chunk_bytes or not pg_username:
+                return 0
+
+        deducted = await pg.deduct_user_data_limit(pg_username, pending)
+        if deducted > 0:
+            with get_db() as db:
+                db.execute(
+                    """UPDATE accounts
+                       SET ssh_pg_pending_bytes = MAX(0, COALESCE(ssh_pg_pending_bytes, 0) - ?),
+                           ext_used_bytes = MAX(0, COALESCE(ext_used_bytes, 0) - ?),
+                           ssh_pg_deducted_bytes = COALESCE(ssh_pg_deducted_bytes, 0) + ?
+                       WHERE id = ?""",
+                    (deducted, deducted, deducted, root_account_id)
+                )
+                db.commit()
+        return deducted
+
+
+def _verify_ssh_gateway_secret(db: sqlite3.Connection, server_id: int, header_secret: Optional[str]) -> sqlite3.Row:
+    srv = db.execute("SELECT * FROM ssh_servers WHERE id = ?", (int(server_id),)).fetchone()
+    if not srv:
+        raise HTTPException(status_code=404, detail="SSH server not found")
+    expected = (srv["gateway_secret"] or "").strip()
+    provided = (header_secret or "").strip()
+    if not expected or not provided or not hmac.compare_digest(expected, provided):
+        raise HTTPException(status_code=401, detail="Invalid SSH gateway secret")
+    return srv
+
+
+def _evaluate_account_ssh_quota(db: sqlite3.Connection, acc: sqlite3.Row) -> tuple[bool, int, bool, str]:
+    """Returns (allowed, remaining_bytes, unlimited, reason)."""
+    if int(acc["is_blocked"] or 0) == 1:
+        return False, 0, False, "account_blocked"
+
+    is_sub = acc["parent_account_id"] is not None
+    root_acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["parent_account_id"],)).fetchone() if is_sub else acc
+    if not root_acc or int(root_acc["is_blocked"] or 0) == 1:
+        return False, 0, False, "parent_blocked"
+
+    cached_pg = {}
+    try:
+        cached_pg = json.loads(root_acc["cached_pg_json"] or "{}")
+    except Exception:
+        cached_pg = {}
+
+    pg_st = str(cached_pg.get("status") or "active").strip().lower()
+    if pg_st not in ("active", "on_hold", ""):
+        return False, 0, False, f"pg_status_{pg_st}"
+
+    exp = parse_pg_expire_unix(cached_pg.get("expire"))
+    if exp > 0 and exp < int(time.time()):
+        return False, 0, False, "expired"
+
+    if is_sub:
+        sub_lim = max(0, int(acc["sub_quota_bytes"] or 0))
+        sub_used = max(0, int(acc["sub_used_bytes"] or 0))
+        if sub_lim > 0:
+            rem = max(0, sub_lim - sub_used)
+            if rem <= 0:
+                return False, 0, False, "sub_quota_exhausted"
+            return True, rem, False, "ok"
+
+    pg_lim = safe_int(cached_pg.get("data_limit"))
+    pg_used = safe_int(cached_pg.get("used_traffic"))
+    ext_used = max(0, int(root_acc["ext_used_bytes"] or 0))
+    if pg_lim <= 0:
+        return True, 0, True, "ok"
+    rem = max(0, pg_lim - (pg_used + ext_used))
+    if rem <= 0:
+        return False, 0, False, "quota_exhausted"
+    return True, rem, False, "ok"
+
+
+class SshServerReq(BaseModel):
+    name_fa: str = ""
+    name_en: str = ""
+    country_code: str = "GL"
+    host: str
+    port: int = 2222
+    transport: str = "direct"  # direct | ws | wss
+    ws_path: str = "/ssh-ws"
+    ws_host: str = ""
+    tls_insecure: bool = False
+    auth_mode: str = "gateway"  # gateway | static
+    static_user: str = ""
+    static_pass: str = ""
+    deduct_pasarguard: bool = True
+    is_enabled: bool = True
+    sort_order: int = 40
+
+
+class SshGatewayAuthReq(BaseModel):
+    username: str
+    password: str
+    server_id: int
+    client_ip: str = ""
+
+
+class SshGatewayUsageReq(BaseModel):
+    server_id: int
+    account_id: int
+    down_bytes: int = 0
+    up_bytes: int = 0
+    duration_sec: int = 0
+    batch_id: str = ""
+
+
+class SshGatewayHeartbeatReq(BaseModel):
+    server_id: int
+    active_sessions: int = 0
+
+
+@app.post("/api/internal/ssh/auth")
+async def internal_ssh_auth(
+    req: SshGatewayAuthReq,
+    x_ssh_gateway_secret: Optional[str] = Header(default=None),
+):
+    with get_db() as db:
+        srv = _verify_ssh_gateway_secret(db, req.server_id, x_ssh_gateway_secret)
+        if not int(srv["is_enabled"] or 0):
+            return {"ok": False, "account_id": 0, "remaining_bytes": 0, "unlimited": False, "reason": "server_disabled"}
+
+        uname = (req.username or "").strip()
+        pwd = (req.password or "").strip()
+        acc = None
+        if uname.startswith("svpn_") and uname[5:].isdigit():
+            acc_id = int(uname[5:])
+            expected_tok = make_ssh_user_token(acc_id, str(srv["gateway_secret"] or ""))
+            if hmac.compare_digest(expected_tok, pwd):
+                acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc_id,)).fetchone()
+
+        if not acc:
+            # Also allow direct app_username + password login as fallback
+            row = db.execute("SELECT * FROM accounts WHERE lower(app_username) = lower(?)", (uname,)).fetchone()
+            if row and verify_password(pwd, row["password_hash"]):
+                acc = row
+
+        if not acc:
+            return {"ok": False, "account_id": 0, "remaining_bytes": 0, "unlimited": False, "reason": "invalid_credentials"}
+
+        allowed, rem, unlim, reason = _evaluate_account_ssh_quota(db, acc)
+        return {
+            "ok": bool(allowed),
+            "account_id": int(acc["id"]),
+            "remaining_bytes": int(rem),
+            "unlimited": bool(unlim),
+            "reason": reason,
+        }
+
+
+@app.post("/api/internal/ssh/usage")
+async def internal_ssh_usage(
+    req: SshGatewayUsageReq,
+    x_ssh_gateway_secret: Optional[str] = Header(default=None),
+):
+    down_b = max(0, int(req.down_bytes or 0))
+    up_b = max(0, int(req.up_bytes or 0))
+    sec_d = max(0, min(int(req.duration_sec or 0), 3600))
+    total_b = down_b + up_b
+    now_ts = int(time.time())
+    root_to_sync = 0
+    deduct_pg = False
+
+    with get_db() as db:
+        srv = _verify_ssh_gateway_secret(db, req.server_id, x_ssh_gateway_secret)
+        acc = db.execute("SELECT * FROM accounts WHERE id = ?", (int(req.account_id),)).fetchone()
+        if not acc:
+            return {"ok": False, "allow_continue": False, "remaining_bytes": 0}
+
+        batch_id = (req.batch_id or "").strip()[:80]
+        is_dup = False
+        if batch_id:
+            ex = db.execute("SELECT 1 FROM ssh_usage_batches WHERE batch_id = ?", (batch_id,)).fetchone()
+            if ex:
+                is_dup = True
+            else:
+                db.execute(
+                    "INSERT INTO ssh_usage_batches (batch_id, server_id, account_id, bytes_total, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (batch_id, int(req.server_id), int(acc["id"]), total_b, now_ts)
+                )
+
+        if not is_dup and (total_b > 0 or sec_d > 0):
+            deduct_pg = bool(int(srv["deduct_pasarguard"] or 0))
+            db.execute(
+                "UPDATE ssh_servers SET total_down_bytes = total_down_bytes + ?, total_up_bytes = total_up_bytes + ?, last_seen_at = ? WHERE id = ?",
+                (down_b, up_b, now_ts, int(req.server_id))
+            )
+
+            day_key = datetime.fromtimestamp(now_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+            db.execute(
+                """INSERT INTO usage_daily_buckets (account_id, day_key, platform, down_bytes, up_bytes, connected_seconds)
+                   VALUES (?, ?, 'ssh', ?, ?, ?)
+                   ON CONFLICT(account_id, day_key, platform) DO UPDATE SET
+                       down_bytes = usage_daily_buckets.down_bytes + excluded.down_bytes,
+                       up_bytes = usage_daily_buckets.up_bytes + excluded.up_bytes,
+                       connected_seconds = usage_daily_buckets.connected_seconds + excluded.connected_seconds""",
+                (int(acc["id"]), day_key, down_b, up_b, sec_d)
+            )
+
+            if acc["parent_account_id"]:
+                db.execute(
+                    "UPDATE accounts SET sub_used_bytes = COALESCE(sub_used_bytes, 0) + ? WHERE id = ?",
+                    (total_b, int(acc["id"]))
+                )
+                root_id = int(acc["parent_account_id"])
+                db.execute(
+                    "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ?, ssh_pg_pending_bytes = COALESCE(ssh_pg_pending_bytes, 0) + ? WHERE id = ?",
+                    (total_b, total_b if deduct_pg else 0, root_id)
+                )
+                root_to_sync = root_id
+            else:
+                db.execute(
+                    "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ?, ssh_pg_pending_bytes = COALESCE(ssh_pg_pending_bytes, 0) + ? WHERE id = ?",
+                    (total_b, total_b if deduct_pg else 0, int(acc["id"]))
+                )
+                root_to_sync = int(acc["id"])
+
+            db.commit()
+
+        fresh_acc = db.execute("SELECT * FROM accounts WHERE id = ?", (int(req.account_id),)).fetchone() or acc
+        allowed, rem, unlim, _ = _evaluate_account_ssh_quota(db, fresh_acc)
+        if not int(srv["is_enabled"] or 0):
+            allowed = False
+
+    if deduct_pg and root_to_sync > 0:
+        asyncio.create_task(sync_pending_ssh_to_pasarguard(root_to_sync, min_chunk_bytes=5 * 1024 * 1024))
+
+    return {"ok": True, "allow_continue": bool(allowed), "remaining_bytes": int(rem)}
+
+
+@app.post("/api/internal/ssh/heartbeat")
+def internal_ssh_heartbeat(
+    req: SshGatewayHeartbeatReq,
+    x_ssh_gateway_secret: Optional[str] = Header(default=None),
+):
+    with get_db() as db:
+        _verify_ssh_gateway_secret(db, req.server_id, x_ssh_gateway_secret)
+        db.execute(
+            "UPDATE ssh_servers SET active_sessions = ?, last_seen_at = ? WHERE id = ?",
+            (max(0, int(req.active_sessions or 0)), int(time.time()), int(req.server_id))
+        )
+        db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/admin/ssh-servers")
+def admin_list_ssh_servers(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    now_ts = int(time.time())
+    with get_db() as db:
+        rows = db.execute("SELECT * FROM ssh_servers ORDER BY sort_order ASC, id DESC").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["is_online"] = (now_ts - int(d.get("last_seen_at") or 0)) <= 90
+            out.append(d)
+        return {"ok": True, "servers": out}
+
+
+@app.post("/api/admin/ssh-servers")
+def admin_add_ssh_server(req: SshServerReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    host = (req.host or "").strip()
+    if not host:
+        raise HTTPException(status_code=400, detail="آدرس هاست یا IP سرور SSH الزامی است")
+    port = max(1, min(65535, int(req.port or 2222)))
+    transport = (req.transport or "direct").strip().lower()
+    if transport not in ("direct", "ws", "wss"):
+        transport = "direct"
+    auth_mode = (req.auth_mode or "gateway").strip().lower()
+    if auth_mode not in ("gateway", "static"):
+        auth_mode = "gateway"
+    ws_path = (req.ws_path or "/ssh-ws").strip()
+    if not ws_path.startswith("/"):
+        ws_path = "/" + ws_path
+    cc = (req.country_code or "GL").strip().upper()[:4] or "GL"
+    secret = secrets.token_hex(24)
+    now_ts = int(time.time())
+    with get_db() as db:
+        cur = db.execute(
+            """INSERT INTO ssh_servers
+               (name_fa, name_en, country_code, host, port, transport, ws_path, ws_host, tls_insecure,
+                auth_mode, static_user, static_pass, gateway_secret, deduct_pasarguard, is_enabled, sort_order, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                req.name_fa.strip()[:80], req.name_en.strip()[:80], cc, host, port, transport,
+                ws_path[:80], req.ws_host.strip()[:120], 1 if req.tls_insecure else 0,
+                auth_mode, req.static_user.strip()[:80], req.static_pass.strip()[:160],
+                secret, 1 if req.deduct_pasarguard else 0, 1 if req.is_enabled else 0,
+                int(req.sort_order), now_ts
+            )
+        )
+        new_id = cur.lastrowid
+        db.commit()
+        row = db.execute("SELECT * FROM ssh_servers WHERE id = ?", (new_id,)).fetchone()
+    return {"ok": True, "server": dict(row)}
+
+
+@app.patch("/api/admin/ssh-servers/{server_id}")
+def admin_update_ssh_server(server_id: int, req: dict, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    now_ts = int(time.time())
+    with get_db() as db:
+        row = db.execute("SELECT * FROM ssh_servers WHERE id = ?", (server_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="سرور SSH پیدا نشد")
+        is_en = int(bool(req.get("is_enabled", row["is_enabled"])))
+        deduct_pg = int(bool(req.get("deduct_pasarguard", row["deduct_pasarguard"])))
+        name_fa = str(req.get("name_fa", row["name_fa"])).strip()[:80]
+        name_en = str(req.get("name_en", row["name_en"])).strip()[:80]
+        cc = (str(req.get("country_code", row["country_code"])).strip().upper()[:4] or "GL")
+        host = str(req.get("host", row["host"])).strip()
+        port = max(1, min(65535, int(req.get("port", row["port"]) or 2222)))
+        transport = str(req.get("transport", row["transport"])).strip().lower()
+        if transport not in ("direct", "ws", "wss"):
+            transport = "direct"
+        ws_path = str(req.get("ws_path", row["ws_path"])).strip() or "/ssh-ws"
+        if not ws_path.startswith("/"):
+            ws_path = "/" + ws_path
+        ws_host = str(req.get("ws_host", row["ws_host"])).strip()[:120]
+        tls_ins = int(bool(req.get("tls_insecure", row["tls_insecure"])))
+        db.execute(
+            """UPDATE ssh_servers
+               SET is_enabled=?, deduct_pasarguard=?, name_fa=?, name_en=?, country_code=?,
+                   host=?, port=?, transport=?, ws_path=?, ws_host=?, tls_insecure=?, created_at=?
+               WHERE id=?""",
+            (is_en, deduct_pg, name_fa, name_en, cc, host, port, transport, ws_path, ws_host, tls_ins, now_ts, server_id)
+        )
+        db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/admin/ssh-servers/{server_id}")
+def admin_delete_ssh_server(server_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("DELETE FROM ssh_servers WHERE id = ?", (server_id,))
+        db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/public/ssh-install.sh")
+def public_ssh_install_script():
+    for candidate in (BASE_DIR / "ssh-gateway" / "install.sh", BASE_DIR.parent / "ssh-gateway" / "install.sh"):
+        if candidate.exists():
+            return PlainTextResponse(candidate.read_text(encoding="utf-8"), media_type="text/x-shellscript")
+    raise HTTPException(status_code=404, detail="install.sh not found")
+
+
+@app.get("/api/public/seyyed-ssh-gw-linux-{arch}")
+def public_ssh_gateway_binary(arch: str):
+    if arch not in ("amd64", "arm64"):
+        raise HTTPException(status_code=400, detail="Unsupported arch")
+    bin_path = DOWNLOADS_DIR / f"seyyed-ssh-gw-linux-{arch}"
+    if not bin_path.exists():
+        raise HTTPException(status_code=404, detail="Prebuilt binary not found")
+    return FileResponse(str(bin_path), media_type="application/octet-stream", filename=bin_path.name)
+
+
+# ==================== FIREBASE FCM PUSH & AUTOMATIC SUBSCRIPTION ALERTS ====================
+
+def _get_push_cfg(db: sqlite3.Connection) -> dict:
+    rows = {r["k"]: r["v"] for r in db.execute("SELECT k, v FROM push_settings").fetchall()}
+    sa_raw = rows.get("firebase_sa_json", "").strip()
+    proj_id = ""
+    if sa_raw:
+        try:
+            proj_id = str(json.loads(sa_raw).get("project_id") or "").strip()
+        except Exception:
+            proj_id = ""
+    return {
+        "auto_alerts_enabled": rows.get("auto_alerts_enabled", "1") != "0",
+        "warn_days_before": max(0, int(rows.get("warn_days_before", "3") or "3")),
+        "warn_quota_gb": max(0.0, float(rows.get("warn_quota_gb", "2.0") or "2.0")),
+        "firebase_sa_json": sa_raw,
+        "firebase_project_id": proj_id,
+    }
+
+
+def _set_push_cfg_kv(db: sqlite3.Connection, key: str, val: str):
+    db.execute("INSERT INTO push_settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (key, val))
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+
+async def _get_fcm_access_token(sa_obj: dict) -> tuple[str, str]:
+    """Generates Google OAuth2 access token for FCM HTTP v1 using cryptography RS256 JWT (zero extra deps)."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    project_id = str(sa_obj.get("project_id") or "").strip()
+    client_email = str(sa_obj.get("client_email") or "").strip()
+    priv_pem = str(sa_obj.get("private_key") or "").strip()
+    token_uri = str(sa_obj.get("token_uri") or "https://oauth2.googleapis.com/token").strip()
+    if not (project_id and client_email and priv_pem):
+        return "", ""
+
+    now = int(time.time())
+    hdr = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
+    claims = _b64url(json.dumps({
+        "iss": client_email,
+        "scope": "https://www.googleapis.com/auth/firebase.messaging",
+        "aud": token_uri,
+        "iat": now,
+        "exp": now + 3500,
+    }, separators=(",", ":")).encode("utf-8"))
+    signing_input = f"{hdr}.{claims}".encode("ascii")
+    private_key = serialization.load_pem_private_key(priv_pem.encode("utf-8"), password=None)
+    sig = private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+    jwt_token = f"{hdr}.{claims}.{_b64url(sig)}"
+
+    async with make_ipv4_client(timeout=10.0) as client:
+        r = await client.post(
+            token_uri,
+            data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": jwt_token},
+        )
+        if r.status_code != 200:
+            return "", ""
+        return str(r.json().get("access_token") or ""), project_id
+
+
+async def _send_fcm_v1_to_tokens(sa_raw: str, tokens: list[str], title: str, body: str, kind: str = "promo") -> int:
+    clean_tokens = [t.strip() for t in tokens if t and t.strip()]
+    if not sa_raw or not clean_tokens:
+        return 0
+    try:
+        sa_obj = json.loads(sa_raw)
+        access_token, project_id = await _get_fcm_access_token(sa_obj)
+        if not access_token or not project_id:
+            return 0
+        url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
+        headers = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
+        channel_id = "seyyed_alerts" if kind == "alert" else "seyyed_promos"
+        sent = 0
+        async with make_ipv4_client(timeout=10.0) as client:
+            for tok in clean_tokens:
+                payload = {
+                    "message": {
+                        "token": tok,
+                        "notification": {"title": title, "body": body},
+                        "data": {"title": title, "body": body, "kind": kind},
+                        "android": {
+                            "priority": "HIGH" if kind == "alert" else "NORMAL",
+                            "notification": {"channel_id": channel_id},
+                        },
+                    }
+                }
+                try:
+                    resp = await client.post(url, headers=headers, json=payload)
+                    if resp.status_code == 200:
+                        sent += 1
+                except Exception:
+                    pass
+        return sent
+    except Exception:
+        return 0
+
+
+class PushTokenReq(BaseModel):
+    fcm_token: str
+
+
+class AdminPushSendReq(BaseModel):
+    title: str
+    body: str
+    target_username: str = ""
+    target_platform: str = "android"
+    kind: str = "promo"
+
+
+class AdminPushConfigReq(BaseModel):
+    auto_alerts_enabled: bool = True
+    warn_days_before: int = 3
+    warn_quota_gb: float = 2.0
+    firebase_sa_json: Optional[str] = None
+
+
+@app.post("/api/v1/client/push-token")
+def client_register_push_token(
+    req: PushTokenReq,
+    authorization: Optional[str] = Header(default=None),
+):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    tok = authorization[7:].strip()
+    fcm = (req.fcm_token or "").strip()[:512]
+    if not fcm:
+        return {"ok": False}
+    with get_db() as db:
+        db.execute("UPDATE devices SET fcm_token = ? WHERE session_token = ?", (fcm, tok))
+        db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/v1/client/notifications/pending")
+def client_pending_notifications(
+    since_id: int = 0,
+    authorization: Optional[str] = Header(default=None),
+):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    tok = authorization[7:].strip()
+    with get_db() as db:
+        dev = db.execute("SELECT account_id, platform FROM devices WHERE session_token = ?", (tok,)).fetchone()
+        if not dev:
+            raise HTTPException(status_code=401, detail="Invalid session")
+        acc_id = int(dev["account_id"])
+        plat = (dev["platform"] or "android").lower()
+        cfg = _get_push_cfg(db)
+        min_ts = int(time.time()) - (7 * 86400)
+        rows = db.execute(
+            """SELECT id, title, body, kind, created_at FROM push_notifications
+               WHERE id > ? AND created_at >= ?
+                 AND (target_account_id IS NULL OR target_account_id = ?)
+                 AND (target_platform = 'all' OR lower(target_platform) = ?)
+               ORDER BY id ASC LIMIT 20""",
+            (max(0, int(since_id)), min_ts, acc_id, plat)
+        ).fetchall()
+    return {
+        "ok": True,
+        "notifications": [dict(r) for r in rows],
+        "auto_alerts_enabled": cfg["auto_alerts_enabled"],
+        "warn_days_before": cfg["warn_days_before"],
+        "warn_quota_gb": cfg["warn_quota_gb"],
+    }
+
+
+async def run_auto_subscription_alerts() -> dict:
+    """Scans all active accounts and sends deduplicated low-days & low-quota alerts via FCM + App Push."""
+    now_ts = int(time.time())
+    to_dispatch = []
+    with get_db() as db:
+        cfg = _get_push_cfg(db)
+        if not cfg["auto_alerts_enabled"]:
+            return {"ok": True, "alerts_queued": 0, "fcm_sent": 0}
+        warn_days = cfg["warn_days_before"]
+        warn_gb = cfg["warn_quota_gb"]
+        sa_raw = cfg["firebase_sa_json"]
+
+        accounts = db.execute("SELECT * FROM accounts WHERE is_blocked = 0").fetchall()
+        for acc in accounts:
+            acc_id = int(acc["id"])
+            is_sub = acc["parent_account_id"] is not None
+            root_acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["parent_account_id"],)).fetchone() if is_sub else acc
+            if not root_acc or int(root_acc["is_blocked"] or 0) == 1:
+                continue
+            try:
+                pg_obj = json.loads(root_acc["cached_pg_json"] or "{}")
+            except Exception:
+                pg_obj = {}
+            pg_st = str(pg_obj.get("status") or "active").lower()
+            if pg_st not in ("active", "on_hold", ""):
+                continue
+
+            # 1) Check remaining days
+            exp_unix = parse_pg_expire_unix(pg_obj.get("expire"))
+            if warn_days > 0 and exp_unix > now_ts:
+                days_left = int(((exp_unix - now_ts) // 86400) + 1)
+                if days_left <= warn_days:
+                    akey = f"exp_{exp_unix}_d{warn_days}"
+                    ex = db.execute("SELECT 1 FROM push_alert_state WHERE account_id=? AND alert_key=?", (acc_id, akey)).fetchone()
+                    if not ex:
+                        db.execute("INSERT INTO push_alert_state (account_id, alert_key, sent_at) VALUES (?, ?, ?)", (acc_id, akey, now_ts))
+                        title = "⏳ یادآوری تمدید اشتراک Seyyed"
+                        body = f"تنها {days_left} روز تا پایان اشتراک شما باقی مانده است؛ برای جلوگیری از قطعی، اشتراک خود را تمدید کنید."
+                        cur = db.execute(
+                            "INSERT INTO push_notifications (title, body, kind, target_account_id, target_platform, sent_fcm_count, created_at) VALUES (?, ?, 'alert', ?, 'all', 0, ?)",
+                            (title, body, acc_id, now_ts)
+                        )
+                        toks = [r["fcm_token"] for r in db.execute("SELECT fcm_token FROM devices WHERE account_id=? AND fcm_token != ''", (acc_id,)).fetchall()]
+                        to_dispatch.append((cur.lastrowid, toks, title, body))
+
+            # 2) Check remaining quota
+            if warn_gb > 0:
+                if is_sub:
+                    tot_b = max(0, int(acc["sub_quota_bytes"] or 0))
+                    used_b = max(0, int(acc["sub_used_bytes"] or 0))
+                else:
+                    tot_b = safe_int(pg_obj.get("data_limit"))
+                    used_b = safe_int(pg_obj.get("used_traffic")) + max(0, int(root_acc["ext_used_bytes"] or 0))
+                if tot_b > 0:
+                    rem_gb = max(0.0, (tot_b - used_b) / (1024.0 * 1024.0 * 1024.0))
+                    if rem_gb <= warn_gb:
+                        bucket = tot_b // (1024 * 1024 * 512)
+                        akey = f"quota_{bucket}_g{int(warn_gb)}"
+                        ex = db.execute("SELECT 1 FROM push_alert_state WHERE account_id=? AND alert_key=?", (acc_id, akey)).fetchone()
+                        if not ex:
+                            db.execute("INSERT INTO push_alert_state (account_id, alert_key, sent_at) VALUES (?, ?, ?)", (acc_id, akey, now_ts))
+                            title = "⚠️ هشدار اتمام حجم اشتراک Seyyed"
+                            body = f"تنها {rem_gb:.1f} گیگابایت از حجم اشتراک شما باقی مانده است؛ برای جلوگیری از قطعی نسبت به تمدید اقدام کنید."
+                            cur = db.execute(
+                                "INSERT INTO push_notifications (title, body, kind, target_account_id, target_platform, sent_fcm_count, created_at) VALUES (?, ?, 'alert', ?, 'all', 0, ?)",
+                                (title, body, acc_id, now_ts)
+                            )
+                            toks = [r["fcm_token"] for r in db.execute("SELECT fcm_token FROM devices WHERE account_id=? AND fcm_token != ''", (acc_id,)).fetchall()]
+                            to_dispatch.append((cur.lastrowid, toks, title, body))
+        db.commit()
+
+    fcm_total = 0
+    for nid, toks, title, body in to_dispatch:
+        if toks and sa_raw:
+            cnt = await _send_fcm_v1_to_tokens(sa_raw, toks, title, body, kind="alert")
+            fcm_total += cnt
+            if cnt > 0:
+                with get_db() as db:
+                    db.execute("UPDATE push_notifications SET sent_fcm_count = ? WHERE id = ?", (cnt, nid))
+                    db.commit()
+
+    return {"ok": True, "alerts_queued": len(to_dispatch), "fcm_sent": fcm_total}
+
+
+@app.on_event("startup")
+async def _start_push_alerts_scheduler():
+    async def _loop():
+        await asyncio.sleep(45)
+        while True:
+            try:
+                await run_auto_subscription_alerts()
+            except Exception:
+                pass
+            await asyncio.sleep(1800)
+    asyncio.create_task(_loop())
+
+
+@app.get("/api/admin/push/config")
+def admin_get_push_config(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        cfg = _get_push_cfg(db)
+        fcm_cnt = int(db.execute("SELECT COUNT(*) FROM devices WHERE fcm_token != ''").fetchone()[0] or 0)
+        hist = [dict(r) for r in db.execute(
+            "SELECT id, title, body, kind, target_account_id, target_platform, sent_fcm_count, created_at FROM push_notifications ORDER BY id DESC LIMIT 20"
+        ).fetchall()]
+    return {
+        "ok": True,
+        "auto_alerts_enabled": cfg["auto_alerts_enabled"],
+        "warn_days_before": cfg["warn_days_before"],
+        "warn_quota_gb": cfg["warn_quota_gb"],
+        "firebase_connected": bool(cfg["firebase_project_id"]),
+        "firebase_project_id": cfg["firebase_project_id"],
+        "fcm_devices_count": fcm_cnt,
+        "history": hist,
+    }
+
+
+@app.post("/api/admin/push/config")
+def admin_save_push_config(req: AdminPushConfigReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        _set_push_cfg_kv(db, "auto_alerts_enabled", "1" if req.auto_alerts_enabled else "0")
+        _set_push_cfg_kv(db, "warn_days_before", str(max(0, min(60, int(req.warn_days_before)))))
+        _set_push_cfg_kv(db, "warn_quota_gb", f"{max(0.0, min(500.0, float(req.warn_quota_gb))):.1f}")
+        if req.firebase_sa_json is not None and req.firebase_sa_json.strip():
+            try:
+                parsed = json.loads(req.firebase_sa_json.strip())
+                if not parsed.get("project_id") or not parsed.get("private_key") or not parsed.get("client_email"):
+                    raise ValueError("missing fields")
+            except Exception:
+                raise HTTPException(status_code=400, detail="فایل Service Account JSON فایربیس معتبر نیست")
+            _set_push_cfg_kv(db, "firebase_sa_json", req.firebase_sa_json.strip())
+        db.commit()
+        cfg = _get_push_cfg(db)
+    return {"ok": True, "firebase_project_id": cfg["firebase_project_id"]}
+
+
+@app.post("/api/admin/push/send")
+async def admin_send_manual_push(req: AdminPushSendReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    title = (req.title or "").strip()[:120]
+    body = (req.body or "").strip()[:500]
+    if not title or not body:
+        raise HTTPException(status_code=400, detail="عنوان و متن نوتیفیکیشن الزامی است")
+    plat = (req.target_platform or "android").strip().lower()
+    if plat not in ("all", "android", "windows", "macos"):
+        plat = "android"
+    kind = "alert" if req.kind == "alert" else "promo"
+    now_ts = int(time.time())
+    target_acc_id = None
+
+    with get_db() as db:
+        cfg = _get_push_cfg(db)
+        sa_raw = cfg["firebase_sa_json"]
+        if req.target_username and req.target_username.strip():
+            u = req.target_username.strip()
+            ar = db.execute("SELECT id FROM accounts WHERE lower(app_username)=lower(?) OR lower(pg_username)=lower(?)", (u, u)).fetchone()
+            if not ar:
+                raise HTTPException(status_code=404, detail="کاربر مورد نظر یافت نشد")
+            target_acc_id = int(ar["id"])
+
+        cur = db.execute(
+            "INSERT INTO push_notifications (title, body, kind, target_account_id, target_platform, sent_fcm_count, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)",
+            (title, body, kind, target_acc_id, plat, now_ts)
+        )
+        nid = cur.lastrowid
+
+        if target_acc_id is not None:
+            toks = [r["fcm_token"] for r in db.execute("SELECT fcm_token FROM devices WHERE account_id=? AND fcm_token != ''", (target_acc_id,)).fetchall()]
+        elif plat == "all":
+            toks = [r["fcm_token"] for r in db.execute("SELECT fcm_token FROM devices WHERE fcm_token != ''").fetchall()]
+        else:
+            toks = [r["fcm_token"] for r in db.execute("SELECT fcm_token FROM devices WHERE lower(platform)=? AND fcm_token != ''", (plat,)).fetchall()]
+        db.commit()
+
+    fcm_sent = await _send_fcm_v1_to_tokens(sa_raw, toks, title, body, kind=kind) if (sa_raw and toks) else 0
+    if fcm_sent > 0:
+        with get_db() as db:
+            db.execute("UPDATE push_notifications SET sent_fcm_count = ? WHERE id = ?", (fcm_sent, nid))
+            db.commit()
+
+    return {"ok": True, "id": nid, "fcm_sent": fcm_sent, "fcm_targets": len(toks)}
+
+
+@app.post("/api/admin/push/run-auto-check")
+async def admin_run_auto_push_check(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    return await run_auto_subscription_alerts()
+
+
+@app.delete("/api/admin/push/{notif_id}")
+def admin_delete_push_notification(notif_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("DELETE FROM push_notifications WHERE id = ?", (int(notif_id),))
+        db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/admin/push")
+def admin_clear_push_notifications(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("DELETE FROM push_notifications")
         db.commit()
     return {"ok": True}
 

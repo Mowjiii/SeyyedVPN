@@ -991,9 +991,67 @@ class MainActivity : Activity() {
     private fun metricTypeface(): android.graphics.Typeface =
         if (settings.language == "fa") AppFonts.bold(this) else AppFonts.spaceBold(this)
 
-    private fun requestNotifPermissionIfNeeded() {
-        // POST_NOTIFICATIONS removed from manifest so installer shows zero Sensitive permissions;
-        // users can still enable notifications manually in Android App Settings if desired.
+    private fun requestNotifPermissionIfNeeded(forcePrompt: Boolean = false) {
+        val push = com.seyyedvpn.client.service.SeyyedPushManager
+        push.ensureChannels(this)
+        if (vault.sessionToken.isNotBlank()) {
+            push.tryFetchAndUploadFcmToken(this, vault.sessionToken)
+        }
+        if (push.hasNotificationPermission(this)) return
+        if (!forcePrompt && push.wasPromptedOnce(this)) return
+        push.markPromptedOnce(this)
+
+        val isFa = settings.language == "fa"
+        if (Build.VERSION.SDK_INT >= 33) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle(if (isFa) "🔔 فعال‌سازی اعلان‌های Seyyed" else "🔔 Enable Seyyed Notifications")
+                .setMessage(
+                    if (isFa) "با اجازه شما، اپلیکیشن نزدیک شدن به پایان زمان یا حجم اشتراک را به‌صورت خودکار یادآوری می‌کند و اطلاعیه‌های مهم را ارسال می‌نماید."
+                    else "With your permission, Seyyed will automatically remind you before your subscription or quota runs out and send important updates."
+                )
+                .setPositiveButton(if (isFa) "اجازه می‌دهم" else "Allow") { _, _ ->
+                    requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 9041)
+                }
+                .setNegativeButton(if (isFa) "فعلاً نه" else "Not now", null)
+                .show()
+        } else if (forcePrompt) {
+            openAppNotificationSettings()
+        }
+    }
+
+    private fun openAppNotificationSettings() {
+        try {
+            val intent = Intent().apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    action = android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                    putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                } else {
+                    action = android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                    data = android.net.Uri.parse("package:$packageName")
+                }
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 9041) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val isFa = settings.language == "fa"
+            if (granted) {
+                toast(if (isFa) "اعلان‌ها فعال شد ✓" else "Notifications enabled ✓")
+                if (vault.sessionToken.isNotBlank()) {
+                    com.seyyedvpn.client.service.SeyyedPushManager.tryFetchAndUploadFcmToken(this, vault.sessionToken)
+                    uiScope.launch {
+                        com.seyyedvpn.client.service.SeyyedPushManager.syncPendingNotifications(
+                            this@MainActivity, vault.sessionToken, vault.account, isFa
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // ==================== BUILD ENTIRE CYBER REDESIGNED SCREEN ====================
@@ -1662,7 +1720,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        warpCol.addView(makeLabel(if (isFa) "☁ وارپ" else "☁ WARP", 12.2f, txtPrimary, bold = true))
+        warpCol.addView(makeLabel(if (isFa) "☁ وارپ (هوش مصنوعی)" else "☁ WARP (AI)", 11.8f, txtPrimary, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
         homeWarpValueText = makeLabel(if (isFa) "خاموش" else "Off", 10.8f, txtMuted, bold = false).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1882,7 +1943,7 @@ class MainActivity : Activity() {
                 bottomMargin = dp(12f)
             }
         })
-        sheet.addView(makeLabel(if (isFa) "☁ کلودفلر وارپ (WARP)" else "☁ Cloudflare WARP", 15.5f, txtPrimary, bold = true).apply {
+        sheet.addView(makeLabel(if (isFa) "☁ کلودفلر وارپ • هوش مصنوعی" else "☁ Cloudflare WARP (AI)", 15.5f, txtPrimary, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12f)
             }
@@ -2037,6 +2098,34 @@ class MainActivity : Activity() {
             barFill.layoutParams = FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
         }
         accCard.addView(barTrack)
+
+        // Hardware Device Code Copy Pill inside User Card
+        val devCodePill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRoundedBox("#14818CF8", "#30818CF8", 10f)
+            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10f)
+            }
+            setOnClickListener {
+                copyHardwareDeviceCode()
+            }
+        }
+        devCodePill.addView(makeLabel("🔑 ${BackendApi.hardwareDeviceCode}", 10.2f, accentViolet, bold = true).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        devCodePill.addView(makeLabel(if (isFa) "کپی کد دستگاه" else "COPY ID", 9.5f, accentIndigo, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6f)
+            }
+        })
+        accCard.addView(devCodePill)
+
         sheet.addView(accCard)
 
         fun addActionRow(title: String, accentHex: String = txtPrimary, onClick: () -> Unit) {
@@ -2044,11 +2133,11 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = makeRoundedBox(bgInput, borderCol, 13f)
-                setPadding(dp(13f), dp(11f), dp(13f), dp(11f))
+                setPadding(dp(13f), dp(12f), dp(13f), dp(12f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(7f)
+                    bottomMargin = dp(8f)
                 }
-                addView(makeLabel(title, 13f, accentHex, bold = true).apply {
+                addView(makeLabel(title, 13.2f, accentHex, bold = true).apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 addView(makeLabel(if (isFa) "‹" else "›", 16f, txtMuted, bold = true))
@@ -2060,7 +2149,7 @@ class MainActivity : Activity() {
         }
 
         if (acc?.isSubUser != true) {
-            addActionRow(if (isFa) "📋 کپی لینک اشتراک (Subscription)" else "📋 Copy Subscription Link", accentEmerald) {
+            addActionRow(if (isFa) "📋 کپی لینک اشتراک (لینک ساب)" else "📋 Copy Subscription Link", accentEmerald) {
                 val existing = vault.account?.subUrl.orEmpty().trim()
                 if (existing.isNotEmpty()) {
                     copyTextToClipboard("Seyyed Sub", existing)
@@ -2078,60 +2167,13 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            addActionRow(if (isFa) "👥 مدیریت کاربران زیرمجموعه" else "👥 Sub-Users & Sharing") {
+            addActionRow(if (isFa) "👥 مدیریت کاربران زیرمجموعه" else "👥 Sub-Users & Sharing", accentViolet) {
                 navigateToScreenAnimated("SubUsers")
             }
         }
         addActionRow(if (isFa) "🔐 تغییر نام کاربری و رمز عبور" else "🔐 Change Username & Password") {
             showChangeCredentialsDialog()
         }
-        addActionRow(if (isFa) "⚡ تست سرعت و پینگ (ارسال و دریافت)" else "⚡ Speed & Ping Test", accentViolet) {
-            navigateToScreenAnimated("SpeedTest")
-        }
-        addActionRow(if (isFa) "🤖 رادار هوش مصنوعی (AI Radar)" else "🤖 AI Compatibility Radar") {
-            navigateToScreenAnimated("AiRadar")
-        }
-        addActionRow(if (isFa) "📡 اشتراک اینترنت روی شبکه (LAN)" else "📡 LAN / Console VPN Share") {
-            navigateToScreenAnimated("LanShare")
-        }
-        addActionRow(if (isFa) "📱 برنامه‌های عبوری (TUN Apps)" else "📱 Bypassed Apps") {
-            navigateToScreenAnimated("TunApps")
-        }
-        addActionRow(if (isFa) "📜 لاگ‌های زنده هسته" else "📜 Live Core Logs") {
-            navigateToScreenAnimated("Logs")
-        }
-
-        val prefRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(2f)
-                bottomMargin = dp(8f)
-            }
-        }
-        prefRow.addView(makeChip(if (isFa) "🌐 زبان: فارسی (EN)" else "🌐 Lang: English (FA)", bgInput, borderCol, txtSecondary).apply {
-            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5f) }
-            setOnClickListener {
-                dlg.dismiss()
-                settings.language = if (settings.language == "fa") "en" else "fa"
-                com.seyyedvpn.client.model.UiDigitLocalizer.isPersianUi = (settings.language == "fa")
-                storage.saveSettings(settings)
-                CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
-                rebuildEntireScreen(animateCrossFade = true)
-            }
-        })
-        prefRow.addView(makeChip(if (isLight) "🌙 تم تیره" else "☀ تم روشن", bgInput, borderCol, "#AE94FF").apply {
-            setPadding(dp(10f), dp(9f), dp(10f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(5f) }
-            setOnClickListener {
-                dlg.dismiss()
-                settings.isLightTheme = !settings.isLightTheme
-                storage.saveSettings(settings)
-                rebuildEntireScreen(animateCrossFade = true)
-            }
-        })
-        sheet.addView(prefRow)
-
         addActionRow(if (isFa) "🚪 خروج از حساب کاربری" else "🚪 Sign Out", accentRed) {
             performLogout()
         }
@@ -4151,6 +4193,12 @@ class MainActivity : Activity() {
         try {
             if (vault.sessionToken.isNotBlank()) {
                 syncAccountSilent(notifyUser = false, forceFresh = true)
+                com.seyyedvpn.client.service.SeyyedPushManager.tryFetchAndUploadFcmToken(this, vault.sessionToken)
+                uiScope.launch {
+                    com.seyyedvpn.client.service.SeyyedPushManager.syncPendingNotifications(
+                        this@MainActivity, vault.sessionToken, vault.account, settings.language == "fa"
+                    )
+                }
             }
             if (vault.externalSubs.isNotEmpty()) {
                 refreshExternalSubsSilent(notifyUser = false)
@@ -7119,180 +7167,7 @@ class MainActivity : Activity() {
         })
         innerCol.addView(hdrRow)
 
-        // Rich Account Identity & Smart Quota Card
-        vault.account?.let { acc ->
-            val profCard = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = makeRoundedBox(bgInput, "#3D818CF8", 15f)
-                setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(8f)
-                }
-            }
-
-            // Line 1: Dot + Username + Role Pill + Sync
-            val idRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(6f)
-                }
-            }
-            val nowSec = System.currentTimeMillis() / 1000L
-            val daysLeft = if (acc.expireUnix > 0L) kotlin.math.ceil((acc.expireUnix - nowSec) / 86400.0).toInt() else Int.MAX_VALUE
-            val dotHex = when {
-                acc.expireUnix > 0L && daysLeft <= 0 -> "#FF5C5C"
-                acc.expireUnix > 0L && daysLeft <= 5 -> "#FF9E2C"
-                else -> "#2ACC8A"
-            }
-            idRow.addView(View(this).apply {
-                background = makeCircle(dotHex)
-                layoutParams = LinearLayout.LayoutParams(dp(7.5f), dp(7.5f)).apply { marginEnd = dp(6f) }
-            })
-            val uName = acc.appUsername.ifBlank { acc.pgUsername.ifBlank { "user" } }
-            idRow.addView(makeLabel(uName, 12.2f, txtPrimary, bold = true).apply {
-                layoutDirection = View.LAYOUT_DIRECTION_LTR
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-
-            val shieldRoleSuffix = when {
-                acc.familySafeEnabled && acc.adblockEnabled -> " • 🛡️🚫"
-                acc.familySafeEnabled -> " • 🛡️"
-                acc.adblockEnabled -> " • 🚫"
-                else -> ""
-            }
-            val roleText = if (acc.isSubUser) {
-                (if (isFa) "👤 زیرمجموعه" else "👤 Sub-User") + shieldRoleSuffix
-            } else {
-                if (isFa) "👑 ادمین لینک" else "👑 Link Owner"
-            }
-            val roleBg = if (acc.isSubUser) "#1E38BDF8" else "#1FA855F7"
-            val roleBd = if (acc.isSubUser) "#4838BDF8" else "#4DA855F7"
-            val roleFg = if (acc.isSubUser) {
-                if (light) "#0369A1" else "#7DD3FC"
-            } else {
-                if (light) "#7E22CE" else "#D8B4FE"
-            }
-            idRow.addView(makeLabel(roleText, 9.1f, roleFg, bold = true).apply {
-                background = makeRoundedBox(roleBg, roleBd, 6f)
-                setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(5f)
-                    marginEnd = dp(5f)
-                }
-            })
-
-            idRow.addView(makeChip("↻", "#18818CF8", "#3D818CF8", "#A78BFA").apply {
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                setPadding(0, 0, 0, 0)
-                layoutParams = LinearLayout.LayoutParams(dp(24f), dp(22f))
-                setOnClickListener {
-                    uiScope.launch {
-                        syncAccountSilent(notifyUser = true)
-                        if (isDrawerOpen) populateSideDrawerContent()
-                    }
-                }
-            })
-            profCard.addView(idRow)
-
-            // Line 2: Smart Quota + Separated Remaining Days Pill (Zero Collision in RTL & LTR!)
-            val pct = if (acc.totalBytes > 0L) ((acc.usedBytes.toDouble() / acc.totalBytes.toDouble()) * 100.0).coerceIn(0.0, 100.0) else 0.0
-            val qStr = if (acc.totalBytes > 0L) {
-                "\u200E${formatSmartQuota(acc.usedBytes)} / ${formatSmartQuota(acc.totalBytes)}\u200E"
-            } else {
-                val unl = if (isFa) "نامحدود" else "Unlimited"
-                "\u200E${formatSmartQuota(acc.usedBytes)}\u200E / $unl"
-            }
-            val pctToken = com.seyyedvpn.client.model.UiDigitLocalizer.digits("${pct.toInt()}%")
-            val daysToken = com.seyyedvpn.client.model.UiDigitLocalizer.digits(daysLeft.toString())
-            val expSummary = when {
-                acc.expireUnix <= 0L -> if (acc.totalBytes > 0L) "\u200E$pctToken\u200E" else (if (isFa) "نامحدود" else "Unlimited")
-                daysLeft <= 0 -> T("Expired")
-                else -> {
-                    val dPart = if (isFa) "$daysToken روز" else "${daysLeft}d"
-                    val pPart = if (acc.totalBytes > 0L) " • \u200E$pctToken\u200E" else ""
-                    dPart + pPart
-                }
-            }
-            val expFg = if (light && dotHex == "#2ACC8A") "#059669" else dotHex
-            val expPillBg = when (dotHex) {
-                "#FF5C5C" -> "#22FF5C5C"
-                "#FF9E2C" -> "#22FF9E2C"
-                else -> "#182ACC8A"
-            }
-            val expPillBd = when (dotHex) {
-                "#FF5C5C" -> "#55FF5C5C"
-                "#FF9E2C" -> "#55FF9E2C"
-                else -> "#3D2ACC8A"
-            }
-
-            val qLine = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(6f)
-                }
-            }
-            qLine.addView(makeLabel(qStr, 10.4f, txtSecondary, bold = true).apply {
-                typeface = metricTypeface()
-                gravity = (if (isFa) Gravity.RIGHT else Gravity.LEFT) or Gravity.CENTER_VERTICAL
-                textAlignment = View.TEXT_ALIGNMENT_GRAVITY
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(10f)
-                }
-            })
-            qLine.addView(makeLabel(expSummary, 9.2f, expFg, bold = true).apply {
-                background = makeRoundedBox(expPillBg, expPillBd, 6f)
-                setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
-            })
-            profCard.addView(qLine)
-
-            // Line 3: Sleek Rounded Quota Bar
-            val barFillRatio = if (acc.totalBytes > 0L) (pct / 100.0).toFloat().coerceIn(0.02f, 1f) else 0.18f
-            val barHex = when {
-                acc.totalBytes > 0L && pct >= 90.0 -> "#FF5C5C"
-                acc.totalBytes > 0L && pct >= 75.0 -> "#FF9E2C"
-                else -> "#4CD08A"
-            }
-            profCard.addView(VibeFarsiHorizontalBarView(this).apply {
-                configure(barFillRatio, 1f, barHex, false, light, isFa)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5.5f)).apply {
-                    bottomMargin = dp(7f)
-                }
-            })
-
-            // Line 4: 1-Click Hardware Device Code Copy Pill
-            val codePill = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutDirection = View.LAYOUT_DIRECTION_LTR
-                gravity = Gravity.CENTER_VERTICAL
-                background = makeRoundedBox("#14818CF8", "#30818CF8", 8f)
-                setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
-                setOnClickListener { copyHardwareDeviceCode() }
-            }
-            codePill.addView(makeLabel("🔑 ${BackendApi.hardwareDeviceCode}", 9.6f, if (light) "#4F46E5" else "#C4B5FD", bold = true).apply {
-                typeface = android.graphics.Typeface.MONOSPACE
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            codePill.addView(makeLabel(if (isFa) "کپی" else "COPY", 8.6f, if (light) "#4338CA" else "#818CF8", bold = true).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(6f)
-                }
-            })
-            profCard.addView(codePill)
-
-            innerCol.addView(profCard)
-            cascadeViews.add(profCard)
-        }
-
-        // ROW 1: Categorized Borderless Modern Navigation List inside ScrollView
+        // ROW 1: Categorized Borderless Modern Navigation List inside ScrollView (App Tools & Settings Only)
         val navScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
@@ -7443,25 +7318,6 @@ class MainActivity : Activity() {
             active = (currentScreen == "Usage")
         ) { navigateToScreenAnimated("Usage") }
 
-        if (vault.account?.isSubUser != true) {
-            val rawSlot = vault.account?.takeIf { it.maxSubUsers > 0 }?.let { "${it.activeSubUsersCount}/${it.maxSubUsers}" }
-                ?: cachedSubUsersOverview?.takeIf { it.maxSubUsers > 0 }?.let { "${it.activeSubUsersCount}/${it.maxSubUsers}" }
-                ?: "PRO"
-            val slotTxt = if (rawSlot == "PRO") rawSlot else com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawSlot)
-            addNavRow(
-                iconKind = "subusers",
-                orbBgHex = "#22C084FC",
-                orbBorderHex = "#4DC084FC",
-                iconColorHex = "#A855F7",
-                title = cleanNavTitleText(T("MenuSubUsers")),
-                active = (currentScreen == "SubUsers"),
-                badgeText = slotTxt,
-                badgeBgHex = "#20C084FC",
-                badgeBorderHex = "#48C084FC",
-                badgeFgHex = if (currentScreen == "SubUsers") "#FFFFFF" else (if (light) "#7E22CE" else "#E9D5FF")
-            ) { navigateToScreenAnimated("SubUsers") }
-        }
-
         addNavRow(
             iconKind = "extsubs",
             orbBgHex = "#2060A5FA",
@@ -7519,8 +7375,9 @@ class MainActivity : Activity() {
             orbBgHex = "#2022D3EE",
             orbBorderHex = "#4522D3EE",
             iconColorHex = "#06B6D4",
-            title = cleanNavTitleText(T("MenuSpeed"))
-        ) { showSpeedTestDialog() }
+            title = cleanNavTitleText(T("MenuSpeed")),
+            active = (currentScreen == "SpeedTest")
+        ) { navigateToScreenAnimated("SpeedTest") }
 
         val radarOnline = latestRouteRadar?.totalOnline ?: 0
         val radarBadge = if (radarOnline > 0) com.seyyedvpn.client.model.UiDigitLocalizer.digits("$radarOnline") else null
@@ -7536,6 +7393,21 @@ class MainActivity : Activity() {
             badgeBorderHex = "#4410B981",
             badgeFgHex = if (currentScreen == "InternetStatus") "#FFFFFF" else "#34D399"
         ) { navigateToScreenAnimated("InternetStatus") }
+
+        val notifAllowed = com.seyyedvpn.client.service.SeyyedPushManager.hasNotificationPermission(this)
+        addNavRow(
+            iconKind = "tutorial",
+            orbBgHex = "#20F59E0B",
+            orbBorderHex = "#48F59E0B",
+            iconColorHex = "#F59E0B",
+            title = if (isFa) "اعلان‌ها و هشدار اشتراک" else "Notifications & Alerts",
+            badgeText = if (notifAllowed) (if (isFa) "● فعال" else "● ON") else (if (isFa) "○ خاموش" else "○ OFF"),
+            badgeBgHex = if (notifAllowed) "#2010B981" else "#20F59E0B",
+            badgeBorderHex = if (notifAllowed) "#4810B981" else "#48F59E0B",
+            badgeFgHex = if (notifAllowed) accentEmerald else accentAmber
+        ) {
+            if (notifAllowed) openAppNotificationSettings() else requestNotifPermissionIfNeeded(forcePrompt = true)
+        }
 
         addNavRow(
             iconKind = "logs",
@@ -7565,7 +7437,7 @@ class MainActivity : Activity() {
         navScroll.addView(navCol)
         innerCol.addView(navScroll)
 
-        // ROW 2: Pinned Compact 2-Column Footer Dock (Update + Logout)
+        // ROW 2: Pinned Footer Dock (Language + Theme + Check Update — Logout moved to User Profile)
         val footerWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -7577,51 +7449,58 @@ class MainActivity : Activity() {
                 setMargins(dp(2f), dp(6f), dp(2f), dp(8f))
             }
         })
-        val footerRow = LinearLayout(this).apply {
+        val prefFooterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6f)
+            }
         }
-        footerRow.addView(
+        prefFooterRow.addView(
+            makeChip(if (isFa) "🌐 EN" else "🌐 فارسی", bgInput, borderCol, txtSecondary).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                layoutParams = LinearLayout.LayoutParams(0, dp(33f), 1f).apply { marginEnd = dp(6f) }
+                setOnClickListener {
+                    closeSideNavigationDrawer(animated = false)
+                    settings.language = if (settings.language == "fa") "en" else "fa"
+                    com.seyyedvpn.client.model.UiDigitLocalizer.isPersianUi = (settings.language == "fa")
+                    storage.saveSettings(settings)
+                    CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
+                    rebuildEntireScreen(animateCrossFade = true)
+                }
+            }
+        )
+        prefFooterRow.addView(
+            makeChip(if (light) "🌙 تم تیره" else "☀ تم روشن", bgInput, borderCol, accentViolet).apply {
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                layoutParams = LinearLayout.LayoutParams(0, dp(33f), 1f)
+                setOnClickListener {
+                    closeSideNavigationDrawer(animated = false)
+                    settings.isLightTheme = !settings.isLightTheme
+                    storage.saveSettings(settings)
+                    rebuildEntireScreen(animateCrossFade = true)
+                }
+            }
+        )
+        footerWrap.addView(prefFooterRow)
+        footerWrap.addView(
             makeChip(
-                if (isFa) "↻ بررسی آپدیت" else "↻ Check Update",
+                if (isFa) "↻ بررسی آپدیت برنامه" else "↻ Check App Update",
                 if (light) "#1610B981" else "#142ACC8A",
                 if (light) "#34D399" else "#4834D399",
                 if (light) "#059669" else "#6EE7B7"
             ).apply {
                 gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                setPadding(dp(8f), 0, dp(8f), 0)
-                layoutParams = LinearLayout.LayoutParams(0, dp(35f), 1.22f).apply {
-                    marginEnd = dp(7f)
-                }
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(35f))
                 setOnClickListener {
                     closeSideNavigationDrawer(animated = true)
                     manualCheckForUpdate()
                 }
             }
         )
-        footerRow.addView(
-            makeChip(
-                "⎋ ${cleanNavTitleText(T("MenuLogout"))}",
-                if (light) "#14F43F5E" else "#14FB7185",
-                if (light) "#FB7185" else "#48FB7185",
-                if (light) "#E11D48" else "#FB7185"
-            ).apply {
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                setPadding(dp(8f), 0, dp(8f), 0)
-                layoutParams = LinearLayout.LayoutParams(0, dp(35f), 0.95f)
-                setOnClickListener {
-                    closeSideNavigationDrawer(animated = false)
-                    performLogout(notifyServerLogout = true)
-                }
-            }
-        )
-        footerWrap.addView(footerRow)
         innerCol.addView(footerWrap)
         cascadeViews.add(footerWrap)
 

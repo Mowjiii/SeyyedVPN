@@ -8,7 +8,7 @@ import java.util.TreeMap
 
 object V2RayLinkParser {
 
-    private val schemes = listOf("vless://", "vmess://", "trojan://", "ss://", "sudoku://")
+    private val schemes = listOf("vless://", "vmess://", "trojan://", "ss://", "sudoku://", "ssh://")
 
     data class ParseResult(
         val profiles: List<ServerProfile>,
@@ -62,11 +62,53 @@ object V2RayLinkParser {
                 link.startsWith("trojan://", true) -> parseVlessOrTrojan(link, "trojan", groupName, subscriptionId)
                 link.startsWith("ss://", true) -> parseShadowsocks(link, groupName, subscriptionId)
                 link.startsWith("sudoku://", true) -> parseSudoku(link, groupName, subscriptionId)
+                link.startsWith("ssh://", true) -> parseSsh(link, groupName, subscriptionId)
                 else -> null
             }
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun parseSsh(link: String, groupName: String, subscriptionId: String): ServerProfile? {
+        val uri = java.net.URI(link)
+        val host = (uri.host ?: "").trim('[', ']')
+        if (host.isBlank()) return null
+        val port = if (uri.port > 0) uri.port else 22
+        val rawUserInfo = uri.rawUserInfo ?: ""
+        val colon = rawUserInfo.indexOf(':')
+        val user = if (colon >= 0) safeUnescape(rawUserInfo.substring(0, colon)) else safeUnescape(rawUserInfo).ifBlank { "root" }
+        val pass = if (colon >= 0) safeUnescape(rawUserInfo.substring(colon + 1)) else ""
+
+        val qMap = mutableMapOf<String, String>()
+        (uri.rawQuery ?: "").split('&').forEach { part ->
+            val eq = part.indexOf('=')
+            if (eq > 0) qMap[safeUnescape(part.substring(0, eq)).lowercase()] = safeUnescape(part.substring(eq + 1))
+        }
+        val transport = (qMap["transport"] ?: "direct").lowercase().let { if (it in listOf("direct", "ws", "wss")) it else "direct" }
+        val wsPath = (qMap["path"] ?: "/ssh-ws").ifBlank { "/ssh-ws" }
+        val sni = (qMap["sni"] ?: host).ifBlank { host }
+        val insecure = qMap["insecure"] == "1" || qMap["insecure"].equals("true", true)
+
+        val rawRemark = (uri.rawFragment?.let { safeUnescape(it) } ?: "").ifBlank { "SSH ($host)" }
+        val (country, cleanName) = CountryDetector.detectAndClean(rawRemark, host)
+        return ServerProfile(
+            protocol = "ssh",
+            name = cleanName,
+            countryCode = country,
+            address = host,
+            port = port,
+            method = user.ifBlank { "root" },
+            uuidOrPassword = pass,
+            network = transport,
+            path = wsPath,
+            sni = sni,
+            security = if (transport == "wss") "tls" else "none",
+            allowInsecure = insecure,
+            rawUri = link,
+            groupName = groupName,
+            subscriptionId = subscriptionId
+        )
     }
 
     private fun parseSudoku(link: String, groupName: String, subscriptionId: String): ServerProfile? {
@@ -98,6 +140,21 @@ object V2RayLinkParser {
             groupName = groupName,
             subscriptionId = subscriptionId
         )
+    }
+
+    fun buildSshLink(p: ServerProfile): String {
+        val u = java.net.URLEncoder.encode(p.method.ifBlank { "root" }, "UTF-8")
+        val pw = java.net.URLEncoder.encode(p.uuidOrPassword, "UTF-8")
+        val hostPart = if (p.address.contains(":") && !p.address.startsWith("[")) "[${p.address}]" else p.address
+        val tr = p.network.lowercase().ifBlank { "direct" }
+        val params = mutableListOf("transport=$tr")
+        if (tr == "ws" || tr == "wss") {
+            val pathVal = p.path.ifBlank { "/ssh-ws" }
+            params.add("path=${java.net.URLEncoder.encode(pathVal, "UTF-8")}")
+            if (p.sni.isNotBlank()) params.add("sni=${java.net.URLEncoder.encode(p.sni, "UTF-8")}")
+            if (p.allowInsecure) params.add("insecure=1")
+        }
+        return "ssh://$u:$pw@$hostPart:${p.port}?${params.joinToString("&")}"
     }
 
     fun buildSudokuLinkWithPort(base64Payload: String, localMixedPort: Int): String {

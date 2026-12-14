@@ -580,6 +580,31 @@ class SeyyedVpnService : VpnService() {
                     sudokuProcess = pb.start()
                     Thread.sleep(280)
                     VpnStateBus.appendLog("[SUDOKU] Local bridge started on 127.0.0.1:10818")
+                } else if (profile.protocol.equals("ssh", ignoreCase = true)) {
+                    val bin = java.io.File(applicationInfo.nativeLibraryDir, "libsshbridge.so")
+                    if (!bin.exists()) {
+                        throw IllegalStateException("SSH bridge binary (libsshbridge.so) not found on this device architecture")
+                    }
+                    val sshUri = profile.rawUri.ifBlank { com.seyyedvpn.client.core.V2RayLinkParser.buildSshLink(profile) }
+                    val resolvedIp = try {
+                        java.net.InetAddress.getAllByName(profile.address)
+                            .firstOrNull { it is java.net.Inet4Address }?.hostAddress
+                            ?: java.net.InetAddress.getByName(profile.address)?.hostAddress
+                            ?: ""
+                    } catch (_: Exception) { "" }
+                    val cmd = mutableListOf(bin.absolutePath, "-link", sshUri, "-listen", "127.0.0.1:10819")
+                    if (resolvedIp.isNotBlank()) {
+                        cmd.add("-ip")
+                        cmd.add(resolvedIp)
+                    }
+                    val pb = ProcessBuilder(cmd).redirectErrorStream(true)
+                    sudokuProcess = pb.start()
+                    Thread.sleep(850)
+                    if (sudokuProcess?.isAlive != true) {
+                        val errOut = try { sudokuProcess?.inputStream?.bufferedReader()?.readText()?.take(240) ?: "" } catch (_: Exception) { "" }
+                        throw IllegalStateException("SSH tunnel connection failed: $errOut")
+                    }
+                    VpnStateBus.appendLog("[SSH] Local bridge started (${profile.network}) on 127.0.0.1:10819")
                 }
                 val fd = establishTunFd()
                 vpnInterface = fd

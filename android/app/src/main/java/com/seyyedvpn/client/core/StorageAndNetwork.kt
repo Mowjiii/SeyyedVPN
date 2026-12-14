@@ -2287,8 +2287,12 @@ object NetworkTester {
 
         speedTestMutex.withLock {
             withContext(Dispatchers.IO) {
-                val sudokuProfiles = profiles.filter { it.address.isNotBlank() && it.protocol.equals("sudoku", ignoreCase = true) }
-                val valid = profiles.filter { it.address.isNotBlank() && !it.protocol.equals("sudoku", ignoreCase = true) }
+                val sudokuProfiles = profiles.filter {
+                    it.address.isNotBlank() && (it.protocol.equals("sudoku", ignoreCase = true) || it.protocol.equals("ssh", ignoreCase = true))
+                }
+                val valid = profiles.filter {
+                    it.address.isNotBlank() && !it.protocol.equals("sudoku", ignoreCase = true) && !it.protocol.equals("ssh", ignoreCase = true)
+                }
                 val invalid = profiles.filter { it.address.isBlank() }
                 for (inv in invalid) {
                     inv.latencyMs = 0
