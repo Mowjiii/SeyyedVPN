@@ -619,10 +619,12 @@ public partial class MainWindow : Window
 
         AllLocTitle1.Text = T("AllTitlePart1");
         AllLocTitle2.Text = T("AllTitlePart2");
-        HeroSlideDisconnect.LabelText = T("DisconnectBtn");
+        HeroSlideDisconnect.LabelText = isFa ? "بکشید برای قطع" : "Slide to stop";
         BestPingBtn.Content = T("BestPingConnectBtn");
         BestSpeedBtn.Content = T("BestSpeedConnectBtn");
         UpdateSmartAutoBestUi();
+        if (SyncServersBtn != null) SyncServersBtn.Content = isFa ? "↻ بروزرسانی لینک‌ها" : "↻ Sync Links";
+        if (SyncServersQuickBtn != null) SyncServersQuickBtn.Content = isFa ? "↻ بروزرسانی" : "↻ Refresh";
         PingAllBtn.Content = T("PingAllShort");
         UpdateHideTimeoutButtonUi();
         AiRadarToolbarBtn.Content = T("AiRadarShort");
@@ -1172,6 +1174,52 @@ public partial class MainWindow : Window
         await RefreshSessionSilentAsync(notifyToast: true);
     }
 
+    private async void SyncServersToolbar_Click(object sender, RoutedEventArgs e)
+    {
+        bool isFa = _settings.Language == "fa";
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken) && _externalSubs.Count == 0)
+        {
+            ShowToast(isFa ? "ابتدا وارد حساب اشتراک خود شوید" : "Please sign in first");
+            return;
+        }
+
+        if (SyncServersBtn != null)
+        {
+            SyncServersBtn.IsEnabled = false;
+            SyncServersBtn.Content = isFa ? "⏳ بروزرسانی..." : "⏳ Syncing...";
+        }
+        if (SyncServersQuickBtn != null)
+        {
+            SyncServersQuickBtn.IsEnabled = false;
+            SyncServersQuickBtn.Content = "⏳";
+        }
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_vault.SessionToken))
+                await RefreshSessionSilentAsync(notifyToast: false, forceFresh: true);
+            if (_externalSubs.Count > 0)
+                await RefreshExternalSubscriptionsSilentAsync(notifyToast: false);
+            RefreshServerList();
+            ShowToast(isFa
+                ? UiDigitLocalizer.Digits($"✅ لیست سرورها بروزرسانی شد ({_allProfiles.Count} سرور)")
+                : $"✅ Server list updated ({_allProfiles.Count} servers)");
+        }
+        finally
+        {
+            if (SyncServersBtn != null)
+            {
+                SyncServersBtn.IsEnabled = true;
+                SyncServersBtn.Content = isFa ? "↻ بروزرسانی لینک‌ها" : "↻ Sync Links";
+            }
+            if (SyncServersQuickBtn != null)
+            {
+                SyncServersQuickBtn.IsEnabled = true;
+                SyncServersQuickBtn.Content = isFa ? "↻ بروزرسانی" : "↻ Refresh";
+            }
+        }
+    }
+
     private async Task RefreshSessionSilentAsync(bool notifyToast = false, bool forceFresh = true)
     {
         try
@@ -1241,12 +1289,6 @@ public partial class MainWindow : Window
 
     private void ApplySyncedPayload(SyncResultDto sync)
     {
-        var prevByKey = new Dictionary<string, ServerProfile>(StringComparer.OrdinalIgnoreCase);
-        foreach (var oldP in _vault.AccountProfiles)
-        {
-            prevByKey.TryAdd($"{oldP.Address}:{oldP.Port}:{oldP.Protocol}", oldP);
-        }
-
         if (!string.IsNullOrWhiteSpace(sync.SessionToken))
             _vault.SessionToken = sync.SessionToken;
         _vault.Account = sync.Account;
@@ -1259,18 +1301,10 @@ public partial class MainWindow : Window
             _settings.DeviceId,
             "Seyyed");
 
-        foreach (var p in freshLocked)
-        {
-            if (prevByKey.TryGetValue($"{p.Address}:{p.Port}:{p.Protocol}", out var prev))
-            {
-                p.Id = prev.Id;
-                p.IsFavorite = prev.IsFavorite;
-                p.LatencyMs = prev.LatencyMs;
-                p.JitterMs = prev.JitterMs;
-                p.DownMBps = prev.DownMBps;
-                p.UpMBps = prev.UpMBps;
-            }
-        }
+        var reserved = new HashSet<string>(
+            _vault.ExternalProfiles.Where(x => !string.IsNullOrWhiteSpace(x.Id)).Select(x => x.Id),
+            StringComparer.OrdinalIgnoreCase);
+        ServerProfile.MergePreservingLocalState(_vault.AccountProfiles, freshLocked, reserved);
 
         _vault.BoundDeviceId = _settings.DeviceId;
         _vault.AccountProfiles = freshLocked;
@@ -1468,7 +1502,9 @@ public partial class MainWindow : Window
 
             if ((dDelta + uDelta) > 0 && _vault.Account != null)
             {
-                _vault.Account.UsedBytes += (dDelta + uDelta);
+                double mult = _connectedProfile?.TrafficMultiplier ?? 1.0;
+                long billedLocal = (long)Math.Round((dDelta + uDelta) * Math.Max(0.0, mult));
+                _vault.Account.UsedBytes += billedLocal;
                 UpdateAccountQuotaUi();
             }
 
@@ -2431,24 +2467,27 @@ public partial class MainWindow : Window
 
     private void RebuildCombinedProfiles()
     {
-        string? prevSelKey = _selectedProfile != null ? $"{_selectedProfile.Address}:{_selectedProfile.Port}:{_selectedProfile.Protocol}" : null;
-        string? prevConnKey = _connectedProfile != null ? $"{_connectedProfile.Address}:{_connectedProfile.Port}:{_connectedProfile.Protocol}" : null;
+        var prevSel = _selectedProfile;
+        var prevConn = _connectedProfile;
 
         _allProfiles.Clear();
         _allProfiles.AddRange(_vault.AccountProfiles);
         _allProfiles.AddRange(_vault.ExternalProfiles);
+        ServerProfile.EnsureUniqueIds(_allProfiles);
 
         CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
 
-        if (prevConnKey != null && _isConnected)
+        if (prevConn != null && _isConnected)
         {
-            _connectedProfile = _allProfiles.FirstOrDefault(p => $"{p.Address}:{p.Port}:{p.Protocol}".Equals(prevConnKey, StringComparison.OrdinalIgnoreCase));
+            _connectedProfile = ServerProfile.FindMatching(_allProfiles, prevConn);
             foreach (var p in _allProfiles)
                 p.IsActive = (_connectedProfile != null && p.Id == _connectedProfile.Id);
         }
 
-        if (prevSelKey != null)
-            _selectedProfile = _allProfiles.FirstOrDefault(p => $"{p.Address}:{p.Port}:{p.Protocol}".Equals(prevSelKey, StringComparison.OrdinalIgnoreCase)) ?? _allProfiles.FirstOrDefault();
+        if (prevSel != null)
+            _selectedProfile = ServerProfile.FindMatching(_allProfiles, prevSel)
+                               ?? _allProfiles.FirstOrDefault(p => p.Id == _settings.SelectedServerId)
+                               ?? _allProfiles.FirstOrDefault();
         else
             _selectedProfile = _allProfiles.FirstOrDefault(p => p.Id == _settings.SelectedServerId) ?? _allProfiles.FirstOrDefault();
 
@@ -2526,11 +2565,10 @@ public partial class MainWindow : Window
         {
             try
             {
-                var prevByKey = new Dictionary<string, ServerProfile>(StringComparer.OrdinalIgnoreCase);
-                foreach (var oldP in _vault.ExternalProfiles.Where(p => p.SubscriptionId == sub.Id))
-                {
-                    prevByKey.TryAdd($"{oldP.Address}:{oldP.Port}:{oldP.Protocol}", oldP);
-                }
+                var prevForSub = _vault.ExternalProfiles.Where(p => p.SubscriptionId == sub.Id).ToList();
+                var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var x in _vault.AccountProfiles) if (!string.IsNullOrWhiteSpace(x.Id)) reserved.Add(x.Id);
+                foreach (var x in _vault.ExternalProfiles.Where(p => p.SubscriptionId != sub.Id)) if (!string.IsNullOrWhiteSpace(x.Id)) reserved.Add(x.Id);
 
                 var fetched = await _subService.FetchSubscriptionAsync(sub);
                 foreach (var p in fetched)
@@ -2539,16 +2577,8 @@ public partial class MainWindow : Window
                     p.IsLocked = true;
                     p.SubscriptionId = sub.Id;
                     p.GroupName = sub.Name;
-                    if (prevByKey.TryGetValue($"{p.Address}:{p.Port}:{p.Protocol}", out var prev))
-                    {
-                        p.Id = prev.Id;
-                        p.IsFavorite = prev.IsFavorite;
-                        p.LatencyMs = prev.LatencyMs;
-                        p.JitterMs = prev.JitterMs;
-                        p.DownMBps = prev.DownMBps;
-                        p.UpMBps = prev.UpMBps;
-                    }
                 }
+                ServerProfile.MergePreservingLocalState(prevForSub, fetched, reserved);
 
                 _vault.ExternalProfiles.RemoveAll(p => p.SubscriptionId == sub.Id);
                 _vault.ExternalProfiles.AddRange(fetched);
@@ -2593,11 +2623,10 @@ public partial class MainWindow : Window
         if ((sender as FrameworkElement)?.Tag is not SubscriptionItem sub) return;
         try
         {
-            var prevByKey = new Dictionary<string, ServerProfile>(StringComparer.OrdinalIgnoreCase);
-            foreach (var oldP in _vault.ExternalProfiles.Where(p => p.SubscriptionId == sub.Id))
-            {
-                prevByKey.TryAdd($"{oldP.Address}:{oldP.Port}:{oldP.Protocol}", oldP);
-            }
+            var prevForSub = _vault.ExternalProfiles.Where(p => p.SubscriptionId == sub.Id).ToList();
+            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in _vault.AccountProfiles) if (!string.IsNullOrWhiteSpace(x.Id)) reserved.Add(x.Id);
+            foreach (var x in _vault.ExternalProfiles.Where(p => p.SubscriptionId != sub.Id)) if (!string.IsNullOrWhiteSpace(x.Id)) reserved.Add(x.Id);
 
             var fetched = await _subService.FetchSubscriptionAsync(sub);
             foreach (var p in fetched)
@@ -2606,16 +2635,8 @@ public partial class MainWindow : Window
                 p.IsLocked = true;
                 p.SubscriptionId = sub.Id;
                 p.GroupName = sub.Name;
-                if (prevByKey.TryGetValue($"{p.Address}:{p.Port}:{p.Protocol}", out var prev))
-                {
-                    p.Id = prev.Id;
-                    p.IsFavorite = prev.IsFavorite;
-                    p.LatencyMs = prev.LatencyMs;
-                    p.JitterMs = prev.JitterMs;
-                    p.DownMBps = prev.DownMBps;
-                    p.UpMBps = prev.UpMBps;
-                }
             }
+            ServerProfile.MergePreservingLocalState(prevForSub, fetched, reserved);
             _vault.ExternalProfiles.RemoveAll(p => p.SubscriptionId == sub.Id);
             _vault.ExternalProfiles.AddRange(fetched);
             _vault.ExternalSubscriptions = _externalSubs.ToList();
@@ -4653,8 +4674,8 @@ public partial class MainWindow : Window
         if (SearchPlaceholder != null)
             SearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
 
-        _favoritesOnlyTab = false;
         var query = _allProfiles.AsEnumerable();
+        if (_favoritesOnlyTab) query = query.Where(p => p.IsFavorite);
         if (_settings.HideTimeoutServers) query = query.Where(p => p.LatencyMs != 0);
         if (!string.IsNullOrEmpty(q))
         {
@@ -4667,6 +4688,13 @@ public partial class MainWindow : Window
 
         _visibleProfiles.Clear();
         foreach (var item in query) _visibleProfiles.Add(item);
+        if (ServersCountBadgeText != null)
+        {
+            bool isFa = _settings.Language == "fa";
+            ServersCountBadgeText.Text = isFa
+                ? UiDigitLocalizer.Digits($"{_visibleProfiles.Count} سرور")
+                : $"{_visibleProfiles.Count} Servers";
+        }
         _speedTestProfiles.Clear();
         foreach (var item in _allProfiles) _speedTestProfiles.Add(item);
         if (_selectedProfile != null && _visibleProfiles.Contains(_selectedProfile))

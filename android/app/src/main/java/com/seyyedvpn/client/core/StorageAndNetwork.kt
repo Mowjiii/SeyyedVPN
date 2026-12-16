@@ -233,21 +233,44 @@ class StorageManager(private val context: Context) {
                 .filterNot { CountryDetector.isDummyInfoProfile(it.name, it.address, it.port) }
                 .toMutableList()
             accProfiles.forEach {
-                val fromRemark = CountryDetector.detectAndClean(it.name, "").first
-                if (fromRemark != "GL") {
-                    it.countryCode = fromRemark
-                } else if (it.countryCode.isBlank() || it.countryCode == "GL") {
-                    it.countryCode = CountryDetector.detectAndClean(it.name, it.address).first
+                if (it.adminCountryCode.isNotBlank()) {
+                    it.countryCode = it.adminCountryCode.trim().uppercase()
+                } else if (it.protocol.equals("aether", ignoreCase = true)) {
+                    val aetherReg = AetherBridgeHelper.parseUri(AetherBridgeHelper.resolveProfileUri(it))?.region.orEmpty()
+                    if (aetherReg.length == 2) {
+                        it.countryCode = aetherReg
+                    } else if (it.countryCode.isBlank() || it.countryCode == "GL") {
+                        it.countryCode = CountryDetector.detectAndClean(it.name, "").first
+                    }
+                } else {
+                    val fromRemark = CountryDetector.detectAndClean(it.name, "").first
+                    if (fromRemark != "GL") {
+                        it.countryCode = fromRemark
+                    } else if (it.countryCode.isBlank() || it.countryCode == "GL") {
+                        it.countryCode = CountryDetector.detectAndClean(it.name, it.address).first
+                    }
                 }
             }
             extProfiles.forEach {
-                val fromRemark = CountryDetector.detectAndClean(it.name, "").first
-                if (fromRemark != "GL") {
-                    it.countryCode = fromRemark
-                } else if (it.countryCode.isBlank() || it.countryCode == "GL") {
-                    it.countryCode = CountryDetector.detectAndClean(it.name, it.address).first
+                if (it.adminCountryCode.isNotBlank()) {
+                    it.countryCode = it.adminCountryCode.trim().uppercase()
+                } else if (it.protocol.equals("aether", ignoreCase = true)) {
+                    val aetherReg = AetherBridgeHelper.parseUri(AetherBridgeHelper.resolveProfileUri(it))?.region.orEmpty()
+                    if (aetherReg.length == 2) {
+                        it.countryCode = aetherReg
+                    } else if (it.countryCode.isBlank() || it.countryCode == "GL") {
+                        it.countryCode = CountryDetector.detectAndClean(it.name, "").first
+                    }
+                } else {
+                    val fromRemark = CountryDetector.detectAndClean(it.name, "").first
+                    if (fromRemark != "GL") {
+                        it.countryCode = fromRemark
+                    } else if (it.countryCode.isBlank() || it.countryCode == "GL") {
+                        it.countryCode = CountryDetector.detectAndClean(it.name, it.address).first
+                    }
                 }
             }
+            ServerProfile.ensureUniqueIds(accProfiles, extProfiles)
 
             val warpObj = root.optJSONObject("warpAccount")
             val warpAcc = if (warpObj != null) {
@@ -285,6 +308,7 @@ class StorageManager(private val context: Context) {
 
     fun saveVault(v: VaultData) {
         try {
+            ServerProfile.ensureUniqueIds(v.accountProfiles, v.externalProfiles)
             v.accountProfiles.forEach { it.rawUri = "" }
             v.externalProfiles.forEach { it.rawUri = "" }
 
@@ -452,7 +476,7 @@ class StorageManager(private val context: Context) {
                     customNameEn = o.optString("customNameEn"),
                     adminCountryCode = o.optString("adminCountryCode"),
                     serverKey = o.optString("serverKey"),
-                    trafficMultiplier = o.optDouble("trafficMultiplier", 1.0).takeIf { !it.isNaN() && it > 0.0 } ?: 1.0,
+                    trafficMultiplier = o.optDouble("trafficMultiplier", 1.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 1.0,
                     isFavorite = o.optBoolean("isFavorite", false)
                 )
             )
@@ -948,8 +972,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 424
-    const val CURRENT_VERSION_NAME = "4.2.4"
+    const val CURRENT_VERSION_CODE = 431
+    const val CURRENT_VERSION_NAME = "4.3.1"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -1183,9 +1207,11 @@ object BackendApi {
                 setRequestProperty("Authorization", "Bearer $sessionToken")
                 attachTelemetryHeaders(this, deviceId)
                 attachTrafficDeltaHeaders(this, batch)
+                if (activeRadarServerKey.isNotBlank()) {
+                    setRequestProperty("X-Active-Server-Key", activeRadarServerKey)
+                }
                 if (activeRadarOptIn && activeRadarIspId.isNotBlank()) {
                     setRequestProperty("X-Isp-Id", activeRadarIspId)
-                    setRequestProperty("X-Active-Server-Key", activeRadarServerKey)
                     setRequestProperty("X-Active-Route", activeRadarRouteKey)
                     setRequestProperty("X-Radar-Hash", computeRadarReporterHash())
                 }
@@ -1227,9 +1253,11 @@ object BackendApi {
                 setRequestProperty("Authorization", "Bearer $sessionToken")
                 attachTelemetryHeaders(this, deviceId)
                 attachTrafficDeltaHeaders(this, batch)
+                if (activeRadarServerKey.isNotBlank()) {
+                    setRequestProperty("X-Active-Server-Key", activeRadarServerKey)
+                }
                 if (activeRadarOptIn && activeRadarIspId.isNotBlank()) {
                     setRequestProperty("X-Isp-Id", activeRadarIspId)
-                    setRequestProperty("X-Active-Server-Key", activeRadarServerKey)
                     setRequestProperty("X-Active-Route", activeRadarRouteKey)
                     setRequestProperty("X-Radar-Hash", computeRadarReporterHash())
                 }
@@ -2134,7 +2162,7 @@ object BackendApi {
                     p.customNameFa = meta.optString("name_fa").trim()
                     p.customNameEn = meta.optString("name_en").trim()
                     val tm = meta.optDouble("traffic_multiplier", 1.0)
-                    p.trafficMultiplier = if (!tm.isNaN() && tm > 0.0) tm else 1.0
+                    p.trafficMultiplier = if (!tm.isNaN() && tm >= 0.0) tm else 1.0
                 }
                 p.rawUri = "" // Wipe raw link so it can never be extracted
                 outList.add(p)
@@ -2292,10 +2320,17 @@ object NetworkTester {
         speedTestMutex.withLock {
             withContext(Dispatchers.IO) {
                 val sudokuProfiles = profiles.filter {
-                    it.address.isNotBlank() && (it.protocol.equals("sudoku", ignoreCase = true) || it.protocol.equals("ssh", ignoreCase = true))
+                    it.address.isNotBlank() && (
+                        it.protocol.equals("sudoku", ignoreCase = true) ||
+                            it.protocol.equals("ssh", ignoreCase = true) ||
+                            it.protocol.equals("aether", ignoreCase = true)
+                        )
                 }
                 val valid = profiles.filter {
-                    it.address.isNotBlank() && !it.protocol.equals("sudoku", ignoreCase = true) && !it.protocol.equals("ssh", ignoreCase = true)
+                    it.address.isNotBlank() &&
+                        !it.protocol.equals("sudoku", ignoreCase = true) &&
+                        !it.protocol.equals("ssh", ignoreCase = true) &&
+                        !it.protocol.equals("aether", ignoreCase = true)
                 }
                 val invalid = profiles.filter { it.address.isBlank() }
                 for (inv in invalid) {
@@ -2305,12 +2340,26 @@ object NetworkTester {
                 for (sp in sudokuProfiles) {
                     sp.latencyMs = try {
                         val t0 = SystemClock.elapsedRealtime()
+                        val targetHost = sp.address.trim().ifBlank { "162.159.198.1" }
+                        val targetPort = if (sp.protocol.equals("aether", true) && sp.port !in listOf(80, 443, 2053, 2083, 2087, 2096, 8443)) 443 else sp.port
                         Socket().use { sock ->
-                            sock.connect(InetSocketAddress(sp.address.trim(), sp.port), 3000)
+                            sock.connect(InetSocketAddress(targetHost, targetPort), 2800)
                         }
                         maxOf(1, (SystemClock.elapsedRealtime() - t0).toInt())
                     } catch (_: Exception) {
-                        0
+                        if (sp.protocol.equals("aether", true)) {
+                            try {
+                                val t1 = SystemClock.elapsedRealtime()
+                                Socket().use { sock2 ->
+                                    sock2.connect(InetSocketAddress("162.159.198.2", 443), 2400)
+                                }
+                                maxOf(1, (SystemClock.elapsedRealtime() - t1).toInt())
+                            } catch (_: Exception) {
+                                0
+                            }
+                        } else {
+                            0
+                        }
                     }
                     withContext(Dispatchers.Main) { onEachDone(sp) }
                 }
@@ -2383,15 +2432,32 @@ object NetworkTester {
                     profile.latencyMs = 0
                     return@withContext 0
                 }
-                if (profile.protocol.equals("sudoku", ignoreCase = true)) {
+                if (profile.protocol.equals("sudoku", ignoreCase = true) ||
+                    profile.protocol.equals("ssh", ignoreCase = true) ||
+                    profile.protocol.equals("aether", ignoreCase = true)
+                ) {
                     val ms = try {
                         val t0 = SystemClock.elapsedRealtime()
+                        val targetHost = profile.address.trim().ifBlank { "162.159.198.1" }
+                        val targetPort = if (profile.protocol.equals("aether", true) && profile.port !in listOf(80, 443, 2053, 2083, 2087, 2096, 8443)) 443 else profile.port
                         Socket().use { sock ->
-                            sock.connect(InetSocketAddress(profile.address.trim(), profile.port), 3000)
+                            sock.connect(InetSocketAddress(targetHost, targetPort), 2800)
                         }
                         maxOf(1, (SystemClock.elapsedRealtime() - t0).toInt())
                     } catch (_: Exception) {
-                        0
+                        if (profile.protocol.equals("aether", true)) {
+                            try {
+                                val t1 = SystemClock.elapsedRealtime()
+                                Socket().use { sock2 ->
+                                    sock2.connect(InetSocketAddress("162.159.198.2", 443), 2400)
+                                }
+                                maxOf(1, (SystemClock.elapsedRealtime() - t1).toInt())
+                            } catch (_: Exception) {
+                                0
+                            }
+                        } else {
+                            0
+                        }
                     }
                     profile.latencyMs = ms
                     return@withContext ms

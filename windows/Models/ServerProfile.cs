@@ -15,6 +15,100 @@ public class ServerProfile : INotifyPropertyChanged
         return copy;
     }
 
+    public string GetStableSyncKey()
+    {
+        string sk = (ServerKey ?? "").Trim();
+        if (!string.IsNullOrEmpty(sk))
+            return $"sk:{sk.ToLowerInvariant()}";
+        string cc = !string.IsNullOrWhiteSpace(AdminCountryCode) ? AdminCountryCode.Trim() : (CountryCode ?? "").Trim();
+        return $"ep:{(Protocol ?? "").Trim()}|{(Address ?? "").Trim()}|{Port}|{(UuidOrPassword ?? "").Trim()}|{(Path ?? "").Trim()}|{(Sni ?? "").Trim()}|{cc}|{(CustomNameFa ?? "").Trim()}|{(CustomNameEn ?? "").Trim()}|{(Name ?? "").Trim()}".ToLowerInvariant();
+    }
+
+    public static ServerProfile? FindMatching(IEnumerable<ServerProfile> candidates, ServerProfile? target)
+    {
+        if (target == null) return null;
+        string tid = (target.Id ?? "").Trim();
+        if (!string.IsNullOrEmpty(tid))
+        {
+            var byId = candidates.FirstOrDefault(p => string.Equals(p.Id, tid, StringComparison.OrdinalIgnoreCase));
+            if (byId != null) return byId;
+        }
+        string key = target.GetStableSyncKey();
+        return candidates.FirstOrDefault(p => string.Equals(p.GetStableSyncKey(), key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static void EnsureUniqueIds(params IEnumerable<ServerProfile>[] lists)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var list in lists)
+        {
+            foreach (var p in list)
+            {
+                string cur = (p.Id ?? "").Trim();
+                if (string.IsNullOrEmpty(cur) || !seen.Add(cur))
+                {
+                    string fresh;
+                    do { fresh = Guid.NewGuid().ToString("N"); } while (!seen.Add(fresh));
+                    p.Id = fresh;
+                }
+            }
+        }
+    }
+
+    public static void MergePreservingLocalState(
+        IEnumerable<ServerProfile> previous,
+        IEnumerable<ServerProfile> incoming,
+        HashSet<string>? reservedIds = null)
+    {
+        var used = reservedIds ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var prevQueues = new Dictionary<string, Queue<ServerProfile>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var oldP in previous)
+        {
+            string k = oldP.GetStableSyncKey();
+            if (!prevQueues.TryGetValue(k, out var q))
+            {
+                q = new Queue<ServerProfile>();
+                prevQueues[k] = q;
+            }
+            q.Enqueue(oldP);
+        }
+
+        foreach (var p in incoming)
+        {
+            string k = p.GetStableSyncKey();
+            if (prevQueues.TryGetValue(k, out var q) && q.Count > 0)
+            {
+                var match = q.Dequeue();
+                string candId = (match.Id ?? "").Trim();
+                if (!string.IsNullOrEmpty(candId) && used.Add(candId))
+                {
+                    p.Id = candId;
+                }
+                else
+                {
+                    string fresh;
+                    do { fresh = Guid.NewGuid().ToString("N"); } while (!used.Add(fresh));
+                    p.Id = fresh;
+                }
+                p.IsFavorite = match.IsFavorite;
+                p.LatencyMs = match.LatencyMs;
+                p.JitterMs = match.JitterMs;
+                p.DownMBps = match.DownMBps;
+                p.UpMBps = match.UpMBps;
+            }
+            else
+            {
+                string cur = (p.Id ?? "").Trim();
+                if (string.IsNullOrEmpty(cur) || !used.Add(cur))
+                {
+                    string fresh;
+                    do { fresh = Guid.NewGuid().ToString("N"); } while (!used.Add(fresh));
+                    p.Id = fresh;
+                }
+            }
+        }
+    }
+
     private string _name = "Server";
     public string Name
     {
@@ -76,7 +170,7 @@ public class ServerProfile : INotifyPropertyChanged
         get => _trafficMultiplier;
         set
         {
-            var safe = (double.IsNaN(value) || value <= 0.0) ? 1.0 : Math.Round(value, 2);
+            var safe = (double.IsNaN(value) || value < 0.0) ? 1.0 : Math.Round(value, 2);
             _trafficMultiplier = safe;
             OnPropertyChanged();
             OnPropertyChanged(nameof(MultiplierKind));
@@ -101,6 +195,8 @@ public class ServerProfile : INotifyPropertyChanged
     {
         get
         {
+            if (TrafficMultiplier <= 0.001)
+                return UiDigitLocalizer.IsPersianUi ? "رایگان • ۰x" : "Free • 0x";
             string rawNum = Math.Abs(TrafficMultiplier - Math.Round(TrafficMultiplier)) < 0.01
                 ? $"{(int)Math.Round(TrafficMultiplier)}x"
                 : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{TrafficMultiplier:F1}x");

@@ -44,6 +44,9 @@ public partial class CoreProcessService : IDisposable
     public string SingBoxExePath => Path.Combine(CoreDir, "sing-box.exe");
     public string XrayExePath => StorageService.ResolveAndEnsureXrayBinary();
     public string SudokuExePath => StorageService.ResolveAndEnsureSudokuBinary();
+    public string AetherExePath => StorageService.ResolveAndEnsureAetherBinary();
+    public string PsiphonExePath => StorageService.ResolveAndEnsurePsiphonBinary();
+    public string LyrebirdExePath => StorageService.ResolveAndEnsureLyrebirdBinary();
     public string ActiveConfigPath { get; }
 
     public bool IsRunning => _process is { HasExited: false };
@@ -394,7 +397,10 @@ public partial class CoreProcessService : IDisposable
         int xrayWarpPort = 0;
         string ephemeralXrayCfg = "";
         string sudokuBridgeLink = "";
+        ParsedAetherUri? aetherParsed = null;
+        List<string>? aetherCliArgs = null;
         bool useSudokuBridge = profile.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase);
+        bool useAetherBridge = profile.Protocol.Equals("aether", StringComparison.OrdinalIgnoreCase);
         bool useSshWsBridge = profile.Protocol.Equals("ssh", StringComparison.OrdinalIgnoreCase) &&
                               (profile.Network.Equals("ws", StringComparison.OrdinalIgnoreCase) ||
                                profile.Network.Equals("wss", StringComparison.OrdinalIgnoreCase));
@@ -414,13 +420,34 @@ public partial class CoreProcessService : IDisposable
             effectiveProfile.Address = "127.0.0.1";
             effectiveProfile.Port = _sshWsBridge.LocalPort;
         }
-        bool useXrayDualWarp = !useSudokuBridge && !useSshWsBridge &&
+        bool useXrayDualWarp = !useSudokuBridge && !useAetherBridge && !useSshWsBridge &&
                                warpAccount is { IsValid: true } &&
                                settings.WarpMode != WarpRoutingMode.Off &&
                                XrayWinConfigBuilder.IsXrayProtocol(profile) &&
                                File.Exists(XrayExePath);
 
-        if (useSudokuBridge)
+        if (useAetherBridge)
+        {
+            if (!File.Exists(AetherExePath))
+                return (false, "هسته Aether (aether.exe) در پوشه برنامه یافت نشد.");
+            aetherParsed = AetherBridgeHelper.ParseUri(AetherBridgeHelper.ResolveProfileUri(profile));
+            if (aetherParsed == null)
+                return (false, "لینک کانفیگ aether:// معتبر نیست.");
+            if (aetherParsed.UsesPsiphon && !File.Exists(PsiphonExePath))
+                return (false, "هسته سایفون (psiphon-tunnel-core.exe) برای اتصال Aether یافت نشد.");
+
+            CleanupOrphanedCoreProcesses();
+
+            xrayBridgePort = FindFreeLocalPort(16220, exclude: settings.MixedPort);
+            if (xrayBridgePort == settings.ClashApiPort)
+                xrayBridgePort = FindFreeLocalPort(16260, exclude: settings.ClashApiPort);
+            int auxPort1 = FindFreeLocalPort(xrayBridgePort + 1, exclude: settings.MixedPort);
+            int auxPort2 = FindFreeLocalPort(auxPort1 + 1, exclude: settings.MixedPort);
+
+            string? psiphonEntries = aetherParsed.UsesPsiphon ? StorageService.ResolveAndEnsurePsiphonEntries() : null;
+            aetherCliArgs = AetherBridgeHelper.BuildCliArguments(aetherParsed, xrayBridgePort, auxPort1, auxPort2, psiphonEntries);
+        }
+        else if (useSudokuBridge)
         {
             if (!File.Exists(SudokuExePath))
                 return (false, "Sudoku core binary (sudoku.exe) is missing.");
@@ -479,9 +506,9 @@ public partial class CoreProcessService : IDisposable
             settings,
             xrayBridgePort,
             tunExcludeCidrs,
-            useSshWsBridge ? null : preResolvedIp,
+            (useSshWsBridge || useAetherBridge) ? null : preResolvedIp,
             physDns,
-            warpAccount,
+            useAetherBridge ? null : warpAccount,
             overrideWarpHost,
             overrideWarpPort,
             xrayWarpSocksPort: xrayWarpPort);
@@ -501,7 +528,77 @@ public partial class CoreProcessService : IDisposable
         var stopBox = new System.Runtime.CompilerServices.StrongBox<bool>(false);
         _activeStopBox = stopBox;
 
-        if (xrayBridgePort > 0 && !string.IsNullOrEmpty(sudokuBridgeLink))
+        if (xrayBridgePort > 0 && useAetherBridge && aetherParsed != null && aetherCliArgs != null)
+        {
+            string baseDataDir = StorageService.ResolveWritableDataDirectory();
+            var aPsi = AetherBridgeHelper.CreateStartInfo(
+                AetherExePath,
+                PsiphonExePath,
+                LyrebirdExePath,
+                baseDataDir,
+                aetherCliArgs);
+
+            bool psiphonReadyWordSeen = !aetherParsed.UsesPsiphon || aetherParsed.Psiphon == "off";
+            string lastAetherErr = "";
+            var aProc = new Process { StartInfo = aPsi };
+            void HandleAetherLine(string? raw)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) return;
+                string clean = System.Text.RegularExpressions.Regex.Replace(raw, @"\x1b\[[0-9;]*m", "").Trim();
+                if (clean.Length == 0) return;
+                if (clean.Contains("psiphon is ready", StringComparison.OrdinalIgnoreCase))
+                    psiphonReadyWordSeen = true;
+                if (clean.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) || clean.Contains("ERROR", StringComparison.Ordinal))
+                    lastAetherErr = clean;
+                EmitLog("[AETHER] " + clean);
+            }
+            aProc.OutputDataReceived += (_, e) => HandleAetherLine(e.Data);
+            aProc.ErrorDataReceived += (_, e) => HandleAetherLine(e.Data);
+
+            if (!aProc.Start())
+            {
+                SecureWipeFile(ephemeralCfg);
+                return (false, "اجرای هسته Aether ناموفق بود.");
+            }
+            try { aProc.StandardInput.Close(); } catch { }
+            AssignToJob(aProc.Handle);
+            aProc.BeginOutputReadLine();
+            aProc.BeginErrorReadLine();
+            _xrayProcess = aProc;
+
+            EmitLog($"[AETHER] Connecting {aetherParsed.Protocol.ToUpperInvariant()} ({aetherParsed.Transport.ToUpperInvariant()})" +
+                    (aetherParsed.Psiphon != "off" ? $" + Psiphon ({(aetherParsed.Region.Length == 2 ? aetherParsed.Region : "AUTO")})" : "") +
+                    $" on 127.0.0.1:{xrayBridgePort}...");
+
+            long deadlineMs = aetherParsed.UsesPsiphon ? 38000 : 24000;
+            var waitStart = Environment.TickCount64;
+            bool bridgeReady = false;
+            while (!aProc.HasExited && Environment.TickCount64 - waitStart < deadlineMs)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (psiphonReadyWordSeen && await AetherBridgeHelper.ProbesSocks5ReadyAsync(xrayBridgePort, ct))
+                {
+                    bridgeReady = true;
+                    break;
+                }
+                await Task.Delay(220, ct);
+            }
+            if (aProc.HasExited)
+            {
+                SecureWipeFile(ephemeralCfg);
+                string detail = string.IsNullOrWhiteSpace(lastAetherErr) ? $"code {aProc.ExitCode}" : lastAetherErr;
+                return (false, $"هسته Aether متوقف شد ({detail}).");
+            }
+            if (!bridgeReady)
+            {
+                EmitLog($"[AETHER] Warning: tunnel still warming up after {deadlineMs / 1000}s; continuing...");
+            }
+            else
+            {
+                EmitLog($"[AETHER] Tunnel ready on 127.0.0.1:{xrayBridgePort}");
+            }
+        }
+        else if (xrayBridgePort > 0 && !string.IsNullOrEmpty(sudokuBridgeLink))
         {
             var sPsi = new ProcessStartInfo
             {
@@ -799,7 +896,7 @@ public partial class CoreProcessService : IDisposable
             "SeyyedVPN",
             "core");
 
-        foreach (string pName in new[] { "sing-box", "xray" })
+        foreach (string pName in new[] { "sing-box", "xray", "aether", "psiphon-tunnel-core", "lyrebird", "sudoku" })
         {
             try
             {

@@ -740,18 +740,26 @@ object XrayConfigBuilder {
         when (p.protocol.lowercase()) {
             "sudoku" -> {
                 ob.put("protocol", "socks")
-                val srv = JSONObject()
+                val flat = JSONObject()
                     .put("address", "127.0.0.1")
                     .put("port", 10818)
-                ob.put("settings", JSONObject().put("servers", JSONArray().put(srv)))
+                ob.put("settings", flat)
             }
 
             "ssh" -> {
                 ob.put("protocol", "socks")
-                val srv = JSONObject()
+                val flat = JSONObject()
                     .put("address", "127.0.0.1")
                     .put("port", 10819)
-                ob.put("settings", JSONObject().put("servers", JSONArray().put(srv)))
+                ob.put("settings", flat)
+            }
+
+            "aether" -> {
+                ob.put("protocol", "socks")
+                val flat = JSONObject()
+                    .put("address", "127.0.0.1")
+                    .put("port", 10820)
+                ob.put("settings", flat)
             }
 
             "vless" -> {

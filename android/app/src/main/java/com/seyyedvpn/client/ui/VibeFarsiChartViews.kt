@@ -34,7 +34,7 @@ enum class VibeCartesianMode {
 }
 
 private fun parseColorAlpha(hex: String, alphaMul: Float = 1f): Int {
-    val base = try { Color.parseColor(hex) } catch (_: Exception) { Color.WHITE }
+    val base = try { com.seyyedvpn.client.ThemeRemap.pc(hex) } catch (_: Exception) { Color.WHITE }
     if (alphaMul >= 0.999f) return base
     val a = (Color.alpha(base) * alphaMul).toInt().coerceIn(0, 255)
     return Color.argb(a, Color.red(base), Color.green(base), Color.blue(base))
@@ -253,10 +253,10 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
 
         val fa = lang.equals("fa", true)
         val box = computePlotBox(w, h)
-        val mutedCol = Color.parseColor(if (isLight) "#615953" else "#89898B")
-        val fgCol = Color.parseColor(if (isLight) "#1A1512" else "#F7F7F7")
-        gridDashPaint.color = Color.parseColor(if (isLight) "#221A1512" else "#1CFFFFFF")
-        zeroLinePaint.color = Color.parseColor(if (isLight) "#441A1512" else "#38FFFFFF")
+        val mutedCol = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#615953" else "#89898B")
+        val fgCol = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#1A1512" else "#F7F7F7")
+        gridDashPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#221A1512" else "#1CFFFFFF")
+        zeroLinePaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#441A1512" else "#38FFFFFF")
 
         var rawMax = 0L
         for (p in points) {
@@ -319,7 +319,7 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
         if (mode == VibeCartesianMode.AREA) {
             if (activeIndex in 0 until n) {
                 val hx = categoryCenterX(box, activeIndex, n)
-                crossPaint.color = Color.parseColor(if (isLight) "#551A1512" else "#55F7F7F7")
+                crossPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#551A1512" else "#55F7F7F7")
                 workPath.reset()
                 workPath.moveTo(hx, box.top)
                 workPath.lineTo(hx, box.bottom)
@@ -338,7 +338,7 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
                 val cx = categoryCenterX(box, i, n)
                 if (i == activeIndex) {
                     fillPaint.shader = null
-                    fillPaint.color = Color.parseColor(if (isLight) "#0C1A1512" else "#0CF7F7F7")
+                    fillPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#0C1A1512" else "#0CF7F7F7")
                     canvas.drawRect(cx - slot * 0.46f, box.top, cx + slot * 0.46f, box.bottom, fillPaint)
                 }
                 val dim = if (activeIndex >= 0 && activeIndex != i) 0.38f else 1f
@@ -373,7 +373,7 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
                 val cx = categoryCenterX(box, i, n)
                 if (i == activeIndex) {
                     fillPaint.shader = null
-                    fillPaint.color = Color.parseColor(if (isLight) "#0C1A1512" else "#0CF7F7F7")
+                    fillPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#0C1A1512" else "#0CF7F7F7")
                     canvas.drawRect(cx - slot * 0.46f, box.top, cx + slot * 0.46f, box.bottom, fillPaint)
                 }
                 val dim = if (activeIndex >= 0 && activeIndex != i) 0.38f else 1f
@@ -450,7 +450,7 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
             canvas.drawPath(workPath, strokePaint)
         }
 
-        val dotCenterCol = Color.parseColor(if (isLight) "#FBFAF7" else "#09090A")
+        val dotCenterCol = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#FBFAF7" else "#09090A")
         strokePaint.strokeWidth = context.dpF(2.0f)
         strokePaint.color = parseColorAlpha(hex)
 
@@ -511,16 +511,16 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
         val rad = context.dpF(8f)
 
         fillPaint.shader = null
-        fillPaint.color = Color.parseColor("#38000000")
+        fillPaint.color = com.seyyedvpn.client.ThemeRemap.pc("#38000000")
         rectBuf.set(tx + context.dpF(1f), ty + context.dpF(3f), tx + cardW + context.dpF(1f), ty + cardH + context.dpF(3f))
         canvas.drawRoundRect(rectBuf, rad, rad, fillPaint)
 
-        fillPaint.color = Color.parseColor(if (isLight) "#F6FFFFFF" else "#F20D0D0E")
+        fillPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#F6FFFFFF" else "#F20D0D0E")
         rectBuf.set(tx, ty, tx + cardW, ty + cardH)
         canvas.drawRoundRect(rectBuf, rad, rad, fillPaint)
 
         strokePaint.strokeWidth = context.dpF(1f)
-        strokePaint.color = Color.parseColor(if (isLight) "#281A1512" else "#26FFFFFF")
+        strokePaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#281A1512" else "#26FFFFFF")
         canvas.drawRoundRect(rectBuf, rad, rad, strokePaint)
 
         var cy = ty + context.dpF(18f)
@@ -566,7 +566,7 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
 
         if (rows.size > 1) {
             val lineY = cy - context.dpF(10f)
-            strokePaint.color = Color.parseColor(if (isLight) "#1E1A1512" else "#1EFFFFFF")
+            strokePaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#1E1A1512" else "#1EFFFFFF")
             canvas.drawLine(tx + pad, lineY, tx + cardW - pad, lineY, strokePaint)
             cy += context.dpF(4f)
 
@@ -713,13 +713,13 @@ class VibeFarsiDonutChartView(context: Context) : View(context) {
         val cy = h * 0.5f
         val outerR = max(context.dpF(28f), min(w, h) * 0.5f - context.dpF(9f))
         val innerR = outerR * 0.62f
-        val fgCol = Color.parseColor(if (isLight) "#1A1512" else "#F7F7F7")
-        val mutedCol = Color.parseColor(if (isLight) "#615953" else "#89898B")
+        val fgCol = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#1A1512" else "#F7F7F7")
+        val mutedCol = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#615953" else "#89898B")
 
         if (slices.isEmpty() || grandTotalBytes <= 0L) {
             val midR = (outerR + innerR) * 0.5f
             gapPaint.strokeWidth = outerR - innerR
-            gapPaint.color = Color.parseColor(if (isLight) "#181A1512" else "#18FFFFFF")
+            gapPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#181A1512" else "#18FFFFFF")
             canvas.drawCircle(cx, cy, midR, gapPaint)
             gapPaint.strokeWidth = context.dpF(1.8f)
 
@@ -729,7 +729,7 @@ class VibeFarsiDonutChartView(context: Context) : View(context) {
         }
 
         gapPaint.strokeWidth = context.dpF(1.8f)
-        gapPaint.color = Color.parseColor(if (isLight) "#FBFAF7" else "#0E1422")
+        gapPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#FBFAF7" else "#0E1422")
 
         var activeSlice: Slice? = null
         for (s in slices) {
@@ -823,7 +823,7 @@ class VibeFarsiRadialGaugeView(context: Context) : View(context) {
         }
 
         arcPaint.strokeWidth = thick
-        arcPaint.color = Color.parseColor(if (isLight) "#181A1512" else "#18FFFFFF")
+        arcPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#181A1512" else "#18FFFFFF")
         canvas.drawArc(oval, 135f, 270f, false, arcPaint)
 
         val sweep = 270f * (percent / 100f)
@@ -839,7 +839,7 @@ class VibeFarsiRadialGaugeView(context: Context) : View(context) {
 
         textPaint.typeface = AppFonts.regular(context)
         textPaint.textSize = context.dpF(9.4f)
-        textPaint.color = Color.parseColor(if (isLight) "#615953" else "#89898B")
+        textPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#615953" else "#89898B")
         canvas.drawText(centerSub, cx - textPaint.measureText(centerSub) * 0.5f, cy + context.dpF(13f), textPaint)
     }
 }
@@ -877,7 +877,7 @@ class VibeFarsiHorizontalBarView(context: Context) : View(context) {
 
         val r4 = context.dpF(4f)
         val r2 = context.dpF(2f)
-        paint.color = Color.parseColor(if (isLight) "#141A1512" else "#16FFFFFF")
+        paint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#141A1512" else "#16FFFFFF")
         rect.set(0f, 0f, w, h)
         canvas.drawRoundRect(rect, r4, r4, paint)
 

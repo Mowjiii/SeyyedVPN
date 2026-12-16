@@ -71,8 +71,8 @@ class AiBrandLogoView(context: Context) : View(context) {
             val rad = max(context.dpF(7f), min(w, h) * 0.28f)
             val half = borderPaint.strokeWidth * 0.5f
             frameRect.set(half, half, w - half, h - half)
-            bgPaint.color = Color.parseColor(bgHex)
-            borderPaint.color = Color.parseColor(bdHex)
+            bgPaint.color = com.seyyedvpn.client.ThemeRemap.pc(bgHex)
+            borderPaint.color = com.seyyedvpn.client.ThemeRemap.pc(bdHex)
             canvas.drawRoundRect(frameRect, rad, rad, bgPaint)
             canvas.drawRoundRect(frameRect, rad, rad, borderPaint)
         }
@@ -96,7 +96,7 @@ class AiBrandLogoView(context: Context) : View(context) {
                 drawPathA.set(openAiPath)
                 drawPathA.fillType = Path.FillType.EVEN_ODD
                 drawPathA.transform(transformMatrix)
-                logoPaint.color = Color.parseColor("#10A37F")
+                logoPaint.color = com.seyyedvpn.client.ThemeRemap.pc("#10A37F")
                 canvas.drawPath(drawPathA, logoPaint)
             }
             "gemini" -> {
@@ -109,10 +109,10 @@ class AiBrandLogoView(context: Context) : View(context) {
                     tx + 22f * scale,
                     ty + 21f * scale,
                     intArrayOf(
-                        Color.parseColor("#F94543"),
-                        Color.parseColor("#8B5CF6"),
-                        Color.parseColor("#3186FF"),
-                        Color.parseColor("#08B962")
+                        com.seyyedvpn.client.ThemeRemap.pc("#F94543"),
+                        com.seyyedvpn.client.ThemeRemap.pc("#8B5CF6"),
+                        com.seyyedvpn.client.ThemeRemap.pc("#3186FF"),
+                        com.seyyedvpn.client.ThemeRemap.pc("#08B962")
                     ),
                     floatArrayOf(0f, 0.36f, 0.72f, 1f),
                     Shader.TileMode.CLAMP
@@ -123,21 +123,21 @@ class AiBrandLogoView(context: Context) : View(context) {
                 drawPathA.set(claudePath)
                 drawPathA.fillType = Path.FillType.WINDING
                 drawPathA.transform(transformMatrix)
-                logoPaint.color = Color.parseColor("#D97757")
+                logoPaint.color = com.seyyedvpn.client.ThemeRemap.pc("#D97757")
                 canvas.drawPath(drawPathA, logoPaint)
             }
             "grok" -> {
                 drawPathA.set(grokPath)
                 drawPathA.fillType = Path.FillType.EVEN_ODD
                 drawPathA.transform(transformMatrix)
-                logoPaint.color = Color.parseColor(if (isLightMode) "#0F172A" else "#F8FAFC")
+                logoPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#0F172A" else "#F8FAFC")
                 canvas.drawPath(drawPathA, logoPaint)
             }
             "perplexity" -> {
                 drawPathA.set(perplexityPath)
                 drawPathA.fillType = Path.FillType.WINDING
                 drawPathA.transform(transformMatrix)
-                logoPaint.color = Color.parseColor("#22B8CD")
+                logoPaint.color = com.seyyedvpn.client.ThemeRemap.pc("#22B8CD")
                 canvas.drawPath(drawPathA, logoPaint)
             }
             "copilot" -> {
@@ -150,10 +150,10 @@ class AiBrandLogoView(context: Context) : View(context) {
                     tx + 16f * scale,
                     ty + 1f * scale,
                     intArrayOf(
-                        Color.parseColor("#FFD400"),
-                        Color.parseColor("#7CD445"),
-                        Color.parseColor("#109DF2"),
-                        Color.parseColor("#3DCBFF")
+                        com.seyyedvpn.client.ThemeRemap.pc("#FFD400"),
+                        com.seyyedvpn.client.ThemeRemap.pc("#7CD445"),
+                        com.seyyedvpn.client.ThemeRemap.pc("#109DF2"),
+                        com.seyyedvpn.client.ThemeRemap.pc("#3DCBFF")
                     ),
                     floatArrayOf(0f, 0.35f, 0.78f, 1f),
                     Shader.TileMode.CLAMP
@@ -169,9 +169,9 @@ class AiBrandLogoView(context: Context) : View(context) {
                     tx + 23f * scale,
                     ty + 6f * scale,
                     intArrayOf(
-                        Color.parseColor("#FFB152"),
-                        Color.parseColor("#F2598A"),
-                        Color.parseColor("#8C48FF")
+                        com.seyyedvpn.client.ThemeRemap.pc("#FFB152"),
+                        com.seyyedvpn.client.ThemeRemap.pc("#F2598A"),
+                        com.seyyedvpn.client.ThemeRemap.pc("#8C48FF")
                     ),
                     floatArrayOf(0f, 0.48f, 1f),
                     Shader.TileMode.CLAMP
@@ -182,7 +182,7 @@ class AiBrandLogoView(context: Context) : View(context) {
                 drawPathA.set(openAiPath)
                 drawPathA.fillType = Path.FillType.EVEN_ODD
                 drawPathA.transform(transformMatrix)
-                logoPaint.color = Color.parseColor("#10A37F")
+                logoPaint.color = com.seyyedvpn.client.ThemeRemap.pc("#10A37F")
                 canvas.drawPath(drawPathA, logoPaint)
             }
         }

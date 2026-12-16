@@ -78,16 +78,24 @@ enum BackendApi {
 
         let metaArr = json["servers_meta"] as? [[String: Any]] ?? []
         var profiles: [ServerProfile] = []
+        var seenIds = Set<String>()
         for (idx, link) in links.enumerated() {
             guard var p = LinkParser.parseSingle(link) else { continue }
             if idx < metaArr.count {
                 let m = metaArr[idx]
-                if let sk = m["server_key"] as? String, !sk.isEmpty { p.serverKey = sk }
+                if let sk = m["server_key"] as? String, !sk.isEmpty {
+                    p.serverKey = sk
+                    p.id = LinkParser.stableId("sk:\(sk)|\(link)")
+                }
                 if let cc = m["country_code"] as? String, !cc.isEmpty { p.countryCode = cc.uppercased() }
                 if let fa = m["name_fa"] as? String, !fa.isEmpty { p.customNameFa = fa }
                 if let en = m["name_en"] as? String, !en.isEmpty { p.customNameEn = en }
-                if let tm = m["traffic_multiplier"] as? Double, tm > 0 { p.trafficMultiplier = tm }
-                else if let tmNum = m["traffic_multiplier"] as? NSNumber, tmNum.doubleValue > 0 { p.trafficMultiplier = tmNum.doubleValue }
+                if let tm = m["traffic_multiplier"] as? Double, tm >= 0 { p.trafficMultiplier = tm }
+                else if let tmNum = m["traffic_multiplier"] as? NSNumber, tmNum.doubleValue >= 0 { p.trafficMultiplier = tmNum.doubleValue }
+            }
+            if !seenIds.insert(p.id).inserted {
+                p.id = LinkParser.stableId("\(p.id)|\(idx)")
+                seenIds.insert(p.id)
             }
             p.isLocked = true
             profiles.append(p)

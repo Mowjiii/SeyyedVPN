@@ -3,67 +3,116 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>try{document.documentElement.setAttribute('data-theme', localStorage.getItem('svpn_adm_style') || 'obsidian');}catch(e){}</script>
   <title>SeyyedVPN — پنل مدیریت یکپارچه</title>
   <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet">
   <style>
+    /* ==================== 4 CHARISMATIC THEMES (token layer) ==================== */
+    :root {
+      --c-p:#7C3AED; --c-p-d:#5B21B6; --c-p-l:#A78BFA; --c-p-xl:#EDE9FE;
+      --c-s:#10B981; --c-s-l:#34D399; --c-t:#38BDF8; --c-t-l:#7DD3FC;
+      --c-bg0:#090D18; --c-bg1:#0D1222;
+      --p-rgb:124,58,237; --pl-rgb:167,139,250; --s-rgb:16,185,129; --t-rgb:56,189,248;
+      --sf1-rgb:22,30,48; --sf0-rgb:11,16,28;
+    }
+    html[data-theme="gold"] {
+      --c-p:#D97706; --c-p-d:#92400E; --c-p-l:#FDE047; --c-p-xl:#FEF9C3;
+      --c-s:#EAB308; --c-s-l:#FACC15; --c-t:#FDE68A; --c-t-l:#FEF3C7;
+      --c-bg0:#060608; --c-bg1:#100E0A;
+      --p-rgb:217,119,6; --pl-rgb:253,224,71; --s-rgb:234,179,8; --t-rgb:253,230,138;
+      --sf1-rgb:30,25,16; --sf0-rgb:12,10,7;
+      --text-secondary:#E5D9BE; --text-muted:#9D8F73;
+    }
+    html[data-theme="chrome"] {
+      --c-p:#0284C7; --c-p-d:#075985; --c-p-l:#7DD3FC; --c-p-xl:#E0F2FE;
+      --c-s:#38BDF8; --c-s-l:#7DD3FC; --c-t:#E0F2FE; --c-t-l:#F0F9FF;
+      --c-bg0:#050A14; --c-bg1:#0B1424;
+      --p-rgb:2,132,199; --pl-rgb:125,211,252; --s-rgb:56,189,248; --t-rgb:224,242,254;
+      --sf1-rgb:19,34,58; --sf0-rgb:8,15,28;
+      --text-secondary:#BAE6FD; --text-muted:#7B9BB8;
+    }
+    html[data-theme="spatial"] {
+      --c-p:#5E5CE6; --c-p-d:#3634A3; --c-p-l:#A5A4FF; --c-p-xl:#E0E0FF;
+      --c-s:#30D158; --c-s-l:#63E68A; --c-t:#64D2FF; --c-t-l:#A5E6FF;
+      --c-bg0:#0C0D12; --c-bg1:#16181F;
+      --p-rgb:94,92,230; --pl-rgb:165,164,255; --s-rgb:48,209,88; --t-rgb:100,210,255;
+      --sf1-rgb:40,43,54; --sf0-rgb:20,22,29;
+      --text-secondary:rgba(255,255,255,0.82); --text-muted:rgba(255,255,255,0.52);
+    }
+    .sb-theme-row { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:8px 4px 2px; }
+    .sb-theme-dot {
+      width:26px; height:26px; border-radius:50%; cursor:pointer; border:2px solid rgba(255,255,255,0.18);
+      transition:transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+    }
+    .sb-theme-dot:hover { transform:scale(1.12); }
+    .sb-theme-dot.active { border-color:#FFFFFF; box-shadow:0 0 0 3px rgba(var(--p-rgb),0.35); transform:scale(1.1); }
+
     :root {
       color-scheme: dark;
-      --bg-canvas: #080c14;
-      --bg-sidebar: #0c1220;
-      --bg-card: #111827;
-      --bg-card-alt: #162033;
-      --bg-input: #0b101b;
-      --bg-hover: rgba(245, 158, 11, 0.08);
-      --border: rgba(148, 163, 184, 0.14);
-      --border-strong: rgba(245, 158, 11, 0.34);
-      --text-primary: #f8fafc;
-      --text-secondary: #cbd5e1;
-      --text-muted: #7c8ba1;
-      --accent: #f59e0b;
-      --accent-hover: #fbbf24;
-      --accent-soft: rgba(245, 158, 11, 0.14);
-      --accent-ink: #090d16;
-      --ok: #10b981;
-      --ok-soft: rgba(16, 185, 129, 0.14);
-      --info: #38bdf8;
-      --info-soft: rgba(56, 189, 248, 0.14);
-      --warn: #f59e0b;
-      --warn-soft: rgba(245, 158, 11, 0.15);
-      --danger: #f43f5e;
+      --bg-canvas: var(--c-bg0);
+      --bg-sidebar: rgba(var(--sf0-rgb), 0.90);
+      --bg-card: var(--c-bg1);
+      --bg-card-alt: rgba(var(--sf1-rgb), 0.72);
+      --bg-soft: rgba(var(--sf1-rgb), 0.56);
+      --bg-input: rgba(var(--sf0-rgb), 0.84);
+      --bg-hover: rgba(var(--p-rgb), 0.11);
+      --border: rgba(148, 163, 184, 0.15);
+      --border-strong: rgba(var(--pl-rgb), 0.38);
+      --text-primary: #F8FAFC;
+      --text-secondary: #CBD5E1;
+      --text-muted: #7F8EA6;
+      --accent: var(--c-p);
+      --accent-2: var(--c-s);
+      --accent-hover: var(--c-p-l);
+      --accent-grad: linear-gradient(135deg, var(--c-p) 0%, var(--c-p) 46%, var(--c-s) 100%);
+      --accent-soft: rgba(var(--p-rgb), 0.16);
+      --accent-ink: #FFFFFF;
+      --ok: var(--c-s-l);
+      --ok-soft: rgba(var(--s-rgb), 0.14);
+      --info: var(--c-t);
+      --info-soft: rgba(var(--t-rgb), 0.14);
+      --warn: #FBBF24;
+      --warn-soft: rgba(245, 158, 11, 0.14);
+      --danger: #FB7185;
+      --err: #FB7185;
       --danger-soft: rgba(244, 63, 94, 0.14);
-      --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.32);
-      --radius-lg: 16px;
-      --radius-md: 12px;
-      --radius-sm: 9px;
-      --sidebar-w: 272px;
+      --shadow-card: 0 22px 50px rgba(0, 0, 0, 0.42);
+      --radius-lg: 22px;
+      --radius-md: 15px;
+      --radius-sm: 11px;
+      --sidebar-w: 276px;
     }
 
     body.light {
       color-scheme: light;
-      --bg-canvas: #eef2f6;
-      --bg-sidebar: #ffffff;
-      --bg-card: #ffffff;
-      --bg-card-alt: #f1f5f9;
-      --bg-input: #f8fafc;
-      --bg-hover: rgba(217, 119, 6, 0.09);
-      --border: rgba(15, 23, 42, 0.14);
-      --border-strong: rgba(217, 119, 6, 0.42);
-      --text-primary: #0f172a;
-      --text-secondary: #1e293b;
+      --bg-canvas: #EEF2F9;
+      --bg-sidebar: rgba(255, 255, 255, 0.94);
+      --bg-card: #FFFFFF;
+      --bg-card-alt: #F1F5FB;
+      --bg-soft: #F1F5FB;
+      --bg-input: #F8FAFC;
+      --bg-hover: rgba(var(--p-rgb), 0.08);
+      --border: rgba(var(--sf1-rgb), 0.13);
+      --border-strong: rgba(var(--p-rgb), 0.36);
+      --text-primary: #0F172A;
+      --text-secondary: #1E293B;
       --text-muted: #475569;
-      --accent: #d97706;
-      --accent-hover: #b45309;
-      --accent-soft: rgba(217, 119, 6, 0.13);
-      --accent-ink: #ffffff;
-      --ok: #047857;
-      --ok-soft: rgba(4, 120, 87, 0.12);
-      --info: #0369a1;
-      --info-soft: rgba(3, 105, 161, 0.12);
-      --warn: #b45309;
-      --warn-soft: rgba(217, 119, 6, 0.14);
-      --danger: #be123c;
-      --danger-soft: rgba(190, 18, 60, 0.11);
-      --shadow-card: 0 6px 20px rgba(15, 23, 42, 0.06);
+      --accent: var(--c-p);
+      --accent-2: var(--c-s);
+      --accent-hover: var(--c-p);
+      --accent-grad: linear-gradient(135deg, var(--c-p) 0%, var(--c-s) 100%);
+      --accent-soft: rgba(var(--p-rgb), 0.12);
+      --accent-ink: #FFFFFF;
+      --ok: var(--c-s);
+      --ok-soft: rgba(5, 150, 105, 0.12);
+      --info: #0284C7;
+      --info-soft: rgba(2, 132, 199, 0.12);
+      --warn: #D97706;
+      --warn-soft: rgba(217, 119, 6, 0.13);
+      --danger: #E11D48;
+      --err: #E11D48;
+      --danger-soft: rgba(225, 29, 72, 0.11);
+      --shadow-card: 0 10px 28px rgba(var(--sf1-rgb), 0.07);
     }
 
     * {
@@ -74,12 +123,24 @@
     html, body {
       margin: 0;
       padding: 0;
-      background: var(--bg-canvas);
+      background:
+        radial-gradient(880px 420px at 88% 0%, rgba(var(--p-rgb), 0.12), transparent 65%),
+        radial-gradient(760px 380px at 10% 96%, rgba(var(--s-rgb), 0.08), transparent 65%),
+        var(--bg-canvas);
+      background-attachment: fixed;
       color: var(--text-primary);
       min-height: 100vh;
       font-size: 13.5px;
       line-height: 1.55;
       -webkit-font-smoothing: antialiased;
+    }
+
+    body.light {
+      background:
+        radial-gradient(880px 420px at 88% 0%, rgba(var(--p-rgb), 0.07), transparent 65%),
+        radial-gradient(760px 380px at 10% 96%, rgba(var(--s-rgb), 0.06), transparent 65%),
+        var(--bg-canvas);
+      background-attachment: fixed;
     }
 
     .hidden { display: none !important; }
@@ -94,19 +155,26 @@
       justify-content: center;
       padding: 24px;
       background:
-        radial-gradient(circle at 80% 15%, rgba(245, 158, 11, 0.10), transparent 40%),
-        radial-gradient(circle at 20% 85%, rgba(56, 189, 248, 0.07), transparent 42%),
+        radial-gradient(620px 320px at 80% 12%, rgba(var(--p-rgb), 0.18), transparent 60%),
+        radial-gradient(560px 300px at 18% 86%, rgba(var(--s-rgb), 0.14), transparent 60%),
         var(--bg-canvas);
     }
 
     .login-card {
       width: 100%;
       max-width: 420px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 32px 28px;
-      box-shadow: var(--shadow-card);
+      background: linear-gradient(160deg, rgba(var(--sf1-rgb), 0.92), rgba(var(--sf0-rgb), 0.96));
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(var(--pl-rgb), 0.28);
+      border-radius: 24px;
+      padding: 34px 28px;
+      box-shadow: 0 26px 64px rgba(0, 0, 0, 0.55);
+    }
+
+    body.light .login-card {
+      background: rgba(255, 255, 255, 0.96);
+      border-color: rgba(var(--p-rgb), 0.22);
+      box-shadow: 0 18px 46px rgba(var(--sf1-rgb), 0.10);
     }
 
     .login-brand {
@@ -119,21 +187,27 @@
     }
 
     .login-brand img {
-      width: 64px;
-      height: 64px;
-      border-radius: 18px;
-      border: 1.5px solid var(--border-strong);
+      width: 68px;
+      height: 68px;
+      border-radius: 20px;
+      border: 1.5px solid rgba(var(--pl-rgb), 0.45);
       object-fit: cover;
       background: var(--bg-input);
+      box-shadow: 0 10px 26px rgba(var(--p-rgb), 0.26);
     }
 
     .login-brand-title {
-      font-size: 20px;
+      font-size: 22px;
       font-weight: 900;
       letter-spacing: 0.4px;
     }
 
-    .login-brand-title span { color: var(--accent); }
+    .login-brand-title span {
+      background: linear-gradient(135deg, var(--c-p-l), var(--c-s-l));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
     .login-brand-sub { font-size: 12.5px; color: var(--text-muted); }
 
     /* ==================== APP SHELL (SIDEBAR + WORKSPACE) ==================== */
@@ -144,7 +218,10 @@
     }
 
     .sidebar {
-      background: var(--bg-sidebar);
+      background:
+        radial-gradient(260px 180px at 50% 0%, rgba(var(--p-rgb), 0.16), transparent 75%),
+        var(--bg-sidebar);
+      backdrop-filter: blur(18px);
       border-left: 1px solid var(--border);
       padding: 20px 14px;
       display: flex;
@@ -160,43 +237,86 @@
       display: flex;
       align-items: center;
       gap: 11px;
-      padding: 6px 8px 16px;
+      padding: 4px 8px 14px;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 16px;
+      margin-bottom: 12px;
     }
 
     .sb-brand img {
-      width: 42px;
-      height: 42px;
-      border-radius: 12px;
-      border: 1.5px solid var(--border-strong);
+      width: 44px;
+      height: 44px;
+      border-radius: 13px;
+      border: 1.5px solid rgba(var(--pl-rgb), 0.45);
       object-fit: cover;
       flex-shrink: 0;
+      box-shadow: 0 6px 18px rgba(var(--p-rgb), 0.25);
     }
 
     .sb-brand-name {
       font-weight: 900;
-      font-size: 16.5px;
-      letter-spacing: 0.3px;
-      line-height: 1.25;
+      font-size: 18px;
+      letter-spacing: 0.2px;
+      line-height: 1.15;
     }
 
-    .sb-brand-name span { color: var(--accent); }
     .sb-brand-sub {
-      font-size: 11.5px;
+      font-size: 10.8px;
+      font-weight: 800;
       color: var(--text-muted);
-      display: flex;
-      align-items: center;
-      gap: 6px;
+      letter-spacing: 1.4px;
       margin-top: 2px;
     }
 
+    .sb-admin-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 13px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      margin-bottom: 14px;
+    }
+
+    body.light .sb-admin-card {
+      background: #F1F5FB;
+      border-color: rgba(var(--sf1-rgb), 0.10);
+    }
+
+    .sb-admin-avatar {
+      position: relative;
+      width: 34px;
+      height: 34px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, rgba(var(--p-rgb), 0.28), rgba(var(--s-rgb), 0.24));
+      border: 1px solid rgba(var(--pl-rgb), 0.38);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #E2E8F0;
+      flex-shrink: 0;
+    }
+
+    body.light .sb-admin-avatar { color: var(--c-p-d); }
+
+    .sb-admin-avatar-dot {
+      position: absolute;
+      bottom: -2px;
+      right: -2px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--c-s-l);
+      border: 2px solid var(--c-bg0);
+    }
+
     .sb-section-label {
-      font-size: 11px;
-      font-weight: 700;
+      font-size: 10.8px;
+      font-weight: 800;
       color: var(--text-muted);
       padding: 0 10px;
-      margin: 6px 0 8px;
+      margin: 4px 0 8px;
     }
 
     .nav-list {
@@ -211,7 +331,7 @@
       background: transparent;
       color: var(--text-secondary);
       border: 1px solid transparent;
-      border-radius: var(--radius-md);
+      border-radius: 13px;
       padding: 10px 12px;
       font-size: 13px;
       font-weight: 700;
@@ -221,7 +341,7 @@
       justify-content: space-between;
       gap: 10px;
       text-align: right;
-      transition: background 0.16s, color 0.16s, border-color 0.16s, transform 0.12s;
+      transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.14s ease, box-shadow 0.18s ease;
     }
 
     .nav-btn:hover {
@@ -230,40 +350,57 @@
     }
 
     .nav-btn.active {
-      background: var(--accent-soft);
-      color: var(--accent);
-      border-color: var(--border-strong);
+      background: var(--accent-grad);
+      color: #FFFFFF;
+      border-color: rgba(255, 255, 255, 0.22);
+      box-shadow: 0 8px 22px rgba(var(--p-rgb), 0.34);
     }
 
     .nav-btn-label {
       display: flex;
       align-items: center;
-      gap: 9px;
+      gap: 10px;
       min-width: 0;
     }
 
     .nav-icon {
       width: 22px;
-      text-align: center;
-      font-size: 15px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       flex-shrink: 0;
+      opacity: 0.9;
     }
 
     .nav-count {
       font-size: 11px;
       font-weight: 800;
-      padding: 2px 7px;
-      border-radius: 20px;
-      background: var(--bg-card-alt);
-      color: var(--text-muted);
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: rgba(148, 163, 184, 0.12);
+      color: var(--text-secondary);
       border: 1px solid var(--border);
       flex-shrink: 0;
+      min-width: 24px;
+      text-align: center;
     }
 
     .nav-btn.active .nav-count {
-      background: var(--accent);
-      color: var(--accent-ink);
-      border-color: var(--accent);
+      background: rgba(var(--sf0-rgb), 0.38);
+      color: #FFFFFF;
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    .nav-btn[data-tab="shopTab"].active .nav-count,
+    .nav-btn[data-tab="shopTab"] .nav-count.has-pending {
+      background: #F59E0B;
+      color: #090D16;
+      border-color: #FBBF24;
+      font-weight: 900;
+      min-width: 24px;
+      text-align: center;
+      box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
     }
 
     .sb-footer {
@@ -330,46 +467,62 @@
       color: var(--text-muted);
     }
 
-    /* ==================== KPI METRIC CARDS ==================== */
+    /* ==================== KPI METRIC CARDS (SPARKLINE STUDIO) ==================== */
     .stats-grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 14px;
-      margin-bottom: 24px;
+      margin-bottom: 22px;
     }
 
     .stat-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 16px 18px;
+      background: linear-gradient(155deg, rgba(var(--sf1-rgb), 0.88), rgba(var(--sf0-rgb), 0.94));
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 18px;
+      padding: 15px 17px 14px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       gap: 8px;
-      box-shadow: var(--shadow-card);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.28);
       position: relative;
       overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
     }
 
-    .stat-card::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      right: 0;
-      width: 4px;
-      height: 100%;
-      background: var(--stat-accent, var(--accent));
+    body.light .stat-card {
+      background: #FFFFFF;
+      border-color: rgba(var(--sf1-rgb), 0.11);
+      box-shadow: var(--shadow-card);
     }
+
+    .stat-card:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 18px 36px rgba(0, 0, 0, 0.34);
+    }
+
+    .stat-card.stat-cyan { border-color: rgba(var(--t-rgb), 0.30); box-shadow: inset 0 1px 0 rgba(var(--t-rgb), 0.16); }
+    .stat-card.stat-violet { border-color: rgba(var(--pl-rgb), 0.30); box-shadow: inset 0 1px 0 rgba(var(--pl-rgb), 0.16); }
+    .stat-card.stat-emerald { border-color: rgba(var(--s-rgb), 0.32); box-shadow: inset 0 1px 0 rgba(var(--s-rgb), 0.18); }
+    .stat-card.stat-amber { border-color: rgba(251, 191, 36, 0.30); box-shadow: inset 0 1px 0 rgba(251, 191, 36, 0.16); }
 
     .stat-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      color: var(--text-muted);
+      color: var(--text-secondary);
       font-size: 12px;
       font-weight: 700;
+    }
+
+    .stat-main-row {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 6px;
     }
 
     .stat-val {
@@ -377,22 +530,42 @@
       font-weight: 900;
       color: var(--text-primary);
       letter-spacing: -0.3px;
-      line-height: 1.2;
+      line-height: 1.15;
     }
 
     .stat-foot {
-      font-size: 11.5px;
+      font-size: 11px;
       color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .gl-spark {
+      width: 90px;
+      height: 34px;
+      flex-shrink: 0;
+      overflow: visible;
     }
 
     /* ==================== PANELS, CARDS & FORMS ==================== */
     .panel-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-lg);
-      padding: 22px;
+      background:
+        radial-gradient(560px 240px at 8% 3%, rgba(var(--s-rgb), 0.07), transparent 65%),
+        radial-gradient(580px 260px at 92% 0%, rgba(var(--p-rgb), 0.11), transparent 65%),
+        linear-gradient(180deg, var(--c-bg1) 0%, var(--c-bg0) 100%);
+      border: 1px solid rgba(148, 163, 184, 0.15);
+      border-radius: 22px;
+      padding: 22px 24px;
       box-shadow: var(--shadow-card);
       margin-bottom: 20px;
+      animation: shFadeUp 0.28s ease both;
+    }
+
+    body.light .panel-card {
+      background:
+        radial-gradient(520px 220px at 8% 3%, rgba(var(--s-rgb), 0.05), transparent 65%),
+        radial-gradient(540px 240px at 92% 0%, rgba(var(--p-rgb), 0.06), transparent 65%),
+        #FFFFFF;
+      border-color: rgba(var(--sf1-rgb), 0.12);
     }
 
     .sub-panel {
@@ -401,6 +574,31 @@
       border-radius: var(--radius-md);
       padding: 18px;
       margin-top: 18px;
+      backdrop-filter: blur(8px);
+    }
+
+    .srv-glink-grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr 1fr 0.6fr 0.65fr auto;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+
+    .srv-ssh-grid-1 {
+      display: grid;
+      grid-template-columns: 1.25fr 0.55fr 0.85fr 0.95fr 0.95fr 0.55fr 0.55fr;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .srv-ssh-grid-2 {
+      display: grid;
+      grid-template-columns: 1.2fr 0.9fr 1fr 0.9fr 0.9fr auto;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
     }
 
     .section-head {
@@ -416,8 +614,8 @@
 
     .section-title {
       margin: 0;
-      font-size: 16px;
-      font-weight: 800;
+      font-size: 16.5px;
+      font-weight: 900;
       color: var(--text-primary);
       display: flex;
       align-items: center;
@@ -443,7 +641,7 @@
     .search-box {
       position: relative;
       flex: 1 1 280px;
-      max-width: 380px;
+      max-width: 390px;
     }
 
     .search-box input {
@@ -470,11 +668,11 @@
     }
 
     .flt-chip {
-      height: 34px;
-      padding: 0 12px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border);
-      background: var(--bg-card-alt);
+      height: 33px;
+      padding: 0 14px;
+      border-radius: 99px;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      background: rgba(255, 255, 255, 0.03);
       color: var(--text-secondary);
       font-size: 12px;
       font-weight: 700;
@@ -483,18 +681,26 @@
       align-items: center;
       gap: 6px;
       white-space: nowrap;
-      transition: all 0.15s;
+      transition: all 0.18s ease;
     }
 
     .flt-chip:hover {
-      border-color: var(--border-strong);
+      border-color: var(--c-p);
       color: var(--text-primary);
     }
 
     .flt-chip.active {
-      background: var(--accent);
-      color: var(--accent-ink);
-      border-color: var(--accent);
+      background: rgba(var(--p-rgb), 0.22);
+      color: var(--c-p-xl);
+      border-color: var(--c-p-l);
+      box-shadow: 0 0 14px rgba(var(--p-rgb), 0.20);
+    }
+
+    body.light .flt-chip.active {
+      background: rgba(var(--p-rgb), 0.14);
+      color: var(--c-p-d);
+      border-color: var(--c-p);
+      box-shadow: none;
     }
 
     /* ==================== FORM CONTROLS ==================== */
@@ -604,8 +810,8 @@
       height: 38px;
       padding: 0 16px;
       border-radius: var(--radius-sm);
-      border: 1px solid transparent;
-      background: var(--accent);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: var(--accent-grad);
       color: var(--accent-ink);
       font-weight: 800;
       font-size: 13px;
@@ -615,118 +821,139 @@
       justify-content: center;
       gap: 7px;
       white-space: nowrap;
-      transition: background 0.15s, border-color 0.15s, transform 0.1s, opacity 0.15s;
+      box-shadow: 0 6px 18px rgba(var(--p-rgb), 0.25);
+      transition: filter 0.16s ease, border-color 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
     }
 
     .btn:hover:not(:disabled) {
-      background: var(--accent-hover);
+      filter: brightness(1.08);
       transform: translateY(-1px);
+      box-shadow: 0 9px 24px rgba(var(--p-rgb), 0.36);
     }
 
     .btn:active:not(:disabled) { transform: translateY(0); }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
     .btn-sm {
-      height: 31px;
-      padding: 0 10px;
+      height: 32px;
+      padding: 0 12px;
       font-size: 11.8px;
       font-weight: 700;
-      border-radius: 8px;
+      border-radius: 9px;
       gap: 5px;
     }
 
     .btn-xs {
-      height: 27px;
-      padding: 0 8px;
+      height: 28px;
+      padding: 0 9px;
       font-size: 11.2px;
       font-weight: 700;
-      border-radius: 7px;
+      border-radius: 8px;
       gap: 4px;
     }
 
     .btn-ghost {
-      background: var(--bg-card-alt);
+      background: rgba(255, 255, 255, 0.04);
       color: var(--text-secondary);
-      border-color: var(--border);
+      border-color: rgba(148, 163, 184, 0.2);
+      box-shadow: none;
     }
 
     .btn-ghost:hover:not(:disabled) {
-      background: var(--bg-hover);
-      color: var(--text-primary);
-      border-color: var(--border-strong);
+      filter: none;
+      background: rgba(var(--p-rgb), 0.14);
+      color: #FFFFFF;
+      border-color: rgba(var(--pl-rgb), 0.55);
+      box-shadow: none;
     }
 
     body.light .btn-ghost {
-      background: #eef2f7;
-      color: #1e293b;
-      border-color: #cbd5e1;
+      background: #F1F5F9;
+      color: #1E293B;
+      border-color: #CBD5E1;
     }
 
     body.light .btn-ghost:hover:not(:disabled) {
-      background: #fef3c7;
-      color: #92400e;
-      border-color: #f59e0b;
+      background: rgba(var(--p-rgb), 0.11);
+      color: var(--c-p-d);
+      border-color: var(--c-p);
     }
 
     body.light .flt-chip:not(.active) {
-      background: #eef2f7;
+      background: #EEF2F7;
       color: #334155;
-      border-color: #cbd5e1;
+      border-color: #CBD5E1;
     }
 
     body.light .code-pill {
-      background: #fffbeb;
-      color: #b45309;
-      border-color: #fcd34d;
+      background: #EEF2FF;
+      color: var(--c-p-d);
+      border-color: var(--c-p-l);
     }
 
     body.light .dev-mini-chip,
     body.light .nav-count {
-      background: #f1f5f9;
-      color: #1e293b;
-      border-color: #cbd5e1;
+      background: #F1F5F9;
+      color: #1E293B;
+      border-color: #CBD5E1;
     }
 
     .btn-outline {
-      background: transparent;
-      color: var(--accent);
+      background: rgba(var(--p-rgb), 0.08);
+      color: var(--c-p-xl);
       border-color: var(--border-strong);
+      box-shadow: none;
     }
 
+    body.light .btn-outline { color: var(--c-p-d); }
+
     .btn-outline:hover:not(:disabled) {
+      filter: none;
       background: var(--accent-soft);
-      color: var(--accent);
+      color: #FFFFFF;
+      box-shadow: none;
     }
 
     .btn-danger-soft {
       background: var(--danger-soft);
       color: var(--danger);
-      border-color: rgba(244, 63, 94, 0.28);
+      border-color: rgba(244, 63, 94, 0.34);
+      box-shadow: none;
     }
 
     .btn-danger-soft:hover:not(:disabled) {
-      background: var(--danger);
-      color: #ffffff;
+      filter: none;
+      background: #F43F5E;
+      color: #FFFFFF;
+      box-shadow: 0 6px 16px rgba(244, 63, 94, 0.32);
     }
 
     .btn-ok-soft {
       background: var(--ok-soft);
       color: var(--ok);
-      border-color: rgba(16, 185, 129, 0.30);
+      border-color: rgba(var(--s-rgb), 0.36);
+      box-shadow: none;
     }
 
     .btn-ok-soft:hover:not(:disabled) {
-      background: var(--ok);
-      color: #ffffff;
+      filter: none;
+      background: var(--c-s);
+      color: #052E16;
+      box-shadow: 0 6px 16px rgba(var(--s-rgb), 0.32);
     }
 
-    /* ==================== TABLES (ZERO COLLISION / ZERO TD-FLEX) ==================== */
+    /* ==================== TABLES (FROSTED STUDIO GLASS) ==================== */
     .table-wrap {
       width: 100%;
       overflow-x: auto;
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      background: var(--bg-card);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 16px;
+      background: rgba(var(--sf1-rgb), 0.74);
+    }
+
+    body.light .table-wrap {
+      background: #FFFFFF;
+      border-color: rgba(var(--sf1-rgb), 0.11);
     }
 
     table {
@@ -736,29 +963,34 @@
     }
 
     thead th {
-      background: var(--bg-card-alt);
+      background: rgba(255, 255, 255, 0.025);
       color: var(--text-muted);
       font-size: 11.8px;
       font-weight: 800;
-      padding: 11px 12px;
+      padding: 12px 14px;
       text-align: right;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.13);
       white-space: nowrap;
     }
 
+    body.light thead th {
+      background: #F8FAFC;
+      border-bottom-color: rgba(var(--sf1-rgb), 0.10);
+    }
+
     tbody td {
-      padding: 12px 12px;
-      border-bottom: 1px solid var(--border);
+      padding: 12.5px 14px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.08);
       vertical-align: middle;
       text-align: right;
     }
 
     tbody tr:last-child td { border-bottom: none; }
-    tbody tr { transition: background 0.12s; }
-    tbody tr:hover { background: rgba(148, 163, 184, 0.04); }
+    tbody tr { transition: background 0.15s ease; }
+    tbody tr:hover { background: rgba(var(--p-rgb), 0.06); }
 
     tbody tr.row-subuser {
-      background: rgba(56, 189, 248, 0.03);
+      background: rgba(var(--t-rgb), 0.03);
     }
 
     tbody tr.row-subuser td:first-child {
@@ -782,19 +1014,20 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 3px 9px;
-      border-radius: 6px;
+      padding: 3.5px 11px;
+      border-radius: 99px;
+      border: 1px solid transparent;
       font-size: 11.3px;
       font-weight: 700;
       white-space: nowrap;
       line-height: 1.4;
     }
 
-    .bg-ok { background: var(--ok-soft); color: var(--ok); }
-    .bg-warn { background: var(--warn-soft); color: var(--warn); }
-    .bg-err { background: var(--danger-soft); color: var(--danger); }
-    .bg-info { background: var(--info-soft); color: var(--info); }
-    .bg-neutral { background: var(--bg-card-alt); color: var(--text-secondary); border: 1px solid var(--border); }
+    .bg-ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(var(--s-rgb), 0.32); }
+    .bg-warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(251, 191, 36, 0.34); }
+    .bg-err { background: var(--danger-soft); color: var(--danger); border-color: rgba(251, 113, 133, 0.34); }
+    .bg-info { background: var(--info-soft); color: var(--info); border-color: rgba(var(--t-rgb), 0.32); }
+    .bg-neutral { background: rgba(148, 163, 184, 0.10); color: var(--text-secondary); border-color: var(--border); }
 
     .isp-kpi-row {
       display: grid;
@@ -803,13 +1036,14 @@
       margin-bottom: 14px;
     }
     .isp-kpi-box {
-      background: var(--bg-card-alt);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 12px;
+      background: linear-gradient(155deg, rgba(var(--sf1-rgb), 0.84), rgba(var(--sf0-rgb), 0.92));
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 14px;
+      padding: 12px 14px;
     }
+    body.light .isp-kpi-box { background: #F8FAFC; }
     .isp-kpi-lbl { font-size: 11px; color: var(--text-muted); font-weight: 700; }
-    .isp-kpi-val { font-size: 18px; font-weight: 900; margin-top: 3px; color: var(--text-primary); }
+    .isp-kpi-val { font-size: 19px; font-weight: 900; margin-top: 4px; color: var(--text-primary); }
 
     .isp-cell {
       display: flex;
@@ -823,8 +1057,8 @@
       text-align: center;
       gap: 2px;
     }
-    .isp-cell.excellent { background: rgba(16, 185, 129, 0.14); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
-    .isp-cell.good      { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.4); color: #38bdf8; }
+    .isp-cell.excellent { background: rgba(var(--s-rgb), 0.14); border-color: rgba(var(--s-rgb), 0.45); color: var(--c-s-l); }
+    .isp-cell.good      { background: rgba(var(--t-rgb), 0.12); border-color: rgba(var(--t-rgb), 0.4); color: var(--c-t); }
     .isp-cell.degraded  { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
     .isp-cell.outage    { background: rgba(244, 63, 94, 0.15); border-color: rgba(244, 63, 94, 0.5); color: #fb7185; }
     .isp-cell.empty     { background: var(--bg-card-alt); color: var(--text-muted); opacity: 0.65; }
@@ -836,11 +1070,11 @@
       font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
       font-size: 11.8px;
       font-weight: 700;
-      background: var(--bg-input);
-      color: var(--accent);
-      border: 1px solid var(--border);
-      padding: 3px 9px;
-      border-radius: 7px;
+      background: rgba(var(--t-rgb), 0.09);
+      color: var(--c-t-l);
+      border: 1px solid rgba(var(--t-rgb), 0.28);
+      padding: 3px 10px;
+      border-radius: 9px;
       direction: ltr;
       display: inline-flex;
       align-items: center;
@@ -1070,8 +1304,8 @@
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(5, 8, 15, 0.76);
-      backdrop-filter: blur(5px);
+      background: rgba(5, 8, 16, 0.78);
+      backdrop-filter: blur(9px);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -1080,15 +1314,20 @@
     }
 
     .modal-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border-strong);
-      border-radius: 18px;
+      background: linear-gradient(165deg, rgba(var(--sf1-rgb), 0.96), rgba(var(--sf0-rgb), 0.98));
+      border: 1px solid rgba(var(--pl-rgb), 0.32);
+      border-radius: 22px;
       max-width: 860px;
       width: 100%;
       max-height: 90vh;
       overflow-y: auto;
       padding: 24px;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+      box-shadow: 0 26px 70px rgba(0, 0, 0, 0.65);
+    }
+
+    body.light .modal-card {
+      background: #FFFFFF;
+      border-color: rgba(var(--p-rgb), 0.25);
     }
 
     .modal-card.modal-sm {
@@ -1108,7 +1347,7 @@
     .modal-head h3 {
       margin: 0;
       font-size: 16px;
-      font-weight: 800;
+      font-weight: 900;
       color: var(--text-primary);
     }
 
@@ -1131,17 +1370,19 @@
     }
 
     .toast-item {
-      background: var(--bg-card);
+      background: linear-gradient(150deg, rgba(var(--sf1-rgb), 0.96), rgba(var(--sf0-rgb), 0.98));
+      backdrop-filter: blur(12px);
       color: var(--text-primary);
       border: 1px solid var(--border-strong);
       border-right: 4px solid var(--accent);
-      border-radius: 11px;
+      border-radius: 13px;
       padding: 11px 14px;
       font-size: 12.8px;
       font-weight: 700;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.50);
       animation: toastIn 0.2s ease-out;
     }
+    body.light .toast-item { background: #FFFFFF; }
 
     .toast-item.ok { border-right-color: var(--ok); }
     .toast-item.err { border-right-color: var(--danger); }
@@ -1162,6 +1403,11 @@
     /* ==================== RESPONSIVE BREAKPOINTS ==================== */
     @media (max-width: 1120px) {
       .stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .srv-glink-grid,
+      .srv-ssh-grid-1,
+      .srv-ssh-grid-2 {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
@@ -1219,7 +1465,28 @@
       .panel-card {
         padding: 16px 14px;
       }
+
+      .srv-glink-grid,
+      .srv-ssh-grid-1,
+      .srv-ssh-grid-2 {
+        grid-template-columns: 1fr;
+      }
     }
+
+    @keyframes shFadeUp { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+    @keyframes shPulseGreen { 0%,100% { box-shadow:0 0 0 0 rgba(var(--s-rgb), 0.55); opacity:1; } 50% { box-shadow:0 0 0 7px rgba(var(--s-rgb), 0); opacity:.78; } }
+    @keyframes shPulseAmber { 0%,100% { box-shadow:0 0 0 0 rgba(251,191,36,0.55); opacity:1; } 50% { box-shadow:0 0 0 7px rgba(251,191,36,0); opacity:.75; } }
+    .sh-status-pill {
+      display:inline-flex; align-items:center; gap:7px; margin-top:7px; padding:4px 12px; border-radius:99px;
+      font-size:11.5px; font-weight:800;
+      background:rgba(var(--s-rgb), 0.11); border:1px solid rgba(var(--s-rgb), 0.34); color:var(--c-s-l);
+    }
+    .sh-status-pill.paused {
+      background:rgba(245,158,11,0.12); border-color:rgba(251,191,36,0.36); color:#FBBF24;
+    }
+    .sh-dot { width:8px; height:8px; border-radius:50%; display:inline-block; flex-shrink:0; }
+    .sh-dot-green { background:var(--c-s-l); animation:shPulseGreen 2s infinite; }
+    .sh-dot-amber { background:#FBBF24; animation:shPulseAmber 1.8s infinite; }
   </style>
 </head>
 <body>
@@ -1262,54 +1529,105 @@
       <div class="sb-brand">
         <img src="/static/logo_192.png" onerror="this.style.display='none'" alt="Logo">
         <div>
-          <div class="sb-brand-name">SEYYED<span>VPN</span></div>
-          <div class="sb-brand-sub"><span class="dot-online"></span> کنسول مدیریت سرور</div>
+          <div class="sb-brand-name">سید</div>
+          <div class="sb-brand-sub">SEYYED</div>
+        </div>
+      </div>
+
+      <div class="sb-admin-card">
+        <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+          <div class="sb-admin-avatar">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span class="sb-admin-avatar-dot"></span>
+          </div>
+          <div style="min-width:0;">
+            <div style="font-size:12.5px;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">مدیریت سیستم</div>
+            <div style="font-size:10.5px;color:var(--c-s-l);font-weight:700;">● آنلاین و متصل</div>
+          </div>
         </div>
       </div>
 
       <div class="sb-section-label">بخش‌های مدیریتی</div>
       <nav class="nav-list">
         <button type="button" class="nav-btn active" data-tab="usersTab" onclick="showTab('usersTab', this)">
-          <span class="nav-btn-label"><span class="nav-icon">👥</span><span>حساب‌ها و زیرمجموعه‌ها</span></span>
-          <span id="navCntUsers" class="nav-count">0</span>
+          <span class="nav-btn-label">
+            <span class="nav-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+            <span>حساب‌ها و زیرمجموعه‌ها</span>
+          </span>
+          <span id="navCntUsers" class="nav-count">۰</span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="devicesTab" onclick="showTab('devicesTab', this)">
-          <span class="nav-btn-label"><span class="nav-icon">📱</span><span>مانیتورینگ دستگاه‌ها</span></span>
-          <span id="navCntDevices" class="nav-count">0</span>
+          <span class="nav-btn-label">
+            <span class="nav-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
+            <span>مانیتورینگ دستگاه‌ها</span>
+          </span>
+          <span id="navCntDevices" class="nav-count">۰</span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="serversTab" onclick="showTab('serversTab', this); loadServersCatalog(); loadGlobalLinks(); loadSshServers();">
-          <span class="nav-btn-label"><span class="nav-icon">🌍</span><span>نام و پرچم سرورها</span></span>
+          <span class="nav-btn-label">
+            <span class="nav-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="8" rx="2" ry="2"/><rect x="2" y="14" width="20" height="8" rx="2" ry="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg></span>
+            <span>سرورها و پرچم‌ها</span>
+          </span>
           <span id="navCntServers" class="nav-count">—</span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="ispHealthTab" onclick="showTab('ispHealthTab', this); loadIspHealthMatrix();">
-          <span class="nav-btn-label"><span class="nav-icon">🩺</span><span>سلامت سرور روی اپراتورها</span></span>
+          <span class="nav-btn-label">
+            <span class="nav-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+            <span>سلامت اپراتورها</span>
+          </span>
           <span id="navCntIspHealth" class="nav-count">—</span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="providerLogosTab" onclick="showTab('providerLogosTab', this); loadProviderLogos();">
-          <span class="nav-btn-label"><span class="nav-icon">◈</span><span>لوگوی اپراتورها</span></span>
+          <span class="nav-btn-label">
+            <span class="nav-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></span>
+            <span>لوگوی اپراتورها</span>
+          </span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="pgTab" onclick="showTab('pgTab', this)">
-          <span class="nav-btn-label"><span class="nav-icon">🔍</span><span>جستجو و صدور دسترسی</span></span>
+          <span class="nav-btn-label">
+            <span class="nav-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
+            <span>جستجو و صدور دسترسی</span>
+          </span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="updatesTab" onclick="showTab('updatesTab', this)">
-          <span class="nav-btn-label"><span class="nav-icon">🚀</span><span>آپدیت درون‌برنامه‌ای OTA</span></span>
-          <span id="navCntReleases" class="nav-count">0</span>
+          <span class="nav-btn-label">
+            <span class="nav-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
+            <span>آپدیت درون‌برنامه‌ای OTA</span>
+          </span>
+          <span id="navCntReleases" class="nav-count">۰</span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="annTab" onclick="showTab('annTab', this); loadPushAdminConfig();">
-          <span class="nav-btn-label"><span class="nav-icon">🔔</span><span>نوتیفیکیشن و اطلاعیه</span></span>
-          <span id="navCntAnn" class="nav-count">0</span>
+          <span class="nav-btn-label">
+            <span class="nav-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></span>
+            <span>اعلان‌ها و اطلاعیه‌ها</span>
+          </span>
+          <span id="navCntAnn" class="nav-count">۰</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="shopTab" onclick="showTab('shopTab', this); loadShopAdminOverview();">
+          <span class="nav-btn-label">
+            <span class="nav-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg></span>
+            <span>فروشگاه</span>
+          </span>
+          <span id="navCntShopPending" class="nav-count">۰</span>
         </button>
       </nav>
 
       <div class="sb-footer">
         <button type="button" class="btn btn-ghost btn-sm" style="width:100%;" onclick="loadOverview(true)">↻ همگام‌سازی زنده اطلاعات</button>
+        <div class="sb-theme-row" title="انتخاب سبک ظاهری پنل">
+          <span class="sb-theme-dot" data-style="obsidian" style="background:linear-gradient(135deg,#7C3AED,#10B981)" onclick="setAdminStyle('obsidian')" title="اوبسیدین نئون"></span>
+          <span class="sb-theme-dot" data-style="gold" style="background:linear-gradient(135deg,#FDE047,#B45309)" onclick="setAdminStyle('gold')" title="طلایی VIP"></span>
+          <span class="sb-theme-dot" data-style="chrome" style="background:linear-gradient(135deg,#F8FAFC,#38BDF8)" onclick="setAdminStyle('chrome')" title="کروم و یخی"></span>
+          <span class="sb-theme-dot" data-style="spatial" style="background:linear-gradient(135deg,#FFFFFF,#30D158)" onclick="setAdminStyle('spatial')" title="اپل Spatial Dark"></span>
+        </div>
         <div class="sb-footer-row">
           <button type="button" class="btn btn-ghost btn-sm" onclick="toggleTheme()">🌓 تم</button>
           <button id="logoutBtn" type="button" class="btn btn-danger-soft btn-sm" onclick="logout()">⎋ خروج</button>
@@ -1327,41 +1645,65 @@
       </div>
 
       <div class="workspace-inner">
-        <div class="page-header">
+        <div id="globalPageHeader" class="page-header">
           <div>
             <h1 id="activePageHeading" class="page-title">حساب‌های اپلیکیشن، لینک‌های اختصاصی و زیرمجموعه‌ها</h1>
             <p class="page-sub">مدیریت یکپارچه کاربران ویندوز و اندروید، سهمیه زیرمجموعه‌ها، کد سخت‌افزاری دستگاه‌ها و آپدیت مستقیم</p>
+            <div class="sh-status-pill" style="margin-top:8px;">
+              <span class="sh-dot sh-dot-green"></span>
+              <span>کنسول مدیریت مرکزی و PasarGuard فعال است</span>
+            </div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span id="latestRelPill" class="badge bg-neutral mono">WIN: — | AND: —</span>
-            <button type="button" class="btn btn-outline btn-sm" onclick="loadOverview(true)">↻ بروزرسانی</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="loadOverview(true)">↻ بروزرسانی</button>
           </div>
         </div>
 
-        <!-- TOP 4 KPI CARDS -->
-        <div class="stats-grid">
-          <div class="stat-card" style="--stat-accent: var(--accent);">
-            <div class="stat-head"><span>کل حساب‌های اپلیکیشن</span><span>👥</span></div>
-            <div id="stAccounts" class="stat-val">0</div>
-            <div id="stAccountsSub" class="stat-foot">ادمین لینک و زیرمجموعه‌ها</div>
+        <!-- TOP 4 SPARKLINE KPI CARDS -->
+        <div id="globalStatsGrid" class="stats-grid">
+          <div class="stat-card stat-cyan" onclick="showTab('usersTab')">
+            <div class="stat-head"><span>کل حساب‌های اپلیکیشن</span></div>
+            <div class="stat-main-row">
+              <div>
+                <div id="stAccounts" class="stat-val" style="color:var(--c-t);">۰</div>
+                <div id="stAccountsSub" class="stat-foot">ادمین لینک و زیرمجموعه‌ها</div>
+              </div>
+              <svg id="glSparkAccounts" class="gl-spark" viewBox="0 0 100 36"></svg>
+            </div>
           </div>
 
-          <div class="stat-card" style="--stat-accent: var(--info);">
-            <div class="stat-head"><span>دستگاه‌های ثبت‌شده</span><span>💻📱</span></div>
-            <div id="stDevices" class="stat-val">0</div>
-            <div id="stDevicesSub" class="stat-foot">ویندوز: 0 • اندروید: 0</div>
+          <div class="stat-card stat-violet" onclick="showTab('devicesTab')">
+            <div class="stat-head"><span>دستگاه‌های ثبت‌شده</span></div>
+            <div class="stat-main-row">
+              <div>
+                <div id="stDevices" class="stat-val" style="color:var(--c-p-l);">۰</div>
+                <div id="stDevicesSub" class="stat-foot">ویندوز: ۰ • اندروید: ۰</div>
+              </div>
+              <svg id="glSparkDevices" class="gl-spark" viewBox="0 0 100 36"></svg>
+            </div>
           </div>
 
-          <div class="stat-card" style="--stat-accent: var(--ok);">
-            <div class="stat-head"><span>وضعیت آنلاین و نسخه اپ</span><span>🟢</span></div>
-            <div id="stAppLiveVer" class="stat-val">0 آنلاین</div>
-            <div id="stOutdatedSub" class="stat-foot">نسخه قدیمی: 0 دستگاه</div>
+          <div class="stat-card stat-emerald" onclick="showTab('devicesTab'); setDevFilter('online');">
+            <div class="stat-head"><span>دستگاه‌های آنلاین و نسخه اپ</span></div>
+            <div class="stat-main-row">
+              <div>
+                <div id="stAppLiveVer" class="stat-val" style="color:var(--c-s-l);">۰ آنلاین</div>
+                <div id="stOutdatedSub" class="stat-foot">نسخه قدیمی: ۰ دستگاه</div>
+              </div>
+              <svg id="glSparkOnline" class="gl-spark" viewBox="0 0 100 36"></svg>
+            </div>
           </div>
 
-          <div class="stat-card" style="--stat-accent: #14b8a6;">
-            <div class="stat-head"><span>پنل اصلی PasarGuard</span><span>⚡</span></div>
-            <div id="stPgTotal" class="stat-val">—</div>
-            <div id="stPgOnlineSub" class="stat-foot">کل کاربران پنل</div>
+          <div class="stat-card stat-amber" onclick="showTab('pgTab')">
+            <div class="stat-head"><span>پنل اصلی PasarGuard</span></div>
+            <div class="stat-main-row">
+              <div>
+                <div id="stPgTotal" class="stat-val" style="color:#FBBF24;">—</div>
+                <div id="stPgOnlineSub" class="stat-foot">کل کاربران پنل</div>
+              </div>
+              <svg id="glSparkPg" class="gl-spark" viewBox="0 0 100 36"></svg>
+            </div>
           </div>
         </div>
 
@@ -1463,16 +1805,217 @@
 
           <div id="srvToast" class="sub-panel hidden" style="margin-top:0;margin-bottom:14px;border-color:var(--ok);color:var(--ok);font-weight:700;padding:11px 14px;"></div>
 
+          <div class="sub-panel" style="margin-top:0;margin-bottom:16px;padding:16px;border:1px solid rgba(34,211,238,0.38);background:linear-gradient(145deg,rgba(15,23,42,0.58),rgba(8,47,73,0.22));">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span style="font-weight:900;font-size:15px;">⚡ استودیو ساخت کانفیگ Aether (WARP MASQUE + Psiphon)</span>
+                  <span style="font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:rgba(34,211,238,0.16);color:#22d3ee;border:1px solid rgba(34,211,238,0.35);">HTTP/3 QUIC • HTTP/2 Fragment • Psiphon Chain</span>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">کانفیگ‌های مقاوم بدون سرور (Serverless) روی تونل MASQUE کلودفلر و خروج چندکشوره سایفون بسازید تا مستقیم در لیست سرورهای اپ ویندوز، اندروید و مک همه کاربران قرار بگیرد.</div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-outline btn-sm" onclick="applyAetherPreset('masque_psiphon_h3')">🚀 پریست MASQUE H3 + سایفون</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="applyAetherPreset('masque_psiphon_h2_frag')">🛡 پریست H2 + Fragment</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="applyAetherPreset('masque_pure_turbo')">⚡ MASQUE خالص (اسکن خودکار)</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="applyAetherPreset('wg_over_masque')">🌐 WG over MASQUE</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="promptImportAetherUri()">📥 وارد کردن لینک aether://</button>
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:9px;margin-bottom:10px;">
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">Endpoint کلودفلر (خالی = اسکن خودکار)</label>
+                <input id="aeEndpoint" type="text" value="162.159.198.1:8443" placeholder="162.159.198.1:8443 یا خالی" style="direction:ltr;text-align:left;" oninput="updateAetherPreview()" />
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">پروتکل هسته (Protocol)</label>
+                <select id="aeProtocol" onchange="updateAetherPreview()">
+                  <option value="masque" selected>MASQUE (پیشنهادی)</option>
+                  <option value="wg-over-masque">WireGuard over MASQUE (NAT64)</option>
+                  <option value="mim">Nested MASQUE (دو لایه MIM)</option>
+                  <option value="wg">WireGuard استاندارد</option>
+                  <option value="gool">Nested WireGuard (Gool Classic)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">ترنسپورت (Transport)</label>
+                <select id="aeTransport" onchange="updateAetherPreview()">
+                  <option value="h3" selected>HTTP/3 (QUIC • پرسرعت)</option>
+                  <option value="h2">HTTP/2 (TLS TCP • ضد بستن UDP)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">حالت اسکن (Scan Mode)</label>
+                <select id="aeScan" onchange="updateAetherPreview()">
+                  <option value="balanced" selected>Balanced (متعادل)</option>
+                  <option value="turbo">Turbo (فوق‌سریع)</option>
+                  <option value="thorough">Thorough (عمیق)</option>
+                  <option value="verified">Verified (تست دیتا)</option>
+                  <option value="ironclad">Ironclad (سخت‌گیرانه)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">نسخه آی‌پی (IP Stack)</label>
+                <select id="aeIp" onchange="updateAetherPreview()">
+                  <option value="both" selected>هر دو IPv4 + IPv6 (both)</option>
+                  <option value="v4">فقط IPv4 (v4)</option>
+                  <option value="v6">فقط IPv6 (v6)</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:11px;font-size:11px;">
+              <span style="color:var(--text-muted);">رنج‌های آماده کلودفلر:</span>
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;direction:ltr;" onclick="setAeEndpoint('162.159.198.1:8443')">162.159.198.1:8443</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;direction:ltr;" onclick="setAeEndpoint('162.159.198.2:443')">162.159.198.2:443</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;direction:ltr;" onclick="setAeEndpoint('162.159.199.1:8443')">162.159.199.1:8443</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;direction:ltr;" onclick="setAeEndpoint('162.159.192.1:2408')">162.159.192.1:2408 (WG)</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;" onclick="setAeEndpoint('')">🔍 بدون IP (اسکن خودکار)</button>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:9px;margin-bottom:10px;">
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">زنجیره سایفون (Psiphon)</label>
+                <select id="aePsiphon" onchange="updateAetherPreview()">
+                  <option value="chain" selected>Chain (عبور سایفون از دل WARP)</option>
+                  <option value="off">Off (خاموش • فقط WARP)</option>
+                  <option value="reverse">Reverse (عبور WARP از سایفون)</option>
+                  <option value="only">Only (فقط سایفون مستقیم)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">مدل اتصال سایفون (Psiphon Mode)</label>
+                <select id="aePsiphonMode" onchange="updateAetherPreview()">
+                  <option value="direct" selected>Direct (مستقیم از تونل)</option>
+                  <option value="auto">Auto (خودکار)</option>
+                  <option value="cdn">CDN Fronted</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">کشور خروجی (Region)</label>
+                <select id="aeRegion" onchange="onAeRegionChange()">
+                  <option value="ES" selected>🇪🇸 اسپانیا (ES)</option>
+                  <option value="DE">🇩🇪 آلمان (DE)</option>
+                  <option value="NL">🇳🇱 هلند (NL)</option>
+                  <option value="GB">🇬🇧 انگلیس (GB)</option>
+                  <option value="US">🇺🇸 آمریکا (US)</option>
+                  <option value="FR">🇫🇷 فرانسه (FR)</option>
+                  <option value="FI">🇫🇮 فنلاند (FI)</option>
+                  <option value="AT">🇦🇹 اتریش (AT)</option>
+                  <option value="CH">🇨🇭 سوئیس (CH)</option>
+                  <option value="SE">🇸🇪 سوئد (SE)</option>
+                  <option value="NO">🇳🇴 نروژ (NO)</option>
+                  <option value="IT">🇮🇹 ایتالیا (IT)</option>
+                  <option value="PL">🇵🇱 لهستان (PL)</option>
+                  <option value="CA">🇨🇦 کانادا (CA)</option>
+                  <option value="JP">🇯🇵 ژاپن (JP)</option>
+                  <option value="SG">🇸🇬 سنگاپور (SG)</option>
+                  <option value="BE">🇧🇪 بلژیک (BE)</option>
+                  <option value="DK">🇩🇰 دانمارک (DK)</option>
+                  <option value="IE">🇮🇪 ایرلند (IE)</option>
+                  <option value="CZ">🇨🇿 جمهوری چک (CZ)</option>
+                  <option value="AUTO">🌐 خودکار (سریع‌ترین کشور)</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">نام نمایشی فارسی در اپ</label>
+                <input id="aeNameFa" type="text" placeholder="مثلاً اسپانیا • Aether سایفون" oninput="updateAetherPreview()" />
+              </div>
+              <div>
+                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">نام انگلیسی + ضریب مصرف</label>
+                <div style="display:flex;gap:6px;">
+                  <input id="aeNameEn" type="text" placeholder="Spain • Aether" style="direction:ltr;flex:1;" oninput="updateAetherPreview()" />
+                  <input id="aeMult" type="number" step="0.1" min="0.1" max="20" value="1" title="ضریب مصرف" style="width:66px;direction:ltr;text-align:center;" />
+                </div>
+              </div>
+            </div>
+
+            <details style="margin-bottom:10px;border:1px solid var(--border);border-radius:10px;padding:8px 12px;background:rgba(0,0,0,0.14);">
+              <summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--accent);">⚙ تنظیمات پیشرفته Anti-DPI، SNI، Fragment، ECH و ساخت چندکشوره همزمان</summary>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:9px;margin-top:10px;">
+                <div>
+                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">MASQUE SNI (پیش‌فرض www.chess.com)</label>
+                  <input id="aeSni" type="text" placeholder="www.chess.com یا chatgpt.com" style="direction:ltr;text-align:left;" oninput="updateAetherPreview()" />
+                </div>
+                <div>
+                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">استتار پکت (Noize)</label>
+                  <select id="aeNoize" onchange="updateAetherPreview()">
+                    <option value="auto" selected>Auto (هوشمند)</option>
+                    <option value="firewall">Firewall</option>
+                    <option value="light">Light</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="gfw">GFW</option>
+                    <option value="aggressive">Aggressive</option>
+                    <option value="off">Off</option>
+                  </select>
+                </div>
+                <div>
+                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">Opener پیش‌پکت QUIC</label>
+                  <select id="aeOpener" onchange="updateAetherPreview()">
+                    <option value="auto" selected>Auto (STUN + QUICv2)</option>
+                    <option value="stun">STUN Call</option>
+                    <option value="quic-v2">QUIC v2</option>
+                    <option value="off">Off</option>
+                  </select>
+                </div>
+                <div>
+                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">TLS Fingerprint</label>
+                  <select id="aeFingerprint" onchange="updateAetherPreview()">
+                    <option value="chrome" selected>Chrome (پیش‌فرض)</option>
+                    <option value="chrome-120">Chrome 120</option>
+                    <option value="firefox">Firefox</option>
+                    <option value="safari">Safari</option>
+                    <option value="ios">iOS</option>
+                    <option value="android">Android</option>
+                    <option value="go">Go</option>
+                  </select>
+                </div>
+                <div>
+                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">Handshake Via / NAT64</label>
+                  <div style="display:flex;gap:5px;">
+                    <input id="aeHandshakeVia" type="text" maxlength="2" placeholder="H-Via (DE)" style="direction:ltr;text-align:center;" oninput="updateAetherPreview()" />
+                    <input id="aeNat64" type="text" placeholder="NAT64 (NL)" style="direction:ltr;text-align:center;" oninput="updateAetherPreview()" />
+                  </div>
+                </div>
+                <div style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
+                  <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
+                    <input id="aeFragment" type="checkbox" onchange="updateAetherPreview()" /> فعال‌سازی TLS Fragment (مخصوص H2)
+                  </label>
+                  <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
+                    <input id="aeEch" type="checkbox" onchange="updateAetherPreview()" /> فعال‌سازی Encrypted ClientHello (ECH)
+                  </label>
+                </div>
+              </div>
+              <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);font-size:11.5px;">
+                <span style="color:var(--text-muted);margin-left:8px;">ساخت یک‌جای چند کشور سایفون با همین تنظیمات (اختیاری):</span>
+                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="ES"> 🇪🇸 اسپانیا</label>
+                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="DE"> 🇩🇪 آلمان</label>
+                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="NL"> 🇳🇱 هلند</label>
+                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="GB"> 🇬🇧 انگلیس</label>
+                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="US"> 🇺🇸 آمریکا</label>
+                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="FR"> 🇫🇷 فرانسه</label>
+                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="FI"> 🇫🇮 فنلاند</label>
+              </div>
+            </details>
+
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input id="aePreviewUri" type="text" readonly style="flex:1;min-width:260px;direction:ltr;text-align:left;font-family:monospace;font-size:11.8px;background:rgba(0,0,0,0.28);border-color:rgba(34,211,238,0.3);" />
+              <button type="button" class="btn btn-ghost btn-sm" onclick="copyAetherPreviewUri()">📋 کپی لینک</button>
+              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0891b2,#6366f1);" onclick="publishAetherConfig()">⚡ ساخت و افزودن به اپ کاربران</button>
+            </div>
+          </div>
+
           <div class="sub-panel" style="margin-top:0;margin-bottom:16px;padding:14px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
               <div>
-                <div style="font-weight:800;font-size:14px;">🌐 لینک‌های سراسری خارج از پنل (Sudoku / VLESS / ...)</div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">هر لینکی اینجا اضافه کنید به‌صورت خودکار و قفل‌شده (Locked) برای همه کاربران فعال در اپ ویندوز و اندروید نمایش داده می‌شود.</div>
+                <div style="font-weight:800;font-size:14px;">🌐 لینک‌های سراسری فعال در اپ (Aether / Sudoku / VLESS / ...)</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">هر لینکی که از استودیو Aether بالا بسازید یا دستی اینجا وارد کنید، به‌صورت خودکار برای همه کاربران فعال در اپ ویندوز، اندروید و مک نمایش داده می‌شود.</div>
               </div>
               <button type="button" class="btn btn-ghost btn-sm" onclick="loadGlobalLinks()">↻ بروزرسانی</button>
             </div>
-            <div style="display:grid;grid-template-columns:2fr 1fr 1fr 0.6fr 0.65fr auto;gap:8px;align-items:center;margin-bottom:12px;">
-              <input id="gLinkUri" type="text" placeholder="sudoku://... یا vless://..." style="direction:ltr;text-align:left;" />
+            <div class="srv-glink-grid">
+              <input id="gLinkUri" type="text" placeholder="aether://... یا sudoku://... یا vless://..." style="direction:ltr;text-align:left;" />
               <input id="gLinkFa" type="text" placeholder="نام فارسی (مثلاً سودوکو آمریکا)" />
               <input id="gLinkEn" type="text" placeholder="English Name (e.g. Sudoku US)" style="direction:ltr;" />
               <input id="gLinkCc" type="text" placeholder="کد کشور (US)" value="US" maxlength="4" style="direction:ltr;text-align:center;" />
@@ -1484,7 +2027,7 @@
             </div>
           </div>
 
-          <div class="sub-panel" style="margin-top:0;margin-bottom:16px;padding:14px;border-color:rgba(139,92,255,0.35);">
+          <div class="sub-panel" style="margin-top:0;margin-bottom:16px;padding:14px;border-color:rgba(var(--p-rgb), 0.35);">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
               <div>
                 <div style="font-weight:800;font-size:14px;">🔐 سرورهای SSH اختصاصی (Direct + WebSocket/TLS • کسر حجم خودکار از اشتراک و پاسارگارد)</div>
@@ -1492,7 +2035,7 @@
               </div>
               <button type="button" class="btn btn-ghost btn-sm" onclick="loadSshServers()">↻ بروزرسانی</button>
             </div>
-            <div style="display:grid;grid-template-columns:1.25fr 0.55fr 0.85fr 0.95fr 0.95fr 0.55fr 0.55fr;gap:8px;align-items:center;margin-bottom:8px;">
+            <div class="srv-ssh-grid-1">
               <input id="sshHost" type="text" placeholder="IP یا دامنه سرور (مثلاً de-ssh.itcenter.blog)" style="direction:ltr;text-align:left;" />
               <input id="sshPort" type="number" placeholder="پورت" value="2222" style="direction:ltr;text-align:center;" />
               <select id="sshTransport" onchange="onSshFormModeChange()">
@@ -1505,7 +2048,7 @@
               <input id="sshCc" type="text" placeholder="کشور (DE)" value="DE" maxlength="4" style="direction:ltr;text-align:center;" />
               <input id="sshMult" type="number" step="0.1" min="0.1" max="20" value="1" placeholder="ضریب" title="ضریب مصرف (1 = بدون ضریب)" style="direction:ltr;text-align:center;" />
             </div>
-            <div style="display:grid;grid-template-columns:1.2fr 0.9fr 1fr 0.9fr 0.9fr auto;gap:8px;align-items:center;margin-bottom:10px;">
+            <div class="srv-ssh-grid-2">
               <select id="sshAuthMode" onchange="onSshFormModeChange()">
                 <option value="gateway">گیت‌وی Seyyed (بدون یوزر دستی • شمارش سرور)</option>
                 <option value="static">سرور SSH آماده (یوزر و رمز ثابت)</option>
@@ -1770,13 +2313,13 @@
 
         <!-- ==================== TAB 6: ANNOUNCEMENTS & PUSH NOTIFICATIONS ==================== -->
         <section id="annTab" class="panel-card hidden">
-          <div class="sub-panel" style="margin-top:0;margin-bottom:18px;padding:16px;border-color:rgba(139,92,255,0.4);">
+          <div class="sub-panel" style="margin-top:0;margin-bottom:18px;padding:16px;border-color:rgba(var(--p-rgb), 0.4);">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
               <div>
                 <div style="font-weight:800;font-size:15px;">📣 ارسال نوتیفیکیشن تبلیغاتی و دستی (Firebase FCM + پوش اندروید)</div>
                 <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">پیام‌ها مستقیماً به‌صورت نوتیفیکیشن گوشی برای کاربرانی که دسترسی اعلان را تایید کرده‌اند ارسال می‌شود.</div>
               </div>
-              <span id="pushFcmBadge" style="font-size:11.5px;font-weight:700;padding:4px 10px;border-radius:99px;background:rgba(139,92,255,0.14);color:#A78BFA;">در حال بررسی Firebase...</span>
+              <span id="pushFcmBadge" style="font-size:11.5px;font-weight:700;padding:4px 10px;border-radius:99px;background:rgba(var(--p-rgb), 0.14);color:var(--c-p-l);">در حال بررسی Firebase...</span>
             </div>
 
             <div class="form-grid-2">
@@ -1868,6 +2411,598 @@
           </div>
         </section>
 
+        <!-- ==================== TAB 9: IN-APP SHOP (CARD AUTO-SMS + BEP20 USDT) ==================== -->
+        <section id="shopTab" class="panel-card sh-studio hidden">
+          <style>
+            @keyframes shFadeUp { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+            @keyframes shPulseGreen { 0%,100% { box-shadow:0 0 0 0 rgba(var(--s-rgb), 0.55); opacity:1; } 50% { box-shadow:0 0 0 7px rgba(var(--s-rgb), 0); opacity:.78; } }
+            @keyframes shPulseAmber { 0%,100% { box-shadow:0 0 0 0 rgba(251,191,36,0.55); opacity:1; } 50% { box-shadow:0 0 0 7px rgba(251,191,36,0); opacity:.75; } }
+            @keyframes shRowFlash { 0%,100% { background:transparent; } 35%,65% { background:rgba(var(--s-rgb), 0.16); box-shadow:inset 0 0 0 1px rgba(var(--s-rgb), 0.45); } }
+
+            .sh-studio {
+              position:relative; overflow:hidden; border-radius:24px; padding:22px 24px 28px !important;
+              background:
+                radial-gradient(620px 260px at 8% 4%, rgba(var(--s-rgb), 0.10), transparent 65%),
+                radial-gradient(640px 280px at 92% 0%, rgba(var(--p-rgb), 0.14), transparent 65%),
+                linear-gradient(180deg, #0D1120 0%, #090C17 100%) !important;
+              border:1px solid rgba(148,163,184,0.15) !important;
+              box-shadow:0 24px 55px rgba(0,0,0,0.45) !important;
+            }
+            body.light .sh-studio {
+              background:
+                radial-gradient(540px 240px at 8% 4%, rgba(var(--s-rgb), 0.08), transparent 65%),
+                radial-gradient(560px 260px at 92% 0%, rgba(var(--p-rgb), 0.08), transparent 65%),
+                linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%) !important;
+              border:1px solid rgba(var(--sf1-rgb), 0.12) !important;
+              box-shadow:0 12px 32px rgba(var(--sf1-rgb), 0.08) !important;
+            }
+
+            .sh-topbar {
+              display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+              padding-bottom:16px; margin-bottom:18px; border-bottom:1px solid rgba(148,163,184,0.11);
+            }
+            .sh-search-wrap {
+              position:relative; flex:1; min-width:240px; max-width:380px;
+            }
+            .sh-search-wrap svg {
+              position:absolute; right:12px; top:50%; transform:translateY(-50%); color:#64748B; pointer-events:none;
+            }
+            .sh-search-input {
+              width:100%; height:38px; padding:0 36px 0 12px; border-radius:11px;
+              background:rgba(var(--sf1-rgb), 0.72); border:1px solid rgba(148,163,184,0.18);
+              color:var(--text-primary); font-size:12.5px; outline:none; transition:border-color .2s, box-shadow .2s;
+            }
+            .sh-search-input:focus { border-color:var(--c-p); box-shadow:0 0 0 3px rgba(var(--p-rgb), 0.18); }
+            body.light .sh-search-input { background:#F1F5F9; border-color:rgba(var(--sf1-rgb), 0.14); }
+
+            .sh-head-row {
+              display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; margin-bottom:20px;
+              animation:shFadeUp .35s ease both;
+            }
+            .sh-title { margin:0; font-size:24px; font-weight:900; letter-spacing:-0.3px; color:var(--text-primary); }
+            .sh-status-pill {
+              display:inline-flex; align-items:center; gap:7px; margin-top:7px; padding:4px 12px; border-radius:99px;
+              font-size:11.5px; font-weight:800;
+              background:rgba(var(--s-rgb), 0.11); border:1px solid rgba(var(--s-rgb), 0.34); color:var(--c-s-l);
+            }
+            .sh-status-pill.paused {
+              background:rgba(245,158,11,0.12); border-color:rgba(251,191,36,0.36); color:#FBBF24;
+            }
+            .sh-dot { width:8px; height:8px; border-radius:50%; display:inline-block; flex-shrink:0; }
+            .sh-dot-green { background:var(--c-s-l); animation:shPulseGreen 2s infinite; }
+            .sh-dot-amber { background:#FBBF24; animation:shPulseAmber 1.8s infinite; }
+
+            .sh-action-btn {
+              display:inline-flex; align-items:center; gap:7px; height:38px; padding:0 15px; border-radius:11px;
+              background:rgba(255,255,255,0.04); border:1px solid rgba(148,163,184,0.22);
+              color:var(--text-primary); font-size:12.5px; font-weight:700; cursor:pointer; text-decoration:none;
+              transition:all .18s ease;
+            }
+            .sh-action-btn:hover { border-color:rgba(var(--pl-rgb), 0.6); background:rgba(var(--p-rgb), 0.12); transform:translateY(-1px); }
+            body.light .sh-action-btn { background:#F8FAFC; border-color:rgba(var(--sf1-rgb), 0.14); }
+
+            /* 4 Sparkline KPI Glass Cards */
+            .sh-kpi-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:14px; margin-bottom:22px; }
+            @media (max-width:1080px) { .sh-kpi-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+            @media (max-width:600px) { .sh-kpi-grid { grid-template-columns:1fr; } }
+
+            .sh-kpi {
+              position:relative; overflow:hidden; border-radius:16px; padding:15px 17px 14px; cursor:pointer;
+              background:linear-gradient(155deg, rgba(var(--sf1-rgb), 0.88), rgba(var(--sf0-rgb), 0.94));
+              border:1px solid rgba(148,163,184,0.16);
+              transition:transform .22s ease, border-color .22s ease, box-shadow .22s ease;
+              animation:shFadeUp .4s ease both;
+            }
+            body.light .sh-kpi { background:#FFFFFF; border-color:rgba(var(--sf1-rgb), 0.12); }
+            .sh-kpi.kpi-cyan { border-color:rgba(var(--t-rgb), 0.28); box-shadow:inset 0 1px 0 rgba(var(--t-rgb), 0.14); }
+            .sh-kpi.kpi-amber { border-color:rgba(251,191,36,0.28); box-shadow:inset 0 1px 0 rgba(251,191,36,0.14); }
+            .sh-kpi.kpi-violet { border-color:rgba(var(--pl-rgb), 0.28); box-shadow:inset 0 1px 0 rgba(var(--pl-rgb), 0.14); }
+            .sh-kpi.kpi-emerald { border-color:rgba(var(--s-rgb), 0.32); box-shadow:inset 0 1px 0 rgba(var(--s-rgb), 0.16); }
+            .sh-kpi:hover { transform:translateY(-3px); box-shadow:0 14px 30px rgba(0,0,0,0.32); }
+
+            .sh-kpi-lbl { font-size:12px; color:var(--text-secondary); font-weight:700; }
+            .sh-kpi-main {
+              display:flex; align-items:flex-end; justify-content:space-between; gap:10px; margin-top:12px;
+            }
+            .sh-kpi-val {
+              font-size:23px; font-weight:900; line-height:1.1; letter-spacing:-0.3px;
+              display:flex; align-items:center; gap:7px; flex-wrap:wrap;
+            }
+            .sh-kpi-sub { font-size:10.5px; color:var(--text-muted); margin-top:4px; }
+            .sh-spark { width:92px; height:34px; flex-shrink:0; overflow:visible; }
+
+            /* Neon Underline Sub-Tabs */
+            .sh-subtab-bar {
+              display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+              border-bottom:1px solid rgba(148,163,184,0.12); margin-bottom:16px;
+            }
+            .sh-subtabs { display:flex; gap:6px; flex-wrap:wrap; }
+            .sh-subtab {
+              position:relative; padding:11px 18px 13px; border:none; background:transparent;
+              color:var(--text-muted); font-weight:800; font-size:13px; cursor:pointer;
+              border-radius:10px 10px 0 0; transition:color .2s, background .2s;
+            }
+            .sh-subtab:hover { color:var(--text-primary); }
+            .sh-subtab.active {
+              color:#FFFFFF;
+              background:linear-gradient(180deg, rgba(var(--p-rgb), 0.16) 0%, rgba(var(--s-rgb), 0.06) 100%);
+            }
+            body.light .sh-subtab.active { color:var(--text-primary); }
+            .sh-subtab.active::after {
+              content:""; position:absolute; right:0; left:0; bottom:-1px; height:2.5px; border-radius:99px;
+              background:linear-gradient(90deg, var(--c-s-l), var(--c-p));
+              box-shadow:0 0 12px rgba(var(--s-rgb), 0.55);
+            }
+
+            .sh-pane { animation:shFadeUp .28s ease both; }
+            .sh-pane.hidden { display:none; }
+            .sh-chip-row { display:flex; gap:6px; flex-wrap:wrap; padding-bottom:6px; }
+            .sh-chip {
+              padding:5px 12px; border-radius:99px; border:1px solid rgba(148,163,184,0.2); background:rgba(255,255,255,0.02);
+              color:var(--text-muted); font-size:11.5px; font-weight:700; cursor:pointer; transition:all .18s ease;
+            }
+            .sh-chip:hover { border-color:var(--c-p); color:var(--text-primary); }
+            .sh-chip.active { background:rgba(var(--p-rgb), 0.22); border-color:var(--c-p-l); color:var(--c-p-xl); }
+            body.light .sh-chip.active { color:var(--c-p-d); }
+
+            /* Clean Frosted Orders Table */
+            .sh-table-card {
+              border-radius:16px; overflow-x:auto;
+              background:rgba(15,21,36,0.72); border:1px solid rgba(148,163,184,0.14);
+              margin-bottom:22px;
+            }
+            body.light .sh-table-card { background:#FFFFFF; border-color:rgba(var(--sf1-rgb), 0.11); }
+            .sh-table-card table { width:100%; border-collapse:collapse; }
+            .sh-table-card thead th {
+              padding:12px 14px; font-size:12px; font-weight:800; color:var(--text-muted);
+              border-bottom:1px solid rgba(148,163,184,0.13); background:rgba(255,255,255,0.02);
+            }
+            .sh-table-card tbody td {
+              padding:13px 14px; font-size:12.8px; border-bottom:1px solid rgba(148,163,184,0.08);
+              vertical-align:middle;
+            }
+            .sh-table-card tbody tr { transition:background .16s ease; }
+            .sh-table-card tbody tr:hover { background:rgba(var(--p-rgb), 0.06); }
+            .sh-table-card tbody tr:last-child td { border-bottom:none; }
+            .sh-row-highlight { animation:shRowFlash 1.8s ease; }
+
+            .sh-badge-paid {
+              display:inline-flex; align-items:center; gap:6px; padding:4px 12px; border-radius:99px;
+              background:rgba(var(--s-rgb), 0.13); color:var(--c-s-l); border:1px solid rgba(var(--s-rgb), 0.42);
+              font-size:11.5px; font-weight:800; white-space:nowrap;
+            }
+            .sh-badge-pending {
+              display:inline-flex; align-items:center; gap:6px; padding:4px 12px; border-radius:99px;
+              background:rgba(245,158,11,0.12); color:#FBBF24; border:1px solid rgba(251,191,36,0.42);
+              font-size:11.5px; font-weight:800; white-space:nowrap;
+            }
+            .sh-badge-rejected {
+              display:inline-flex; align-items:center; gap:6px; padding:4px 12px; border-radius:99px;
+              background:rgba(244,63,94,0.13); color:#FB7185; border:1px solid rgba(251,113,133,0.42);
+              font-size:11.5px; font-weight:800; white-space:nowrap;
+            }
+            .sh-badge-expired {
+              display:inline-flex; align-items:center; gap:6px; padding:4px 12px; border-radius:99px;
+              background:rgba(148,163,184,0.10); color:#94A3B8; border:1px solid rgba(148,163,184,0.24);
+              font-size:11.5px; font-weight:700; white-space:nowrap;
+            }
+
+            .sh-btn-approve {
+              padding:5px 13px; border-radius:8px; border:1px solid rgba(var(--s-rgb), 0.5);
+              background:rgba(var(--s-rgb), 0.18); color:var(--c-s-l); font-size:11.8px; font-weight:800; cursor:pointer;
+              transition:all .16s ease;
+            }
+            .sh-btn-approve:hover { background:var(--c-s); color:#052E16; }
+            .sh-btn-reject {
+              padding:5px 12px; border-radius:8px; border:1px solid rgba(251,113,133,0.45);
+              background:rgba(244,63,94,0.16); color:#FDA4AF; font-size:11.8px; font-weight:800; cursor:pointer;
+              transition:all .16s ease;
+            }
+            .sh-btn-reject:hover { background:#F43F5E; color:#FFFFFF; }
+            .sh-icon-btn {
+              width:28px; height:28px; border-radius:8px; border:1px solid rgba(148,163,184,0.18);
+              background:rgba(255,255,255,0.03); color:var(--text-secondary); cursor:pointer;
+              display:inline-flex; align-items:center; justify-content:center; font-size:13px; transition:all .16s ease;
+            }
+            .sh-icon-btn:hover { border-color:var(--c-p); color:#FFFFFF; background:rgba(var(--p-rgb), 0.16); }
+
+            /* 2-Column Live Bank SMS Feed */
+            .sh-sms-head {
+              display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin:4px 0 12px;
+            }
+            .sh-sms-grid {
+              display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:12px;
+            }
+            .sh-sms-card {
+              border-radius:16px; padding:14px 16px; position:relative;
+              background:linear-gradient(155deg, rgba(var(--sf1-rgb), 0.82), rgba(12,17,29,0.92));
+              border:1px solid rgba(148,163,184,0.16);
+              transition:transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+            }
+            body.light .sh-sms-card { background:#FFFFFF; border-color:rgba(var(--sf1-rgb), 0.12); }
+            .sh-sms-card.matched { border-color:rgba(var(--s-rgb), 0.34); }
+            .sh-sms-card.unmatched { border-color:rgba(251,191,36,0.34); }
+            .sh-sms-card:hover { transform:translateY(-2px); box-shadow:0 12px 26px rgba(0,0,0,0.28); }
+            .sh-bank-emblem {
+              width:38px; height:38px; border-radius:11px; flex-shrink:0;
+              display:flex; align-items:center; justify-content:center;
+              background:rgba(148,163,184,0.10); border:1px solid rgba(148,163,184,0.2); color:#CBD5E1;
+            }
+            .sh-sms-card.matched .sh-bank-emblem {
+              background:rgba(var(--s-rgb), 0.14); border-color:rgba(var(--s-rgb), 0.35); color:var(--c-s-l);
+            }
+            .sh-sms-card.unmatched .sh-bank-emblem {
+              background:rgba(245,158,11,0.14); border-color:rgba(251,191,36,0.35); color:#FBBF24;
+            }
+            .sh-sms-raw {
+              margin-top:8px; padding:7px 10px; border-radius:9px; font-size:11px; color:var(--text-muted);
+              background:rgba(0,0,0,0.22); border:1px solid rgba(148,163,184,0.1);
+              white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer;
+            }
+            .sh-sms-raw.expanded { white-space:pre-line; overflow:visible; text-overflow:clip; line-height:1.6; }
+            .sh-sms-pill-btn {
+              display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:9px;
+              font-size:11.5px; font-weight:800; cursor:pointer; transition:all .16s ease;
+            }
+            .sh-sms-pill-matched {
+              background:rgba(var(--s-rgb), 0.15); border:1px solid rgba(var(--s-rgb), 0.42); color:var(--c-s-l);
+            }
+            .sh-sms-pill-matched:hover { background:rgba(var(--s-rgb), 0.28); }
+            .sh-sms-pill-wait {
+              background:rgba(245,158,11,0.14); border:1px solid rgba(251,191,36,0.42); color:#FBBF24;
+            }
+            .sh-sms-match-action {
+              background:linear-gradient(135deg, rgba(var(--p-rgb), 0.85), rgba(var(--s-rgb), 0.8));
+              border:1px solid rgba(255,255,255,0.2); color:#FFFFFF;
+            }
+            .sh-sms-match-action:hover { transform:translateY(-1px); box-shadow:0 6px 16px rgba(var(--p-rgb), 0.35); }
+
+            /* Plans, Coupons & Virtual Card preserved studio styles */
+            .sh-plans-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:12px; margin-top:12px; }
+            .sh-plan-card {
+              position:relative; border-radius:18px; padding:16px; overflow:hidden;
+              background:linear-gradient(160deg, rgba(30,41,59,0.75), rgba(var(--sf1-rgb), 0.92));
+              border:1px solid rgba(148,163,184,0.2); transition:transform .22s ease, border-color .22s ease;
+            }
+            .sh-plan-card.featured {
+              background:linear-gradient(155deg, rgba(76,29,149,0.42), rgba(var(--sf1-rgb), 0.95));
+              border-color:rgba(var(--pl-rgb), 0.65); box-shadow:0 10px 30px rgba(var(--p-rgb), 0.22);
+            }
+            .sh-plan-card:hover { transform:translateY(-4px); border-color:var(--c-s-l); }
+            .sh-spec-pill {
+              display:inline-flex; align-items:center; gap:4px; padding:4px 9px; border-radius:99px; font-size:11px; font-weight:700;
+              background:rgba(var(--t-rgb), 0.12); border:1px solid rgba(var(--t-rgb), 0.28); color:var(--c-t-l);
+            }
+            .sh-vcard {
+              border-radius:18px; padding:18px 20px; position:relative; overflow:hidden; min-height:146px;
+              background:linear-gradient(135deg, #1E1B4B 0%, #312E81 42%, #0F766E 100%);
+              border:1px solid rgba(255,255,255,0.18); box-shadow:0 14px 34px rgba(0,0,0,0.35);
+              display:flex; flex-direction:column; justify-content:space-between;
+            }
+            .sh-vcard::before {
+              content:""; position:absolute; width:190px; height:190px; border-radius:50%; top:-75px; left:-45px;
+              background:radial-gradient(circle, rgba(var(--s-rgb), 0.28), transparent 70%); pointer-events:none;
+            }
+            .sh-vcard-chip {
+              width:38px; height:26px; border-radius:6px;
+              background:linear-gradient(135deg, #FDE68A, #D97706); border:1px solid rgba(255,255,255,0.35);
+            }
+            .sh-coupon-ticket {
+              display:inline-flex; align-items:center; gap:9px; padding:8px 13px; border-radius:12px;
+              background:linear-gradient(135deg, rgba(var(--p-rgb), 0.2), rgba(var(--t-rgb), 0.12));
+              border:1px dashed rgba(var(--pl-rgb), 0.6); font-size:12.5px; transition:transform .2s ease;
+            }
+            .sh-coupon-ticket:hover { transform:scale(1.03); }
+            .sh-modal-img-wrap { max-width:520px; width:92vw; }
+          </style>
+
+          <!-- Top Utility Bar (Search + SmsBridge APK) -->
+          <div class="sh-topbar">
+            <div class="sh-search-wrap">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input id="shSearchInput" type="search" class="sh-search-input" placeholder="جستجوی کد سفارش، نام کاربر، مبلغ یا متن پیامک بانکی..." oninput="handleShopSearchInput()" />
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <a href="/downloads/SeyyedSmsBridge.apk" class="sh-action-btn" style="color:var(--c-s-l);border-color:rgba(var(--s-rgb), 0.32);">📲 دانلود APK پیامک‌خوان</a>
+            </div>
+          </div>
+
+          <!-- Main Studio Header Row -->
+          <div class="sh-head-row">
+            <div>
+              <h2 class="sh-title">استودیو فروشگاه</h2>
+              <div id="shLiveStatusPill" class="sh-status-pill">
+                <span id="shLiveStatusDot" class="sh-dot sh-dot-green"></span>
+                <span id="shLiveStatusTxt">سیستم تایید خودکار فعال است</span>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="sh-action-btn" onclick="pollBep20Now()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>اسکن BEP20</span>
+              </button>
+              <button type="button" class="sh-action-btn" onclick="loadShopAdminOverview()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                <span>بروزرسانی</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 4 Sparkline KPI Glass Cards (Exact RTL Order matching mockup) -->
+          <div class="sh-kpi-grid">
+            <!-- Col 1 (Far Right): Cyan Matched SMS -->
+            <div class="sh-kpi kpi-cyan" onclick="switchShopSubTab('shPaneOrders', document.querySelector('#shopTab .sh-subtab[data-shpane=shPaneOrders]')); setSmsFeedFilter('all');">
+              <div class="sh-kpi-lbl">پیامک‌های تطبیق‌خورده</div>
+              <div class="sh-kpi-main">
+                <div>
+                  <div id="shKpiSmsMatched" class="sh-kpi-val" style="color:var(--c-t);">۰</div>
+                  <div id="shKpiSmsTotal" class="sh-kpi-sub">SeyyedSmsBridge متصل</div>
+                </div>
+                <svg id="shSparkSms" class="sh-spark" viewBox="0 0 100 36"></svg>
+              </div>
+            </div>
+
+            <!-- Col 2: Amber Pending -->
+            <div class="sh-kpi kpi-amber" onclick="switchShopSubTab('shPaneOrders', document.querySelector('#shopTab .sh-subtab[data-shpane=shPaneOrders]')); filterShopOrders('pending', document.querySelector('#shOrdersChipsRow .sh-chip[data-ordflt=pending]'));">
+              <div class="sh-kpi-lbl">در انتظار</div>
+              <div class="sh-kpi-main">
+                <div>
+                  <div class="sh-kpi-val" style="color:#FBBF24;">
+                    <span id="shKpiPendingCount">۰</span>
+                    <span class="sh-dot sh-dot-amber"></span>
+                  </div>
+                  <div class="sh-kpi-sub">منتظر پیامک / رسید دستی</div>
+                </div>
+                <svg id="shSparkPending" class="sh-spark" viewBox="0 0 100 36"></svg>
+              </div>
+            </div>
+
+            <!-- Col 3: Violet Paid Orders -->
+            <div class="sh-kpi kpi-violet" onclick="switchShopSubTab('shPaneOrders', document.querySelector('#shopTab .sh-subtab[data-shpane=shPaneOrders]')); filterShopOrders('paid', document.querySelector('#shOrdersChipsRow .sh-chip[data-ordflt=paid]'));">
+              <div class="sh-kpi-lbl">سفارش‌های موفق</div>
+              <div class="sh-kpi-main">
+                <div>
+                  <div id="shKpiPaidCount" class="sh-kpi-val" style="color:var(--c-p-l);">۰</div>
+                  <div id="shKpiTotalCount" class="sh-kpi-sub">از مجموع ۰ سفارش</div>
+                </div>
+                <svg id="shSparkPaid" class="sh-spark" viewBox="0 0 100 36"></svg>
+              </div>
+            </div>
+
+            <!-- Col 4 (Far Left): Emerald Confirmed Revenue -->
+            <div class="sh-kpi kpi-emerald" onclick="switchShopSubTab('shPaneOrders', document.querySelector('#shopTab .sh-subtab[data-shpane=shPaneOrders]')); filterShopOrders('all', document.querySelector('#shOrdersChipsRow .sh-chip[data-ordflt=all]'));">
+              <div class="sh-kpi-lbl">درآمد تاییدشده</div>
+              <div class="sh-kpi-main">
+                <div>
+                  <div id="shKpiRevenue" class="sh-kpi-val" style="color:var(--c-s-l);font-size:19.5px;">۰ تومان</div>
+                  <div id="shKpiRevenueUsdt" class="sh-kpi-sub">۰.۰۰ USDT (BEP20)</div>
+                </div>
+                <svg id="shSparkRev" class="sh-spark" viewBox="0 0 100 36"></svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- Neon Underline Sub-Tabs + Order Status Filter Chips -->
+          <div class="sh-subtab-bar">
+            <div class="sh-subtabs">
+              <button type="button" class="sh-subtab active" data-shpane="shPaneOrders" onclick="switchShopSubTab('shPaneOrders', this)">سفارش‌ها و پیامک‌ها</button>
+              <button type="button" class="sh-subtab" data-shpane="shPanePlans" onclick="switchShopSubTab('shPanePlans', this)">پلن‌ها و کد تخفیف</button>
+              <button type="button" class="sh-subtab" data-shpane="shPaneSettings" onclick="switchShopSubTab('shPaneSettings', this)">تنظیمات درگاه</button>
+            </div>
+            <div id="shOrdersChipsRow" class="sh-chip-row">
+              <button type="button" class="sh-chip active" data-ordflt="all" onclick="filterShopOrders('all', this)">همه</button>
+              <button type="button" class="sh-chip" data-ordflt="pending" onclick="filterShopOrders('pending', this)">⏳ در انتظار</button>
+              <button type="button" class="sh-chip" data-ordflt="paid" onclick="filterShopOrders('paid', this)">✓ تایید شده</button>
+              <button type="button" class="sh-chip" data-ordflt="expired" onclick="filterShopOrders('expired', this)">رد / منقضی</button>
+            </div>
+          </div>
+
+          <!-- ==================== SUB-PANE 1: ORDERS & SMS FEED ==================== -->
+          <div id="shPaneOrders" class="sh-pane">
+            <div class="sh-table-card">
+              <table>
+                <thead>
+                  <tr>
+                    <th>کد سفارش</th>
+                    <th>کاربر</th>
+                    <th>پلن</th>
+                    <th>مبلغ</th>
+                    <th>وضعیت</th>
+                    <th style="width:185px;text-align:center;">عملیات</th>
+                  </tr>
+                </thead>
+                <tbody id="shopOrdersTbody">
+                  <tr><td colspan="6" style="text-align:center;padding:28px;color:var(--text-muted);">در حال بارگذاری سفارش‌ها...</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="sh-sms-head">
+              <div style="display:flex;align-items:center;gap:9px;">
+                <span class="sh-dot sh-dot-green"></span>
+                <h3 style="margin:0;font-size:15px;font-weight:900;color:var(--text-primary);">فید زنده پیامک‌های بانکی</h3>
+                <span style="font-size:11px;color:var(--text-muted);">(SeyyedSmsBridge)</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="sh-chip active" data-smsflt="all" onclick="setSmsFeedFilter('all', this)">همه پیامک‌ها</button>
+                <button type="button" class="sh-chip" data-smsflt="unmatched" onclick="setSmsFeedFilter('unmatched', this)">⏳ در انتظار تطبیق</button>
+                <button type="button" class="sh-chip" data-smsflt="matched" onclick="setSmsFeedFilter('matched', this)">✓ تطبیق‌خورده</button>
+              </div>
+            </div>
+            <div id="shopSmsLogsList" class="sh-sms-grid"></div>
+          </div>
+
+          <!-- ==================== SUB-PANE 2: PLANS & COUPONS ==================== -->
+          <div id="shPanePlans" class="sh-pane hidden">
+            <div class="sub-panel" style="margin-top:0;margin-bottom:18px;padding:18px;border-radius:18px;border-color:rgba(var(--p-rgb), 0.35);">
+              <div style="font-weight:900;font-size:14.5px;margin-bottom:12px;">➕ افزودن پلن جدید به فروشگاه</div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;align-items:end;">
+                <div class="field-group" style="margin:0;">
+                  <label>نام پلن (فارسی)</label>
+                  <input id="plNameFa" placeholder="مثلاً ۱ ماهه ۱۰۰ گیگ" />
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>برچسب ویژه (اختیاری)</label>
+                  <input id="plBadge" placeholder="مثلاً پرفروش‌ترین 🔥" />
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>حجم (گیگابایت)</label>
+                  <input id="plGb" type="number" step="1" class="ltr" value="50" />
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>مدت (روز)</label>
+                  <input id="plDays" type="number" step="1" class="ltr" value="30" />
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>قیمت (تومان)</label>
+                  <input id="plToman" type="number" step="1000" class="ltr" value="150000" />
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>تتر (0 = محاسبه خودکار)</label>
+                  <input id="plUsdt" type="number" step="0.1" class="ltr" value="0" />
+                </div>
+                <button type="button" class="btn btn-sm" style="height:40px;" onclick="addShopPlan()">✨ ساخت پلن</button>
+              </div>
+              <div id="shopPlansList" class="sh-plans-grid"></div>
+            </div>
+
+            <div class="sub-panel" style="margin-top:0;padding:18px;border-radius:18px;border-color:rgba(var(--t-rgb), 0.3);">
+              <div style="font-weight:900;font-size:14.5px;margin-bottom:12px;">🎟 ساخت و مدیریت کدهای تخفیف</div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;align-items:end;margin-bottom:14px;">
+                <div class="field-group" style="margin:0;">
+                  <label>کد تخفیف</label>
+                  <input id="cpCode" class="ltr" placeholder="مثلاً OFF20" />
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>نوع تخفیف</label>
+                  <select id="cpType">
+                    <option value="percent">درصدی (%)</option>
+                    <option value="fixed_toman">مبلغ ثابت (تومان)</option>
+                  </select>
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>مقدار تخفیف</label>
+                  <input id="cpVal" type="number" class="ltr" value="15" />
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>سقف استفاده (0=نامحدود)</label>
+                  <input id="cpMaxUses" type="number" class="ltr" value="0" />
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>اعتبار به روز (0=نامحدود)</label>
+                  <input id="cpExpDays" type="number" class="ltr" value="30" />
+                </div>
+                <button type="button" class="btn btn-sm" style="height:40px;" onclick="addShopCoupon()">➕ ساخت کد</button>
+              </div>
+              <div id="shopCouponsList" style="display:flex;flex-wrap:wrap;gap:9px;"></div>
+            </div>
+          </div>
+
+          <!-- ==================== SUB-PANE 3: GATEWAY & SMS BRIDGE SETTINGS ==================== -->
+          <div id="shPaneSettings" class="sh-pane hidden">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:16px;margin-bottom:16px;">
+              <!-- Live Virtual Bank Card Preview + Card Inputs -->
+              <div class="sub-panel" style="margin:0;padding:18px;border-radius:18px;border-color:rgba(var(--s-rgb), 0.35);">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+                  <div style="font-weight:900;font-size:14.5px;">💳 درگاه کارت‌به‌کارت هوشمند</div>
+                  <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:800;cursor:pointer;color:var(--c-s-l);">
+                    <input id="shEnabled" type="checkbox" checked /> فروشگاه فعال باشد
+                  </label>
+                </div>
+                <div class="sh-vcard" style="margin-bottom:14px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <div class="sh-vcard-chip"></div>
+                    <span id="shPreviewBank" style="font-weight:800;font-size:13px;color:#E2E8F0;">بانک ملت</span>
+                  </div>
+                  <div id="shPreviewCardNum" class="ltr" style="font-size:20px;font-weight:900;letter-spacing:2.2px;text-align:center;color:#fff;margin:14px 0 10px;text-shadow:0 2px 10px rgba(0,0,0,0.4);">6104 - 3378 - xxxx - xxxx</div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#CBD5E1;">
+                    <span id="shPreviewHolder" style="font-weight:700;">صاحب کارت</span>
+                    <span style="font-size:10.5px;color:var(--c-s-l);font-weight:800;">AUTO-SMS VERIFY</span>
+                  </div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                  <div class="field-group" style="grid-column:span 2;margin:0;">
+                    <label>شماره کارت بانکی</label>
+                    <input id="shCardNum" class="ltr" placeholder="6104-3378-xxxx-xxxx" oninput="updateShopCardPreview()" />
+                  </div>
+                  <div class="field-group" style="margin:0;">
+                    <label>نام صاحب کارت</label>
+                    <input id="shCardHolder" placeholder="مثلاً علی رضایی" oninput="updateShopCardPreview()" />
+                  </div>
+                  <div class="field-group" style="margin:0;">
+                    <label>نام بانک</label>
+                    <input id="shBankName" placeholder="مثلاً بانک ملت" oninput="updateShopCardPreview()" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Crypto BEP20 & SMS Bridge Config -->
+              <div class="sub-panel" style="margin:0;padding:18px;border-radius:18px;border-color:rgba(var(--p-rgb), 0.35);display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+                <div style="font-weight:900;font-size:14.5px;">🪙 تتر (BEP20) و اتصال پیامک‌خوان</div>
+                <div class="field-group" style="margin:0;">
+                  <label>آدرس ولت USDT (شبکه BNB Smart Chain / BEP20)</label>
+                  <input id="shBep20Wallet" class="ltr" placeholder="0x..." />
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                  <div class="field-group" style="margin:0;">
+                    <label>نرخ تتر (تومان)</label>
+                    <input id="shUsdtRate" type="number" class="ltr" value="85000" />
+                  </div>
+                  <div class="field-group" style="margin:0;">
+                    <label>گروه‌های پیش‌فرض PasarGuard</label>
+                    <input id="shPgGroups" class="ltr" value="1,4" />
+                  </div>
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>سرشماره‌ها / کلمات مجاز بانک (جدا با کاما)</label>
+                  <input id="shSmsSenders" class="ltr" placeholder="Bank Mellat,MELLAT,MELI,BLU,983000" />
+                </div>
+                <div class="field-group" style="margin:0;">
+                  <label>کلید امنیتی اپلیکیشن SeyyedSmsBridge (X-Sms-Secret)</label>
+                  <div style="display:flex;gap:6px;">
+                    <input id="shSmsSecret" class="ltr" readonly style="font-family:monospace;font-weight:800;color:var(--c-s-l);" />
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="copyShopSmsSecret()">📋 کپی</button>
+                  </div>
+                </div>
+                <button type="button" class="btn" style="width:100%;margin-top:4px;background:linear-gradient(135deg,var(--c-p),var(--c-s));border:none;font-weight:900;" onclick="saveShopSettings()">💾 ذخیره تمام تنظیمات فروشگاه</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Inline Receipt Lightbox Modal -->
+          <div id="shReceiptModal" class="modal-backdrop hidden" onclick="if(event.target===this)this.classList.add('hidden')">
+            <div class="modal-card sh-modal-img-wrap" style="text-align:center;">
+              <div class="modal-head">
+                <h3>🖼 تصویر رسید واریزی کاربر</h3>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('shReceiptModal').classList.add('hidden')">✕ بستن</button>
+              </div>
+              <img id="shReceiptImg" src="" alt="Receipt" style="max-width:100%;max-height:70vh;border-radius:14px;border:1px solid var(--border);margin-top:8px;" />
+            </div>
+          </div>
+
+          <!-- Manual SMS-to-Order Transaction Match Modal -->
+          <div id="shSmsMatchModal" class="modal-backdrop hidden" onclick="if(event.target===this)this.classList.add('hidden')">
+            <div class="modal-card" style="max-width:560px;width:94vw;">
+              <div class="modal-head">
+                <h3>🔗 تطبیق دستی پیامک بانکی با سفارش</h3>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('shSmsMatchModal').classList.add('hidden')">✕ بستن</button>
+              </div>
+              <div id="shSmsMatchBody" style="margin-top:10px;"></div>
+            </div>
+          </div>
+
+          <!-- Order Metadata Detail Modal -->
+          <div id="shOrderDetailModal" class="modal-backdrop hidden" onclick="if(event.target===this)this.classList.add('hidden')">
+            <div class="modal-card" style="max-width:520px;width:94vw;">
+              <div class="modal-head">
+                <h3>📄 جزئیات کامل سفارش</h3>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('shOrderDetailModal').classList.add('hidden')">✕ بستن</button>
+              </div>
+              <div id="shOrderDetailBody" style="margin-top:10px;"></div>
+            </div>
+          </div>
+        </section>
+
       </div>
     </main>
   </div>
@@ -1943,6 +3078,21 @@
   </div>
 
 <script>
+
+  function setAdminStyle(name) {
+    document.documentElement.setAttribute('data-theme', name);
+    try { localStorage.setItem('svpn_adm_style', name); } catch (e) {}
+    document.querySelectorAll('.sb-theme-dot').forEach(d => d.classList.toggle('active', d.getAttribute('data-style') === name));
+    if (typeof token !== 'undefined' && token) {
+      try { loadOverview(false); } catch (e) {}
+      try { loadShopAdminOverview(true); } catch (e) {}
+    }
+  }
+  (function initAdminStyleDots() {
+    const cur = document.documentElement.getAttribute('data-theme') || 'obsidian';
+    document.querySelectorAll('.sb-theme-dot').forEach(d => d.classList.toggle('active', d.getAttribute('data-style') === cur));
+  })();
+
   // Theme persistence
   if (localStorage.getItem('svpn_adm_theme') === 'light') {
     document.body.classList.add('light');
@@ -1991,7 +3141,8 @@
     providerLogosTab: 'مدیریت لوگوی اپراتورهای اینترنت',
     pgTab: 'جستجوی زنده PasarGuard و صدور لینک اختصاصی',
     updatesTab: 'مدیریت و انتشار آپدیت درون‌برنامه‌ای (Direct OTA)',
-    annTab: 'ارسال نوتیفیکیشن و اطلاعیه‌های درون‌برنامه‌ای'
+    annTab: 'ارسال نوتیفیکیشن و اطلاعیه‌های درون‌برنامه‌ای',
+    shopTab: 'فروشگاه درون‌برنامه‌ای (کارت به کارت خودکار SMS + USDT BEP20)'
   };
 
   if (token) initDashboard();
@@ -2038,13 +3189,19 @@
     document.getElementById('loginShell').classList.add('hidden');
     document.getElementById('mainApp').classList.remove('hidden');
     loadOverview();
+    loadShopAdminOverview(true);
   }
 
   function showTab(id, btn) {
-    ['usersTab','devicesTab','serversTab','ispHealthTab','providerLogosTab','pgTab','updatesTab','annTab'].forEach(t => {
-      document.getElementById(t).classList.add('hidden');
+    ['usersTab','devicesTab','serversTab','ispHealthTab','providerLogosTab','pgTab','updatesTab','annTab','shopTab'].forEach(t => {
+      const el = document.getElementById(t);
+      if (el) el.classList.add('hidden');
     });
-    document.getElementById(id).classList.remove('hidden');
+    const activeEl = document.getElementById(id);
+    if (activeEl) activeEl.classList.remove('hidden');
+    const isShop = id === 'shopTab';
+    document.getElementById('globalPageHeader')?.classList.toggle('hidden', isShop);
+    document.getElementById('globalStatsGrid')?.classList.toggle('hidden', isShop);
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     const targetBtn = btn || document.querySelector(`.nav-btn[data-tab="${id}"]`);
     if (targetBtn) targetBtn.classList.add('active');
@@ -2115,11 +3272,11 @@
       const data = await api('/api/admin/isp-health');
       ispHealthData = data;
       const sum = data.summary || {};
-      document.getElementById('ispKpiProbes').textContent = sum.total_probes ?? 0;
-      document.getElementById('ispKpiIsps').textContent = sum.active_isps ?? 0;
-      document.getElementById('ispKpiBest').textContent = sum.best_pairs ?? 0;
-      document.getElementById('ispKpiOutages').textContent = sum.outage_pairs ?? 0;
-      document.getElementById('navCntIspHealth').textContent = sum.total_probes ?? 0;
+      document.getElementById('ispKpiProbes').textContent = toFaNum(sum.total_probes ?? 0);
+      document.getElementById('ispKpiIsps').textContent = toFaNum(sum.active_isps ?? 0);
+      document.getElementById('ispKpiBest').textContent = toFaNum(sum.best_pairs ?? 0);
+      document.getElementById('ispKpiOutages').textContent = toFaNum(sum.outage_pairs ?? 0);
+      document.getElementById('navCntIspHealth').textContent = toFaNum(sum.total_probes ?? 0);
       renderIspHealthMatrix();
     } catch (e) {
       showToast(e.message, 'err');
@@ -2354,23 +3511,41 @@
 
       const ownersCount = allAccountsCache.filter(a => !a.parent_account_id).length;
       const subsCount = allAccountsCache.filter(a => Boolean(a.parent_account_id)).length;
+      const totAcc = d.stats.accounts ?? allAccountsCache.length;
+      const totDev = d.stats.devices ?? 0;
+      const winDev = d.stats.windows_devices ?? 0;
+      const andDev = d.stats.android_devices ?? 0;
+      const onlineDev = d.stats.online_devices ?? 0;
+      const outdatedDev = d.stats.outdated_devices ?? 0;
+      const pgTot = d.pasarguard?.total_user ?? '—';
+      const pgOnline = d.pasarguard?.online_users ?? '—';
 
-      document.getElementById('stAccounts').textContent = d.stats.accounts ?? allAccountsCache.length;
-      document.getElementById('stAccountsSub').textContent = `👑 ${ownersCount} ادمین لینک  •  👤 ${subsCount} زیرمجموعه`;
-      document.getElementById('stDevices').textContent = d.stats.devices ?? 0;
-      document.getElementById('stDevicesSub').textContent = `💻 ویندوز: ${d.stats.windows_devices ?? 0}  •  📱 اندروید: ${d.stats.android_devices ?? 0}`;
-      document.getElementById('stAppLiveVer').textContent = `${d.stats.online_devices ?? 0} آنلاین`;
-      document.getElementById('stOutdatedSub').textContent = `نسخه قدیمی اپ: ${d.stats.outdated_devices ?? 0} دستگاه`;
-      document.getElementById('stPgTotal').textContent = d.pasarguard?.total_user ?? '—';
-      document.getElementById('stPgOnlineSub').textContent = `🟢 آنلاین در پنل: ${d.pasarguard?.online_users ?? '—'} کاربر`;
+      document.getElementById('stAccounts').textContent = toFaNum(totAcc);
+      document.getElementById('stAccountsSub').textContent = `${toFaNum(ownersCount)} ادمین لینک • ${toFaNum(subsCount)} زیرمجموعه`;
+      document.getElementById('stDevices').textContent = toFaNum(totDev);
+      document.getElementById('stDevicesSub').textContent = `ویندوز: ${toFaNum(winDev)} • اندروید: ${toFaNum(andDev)}`;
+      document.getElementById('stAppLiveVer').textContent = `${toFaNum(onlineDev)} آنلاین`;
+      document.getElementById('stOutdatedSub').textContent = `نسخه قدیمی: ${toFaNum(outdatedDev)} دستگاه`;
+      document.getElementById('stPgTotal').textContent = toFaNum(pgTot);
+      document.getElementById('stPgOnlineSub').textContent = `آنلاین در پنل: ${toFaNum(pgOnline)} کاربر`;
 
-      document.getElementById('navCntUsers').textContent = allAccountsCache.length;
-      document.getElementById('navCntDevices').textContent = allDevicesCache.length;
+      document.getElementById('navCntUsers').textContent = toFaNum(allAccountsCache.length);
+      document.getElementById('navCntDevices').textContent = toFaNum(allDevicesCache.length);
       if (d.stats.servers !== undefined) {
-        document.getElementById('navCntServers').textContent = d.stats.servers;
+        document.getElementById('navCntServers').textContent = toFaNum(d.stats.servers);
       }
-      document.getElementById('navCntReleases').textContent = (d.releases || []).length;
-      document.getElementById('navCntAnn').textContent = (d.announcements || []).length;
+      document.getElementById('navCntReleases').textContent = toFaNum((d.releases || []).length);
+      document.getElementById('navCntAnn').textContent = toFaNum((d.announcements || []).length);
+
+      const accSeries = [Math.max(1, ownersCount - 2), ownersCount, ownersCount + Math.floor(subsCount / 3), Math.max(2, totAcc - 1), totAcc];
+      const devSeries = [Math.max(1, winDev), Math.max(2, andDev), winDev + andDev, Math.max(3, totDev)];
+      const onlSeries = [1, Math.max(2, Math.floor(onlineDev * 0.5)), Math.max(3, Math.floor(onlineDev * 0.8)), Math.max(4, onlineDev + 2)];
+      const pgNum = Number(pgTot) || 10;
+      const pgSeries = [Math.max(2, Math.floor(pgNum * 0.6)), Math.max(3, Math.floor(pgNum * 0.78)), Math.max(4, Math.floor(pgNum * 0.9)), pgNum];
+      renderSparkline('glSparkAccounts', accSeries, 'var(--c-t)', false);
+      renderSparkline('glSparkDevices', devSeries, 'var(--c-p-l)', false);
+      renderSparkline('glSparkOnline', onlSeries, 'var(--c-s-l)', true);
+      renderSparkline('glSparkPg', pgSeries, 'var(--c-t)', false);
 
       const winLatest = d.latest_releases?.windows ? `v${d.latest_releases.windows.version_name}` : '—';
       const andLatest = d.latest_releases?.android ? `v${d.latest_releases.android.version_name}` : '—';
@@ -2682,7 +3857,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ max_devices: val })
       });
-      await loadDashboard();
+      await loadOverview();
       renderAccDevicesModalContent(activeModalAccId);
       showToast(`سقف دستگاه کاربر به ${val} تغییر یافت ✓`);
     } catch (e) {
@@ -2929,7 +4104,7 @@
   let serversCatalog = [];
 
   const GLOBE_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 28"><rect width="42" height="28" rx="5" fill="#111827"/><circle cx="21" cy="14" r="8" fill="none" stroke="#f59e0b" stroke-width="1.5"/><ellipse cx="21" cy="14" rx="4" ry="8" fill="none" stroke="#f59e0b" stroke-width="1.3"/><line x1="13" y1="14" x2="29" y2="14" stroke="#f59e0b" stroke-width="1.3"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 28"><rect width="42" height="28" rx="5" fill="#0D1222"/><circle cx="21" cy="14" r="8" fill="none" stroke="#A78BFA" stroke-width="1.5"/><ellipse cx="21" cy="14" rx="4" ry="8" fill="none" stroke="#A78BFA" stroke-width="1.3"/><line x1="13" y1="14" x2="29" y2="14" stroke="#A78BFA" stroke-width="1.3"/></svg>'
   );
 
   function flagImgUrl(code) {
@@ -2969,7 +4144,7 @@
       const res = await api('/api/admin/servers');
       countriesCatalog = res.countries || [];
       serversCatalog = res.servers || [];
-      document.getElementById('navCntServers').textContent = serversCatalog.length;
+      document.getElementById('navCntServers').textContent = toFaNum(serversCatalog.length);
       renderServersTable();
     } catch (e) {
       showToast(e.message, 'err');
@@ -2987,7 +4162,7 @@
       const res = await api(prune ? '/api/admin/servers/sync?prune=true' : '/api/admin/servers/sync', { method: 'POST' });
       countriesCatalog = res.countries || countriesCatalog;
       serversCatalog = res.servers || [];
-      document.getElementById('navCntServers').textContent = serversCatalog.length;
+      document.getElementById('navCntServers').textContent = toFaNum(serversCatalog.length);
       renderServersTable();
       const extra = res.removed ? ` و ${res.removed} لینک قدیمی/اضافی حذف شد` : '';
       showSrvToast(`✅ همگام‌سازی کامل شد: مجموع ${serversCatalog.length} سرور (${res.added} سرور جدید${extra}).`);
@@ -3026,7 +4201,7 @@
         body: JSON.stringify({ ids })
       });
       serversCatalog = res.servers || serversCatalog.filter(x => !ids.includes(x.id));
-      document.getElementById('navCntServers').textContent = serversCatalog.length;
+      document.getElementById('navCntServers').textContent = toFaNum(serversCatalog.length);
       const selAll = document.getElementById('srvSelectAll');
       if (selAll) selAll.checked = false;
       renderServersTable();
@@ -3209,7 +4384,7 @@
       syncDomInputsToState();
       await api(`/api/admin/servers/${id}`, { method: 'DELETE' });
       serversCatalog = serversCatalog.filter(x => x.id !== id);
-      document.getElementById('navCntServers').textContent = serversCatalog.length;
+      document.getElementById('navCntServers').textContent = toFaNum(serversCatalog.length);
       renderServersTable();
       showToast('ردیف سرور حذف شد.');
     } catch (e) {
@@ -3227,24 +4402,248 @@
         return;
       }
       host.innerHTML = items.map(it => {
-        const proto = (it.raw_uri || '').split('://')[0].toUpperCase();
-        const shortUri = (it.raw_uri || '').length > 52 ? it.raw_uri.slice(0, 52) + '…' : it.raw_uri;
-        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(255,255,255,0.02);">
-          <div style="min-width:0;flex:1;">
-            <div style="font-weight:700;font-size:13px;">[${it.country_code || 'GL'}] ${it.custom_name_fa || it.custom_name_en || proto} <span style="font-size:11px;color:var(--accent);font-weight:600;">(${proto})</span></div>
-            <div style="font-size:11px;color:var(--text-muted);direction:ltr;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${shortUri}</div>
-          </div>
-          <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
-            <input type="number" step="0.1" min="0.1" max="20" value="${Number(it.traffic_multiplier || 1)}" title="ضریب مصرف"
-                   style="width:62px;text-align:center;direction:ltr;padding:4px 6px;font-size:12px;font-weight:700;"
-                   onchange="updateGlobalLinkMult(${it.id}, this.value)" />
+        const rawUri = it.raw_uri || '';
+        const proto = rawUri.split('://')[0].toUpperCase();
+        const isAether = proto === 'AETHER';
+        const shortUri = rawUri.length > 76 ? rawUri.slice(0, 76) + '…' : rawUri;
+        const safeUriAttr = rawUri.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+        const safeFa = String(it.custom_name_fa || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+        const safeEn = String(it.custom_name_en || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+        const safeCc = String(it.country_code || 'GL').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+        const multVal = (it.traffic_multiplier !== undefined && it.traffic_multiplier !== null) ? Number(it.traffic_multiplier) : 1;
+        const protoBadge = isAether
+          ? `<span style="font-size:10.5px;padding:2px 8px;border-radius:999px;background:rgba(34,211,238,0.16);color:#22d3ee;border:1px solid rgba(34,211,238,0.35);font-weight:800;white-space:nowrap;">⚡ AETHER</span>`
+          : `<span style="font-size:10.5px;padding:2px 8px;border-radius:999px;background:rgba(129,140,248,0.14);color:var(--accent);border:1px solid rgba(129,140,248,0.3);font-weight:700;white-space:nowrap;">${proto}</span>`;
+        return `<div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid ${isAether ? 'rgba(34,211,238,0.32)' : 'var(--border)'};border-radius:11px;background:${isAether ? 'rgba(8,145,178,0.07)' : 'rgba(255,255,255,0.02)'};">
+          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+            ${protoBadge}
+            <input id="glFa_${it.id}" type="text" value="${safeFa}" placeholder="نام فارسی در اپ (مثلاً ایتالیا • سایفون)"
+                   title="نام فارسی سرور در اپلیکیشن"
+                   style="flex:1 1 200px;min-width:170px;padding:6px 10px;font-size:12.5px;font-weight:700;"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();saveGlobalLinkMeta(${it.id});}" />
+            <input id="glEn_${it.id}" type="text" value="${safeEn}" placeholder="English Name (optional)"
+                   title="نام انگلیسی سرور در اپلیکیشن"
+                   style="flex:0 1 165px;min-width:125px;direction:ltr;text-align:left;padding:6px 9px;font-size:12px;"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();saveGlobalLinkMeta(${it.id});}" />
+            <input id="glCc_${it.id}" type="text" maxlength="4" value="${safeCc}" placeholder="IT"
+                   title="کد کشور ۲ حرفی پرچم (مثلاً IT, ES, NO, DE, US)"
+                   style="width:54px;text-align:center;direction:ltr;text-transform:uppercase;padding:6px 4px;font-size:12px;font-weight:800;"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();saveGlobalLinkMeta(${it.id});}" />
+            <div style="display:flex;align-items:center;gap:4px;" title="ضریب مصرف حجم (۱ = عادی، ۰.۵ = نیم‌بها، ۲ = دو برابر، ۰ = رایگان)">
+              <span style="font-size:11px;color:var(--text-muted);white-space:nowrap;">ضریب:</span>
+              <input id="glMult_${it.id}" type="number" step="0.1" min="0" max="20" value="${multVal}"
+                     style="width:62px;text-align:center;direction:ltr;padding:5px 6px;font-size:12px;font-weight:700;"
+                     onkeydown="if(event.key==='Enter'){event.preventDefault();saveGlobalLinkMeta(${it.id});}" />
+            </div>
+            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#4f46e5,#0891b2);padding:5px 11px;"
+                    title="ذخیره نام، پرچم و ضریب" onclick="saveGlobalLinkMeta(${it.id})">💾 ذخیره</button>
             <button type="button" class="btn btn-sm ${it.is_enabled ? '' : 'btn-ghost'}" onclick="toggleGlobalLink(${it.id}, ${it.is_enabled ? 'false' : 'true'})">${it.is_enabled ? '● فعال' : '○ خاموش'}</button>
             <button type="button" class="btn btn-ghost btn-sm" style="color:var(--err);" onclick="deleteGlobalLink(${it.id})">حذف</button>
           </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="font-size:11px;color:var(--text-muted);direction:ltr;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${shortUri}</div>
+            <div style="display:flex;gap:5px;flex-shrink:0;">
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:3px 8px;font-size:11px;" title="کپی لینک خام" data-uri="${safeUriAttr}" onclick="navigator.clipboard.writeText(this.dataset.uri);showToast('لینک کپی شد.');">📋 کپی لینک</button>
+              ${isAether ? `<button type="button" class="btn btn-ghost btn-sm" style="padding:3px 8px;font-size:11px;" title="بارگذاری پارامترها در استودیو Aether بالا" data-uri="${safeUriAttr}" onclick="loadAetherUriIntoForm(this.dataset.uri)">⚡ ویرایش در استودیو</button>` : ''}
+            </div>
+          </div>
         </div>`;
       }).join('');
+      updateAetherPreview();
     } catch (e) {
       host.innerHTML = `<div style="font-size:12px;color:var(--err);">خطا در دریافت لینک‌ها: ${e.message}</div>`;
+    }
+  }
+
+  const _AE_COUNTRY_LABELS = {
+    ES: { fa: 'اسپانیا', en: 'Spain' }, DE: { fa: 'آلمان', en: 'Germany' }, NL: { fa: 'هلند', en: 'Netherlands' },
+    GB: { fa: 'انگلیس', en: 'UK' }, US: { fa: 'آمریکا', en: 'USA' }, FR: { fa: 'فرانسه', en: 'France' },
+    FI: { fa: 'فنلاند', en: 'Finland' }, AT: { fa: 'اتریش', en: 'Austria' }, CH: { fa: 'سوئیس', en: 'Switzerland' },
+    SE: { fa: 'سوئد', en: 'Sweden' }, NO: { fa: 'نروژ', en: 'Norway' }, IT: { fa: 'ایتالیا', en: 'Italy' },
+    PL: { fa: 'لهستان', en: 'Poland' }, CA: { fa: 'کانادا', en: 'Canada' }, JP: { fa: 'ژاپن', en: 'Japan' },
+    SG: { fa: 'سنگاپور', en: 'Singapore' }, BE: { fa: 'بلژیک', en: 'Belgium' }, DK: { fa: 'دانمارک', en: 'Denmark' },
+    IE: { fa: 'ایرلند', en: 'Ireland' }, CZ: { fa: 'جمهوری چک', en: 'Czechia' }, AUTO: { fa: 'سریع‌ترین کشور', en: 'Auto Best' }
+  };
+
+  function setAeEndpoint(val) {
+    const el = document.getElementById('aeEndpoint');
+    if (el) { el.value = val; updateAetherPreview(); }
+  }
+
+  function onAeRegionChange() {
+    updateAetherPreview();
+  }
+
+  function collectAetherFormPayload(publishFlag) {
+    const multiRegs = Array.from(document.querySelectorAll('.ae-multi-reg:checked')).map(cb => cb.value);
+    const reg = (document.getElementById('aeRegion')?.value || 'ES').trim().toUpperCase();
+    return {
+      endpoint: (document.getElementById('aeEndpoint')?.value || '').trim(),
+      protocol: document.getElementById('aeProtocol')?.value || 'masque',
+      transport: document.getElementById('aeTransport')?.value || 'h3',
+      scan: document.getElementById('aeScan')?.value || 'balanced',
+      ip: document.getElementById('aeIp')?.value || 'both',
+      psiphon: document.getElementById('aePsiphon')?.value || 'chain',
+      psiphon_mode: document.getElementById('aePsiphonMode')?.value || 'direct',
+      region: reg,
+      extra_regions: multiRegs,
+      sni: (document.getElementById('aeSni')?.value || '').trim(),
+      noize: document.getElementById('aeNoize')?.value || 'auto',
+      opener: document.getElementById('aeOpener')?.value || 'auto',
+      fingerprint: document.getElementById('aeFingerprint')?.value || 'chrome',
+      handshake_via: (document.getElementById('aeHandshakeVia')?.value || '').trim().toUpperCase(),
+      nat64: (document.getElementById('aeNat64')?.value || '').trim().toUpperCase(),
+      fragment: !!document.getElementById('aeFragment')?.checked,
+      ech: !!document.getElementById('aeEch')?.checked,
+      custom_name_fa: (document.getElementById('aeNameFa')?.value || '').trim(),
+      custom_name_en: (document.getElementById('aeNameEn')?.value || '').trim(),
+      country_code: reg === 'AUTO' ? 'GL' : reg,
+      traffic_multiplier: parseFloat(document.getElementById('aeMult')?.value || '1') || 1.0,
+      publish: !!publishFlag
+    };
+  }
+
+  function buildLocalAetherPreviewUri(p) {
+    const overMasque = ['masque', 'mim', 'wg-over-masque'].includes(p.protocol);
+    const twoHops = ['gool', 'mim', 'wg-over-masque'].includes(p.protocol);
+    const masqueH2 = overMasque && (p.transport === 'h2' || p.psiphon === 'reverse');
+    const q = [['protocol', p.protocol], ['scan', p.scan]];
+    if (p.noize && p.noize !== 'auto' && !masqueH2) q.push(['noize', p.noize]);
+    q.push(['ip', p.ip]);
+    if (overMasque) {
+      q.push(['transport', p.transport]);
+      if (p.sni && p.sni !== 'www.chess.com') q.push(['sni', p.sni]);
+      if (p.fragment) q.push(['fragment', '1']);
+      if (p.ech && p.psiphon !== 'only') q.push(['ech', '1']);
+      if (p.fingerprint && p.fingerprint !== 'chrome') q.push(['fingerprint', p.fingerprint]);
+      if (p.opener && p.opener !== 'auto' && !masqueH2) q.push(['opener', p.opener]);
+    }
+    if (p.handshake_via && p.handshake_via.length === 2 && overMasque && !masqueH2 && p.psiphon !== 'only') {
+      q.push(['handshake_via', p.handshake_via]);
+    }
+    if (p.protocol === 'wg-over-masque' && p.nat64 && p.nat64 !== 'AUTO') q.push(['nat64', p.nat64]);
+    if (p.psiphon !== 'off' || (p.handshake_via && p.handshake_via.length === 2)) {
+      if (p.psiphon !== 'off') q.push(['psiphon', p.psiphon]);
+      q.push(['psiphon_mode', p.psiphon_mode || 'direct']);
+      if (p.psiphon !== 'off' && p.region && p.region !== 'AUTO') q.push(['region', p.region]);
+    }
+    const cInfo = _AE_COUNTRY_LABELS[p.region] || { fa: 'سرور', en: 'Global' };
+    const remark = p.custom_name_fa || p.custom_name_en || (p.psiphon !== 'off' ? `${cInfo.fa} • Aether سایفون` : 'Aether MASQUE');
+    const ep = twoHops ? '' : (p.endpoint || '');
+    const qs = q.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+    return `aether://${ep}?${qs}#${encodeURIComponent(remark)}`;
+  }
+
+  function updateAetherPreview() {
+    const out = document.getElementById('aePreviewUri');
+    if (!out) return;
+    out.value = buildLocalAetherPreviewUri(collectAetherFormPayload(false));
+  }
+
+  function copyAetherPreviewUri() {
+    updateAetherPreview();
+    const out = document.getElementById('aePreviewUri');
+    if (!out || !out.value) return;
+    navigator.clipboard.writeText(out.value);
+    showToast('✅ لینک aether:// در کلیپ‌بورد کپی شد.');
+  }
+
+  function applyAetherPreset(kind) {
+    if (kind === 'masque_psiphon_h3') {
+      document.getElementById('aeEndpoint').value = '162.159.198.1:8443';
+      document.getElementById('aeProtocol').value = 'masque';
+      document.getElementById('aeTransport').value = 'h3';
+      document.getElementById('aeScan').value = 'balanced';
+      document.getElementById('aeIp').value = 'both';
+      document.getElementById('aePsiphon').value = 'chain';
+      document.getElementById('aePsiphonMode').value = 'direct';
+      document.getElementById('aeFragment').checked = false;
+    } else if (kind === 'masque_psiphon_h2_frag') {
+      document.getElementById('aeEndpoint').value = '162.159.198.2:443';
+      document.getElementById('aeProtocol').value = 'masque';
+      document.getElementById('aeTransport').value = 'h2';
+      document.getElementById('aeScan').value = 'balanced';
+      document.getElementById('aeIp').value = 'both';
+      document.getElementById('aePsiphon').value = 'chain';
+      document.getElementById('aePsiphonMode').value = 'direct';
+      document.getElementById('aeFragment').checked = true;
+    } else if (kind === 'masque_pure_turbo') {
+      document.getElementById('aeEndpoint').value = '';
+      document.getElementById('aeProtocol').value = 'masque';
+      document.getElementById('aeTransport').value = 'h3';
+      document.getElementById('aeScan').value = 'turbo';
+      document.getElementById('aeIp').value = 'v4';
+      document.getElementById('aePsiphon').value = 'off';
+      document.getElementById('aeFragment').checked = false;
+    } else if (kind === 'wg_over_masque') {
+      document.getElementById('aeEndpoint').value = '';
+      document.getElementById('aeProtocol').value = 'wg-over-masque';
+      document.getElementById('aeTransport').value = 'h3';
+      document.getElementById('aeScan').value = 'balanced';
+      document.getElementById('aeIp').value = 'v4';
+      document.getElementById('aePsiphon').value = 'off';
+      document.getElementById('aeNat64').value = 'NL';
+    }
+    updateAetherPreview();
+  }
+
+  function loadAetherUriIntoForm(raw) {
+    const text = (raw || '').trim();
+    if (!text.toLowerCase().startsWith('aether://')) {
+      showToast('لینک وارد شده با aether:// شروع نمی‌شود.', 'err');
+      return;
+    }
+    try {
+      const rest = text.slice('aether://'.length);
+      const [beforeHash, fragPart] = rest.split('#');
+      const [ep, qStr] = beforeHash.split('?');
+      const params = new URLSearchParams(qStr || '');
+      document.getElementById('aeEndpoint').value = ep || '';
+      if (params.get('protocol')) document.getElementById('aeProtocol').value = params.get('protocol');
+      if (params.get('transport')) document.getElementById('aeTransport').value = params.get('transport');
+      if (params.get('scan')) document.getElementById('aeScan').value = params.get('scan');
+      if (params.get('ip')) document.getElementById('aeIp').value = params.get('ip');
+      document.getElementById('aePsiphon').value = params.get('psiphon') || 'off';
+      if (params.get('psiphon_mode')) document.getElementById('aePsiphonMode').value = params.get('psiphon_mode');
+      const reg = (params.get('region') || 'AUTO').toUpperCase();
+      const regSel = document.getElementById('aeRegion');
+      if (regSel && Array.from(regSel.options).some(o => o.value === reg)) regSel.value = reg;
+      document.getElementById('aeSni').value = params.get('sni') || '';
+      document.getElementById('aeNoize').value = params.get('noize') || 'auto';
+      document.getElementById('aeOpener').value = params.get('opener') || 'auto';
+      document.getElementById('aeFingerprint').value = params.get('fingerprint') || 'chrome';
+      document.getElementById('aeHandshakeVia').value = params.get('handshake_via') || '';
+      document.getElementById('aeNat64').value = params.get('nat64') || '';
+      document.getElementById('aeFragment').checked = params.get('fragment') === '1';
+      document.getElementById('aeEch').checked = params.get('ech') === '1';
+      if (fragPart) document.getElementById('aeNameFa').value = decodeURIComponent(fragPart);
+      updateAetherPreview();
+      showToast('✅ لینک در استودیو Aether بارگذاری شد.');
+    } catch (e) {
+      showToast('خطا در خواندن لینک: ' + e.message, 'err');
+    }
+  }
+
+  function promptImportAetherUri() {
+    const sample = 'aether://162.159.198.1:8443?protocol=masque&scan=balanced&ip=both&transport=h3&psiphon=chain&psiphon_mode=direct&region=ES#a';
+    const val = window.prompt('لینک aether:// مورد نظر را وارد کنید:', sample);
+    if (val) loadAetherUriIntoForm(val);
+  }
+
+  async function publishAetherConfig() {
+    const payload = collectAetherFormPayload(true);
+    try {
+      const res = await api('/api/admin/aether/build', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      document.querySelectorAll('.ae-multi-reg:checked').forEach(cb => { cb.checked = false; });
+      await loadGlobalLinks();
+      const cnt = (res.built || []).length || 1;
+      showToast(`✅ ${cnt} کانفیگ Aether ساخته شد و در لیست سرورهای اپ همه کاربران قرار گرفت.`);
+    } catch (e) {
+      showToast(e.message, 'err');
     }
   }
 
@@ -3275,8 +4674,33 @@
     }
   }
 
+  async function saveGlobalLinkMeta(id) {
+    const fa = (document.getElementById(`glFa_${id}`)?.value || '').trim();
+    const en = (document.getElementById(`glEn_${id}`)?.value || '').trim();
+    const cc = ((document.getElementById(`glCc_${id}`)?.value || 'GL').trim().toUpperCase()) || 'GL';
+    const rawM = parseFloat(document.getElementById(`glMult_${id}`)?.value ?? '1');
+    const mult = Number.isNaN(rawM) ? 1.0 : Math.max(0, Math.min(20, rawM));
+    try {
+      await api(`/api/admin/global-links/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          custom_name_fa: fa,
+          custom_name_en: en,
+          country_code: cc,
+          traffic_multiplier: mult
+        })
+      });
+      await loadGlobalLinks();
+      showToast(`✅ نام («${fa || en || cc}»)، پرچم و ضریب (${mult}x) ذخیره شد.`);
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
   async function updateGlobalLinkMult(id, val) {
-    const mult = Math.max(0.1, Math.min(20, parseFloat(val) || 1.0));
+    const rawM = parseFloat(val);
+    const mult = Number.isNaN(rawM) ? 1.0 : Math.max(0, Math.min(20, rawM));
     try {
       await api(`/api/admin/global-links/${id}`, {
         method: 'PATCH',
@@ -3370,14 +4794,14 @@
       }
       host.innerHTML = items.map(s => {
         const badgeOnline = s.auth_mode === 'static'
-          ? '<span style="font-size:11px;color:#38BDF8;font-weight:700;">STATIC</span>'
+          ? '<span style="font-size:11px;color:var(--c-t);font-weight:700;">STATIC</span>'
           : (s.is_online
-              ? `<span style="font-size:11px;color:#10B981;font-weight:700;">● آنلاین (${s.active_sessions || 0} نشست)</span>`
+              ? `<span style="font-size:11px;color:var(--c-s);font-weight:700;">● آنلاین (${s.active_sessions || 0} نشست)</span>`
               : '<span style="font-size:11px;color:#F59E0B;font-weight:700;">○ منتظر نصب گیت‌وی</span>');
         const trLabel = (s.transport || 'direct').toUpperCase();
         const totalTraffic = formatSshBytes((s.total_down_bytes || 0) + (s.total_up_bytes || 0));
         const pgTag = s.deduct_pasarguard ? ' • کسر پاسارگارد ✓' : '';
-        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(139,92,255,0.04);flex-wrap:wrap;">
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(var(--p-rgb), 0.04);flex-wrap:wrap;">
           <div style="min-width:220px;flex:1;">
             <div style="font-weight:700;font-size:13px;">
               [${s.country_code || 'GL'}] ${s.name_fa || s.name_en || 'SSH'}
@@ -3392,7 +4816,7 @@
             <input type="number" step="0.1" min="0.1" max="20" value="${Number(s.traffic_multiplier || 1)}" title="ضریب مصرف"
                    style="width:62px;text-align:center;direction:ltr;padding:4px 6px;font-size:12px;font-weight:700;"
                    onchange="updateSshServerMult(${s.id}, this.value)" />
-            ${s.auth_mode === 'gateway' ? `<button type="button" class="btn btn-ghost btn-sm" style="color:#A78BFA;" onclick="copySshInstallCmd(${s.id})">📋 دستور نصب گیت‌وی</button>` : ''}
+            ${s.auth_mode === 'gateway' ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--c-p-l);" onclick="copySshInstallCmd(${s.id})">📋 دستور نصب گیت‌وی</button>` : ''}
             <button type="button" class="btn btn-sm ${s.is_enabled ? '' : 'btn-ghost'}" onclick="toggleSshServer(${s.id}, ${s.is_enabled ? 'false' : 'true'})">${s.is_enabled ? '● فعال' : '○ خاموش'}</button>
             <button type="button" class="btn btn-ghost btn-sm" style="color:var(--err);" onclick="deleteSshServer(${s.id})">حذف</button>
           </div>
@@ -3500,8 +4924,8 @@
       if (badge) {
         if (res.firebase_connected) {
           badge.textContent = `🔥 Firebase متصل (${res.firebase_project_id}) • ${res.fcm_devices_count || 0} دستگاه`;
-          badge.style.color = '#10B981';
-          badge.style.background = 'rgba(16,185,129,0.14)';
+          badge.style.color = 'var(--c-s)';
+          badge.style.background = 'rgba(var(--s-rgb), 0.14)';
         } else {
           badge.textContent = `📡 حالت پوش داخلی فعال (کلید Firebase ثبت نشده)`;
           badge.style.color = '#F59E0B';
@@ -3607,6 +5031,597 @@
       showToast(e.message, 'err');
     }
   }
+  // ==================== IN-APP SHOP ADMIN STUDIO ====================
+  let _shopOrdersCache = [];
+  let _shopSmsCache = [];
+  let _shopOrderFilter = 'all';
+  let _shopSmsFilter = 'all';
+  let _shopSearchQuery = '';
+
+  function toFaNum(val) {
+    return String(val ?? '').replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+  }
+
+  function formatTehranTimeFa(ts) {
+    if (!ts) return '—';
+    try {
+      const dt = new Date(Number(ts) * 1000);
+      const hm = dt.toLocaleTimeString('fa-IR', { timeZone: 'Asia/Tehran', hour: '2-digit', minute: '2-digit', hour12: false });
+      return toFaNum(hm);
+    } catch {
+      return '—';
+    }
+  }
+
+  function formatTehranDateTimeFa(ts) {
+    if (!ts) return '—';
+    try {
+      const dt = new Date(Number(ts) * 1000);
+      return toFaNum(dt.toLocaleString('fa-IR', { timeZone: 'Asia/Tehran' }));
+    } catch {
+      return '—';
+    }
+  }
+
+  function renderSparkline(svgId, values, colorHex, withArrow = false) {
+    const svg = document.getElementById(svgId);
+    if (!svg) return;
+    if (String(colorHex).startsWith('var(')) {
+      colorHex = getComputedStyle(document.documentElement).getPropertyValue(String(colorHex).slice(4, -1)).trim() || '#A78BFA';
+    }
+    const ptsRaw = Array.isArray(values) && values.length >= 3 ? values : [2, 5, 3, 7, 5, 8];
+    const minV = Math.min(...ptsRaw);
+    const maxV = Math.max(...ptsRaw);
+    const span = maxV - minV || 1;
+    const w = 96;
+    const h = 32;
+    const padX = 4;
+    const padY = 5;
+    const coords = ptsRaw.map((v, i) => {
+      const x = padX + (i / (ptsRaw.length - 1)) * (w - padX * 2 - (withArrow ? 6 : 0));
+      const y = h - padY - ((v - minV) / span) * (h - padY * 2);
+      return [x, y];
+    });
+    let d = `M ${coords[0][0].toFixed(1)},${coords[0][1].toFixed(1)}`;
+    for (let i = 1; i < coords.length; i++) {
+      const [x0, y0] = coords[i - 1];
+      const [x1, y1] = coords[i];
+      const cx = ((x0 + x1) / 2).toFixed(1);
+      d += ` C ${cx},${y0.toFixed(1)} ${cx},${y1.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
+    }
+    const last = coords[coords.length - 1];
+    const areaD = `${d} L ${last[0].toFixed(1)},35 L ${coords[0][0].toFixed(1)},35 Z`;
+    const gid = `sg_${svgId}`;
+    const arrowHtml = withArrow
+      ? `<polyline points="${(last[0] - 5).toFixed(1)},${(last[1] + 1).toFixed(1)} ${last[0].toFixed(1)},${last[1].toFixed(1)} ${(last[0] - 1).toFixed(1)},${(last[1] + 5).toFixed(1)}" fill="none" stroke="${colorHex}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`
+      : '';
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${colorHex}" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="${colorHex}" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path d="${areaD}" fill="url(#${gid})"/>
+      <path d="${d}" fill="none" stroke="${colorHex}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="filter:drop-shadow(0 0 5px ${colorHex});"/>
+      ${arrowHtml}
+    `;
+  }
+
+  function switchShopSubTab(paneId, btnEl) {
+    document.querySelectorAll('#shopTab .sh-pane').forEach(p => p.classList.add('hidden'));
+    const target = document.getElementById(paneId);
+    if (target) target.classList.remove('hidden');
+    document.querySelectorAll('#shopTab .sh-subtab').forEach(b => b.classList.remove('active'));
+    if (btnEl) btnEl.classList.add('active');
+    const chipsRow = document.getElementById('shOrdersChipsRow');
+    if (chipsRow) chipsRow.classList.toggle('hidden', paneId !== 'shPaneOrders');
+  }
+
+  function updateShopCardPreview() {
+    const rawNum = (document.getElementById('shCardNum')?.value || '').replace(/[^0-9]/g, '');
+    const fmt = rawNum ? rawNum.replace(/(.{4})/g, '$1 - ').replace(/ - $/, '') : '6104 - 3378 - xxxx - xxxx';
+    const elNum = document.getElementById('shPreviewCardNum');
+    const elHolder = document.getElementById('shPreviewHolder');
+    const elBank = document.getElementById('shPreviewBank');
+    if (elNum) elNum.textContent = fmt;
+    if (elHolder) elHolder.textContent = document.getElementById('shCardHolder')?.value.trim() || 'صاحب کارت';
+    if (elBank) elBank.textContent = document.getElementById('shBankName')?.value.trim() || 'بانک مقصد';
+  }
+
+  function handleShopSearchInput() {
+    _shopSearchQuery = (document.getElementById('shSearchInput')?.value || '').trim().toLowerCase();
+    renderShopOrdersTable();
+    renderShopSmsFeed();
+  }
+
+  function filterShopOrders(mode, chipEl) {
+    _shopOrderFilter = mode;
+    document.querySelectorAll('#shOrdersChipsRow .sh-chip').forEach(c => c.classList.remove('active'));
+    if (chipEl) chipEl.classList.add('active');
+    renderShopOrdersTable();
+  }
+
+  function setSmsFeedFilter(mode, chipEl) {
+    _shopSmsFilter = mode;
+    document.querySelectorAll('#shopTab [data-smsflt]').forEach(c => c.classList.remove('active'));
+    const target = chipEl || document.querySelector(`#shopTab [data-smsflt="${mode}"]`);
+    if (target) target.classList.add('active');
+    renderShopSmsFeed();
+  }
+
+  function scrollToShopOrder(orderCode) {
+    if (!orderCode) return;
+    if (_shopOrderFilter !== 'all') {
+      filterShopOrders('all', document.querySelector('#shOrdersChipsRow .sh-chip[data-ordflt="all"]'));
+    }
+    const row = document.getElementById('shOrdRow-' + orderCode);
+    if (!row) {
+      showToast('سفارش ' + orderCode + ' در جدول فعلی یافت نشد.', 'err');
+      return;
+    }
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.remove('sh-row-highlight');
+    void row.offsetWidth;
+    row.classList.add('sh-row-highlight');
+  }
+
+  function renderShopOrdersTable() {
+    const oTb = document.getElementById('shopOrdersTbody');
+    if (!oTb) return;
+    const q = _shopSearchQuery;
+    const filtered = _shopOrdersCache.filter(o => {
+      if (_shopOrderFilter === 'expired') {
+        if (o.status !== 'expired' && o.status !== 'rejected') return false;
+      } else if (_shopOrderFilter !== 'all' && o.status !== _shopOrderFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const hay = [
+        o.order_code, o.desired_username, o.linked_username, o.plan_name_fa,
+        o.exact_toman, o.exact_usdt, o.receipt_note, o.coupon_code
+      ].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+
+    oTb.innerHTML = filtered.length ? filtered.map(o => {
+      const stMap = {
+        pending: '<span class="sh-badge-pending"><span class="sh-dot sh-dot-amber" style="width:6px;height:6px;"></span> در انتظار</span>',
+        paid: '<span class="sh-badge-paid">✓ تایید و شارژ شد</span>',
+        expired: '<span class="sh-badge-expired">⌛ منقضی</span>',
+        rejected: '<span class="sh-badge-rejected">⚠ رد شده</span>'
+      };
+      const amtHtml = o.payment_method === 'bep20'
+        ? `<span class="ltr" style="font-weight:800;color:var(--c-t);">${Number(o.exact_usdt).toFixed(3)} USDT</span><div style="font-size:10.5px;color:var(--text-muted);">BEP20</div>`
+        : `<span style="font-weight:800;color:var(--text-primary);">${toFaNum(Number(o.exact_toman).toLocaleString())} تومان</span>${o.receipt_file ? `<div style="font-size:10.5px;color:var(--c-t);">📎 رسید آپلود شده</div>` : ''}`;
+      const uname = o.order_type === 'new_account' ? (o.desired_username || '—') : (o.linked_username || ('#' + o.account_id));
+      const kindPill = o.order_type === 'new_account'
+        ? `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(var(--p-rgb), 0.18);color:var(--c-p-l);border:1px solid rgba(var(--p-rgb), 0.32);">جدید</span>`
+        : `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(var(--t-rgb), 0.14);color:var(--c-t-l);border:1px solid rgba(var(--t-rgb), 0.3);">تمدید</span>`;
+      const actionHtml = o.status === 'pending'
+        ? `<div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center;">
+             <button type="button" class="sh-btn-approve" onclick="approveShopOrder(${o.id})">تایید</button>
+             <button type="button" class="sh-btn-reject" onclick="rejectShopOrder(${o.id})">رد</button>
+             ${o.receipt_file ? `<button type="button" class="sh-icon-btn" title="مشاهده تصویر رسید" onclick="viewOrderReceipt(${o.id})">🖼</button>` : ''}
+             <button type="button" class="sh-icon-btn" title="جزئیات سفارش" onclick="openShopOrderDetailModal(${o.id})">⋯</button>
+           </div>`
+        : `<div style="display:inline-flex;align-items:center;gap:6px;justify-content:center;">
+             ${o.receipt_file ? `<button type="button" class="sh-icon-btn" title="مشاهده تصویر رسید" onclick="viewOrderReceipt(${o.id})">🖼</button>` : ''}
+             <button type="button" class="sh-icon-btn" title="جزئیات سفارش" onclick="openShopOrderDetailModal(${o.id})">☰</button>
+             <button type="button" class="sh-icon-btn" title="کپی کد سفارش" onclick="copyTextQuick('${escHtml(o.order_code)}')">⋯</button>
+           </div>`;
+
+      return `<tr id="shOrdRow-${escHtml(o.order_code)}">
+        <td><b class="ltr" style="font-family:ui-monospace,Consolas,monospace;color:var(--text-primary);letter-spacing:.3px;">${escHtml(o.order_code)}</b></td>
+        <td>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <b class="ltr" style="color:var(--text-primary);">${escHtml(uname)}</b>
+            ${kindPill}
+          </div>
+        </td>
+        <td>
+          <span style="color:var(--text-secondary);font-weight:700;">${escHtml(o.plan_name_fa)}</span>
+          ${o.coupon_code ? `<div style="font-size:10.5px;color:var(--c-p-l);">🎟 ${escHtml(o.coupon_code)}</div>` : ''}
+        </td>
+        <td>${amtHtml}</td>
+        <td>${stMap[o.status] || escHtml(o.status)}</td>
+        <td style="text-align:center;">${actionHtml}</td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--text-muted);">سفارشی با این فیلتر پیدا نشد.</td></tr>';
+  }
+
+  function renderShopSmsFeed() {
+    const smsHost = document.getElementById('shopSmsLogsList');
+    if (!smsHost) return;
+    const q = _shopSearchQuery;
+    const filtered = _shopSmsCache.filter(m => {
+      if (_shopSmsFilter !== 'all' && m.status !== _shopSmsFilter) return false;
+      if (!q) return true;
+      const hay = [m.sender, m.body, m.parsed_toman, m.matched_order_code].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+
+    smsHost.innerHTML = filtered.length ? filtered.map(m => {
+      const isMatched = m.status === 'matched';
+      const isWait = m.status === 'unmatched';
+      const stateCls = isMatched ? 'matched' : (isWait ? 'unmatched' : '');
+      const amtTxt = m.parsed_toman ? `+${toFaNum(Number(m.parsed_toman).toLocaleString())} تومان` : 'بدون مبلغ واریزی';
+      const statusSub = isMatched ? 'واریز به حساب' : (isWait ? 'در انتظار تطبیق' : escHtml(m.status));
+      const amtColor = isMatched ? 'var(--c-s-l)' : (isWait ? '#FBBF24' : '#94A3B8');
+      const timeFa = formatTehranTimeFa(m.received_at);
+
+      const footerBadge = isMatched
+        ? `<button type="button" class="sh-sms-pill-btn sh-sms-pill-matched" onclick="scrollToShopOrder('${escHtml(m.matched_order_code)}')">تطبیق با <span class="ltr">${escHtml(m.matched_order_code)}</span></button>`
+        : (isWait
+            ? `<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+                 <span class="sh-sms-pill-btn sh-sms-pill-wait" style="cursor:default;">در انتظار تطبیق</span>
+                 <button type="button" class="sh-sms-pill-btn sh-sms-match-action" onclick="openManualSmsMatchModal(${m.id})">🔗 تطبیق دستی</button>
+               </div>`
+            : `<span class="sh-badge-expired">${escHtml(m.status)}</span>`);
+
+      return `
+        <div class="sh-sms-card ${stateCls}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+              <div class="sh-bank-emblem">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M3 10h18"/><path d="M5 6l7-3 7 3"/><path d="M4 10v11"/><path d="M20 10v11"/><path d="M8 14v3"/><path d="M12 14v3"/><path d="M16 14v3"/></svg>
+              </div>
+              <div style="min-width:0;">
+                <div class="ltr" style="font-weight:900;font-size:13.5px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(m.sender || 'Bank SMS')}</div>
+                <div style="font-size:12px;margin-top:2px;">
+                  <b style="color:${amtColor};">${amtTxt}</b>
+                  <span style="color:var(--text-muted);"> - ${statusSub}</span>
+                </div>
+              </div>
+            </div>
+            <span style="font-size:12px;color:var(--text-muted);font-weight:700;flex-shrink:0;">${timeFa}</span>
+          </div>
+          <div class="sh-sms-raw" title="برای مشاهده متن کامل پیامک کلیک کنید" onclick="this.classList.toggle('expanded')">${escHtml(m.body)}</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;gap:8px;flex-wrap:wrap;">
+            ${footerBadge}
+          </div>
+        </div>
+      `;
+    }).join('') : '<div style="grid-column:1/-1;font-size:12.5px;color:var(--text-muted);padding:18px;text-align:center;border:1px dashed var(--border);border-radius:14px;">پیامکی در این فیلتر یافت نشد.</div>';
+  }
+
+  function openManualSmsMatchModal(smsId) {
+    const sms = _shopSmsCache.find(m => Number(m.id) === Number(smsId));
+    if (!sms) return;
+    const candidates = _shopOrdersCache.filter(o => o.status === 'pending' || o.status === 'expired').slice(0, 15);
+    const bodyEl = document.getElementById('shSmsMatchBody');
+    if (!bodyEl) return;
+
+    const amt = sms.parsed_toman ? toFaNum(Number(sms.parsed_toman).toLocaleString()) + ' تومان' : 'نامشخص';
+    bodyEl.innerHTML = `
+      <div style="padding:12px 14px;border-radius:12px;background:rgba(251,191,36,0.09);border:1px solid rgba(251,191,36,0.35);margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:800;">
+          <span class="ltr">${escHtml(sms.sender)}</span>
+          <span style="color:#FBBF24;">مبلغ پیامک: ${amt}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-secondary);margin-top:6px;white-space:pre-line;line-height:1.6;">${escHtml(sms.body)}</div>
+      </div>
+      <div style="font-weight:800;font-size:12.5px;margin-bottom:8px;color:var(--text-primary);">سفارش مورد نظر را برای تطبیق و شارژ آنی انتخاب کنید:</div>
+      <div style="display:flex;flex-direction:column;gap:8px;max-height:340px;overflow-y:auto;">
+        ${candidates.length ? candidates.map(o => {
+          const uname = o.order_type === 'new_account' ? o.desired_username : (o.linked_username || ('#' + o.account_id));
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:rgba(255,255,255,0.02);flex-wrap:wrap;">
+              <div>
+                <div><b class="ltr" style="font-family:monospace;">${escHtml(o.order_code)}</b> • <span class="ltr" style="color:var(--c-p-l);font-weight:700;">${escHtml(uname)}</span></div>
+                <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">
+                  ${escHtml(o.plan_name_fa)} • <b style="color:var(--c-s-l);">${toFaNum(Number(o.exact_toman).toLocaleString())} تومان</b> (${o.status === 'pending' ? 'در انتظار' : 'منقضی'})
+                </div>
+              </div>
+              <button type="button" class="btn btn-xs" style="background:linear-gradient(135deg,var(--c-s),var(--c-s));border:none;" onclick="confirmManualSmsMatch(${sms.id}, ${o.id}, '${escHtml(o.order_code)}')">✅ تطبیق و شارژ آنی</button>
+            </div>
+          `;
+        }).join('') : '<div style="font-size:12px;color:var(--text-muted);padding:14px;text-align:center;">سفارش در انتظار یا منقضی‌شده‌ای برای تطبیق وجود ندارد.</div>'}
+      </div>
+    `;
+    document.getElementById('shSmsMatchModal')?.classList.remove('hidden');
+  }
+
+  async function confirmManualSmsMatch(smsId, orderId, orderCode) {
+    if (!confirm(`پیامک بانکی با سفارش ${orderCode} تطبیق داده شده و اشتراک کاربر روی PasarGuard فعال شود؟`)) return;
+    try {
+      await api(`/api/admin/shop/sms/${smsId}/match/${orderId}`, { method: 'POST' });
+      document.getElementById('shSmsMatchModal')?.classList.add('hidden');
+      showToast(`✅ پیامک با سفارش ${orderCode} تطبیق خورد و اشتراک فعال شد!`);
+      loadShopAdminOverview();
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  function openShopOrderDetailModal(orderId) {
+    const o = _shopOrdersCache.find(x => Number(x.id) === Number(orderId));
+    if (!o) return;
+    const bodyEl = document.getElementById('shOrderDetailBody');
+    if (!bodyEl) return;
+    const uname = o.order_type === 'new_account' ? (o.desired_username || '—') : (o.linked_username || ('#' + o.account_id));
+    bodyEl.innerHTML = `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12.5px;">
+        <div style="padding:10px;border-radius:11px;border:1px solid var(--border);background:rgba(255,255,255,0.02);">
+          <div style="font-size:11px;color:var(--text-muted);">کد سفارش</div>
+          <b class="ltr" style="font-family:monospace;">${escHtml(o.order_code)}</b>
+        </div>
+        <div style="padding:10px;border-radius:11px;border:1px solid var(--border);background:rgba(255,255,255,0.02);">
+          <div style="font-size:11px;color:var(--text-muted);">کاربر (${o.order_type === 'new_account' ? 'اکانت جدید' : 'تمدید'})</div>
+          <b class="ltr">${escHtml(uname)}</b>
+        </div>
+        <div style="padding:10px;border-radius:11px;border:1px solid var(--border);background:rgba(255,255,255,0.02);">
+          <div style="font-size:11px;color:var(--text-muted);">مبلغ دقیق یکتا</div>
+          <b style="color:var(--c-s-l);">${o.payment_method === 'bep20' ? Number(o.exact_usdt).toFixed(3) + ' USDT' : toFaNum(Number(o.exact_toman).toLocaleString()) + ' تومان'}</b>
+        </div>
+        <div style="padding:10px;border-radius:11px;border:1px solid var(--border);background:rgba(255,255,255,0.02);">
+          <div style="font-size:11px;color:var(--text-muted);">روش / مرجع تایید</div>
+          <b>${escHtml(o.verified_by || '—')}</b>
+          ${o.tx_ref ? `<div class="ltr" style="font-size:10.5px;color:var(--text-muted);margin-top:2px;word-break:break-all;">${escHtml(o.tx_ref)}</div>` : ''}
+        </div>
+        <div style="grid-column:span 2;padding:10px;border-radius:11px;border:1px solid var(--border);background:rgba(255,255,255,0.02);">
+          <div style="font-size:11px;color:var(--text-muted);">ثبت و پرداخت</div>
+          <div>ثبت: ${formatTehranDateTimeFa(o.created_at)} • پرداخت: ${formatTehranDateTimeFa(o.paid_at)}</div>
+          ${o.receipt_note ? `<div style="margin-top:4px;color:var(--c-p-l);">یادداشت رسید: ${escHtml(o.receipt_note)}</div>` : ''}
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap;">
+        ${o.receipt_file ? `<button type="button" class="btn btn-sm btn-ghost" onclick="viewOrderReceipt(${o.id})">🖼 مشاهده عکس رسید</button>` : ''}
+        ${(o.status === 'pending' || o.status === 'expired') ? `<button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,var(--c-s),var(--c-s));border:none;" onclick="document.getElementById('shOrderDetailModal').classList.add('hidden');approveShopOrder(${o.id});">✅ تایید و شارژ دستی</button>` : ''}
+      </div>
+    `;
+    document.getElementById('shOrderDetailModal')?.classList.remove('hidden');
+  }
+
+  async function copyTextQuick(txt) {
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast('کپی شد: ' + txt);
+    } catch {}
+  }
+
+  async function loadShopAdminOverview(silent = false) {
+    try {
+      const res = await api('/api/admin/shop/overview');
+      const s = res.settings || {};
+      const shEn = document.getElementById('shEnabled');
+      if (shEn) shEn.checked = Boolean(s.shop_enabled);
+      if (document.getElementById('shCardNum')) document.getElementById('shCardNum').value = s.card_number || '';
+      if (document.getElementById('shCardHolder')) document.getElementById('shCardHolder').value = s.card_holder || '';
+      if (document.getElementById('shBankName')) document.getElementById('shBankName').value = s.bank_name || '';
+      if (document.getElementById('shBep20Wallet')) document.getElementById('shBep20Wallet').value = s.bep20_wallet || '';
+      if (document.getElementById('shUsdtRate')) document.getElementById('shUsdtRate').value = s.usdt_rate_toman || 85000;
+      if (document.getElementById('shPgGroups')) document.getElementById('shPgGroups').value = s.pg_default_group_ids || '1,4';
+      if (document.getElementById('shSmsSenders')) document.getElementById('shSmsSenders').value = s.sms_allowed_senders || '';
+      if (document.getElementById('shSmsSecret')) document.getElementById('shSmsSecret').value = s.sms_bridge_secret || '';
+      updateShopCardPreview();
+
+      const livePill = document.getElementById('shLiveStatusPill');
+      const liveDot = document.getElementById('shLiveStatusDot');
+      const liveTxt = document.getElementById('shLiveStatusTxt');
+      if (livePill && liveDot && liveTxt) {
+        livePill.classList.toggle('paused', !s.shop_enabled);
+        liveDot.className = 'sh-dot ' + (s.shop_enabled ? 'sh-dot-green' : 'sh-dot-amber');
+        liveTxt.textContent = s.shop_enabled ? 'سیستم تایید خودکار فعال است' : 'فروشگاه موقتاً غیرفعال است';
+      }
+
+      const plans = res.plans || [];
+      const pHost = document.getElementById('shopPlansList');
+      if (pHost) {
+        pHost.innerHTML = plans.length ? plans.map(p => `
+          <div class="sh-plan-card ${p.is_featured || p.badge_text ? 'featured' : ''}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;">
+              <div style="font-weight:900;font-size:15px;color:#fff;">${escHtml(p.name_fa)}</div>
+              ${p.badge_text ? `<span style="padding:3px 9px;border-radius:99px;font-size:10.5px;font-weight:800;background:rgba(245,158,11,0.2);color:#FCD34D;border:1px solid rgba(251,191,36,0.45);white-space:nowrap;">${escHtml(p.badge_text)}</span>` : ''}
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
+              <span class="sh-spec-pill">📦 ${p.data_gb > 0 ? toFaNum(p.data_gb) + ' گیگ' : 'نامحدود ∞'}</span>
+              <span class="sh-spec-pill">⏳ ${toFaNum(p.duration_days)} روز</span>
+              <span class="sh-spec-pill">📱 ${toFaNum(p.max_devices || 3)} دستگاه</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:flex-end;border-top:1px solid rgba(148,163,184,0.14);padding-top:10px;">
+              <div>
+                <div style="font-size:17px;font-weight:900;color:var(--c-s-l);">${toFaNum(Number(p.price_toman).toLocaleString())} <span style="font-size:11px;font-weight:700;">تومان</span></div>
+                <div style="font-size:11px;color:var(--c-p-l);margin-top:2px;">${p.price_usdt > 0 ? Number(p.price_usdt).toFixed(2) + ' USDT' : 'تتر خودکار بر اساس نرخ'}</div>
+              </div>
+              <button type="button" class="btn btn-ghost btn-xs" style="color:#FB7185;border-color:rgba(251,113,133,0.35);" onclick="deleteShopPlan(${p.id})">🗑 حذف</button>
+            </div>
+          </div>
+        `).join('') : '<div style="font-size:12px;color:var(--text-muted);padding:12px;">پلنی ثبت نشده است.</div>';
+      }
+
+      const coupons = res.coupons || [];
+      const cHost = document.getElementById('shopCouponsList');
+      if (cHost) {
+        cHost.innerHTML = coupons.length ? coupons.map(c => `
+          <div class="sh-coupon-ticket">
+            <span style="font-size:15px;">🎟</span>
+            <b class="ltr" style="color:var(--c-p-xl);letter-spacing:.8px;">${escHtml(c.code)}</b>
+            <span style="color:var(--c-s-l);font-weight:800;">${c.discount_type === 'fixed_toman' ? toFaNum(Number(c.discount_value).toLocaleString()) + ' ت' : toFaNum(c.discount_value) + '%'}</span>
+            <span style="color:var(--text-muted);font-size:11px;">(${toFaNum(c.used_count)}/${c.max_uses ? toFaNum(c.max_uses) : '∞'})</span>
+            <button type="button" style="background:none;border:none;color:#FB7185;cursor:pointer;font-weight:900;padding:0 2px;" onclick="deleteShopCoupon(${c.id})">✕</button>
+          </div>
+        `).join('') : '<div style="font-size:12px;color:var(--text-muted);">کد تخفیفی ثبت نشده است.</div>';
+      }
+
+      const orders = res.orders || [];
+      _shopOrdersCache = orders;
+      const paidOrders = orders.filter(o => o.status === 'paid');
+      const pendingCnt = orders.filter(o => o.status === 'pending').length;
+      const revToman = paidOrders.filter(o => o.payment_method !== 'bep20').reduce((acc, o) => acc + Number(o.exact_toman || 0), 0);
+      const revUsdt = paidOrders.filter(o => o.payment_method === 'bep20').reduce((acc, o) => acc + Number(o.exact_usdt || 0), 0);
+
+      const cntEl = document.getElementById('navCntShopPending');
+      if (cntEl) {
+        cntEl.textContent = toFaNum(pendingCnt);
+        cntEl.classList.toggle('has-pending', pendingCnt > 0);
+      }
+
+      const kRev = document.getElementById('shKpiRevenue');
+      const kUsdt = document.getElementById('shKpiRevenueUsdt');
+      const kPaid = document.getElementById('shKpiPaidCount');
+      const kTot = document.getElementById('shKpiTotalCount');
+      const kPend = document.getElementById('shKpiPendingCount');
+      if (kRev) kRev.textContent = toFaNum(revToman.toLocaleString()) + ' تومان';
+      if (kUsdt) kUsdt.textContent = toFaNum(revUsdt.toFixed(2)) + ' USDT (BEP20)';
+      if (kPaid) kPaid.textContent = toFaNum(paidOrders.length);
+      if (kTot) kTot.textContent = `از مجموع ${toFaNum(orders.length)} سفارش اخیر`;
+      if (kPend) kPend.textContent = toFaNum(pendingCnt);
+
+      const smsLogs = res.sms_logs || [];
+      _shopSmsCache = smsLogs;
+      const smsMatchedCnt = smsLogs.filter(m => m.status === 'matched').length;
+      const kSmsM = document.getElementById('shKpiSmsMatched');
+      const kSmsT = document.getElementById('shKpiSmsTotal');
+      if (kSmsM) kSmsM.textContent = toFaNum(smsMatchedCnt);
+      if (kSmsT) kSmsT.textContent = `${toFaNum(smsLogs.length)} پیامک اخیر دریافت شده`;
+
+      // Render 4 Sparklines from real series (reversed chronological to oldest -> newest)
+      const revSeries = paidOrders.slice(0, 8).reverse().map(o => Number(o.exact_toman || 10000));
+      const paidSeries = orders.slice(0, 8).reverse().map((_, idx) => idx + 1 + (paidOrders.length > 0 ? 1 : 0));
+      const pendSeries = orders.slice(0, 7).reverse().map(o => o.status === 'pending' ? 6 : 2);
+      const smsSeries = smsLogs.slice(0, 8).reverse().map(m => m.status === 'matched' ? 8 : 3);
+      renderSparkline('shSparkSms', smsSeries, 'var(--c-t)', false);
+      renderSparkline('shSparkPending', pendSeries, 'var(--c-t)', false);
+      renderSparkline('shSparkPaid', paidSeries, 'var(--c-p-l)', false);
+      renderSparkline('shSparkRev', revSeries.length >= 3 ? revSeries : [15, 28, 22, 42, 38, 65], 'var(--c-s-l)', true);
+
+      renderShopOrdersTable();
+      renderShopSmsFeed();
+    } catch (e) {
+      if (!silent) showToast(e.message, 'err');
+    }
+  }
+
+  async function copyShopSmsSecret() {
+    const v = document.getElementById('shSmsSecret')?.value || '';
+    if (!v) return;
+    try { await navigator.clipboard.writeText(v); showToast('کلید SMS Bridge کپی شد 📋'); }
+    catch { prompt('کلید SMS Bridge:', v); }
+  }
+
+  async function saveShopSettings() {
+    try {
+      await api('/api/admin/shop/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shop_enabled: Boolean(document.getElementById('shEnabled').checked),
+          card_number: document.getElementById('shCardNum').value.trim(),
+          card_holder: document.getElementById('shCardHolder').value.trim(),
+          bank_name: document.getElementById('shBankName').value.trim(),
+          bep20_wallet: document.getElementById('shBep20Wallet').value.trim(),
+          usdt_rate_toman: parseInt(document.getElementById('shUsdtRate').value || '85000', 10) || 85000,
+          pg_default_group_ids: document.getElementById('shPgGroups').value.trim() || '1,4',
+          sms_allowed_senders: document.getElementById('shSmsSenders').value.trim()
+        })
+      });
+      showToast('✅ تنظیمات فروشگاه ذخیره شد.');
+      loadShopAdminOverview();
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function addShopPlan() {
+    const name_fa = document.getElementById('plNameFa').value.trim();
+    if (!name_fa) return showToast('نام پلن الزامی است', 'err');
+    try {
+      await api('/api/admin/shop/plans', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name_fa,
+          badge_text: document.getElementById('plBadge').value.trim(),
+          data_gb: parseFloat(document.getElementById('plGb').value || '50') || 0,
+          duration_days: parseInt(document.getElementById('plDays').value || '30', 10) || 30,
+          price_toman: parseInt(document.getElementById('plToman').value || '150000', 10) || 150000,
+          price_usdt: parseFloat(document.getElementById('plUsdt').value || '0') || 0,
+          is_featured: Boolean(document.getElementById('plBadge').value.trim())
+        })
+      });
+      document.getElementById('plNameFa').value = '';
+      document.getElementById('plBadge').value = '';
+      showToast('✅ پلن اضافه شد.');
+      loadShopAdminOverview();
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function deleteShopPlan(id) {
+    if (!confirm('این پلن حذف شود؟')) return;
+    try { await api(`/api/admin/shop/plans/${id}`, { method: 'DELETE' }); loadShopAdminOverview(); }
+    catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function addShopCoupon() {
+    const code = document.getElementById('cpCode').value.trim();
+    if (!code) return showToast('کد تخفیف را وارد کنید', 'err');
+    try {
+      await api('/api/admin/shop/coupons', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          discount_type: document.getElementById('cpType').value,
+          discount_value: parseFloat(document.getElementById('cpVal').value || '10') || 10,
+          max_uses: parseInt(document.getElementById('cpMaxUses').value || '0', 10) || 0,
+          expires_days: parseInt(document.getElementById('cpExpDays').value || '0', 10) || 0
+        })
+      });
+      document.getElementById('cpCode').value = '';
+      showToast('✅ کد تخفیف ساخته شد.');
+      loadShopAdminOverview();
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function deleteShopCoupon(id) {
+    try { await api(`/api/admin/shop/coupons/${id}`, { method: 'DELETE' }); loadShopAdminOverview(); }
+    catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function approveShopOrder(id) {
+    if (!confirm('این سفارش تایید و اشتراک کاربر در PasarGuard شارژ/ساخته شود؟')) return;
+    try {
+      await api(`/api/admin/shop/orders/${id}/approve`, { method: 'POST' });
+      showToast('✅ سفارش تایید و اشتراک کاربر فعال شد!');
+      loadShopAdminOverview();
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function rejectShopOrder(id) {
+    if (!confirm('این سفارش رد شود؟')) return;
+    try {
+      await api(`/api/admin/shop/orders/${id}/reject`, { method: 'POST' });
+      showToast('سفارش رد شد.');
+      loadShopAdminOverview();
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function pollBep20Now() {
+    try {
+      const r = await api('/api/admin/shop/poll-bep20', { method: 'POST' });
+      showToast(`بررسی BEP20 انجام شد: ${r.matched || 0} تراکنش تایید شد.`);
+      loadShopAdminOverview();
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function viewOrderReceipt(id) {
+    try {
+      const res = await fetch(`/api/admin/shop/orders/${id}/receipt`, {
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      if (!res.ok) throw new Error('رسید یافت نشد');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const img = document.getElementById('shReceiptImg');
+      const modal = document.getElementById('shReceiptModal');
+      if (img && modal) {
+        img.src = url;
+        modal.classList.remove('hidden');
+      } else {
+        window.open(url, '_blank');
+      }
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
 </script>
 </body>
 </html>

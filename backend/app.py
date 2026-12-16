@@ -311,6 +311,82 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_isp_active_lookup
             ON isp_active_links(isp_id, updated_at);
+
+        CREATE TABLE IF NOT EXISTS shop_settings (
+            k TEXT PRIMARY KEY,
+            v TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS shop_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name_fa TEXT NOT NULL,
+            name_en TEXT NOT NULL DEFAULT '',
+            badge_text TEXT NOT NULL DEFAULT '',
+            description_fa TEXT NOT NULL DEFAULT '',
+            data_gb REAL NOT NULL DEFAULT 50.0,
+            duration_days INTEGER NOT NULL DEFAULT 30,
+            max_devices INTEGER NOT NULL DEFAULT 3,
+            price_toman INTEGER NOT NULL DEFAULT 150000,
+            price_usdt REAL NOT NULL DEFAULT 0.0,
+            is_featured INTEGER NOT NULL DEFAULT 0,
+            is_enabled INTEGER NOT NULL DEFAULT 1,
+            sort_order INTEGER NOT NULL DEFAULT 10,
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS shop_coupons (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            discount_type TEXT NOT NULL DEFAULT 'percent',
+            discount_value REAL NOT NULL DEFAULT 10.0,
+            max_uses INTEGER NOT NULL DEFAULT 0,
+            used_count INTEGER NOT NULL DEFAULT 0,
+            expires_at INTEGER NOT NULL DEFAULT 0,
+            is_enabled INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS shop_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_code TEXT NOT NULL UNIQUE,
+            order_type TEXT NOT NULL DEFAULT 'renew',
+            account_id INTEGER DEFAULT NULL,
+            desired_username TEXT NOT NULL DEFAULT '',
+            desired_password_hash TEXT NOT NULL DEFAULT '',
+            plan_id INTEGER NOT NULL DEFAULT 0,
+            plan_name_fa TEXT NOT NULL DEFAULT '',
+            data_gb REAL NOT NULL DEFAULT 0.0,
+            duration_days INTEGER NOT NULL DEFAULT 30,
+            max_devices INTEGER NOT NULL DEFAULT 3,
+            payment_method TEXT NOT NULL DEFAULT 'card',
+            coupon_code TEXT NOT NULL DEFAULT '',
+            original_toman INTEGER NOT NULL DEFAULT 0,
+            discount_toman INTEGER NOT NULL DEFAULT 0,
+            exact_toman INTEGER NOT NULL DEFAULT 0,
+            exact_usdt REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            verified_by TEXT NOT NULL DEFAULT '',
+            tx_ref TEXT NOT NULL DEFAULT '',
+            receipt_note TEXT NOT NULL DEFAULT '',
+            receipt_file TEXT NOT NULL DEFAULT '',
+            created_pg_username TEXT NOT NULL DEFAULT '',
+            created_account_id INTEGER DEFAULT NULL,
+            expires_at INTEGER NOT NULL DEFAULT 0,
+            paid_at INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_shop_orders_status ON shop_orders(status, payment_method, expires_at);
+
+        CREATE TABLE IF NOT EXISTS shop_sms_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sender TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL DEFAULT '',
+            parsed_toman INTEGER NOT NULL DEFAULT 0,
+            is_deposit INTEGER NOT NULL DEFAULT 0,
+            matched_order_code TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'unmatched',
+            received_at INTEGER NOT NULL DEFAULT 0
+        );
         """)
 
         # Backfill deterministic legacy device codes & timestamps for any pre-v3.4.3 active sessions
@@ -434,9 +510,9 @@ class PasarGuardClient:
     def _client(self) -> httpx.AsyncClient:
         if self._shared_client is None or self._shared_client.is_closed:
             self._shared_client = httpx.AsyncClient(
-                transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0", retries=1),
-                limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=45.0),
-                timeout=httpx.Timeout(6.5, connect=3.8),
+                transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0", retries=2),
+                limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=15.0),
+                timeout=httpx.Timeout(18.0, connect=8.0),
                 follow_redirects=True,
             )
         return self._shared_client
@@ -513,7 +589,8 @@ class PasarGuardClient:
 
     async def deduct_user_data_limit(self, pg_username: str, delta_bytes: int) -> int:
         """
-        Safely deducts SSH consumed traffic directly from a PasarGuard user's remaining data_limit.
+        Safely deducts SSH / Aether / global consumed traffic directly from a PasarGuard user's remaining data_limit.
+        When remaining quota reaches 0, marks the user 'limited' in PasarGuard immediately.
         Returns actual bytes deducted from PasarGuard (0 if unlimited plan or API unavailable).
         """
         if not pg_username or delta_bytes <= 0:
@@ -526,10 +603,18 @@ class PasarGuardClient:
             cur_used = safe_int(u.get("used_traffic"))
             if cur_limit <= 0:
                 return 0  # Unlimited plan in PasarGuard
-            min_floor = max(1024, cur_used + 1024)
-            new_limit = max(min_floor, cur_limit - delta_bytes)
+
+            exhausted = (cur_limit - delta_bytes) <= cur_used
+            if exhausted:
+                new_limit = max(1, cur_used)
+                payload: dict = {"data_limit": int(new_limit), "status": "limited"}
+            else:
+                min_floor = max(1024, cur_used + 1024)
+                new_limit = max(min_floor, cur_limit - delta_bytes)
+                payload = {"data_limit": int(new_limit)}
+
             actual_deducted = max(0, cur_limit - new_limit)
-            if actual_deducted <= 0:
+            if actual_deducted <= 0 and not exhausted:
                 return 0
 
             tok = await self.get_token()
@@ -537,7 +622,7 @@ class PasarGuardClient:
             r = await self._client().put(
                 f"{PG_BASE_URL}/api/user/{encoded}",
                 headers={"Authorization": f"Bearer {tok}"},
-                json={"data_limit": int(new_limit)},
+                json=payload,
             )
             if r.status_code == 401:
                 self._token = ""
@@ -545,13 +630,135 @@ class PasarGuardClient:
                 r = await self._client().put(
                     f"{PG_BASE_URL}/api/user/{encoded}",
                     headers={"Authorization": f"Bearer {tok}"},
-                    json={"data_limit": int(new_limit)},
+                    json=payload,
                 )
             if r.status_code in (200, 201, 204):
                 return actual_deducted
             return 0
         except Exception:
             return 0
+
+    async def mark_user_limited(self, pg_username: str) -> bool:
+        if not pg_username:
+            return False
+        try:
+            u = await self.get_user(pg_username)
+            if not u:
+                return False
+            cur_st = str(u.get("status") or "").strip().lower()
+            if cur_st in ("limited", "expired", "disabled"):
+                return True
+            cur_used = safe_int(u.get("used_traffic"))
+            cur_lim = safe_int(u.get("data_limit"))
+            payload: dict = {"status": "limited"}
+            if cur_lim > 0:
+                payload["data_limit"] = int(max(1, min(cur_lim, max(1, cur_used))))
+            tok = await self.get_token()
+            encoded = urllib.parse.quote(pg_username, safe="")
+            r = await self._client().put(
+                f"{PG_BASE_URL}/api/user/{encoded}",
+                headers={"Authorization": f"Bearer {tok}"},
+                json=payload,
+            )
+            return r.status_code in (200, 201, 204)
+        except Exception:
+            return False
+
+    async def create_shop_user(
+        self,
+        pg_username: str,
+        data_gb: float,
+        duration_days: int,
+        group_ids: list[int],
+        note: str = "Seyyed In-App Shop",
+    ) -> dict:
+        tok = await self.get_token()
+        now_ts = int(time.time())
+        expire_iso = (
+            datetime.fromtimestamp(now_ts + max(1, int(duration_days)) * 86400, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if duration_days > 0 else None
+        )
+        data_limit = int(round(max(0.0, float(data_gb)) * (1024 ** 3))) if data_gb > 0 else 0
+        payload: dict = {
+            "username": pg_username,
+            "status": "active",
+            "data_limit": data_limit,
+            "data_limit_reset_strategy": "no_reset",
+            "group_ids": group_ids or [1, 4],
+            "proxy_settings": {"vless": {}},
+            "note": note[:200],
+        }
+        if expire_iso:
+            payload["expire"] = expire_iso
+        r = await self._client().post(
+            f"{PG_BASE_URL}/api/user",
+            headers={"Authorization": f"Bearer {tok}"},
+            json=payload,
+        )
+        if r.status_code == 401:
+            self._token = ""
+            tok = await self.get_token()
+            r = await self._client().post(
+                f"{PG_BASE_URL}/api/user",
+                headers={"Authorization": f"Bearer {tok}"},
+                json=payload,
+            )
+        if r.status_code not in (200, 201):
+            raise HTTPException(status_code=502, detail=f"PasarGuard create_user failed ({r.status_code}): {r.text[:220]}")
+        return r.json()
+
+    async def extend_shop_user(
+        self,
+        pg_username: str,
+        data_gb: float,
+        duration_days: int,
+    ) -> dict:
+        u = await self.get_user(pg_username)
+        if not u:
+            raise HTTPException(status_code=404, detail=f"PasarGuard user '{pg_username}' not found")
+        now_ts = int(time.time())
+        cur_exp = parse_pg_expire_unix(u.get("expire"))
+        base_exp = max(now_ts, cur_exp) if cur_exp > 0 else now_ts
+        new_exp_iso = (
+            datetime.fromtimestamp(base_exp + max(1, int(duration_days)) * 86400, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if duration_days > 0 else u.get("expire")
+        )
+        cur_limit = safe_int(u.get("data_limit"))
+        cur_used = safe_int(u.get("used_traffic"))
+        if data_gb <= 0:
+            new_limit = 0
+        else:
+            add_bytes = int(round(float(data_gb) * (1024 ** 3)))
+            if cur_limit <= 0:
+                new_limit = add_bytes + cur_used
+            else:
+                new_limit = max(cur_limit, cur_used) + add_bytes
+
+        payload: dict = {
+            "status": "active",
+            "data_limit": int(new_limit),
+        }
+        if new_exp_iso:
+            payload["expire"] = new_exp_iso
+
+        tok = await self.get_token()
+        encoded = urllib.parse.quote(pg_username, safe="")
+        r = await self._client().put(
+            f"{PG_BASE_URL}/api/user/{encoded}",
+            headers={"Authorization": f"Bearer {tok}"},
+            json=payload,
+        )
+        if r.status_code == 401:
+            self._token = ""
+            tok = await self.get_token()
+            r = await self._client().put(
+                f"{PG_BASE_URL}/api/user/{encoded}",
+                headers={"Authorization": f"Bearer {tok}"},
+                json=payload,
+            )
+        if r.status_code not in (200, 201):
+            raise HTTPException(status_code=502, detail=f"PasarGuard extend_user failed ({r.status_code}): {r.text[:220]}")
+        return r.json()
 
     async def resolve_sub_url(self, raw_sub_url: str) -> tuple[str, str, list[str]]:
         """
@@ -622,7 +829,7 @@ def decode_sub_links(body: str) -> list[str]:
             text = base64.b64decode(s).decode("utf-8", "ignore")
         except Exception:
             return []
-    schemes = ("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://", "sudoku://", "ssh://")
+    schemes = ("vless://", "vmess://", "trojan://", "ss://", "hy2://", "hysteria2://", "tuic://", "sudoku://", "ssh://", "aether://")
     return [line.strip() for line in text.splitlines() if line.strip().lower().startswith(schemes)]
 
 pg = PasarGuardClient()
@@ -1159,13 +1366,29 @@ def rewrite_share_link_remark(uri: str, new_remark: str) -> str:
     base_part = rest.split("#", 1)[0]
     return f"{scheme}://{base_part}#{urllib.parse.quote(new_remark, safe='')}"
 
+_global_servers_rev_floor: int = 0
+
+def bump_global_servers_rev() -> int:
+    global _global_servers_rev_floor
+    _global_servers_rev_floor = max(_global_servers_rev_floor + 1, int(time.time()))
+    return _global_servers_rev_floor
+
 def get_servers_rev(db: Optional[sqlite3.Connection] = None) -> int:
+    def _calc(c: sqlite3.Connection) -> int:
+        r = c.execute("SELECT COALESCE(MAX(updated_at), 0) AS rev FROM server_catalog").fetchone()
+        rev = int(r["rev"] or 0)
+        try:
+            g_rev = int(c.execute("SELECT COALESCE(MAX(created_at), 0) FROM global_extra_links").fetchone()[0] or 0)
+            s_rev = int(c.execute("SELECT COALESCE(MAX(created_at), 0) FROM ssh_servers").fetchone()[0] or 0)
+            rev = max(rev, g_rev, s_rev)
+        except Exception:
+            pass
+        return max(rev, _global_servers_rev_floor)
+
     if db is not None:
-        r = db.execute("SELECT COALESCE(MAX(updated_at), 0) AS rev FROM server_catalog").fetchone()
-        return int(r["rev"] or 0)
+        return _calc(db)
     with get_db() as conn:
-        r = conn.execute("SELECT COALESCE(MAX(updated_at), 0) AS rev FROM server_catalog").fetchone()
-        return int(r["rev"] or 0)
+        return _calc(conn)
 
 def match_or_register_catalog_row(db: sqlite3.Connection, info: dict) -> sqlite3.Row:
     proto = info["protocol"].lower()
@@ -1335,12 +1558,14 @@ def compute_owner_quota_breakdown(db: sqlite3.Connection, owner_row: sqlite3.Row
     sub_count = int(agg["sc"] or 0)
     deleted_sub_used = max(0, int(owner_row["deleted_sub_used_bytes"] or 0))
     ext_used = max(0, int(owner_row["ext_used_bytes"] or 0)) if "ext_used_bytes" in owner_row.keys() else 0
-    combined_used = pg_used_bytes + ext_used
+    deducted_pg = max(0, int(owner_row["ssh_pg_deducted_bytes"] or 0)) if "ssh_pg_deducted_bytes" in owner_row.keys() else 0
+    effective_pg_total = (pg_total_bytes + deducted_pg) if pg_total_bytes > 0 else 0
+    combined_used = pg_used_bytes + ext_used + deducted_pg
 
     owner_personal_used = max(0, combined_used - sum_sub_used - deleted_sub_used)
-    if pg_total_bytes > 0:
-        owner_effective_total = max(0, pg_total_bytes - sum_sub_quota - deleted_sub_used)
-        max_allocatable_new = max(0, pg_total_bytes - sum_sub_quota - deleted_sub_used - owner_personal_used)
+    if effective_pg_total > 0:
+        owner_effective_total = max(0, effective_pg_total - sum_sub_quota - deleted_sub_used)
+        max_allocatable_new = max(0, effective_pg_total - sum_sub_quota - deleted_sub_used - owner_personal_used)
     else:
         owner_effective_total = 0
         max_allocatable_new = 0
@@ -1355,7 +1580,7 @@ def compute_owner_quota_breakdown(db: sqlite3.Connection, owner_row: sqlite3.Row
         "owner_effective_total": owner_effective_total,
         "max_allocatable_new": max_allocatable_new,
         "raw_plan_used": combined_used,
-        "raw_plan_total": pg_total_bytes,
+        "raw_plan_total": effective_pg_total,
     }
 
 async def build_sync_response(account: sqlite3.Row, session_token: str, device_id: str, force_fresh: bool = False) -> dict:
@@ -1460,8 +1685,10 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
         ext_used_chk = max(0, int(account["ext_used_bytes"] or 0)) if "ext_used_bytes" in account.keys() else 0
         pg_lim_chk = safe_int(pg_user.get("data_limit"))
         pg_used_chk = safe_int(pg_user.get("used_traffic"))
+        pg_exp_chk = parse_pg_expire_unix(pg_user.get("expire"))
         quota_exhausted = (pg_lim_chk > 0 and (pg_used_chk + ext_used_chk) >= pg_lim_chk)
-        if pg_st_low in ("active", "on_hold", "") and not quota_exhausted:
+        time_expired = (pg_exp_chk > 0 and pg_exp_chk <= now)
+        if pg_st_low in ("active", "on_hold", "") and not quota_exhausted and not time_expired:
             g_rows = db.execute(
                 "SELECT * FROM global_extra_links WHERE is_enabled = 1 ORDER BY sort_order ASC, id ASC"
             ).fetchall()
@@ -1894,16 +2121,16 @@ def _record_device_traffic_delta(
     x_traffic_sec: Optional[str],
     x_traffic_batch: Optional[str],
     x_active_server_key: Optional[str] = None,
-):
+) -> int:
     down_d = max(0, min(safe_int(x_traffic_down), 50_000_000_000))
     up_d = max(0, min(safe_int(x_traffic_up), 50_000_000_000))
     sec_d = max(0, min(safe_int(x_traffic_sec), 86400))
     if down_d <= 0 and up_d <= 0 and sec_d <= 0:
-        return
+        return 0
 
     batch_id = (x_traffic_batch or "").strip()[:64]
     if batch_id and batch_id == (dev["last_batch_id"] or ""):
-        return
+        return 0
     if batch_id:
         db.execute("UPDATE devices SET last_batch_id = ? WHERE id = ?", (batch_id, dev["id"]))
 
@@ -1939,35 +2166,93 @@ def _record_device_traffic_delta(
         (acc["id"], day_key, plat, down_d, up_d, sec_d)
     )
 
-    if acc["parent_account_id"] and (down_d + up_d) > 0:
-        db.execute(
-            "UPDATE accounts SET sub_used_bytes = sub_used_bytes + ? WHERE id = ?",
-            (down_d + up_d, acc["id"])
-        )
-    elif not acc["parent_account_id"] and (down_d + up_d) > 0:
-        sk = (x_active_server_key or "").strip()
-        if sk.startswith("global_"):
+    raw_delta = down_d + up_d
+    if raw_delta <= 0:
+        return 0
+
+    sk = (x_active_server_key or "").strip()
+    mult = 1.0
+    is_global = sk.startswith("global_")
+    is_static_ssh = False
+    deduct_ssh_pg = False
+    ssh_sid = 0
+
+    if is_global:
+        try:
+            gid = int(sk[7:])
+            grow = db.execute("SELECT traffic_multiplier FROM global_extra_links WHERE id = ?", (gid,)).fetchone()
+            if grow and "traffic_multiplier" in grow.keys() and grow["traffic_multiplier"] is not None:
+                mult = max(0.0, min(20.0, float(grow["traffic_multiplier"])))
+        except Exception:
+            mult = 1.0
+    elif sk.startswith("ssh_"):
+        try:
+            ssh_sid = int(sk[4:])
+            srow = db.execute("SELECT auth_mode, deduct_pasarguard, traffic_multiplier FROM ssh_servers WHERE id = ?", (ssh_sid,)).fetchone()
+            if srow:
+                if "traffic_multiplier" in srow.keys() and srow["traffic_multiplier"] is not None:
+                    mult = max(0.0, min(20.0, float(srow["traffic_multiplier"])))
+                if (srow["auth_mode"] or "gateway") == "static":
+                    is_static_ssh = True
+                    deduct_ssh_pg = bool(int(srow["deduct_pasarguard"] or 0))
+        except Exception:
+            pass
+    elif sk:
+        try:
+            crow = db.execute("SELECT traffic_multiplier FROM server_catalog WHERE server_key = ?", (sk,)).fetchone()
+            if crow and "traffic_multiplier" in crow.keys() and crow["traffic_multiplier"] is not None:
+                mult = max(0.0, min(20.0, float(crow["traffic_multiplier"])))
+        except Exception:
+            pass
+
+    billed_b = max(0, int(round(raw_delta * mult)))
+    root_to_sync = 0
+
+    if acc["parent_account_id"]:
+        sub_charge = billed_b if (is_global or is_static_ssh or sk) else raw_delta
+        if sub_charge > 0:
             db.execute(
-                "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ? WHERE id = ?",
-                (down_d + up_d, acc["id"])
+                "UPDATE accounts SET sub_used_bytes = COALESCE(sub_used_bytes, 0) + ? WHERE id = ?",
+                (sub_charge, acc["id"])
             )
-        elif sk.startswith("ssh_"):
-            # Static-mode SSH servers are accounted via client heartbeat; gateway-mode SSH servers are accounted server-side
-            try:
-                sid = int(sk[4:])
-                srow = db.execute("SELECT auth_mode, deduct_pasarguard FROM ssh_servers WHERE id = ?", (sid,)).fetchone()
-                if srow and (srow["auth_mode"] or "gateway") == "static":
-                    delta_b = down_d + up_d
-                    db.execute(
-                        "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ?, ssh_pg_pending_bytes = COALESCE(ssh_pg_pending_bytes, 0) + ? WHERE id = ?",
-                        (delta_b, delta_b if int(srow["deduct_pasarguard"] or 0) else 0, acc["id"])
-                    )
-                    db.execute(
-                        "UPDATE ssh_servers SET total_down_bytes = total_down_bytes + ?, total_up_bytes = total_up_bytes + ? WHERE id = ?",
-                        (down_d, up_d, sid)
-                    )
-            except Exception:
-                pass
+        root_id = int(acc["parent_account_id"])
+        if is_global and billed_b > 0:
+            db.execute(
+                "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ?, ssh_pg_pending_bytes = COALESCE(ssh_pg_pending_bytes, 0) + ? WHERE id = ?",
+                (billed_b, billed_b, root_id)
+            )
+            root_to_sync = root_id
+        elif is_static_ssh and billed_b > 0:
+            db.execute(
+                "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ?, ssh_pg_pending_bytes = COALESCE(ssh_pg_pending_bytes, 0) + ? WHERE id = ?",
+                (billed_b, billed_b if deduct_ssh_pg else 0, root_id)
+            )
+            db.execute(
+                "UPDATE ssh_servers SET total_down_bytes = total_down_bytes + ?, total_up_bytes = total_up_bytes + ? WHERE id = ?",
+                (down_d, up_d, ssh_sid)
+            )
+            if deduct_ssh_pg:
+                root_to_sync = root_id
+    else:
+        if is_global and billed_b > 0:
+            db.execute(
+                "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ?, ssh_pg_pending_bytes = COALESCE(ssh_pg_pending_bytes, 0) + ? WHERE id = ?",
+                (billed_b, billed_b, acc["id"])
+            )
+            root_to_sync = int(acc["id"])
+        elif is_static_ssh and billed_b > 0:
+            db.execute(
+                "UPDATE accounts SET ext_used_bytes = COALESCE(ext_used_bytes, 0) + ?, ssh_pg_pending_bytes = COALESCE(ssh_pg_pending_bytes, 0) + ? WHERE id = ?",
+                (billed_b, billed_b if deduct_ssh_pg else 0, acc["id"])
+            )
+            db.execute(
+                "UPDATE ssh_servers SET total_down_bytes = total_down_bytes + ?, total_up_bytes = total_up_bytes + ? WHERE id = ?",
+                (down_d, up_d, ssh_sid)
+            )
+            if deduct_ssh_pg:
+                root_to_sync = int(acc["id"])
+
+    return root_to_sync
 
 @app.post("/api/v1/auth/logout")
 async def auth_logout(
@@ -1987,17 +2272,21 @@ async def auth_logout(
     if not authorization or not authorization.startswith("Bearer "):
         return {"ok": True}
     tok = authorization[7:].strip()
+    root_to_sync = 0
     with get_db() as db:
         dev = db.execute("SELECT * FROM devices WHERE session_token = ?", (tok,)).fetchone()
         if dev:
             acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
             if acc:
-                _record_device_traffic_delta(
+                root_to_sync = _record_device_traffic_delta(
                     db, dev, acc, x_device_code, x_device_model, x_os_version,
-                    x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch
+                    x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch,
+                    x_active_server_key
                 )
             db.execute("DELETE FROM devices WHERE id = ?", (dev["id"],))
             db.commit()
+    if root_to_sync > 0:
+        asyncio.create_task(sync_pending_ssh_to_pasarguard(root_to_sync, min_chunk_bytes=1))
     return {"ok": True}
 
 class ClientUpdateCredentialsRequest(BaseModel):
@@ -2122,7 +2411,7 @@ async def client_sync(
     return await build_sync_response(acc, tok, effective_dev_id, force_fresh=force_fresh)
 
 # Cache PasarGuard user status for 30s per pg_username so 5s heartbeats don't flood PasarGuard API
-_pg_status_cache: dict[str, tuple[float, str]] = {}
+_pg_status_cache: dict[str, tuple[float, str, int, int, int]] = {}
 
 @app.get("/api/v1/client/heartbeat")
 async def client_heartbeat(
@@ -2183,7 +2472,7 @@ async def client_heartbeat(
         _refresh_device_telemetry_row(
             db, dev, dev_id, x_device_code, x_device_model, x_os_version, x_app_version, x_app_build, cip
         )
-        _record_device_traffic_delta(
+        root_to_sync = _record_device_traffic_delta(
             db, dev, acc, x_device_code, x_device_model, x_os_version,
             x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch,
             x_active_server_key
@@ -2191,6 +2480,15 @@ async def client_heartbeat(
         _touch_active_radar_link_from_headers(
             db, x_isp_id, x_active_server_key, x_active_route, x_radar_hash
         )
+        root_acc_id = int(acc["parent_account_id"] or acc["id"])
+        root_state = db.execute(
+            "SELECT id, ext_used_bytes, ssh_pg_pending_bytes, cached_pg_json FROM accounts WHERE id = ?",
+            (root_acc_id,)
+        ).fetchone()
+        root_ext_used = max(0, int(root_state["ext_used_bytes"] or 0)) if root_state else 0
+        root_pending_pg = max(0, int(root_state["ssh_pg_pending_bytes"] or 0)) if root_state else 0
+        fallback_cached_pg = (root_state["cached_pg_json"] or "{}") if root_state else "{}"
+
         if acc["parent_account_id"]:
             fresh_sub = db.execute("SELECT sub_quota_bytes, sub_used_bytes FROM accounts WHERE id = ?", (acc["id"],)).fetchone()
             sq = int(fresh_sub["sub_quota_bytes"] or 0) if fresh_sub else 0
@@ -2198,6 +2496,8 @@ async def client_heartbeat(
             if sq > 0 and su >= sq:
                 db.execute("DELETE FROM devices WHERE id = ?", (dev["id"],))
                 db.commit()
+                if root_to_sync > 0:
+                    asyncio.create_task(sync_pending_ssh_to_pasarguard(root_to_sync, min_chunk_bytes=1))
                 return JSONResponse(status_code=403, content={
                     "ok": False, "kick": True, "svpn_kick": True,
                     "reason_fa": "حجم اختصاصی حساب شما به پایان رسید و اتصال قطع گردید.",
@@ -2205,27 +2505,78 @@ async def client_heartbeat(
                 })
         db.commit()
 
-    # Check PasarGuard status every 35s
+    if root_to_sync > 0 and root_pending_pg >= 1 * 1024 * 1024:
+        asyncio.create_task(sync_pending_ssh_to_pasarguard(root_to_sync, min_chunk_bytes=1 * 1024 * 1024))
+
+    # Check PasarGuard status, expiry timestamp, and data_limit every 10s (or immediately when quota/expiry threshold reached)
     pg_u = root_pg_u
     now = time.time()
+    now_int = int(now)
     cached = _pg_status_cache.get(pg_u)
     pg_status = "active"
-    if cached and now - cached[0] < 35:
-        pg_status = cached[1]
+    pg_used = 0
+    pg_lim = 0
+    pg_exp_unix = 0
+    try:
+        fb_obj = json.loads(fallback_cached_pg)
+        pg_status = str(fb_obj.get("status") or "active").lower()
+        pg_used = safe_int(fb_obj.get("used_traffic"))
+        pg_lim = safe_int(fb_obj.get("data_limit"))
+        pg_exp_unix = parse_pg_expire_unix(fb_obj.get("expire"))
+    except Exception:
+        pass
+
+    near_exhaustion = (
+        (pg_lim > 0 and (pg_used + root_ext_used) >= pg_lim) or
+        (pg_exp_unix > 0 and pg_exp_unix <= now_int)
+    )
+    if cached and (now - cached[0] < 10.0) and not (root_to_sync > 0 and near_exhaustion):
+        _, pg_status, pg_used, pg_lim, pg_exp_unix = cached
     else:
         try:
             u_info = await pg.get_user(pg_u)
             if u_info:
                 pg_status = str(u_info.get("status") or "active").lower()
-                _pg_status_cache[pg_u] = (now, pg_status)
+                pg_used = safe_int(u_info.get("used_traffic"))
+                pg_lim = safe_int(u_info.get("data_limit"))
+                pg_exp_unix = parse_pg_expire_unix(u_info.get("expire"))
+                _pg_status_cache[pg_u] = (now, pg_status, pg_used, pg_lim, pg_exp_unix)
+                with get_db() as db2:
+                    db2.execute(
+                        "UPDATE accounts SET cached_pg_json = ? WHERE id = ?",
+                        (json.dumps(u_info, ensure_ascii=False), root_acc_id)
+                    )
+                    db2.commit()
+                    fresh_rt = db2.execute("SELECT ext_used_bytes FROM accounts WHERE id = ?", (root_acc_id,)).fetchone()
+                    if fresh_rt is not None:
+                        root_ext_used = max(0, int(fresh_rt["ext_used_bytes"] or 0))
         except Exception:
             pass
 
     if pg_status in ("disabled", "expired", "limited"):
         return JSONResponse(status_code=403, content={
             "ok": False, "kick": True, "svpn_kick": True,
-            "reason_fa": f"اشتراک شما در پنل ({pg_status}) شده است.",
+            "reason_fa": f"اشتراک شما در پنل ({pg_status}) شده است و اتصال قطع گردید.",
             "reason_en": f"Your subscription status is {pg_status}."
+        })
+
+    if pg_exp_unix > 0 and pg_exp_unix <= now_int:
+        return JSONResponse(status_code=403, content={
+            "ok": False, "kick": True, "svpn_kick": True,
+            "reason_fa": "مهلت زمانی اشتراک شما به پایان رسید و اتصال قطع گردید.",
+            "reason_en": "Your subscription has expired."
+        })
+
+    if pg_lim > 0 and (pg_used + root_ext_used) >= pg_lim:
+        async def _exhaust_in_pg():
+            await sync_pending_ssh_to_pasarguard(root_acc_id, min_chunk_bytes=1)
+            await pg.mark_user_limited(pg_u)
+        asyncio.create_task(_exhaust_in_pg())
+        _pg_status_cache.pop(pg_u, None)
+        return JSONResponse(status_code=403, content={
+            "ok": False, "kick": True, "svpn_kick": True,
+            "reason_fa": "حجم اشتراک شما به پایان رسید و اتصال قطع گردید.",
+            "reason_en": "Your subscription data limit has been reached."
         })
 
     return {"ok": True, "kick": False, "servers_rev": get_servers_rev()}
@@ -4387,6 +4738,252 @@ class GlobalExtraLinkReq(BaseModel):
     traffic_multiplier: float = 1.0
 
 
+class AetherBuildReq(BaseModel):
+    endpoint: str = "162.159.198.1:8443"
+    protocol: str = "masque"
+    scan: str = "balanced"
+    ip: str = "both"
+    transport: str = "h3"
+    sni: str = ""
+    noize: str = "auto"
+    opener: str = "auto"
+    fingerprint: str = "chrome"
+    fragment: bool = False
+    fragment_size: str = ""
+    fragment_delay: str = ""
+    ech: bool = False
+    ech_dns: str = ""
+    ech_domain: str = ""
+    handshake_via: str = ""
+    nat64: str = ""
+    outer: str = ""
+    inner: str = ""
+    psiphon: str = "chain"
+    psiphon_mode: str = "direct"
+    psiphon_tactics: str = "auto"
+    cdn_ips: str = ""
+    cdn_sni: str = ""
+    cdn_sets: str = ""
+    region: str = "ES"
+    extra_regions: list[str] = []
+    tor: str = "off"
+    tor_bridges: str = "auto"
+    tor_relays: str = "auto"
+    dns: str = ""
+    exit_loc: str = ""
+    custom_name_fa: str = ""
+    custom_name_en: str = ""
+    country_code: str = ""
+    traffic_multiplier: float = 1.0
+    sort_order: int = 45
+    is_enabled: bool = True
+    publish: bool = True
+
+
+def _extract_aether_meta(uri: str) -> dict:
+    try:
+        raw = (uri or "").strip()
+        if not raw.lower().startswith("aether://"):
+            return {}
+        no_scheme = raw[len("aether://"):]
+        before_frag = no_scheme.split("#", 1)[0]
+        q_str = before_frag.split("?", 1)[1] if "?" in before_frag else ""
+        q = dict(urllib.parse.parse_qsl(q_str, keep_blank_values=False))
+        reg = (q.get("region") or q.get("handshake_via") or q.get("exit_loc") or "").strip().upper()
+        if "," in reg:
+            reg = reg.split(",", 1)[0].lstrip("!").strip()
+        reg = reg.lstrip("!")
+        proto = (q.get("protocol") or "masque").strip().lower()
+        psi = (q.get("psiphon") or "off").strip().lower()
+        return {"region": reg if len(reg) == 2 else "", "protocol": proto, "psiphon": psi}
+    except Exception:
+        return {}
+
+
+def build_canonical_aether_uri(req: AetherBuildReq, region_override: Optional[str] = None, remark_override: Optional[str] = None) -> str:
+    proto = (req.protocol or "masque").strip().lower()
+    if proto not in ("masque", "wg", "gool", "mim", "wg-over-masque"):
+        proto = "masque"
+    over_masque = proto in ("masque", "mim", "wg-over-masque")
+    two_hops = proto in ("gool", "mim", "wg-over-masque")
+
+    scan = (req.scan or "balanced").strip().lower()
+    if scan not in ("turbo", "balanced", "thorough", "verified", "ironclad"):
+        scan = "balanced"
+
+    ip_ver = (req.ip or "both").strip().lower()
+    if ip_ver not in ("v4", "v6", "both"):
+        ip_ver = "both"
+
+    transport = (req.transport or "h3").strip().lower()
+    if transport not in ("h3", "h2"):
+        transport = "h3"
+
+    psiphon = (req.psiphon or "off").strip().lower()
+    if psiphon not in ("off", "chain", "reverse", "only"):
+        psiphon = "off"
+
+    tor = (req.tor or "off").strip().lower()
+    if tor not in ("off", "chain", "reverse", "only"):
+        tor = "off"
+
+    masque_over_h2 = over_masque and (transport == "h2" or tor == "reverse" or psiphon == "reverse")
+
+    params: list[tuple[str, str]] = [
+        ("protocol", proto),
+        ("scan", scan),
+    ]
+    noize = (req.noize or "auto").strip().lower()
+    if noize in ("off", "light", "firewall", "balanced", "gfw", "aggressive") and not masque_over_h2:
+        params.append(("noize", noize))
+
+    params.append(("ip", ip_ver))
+    if (req.dns or "").strip():
+        params.append(("dns", req.dns.strip()))
+    if (req.exit_loc or "").strip():
+        params.append(("exit_loc", req.exit_loc.strip().upper()))
+
+    if over_masque:
+        params.append(("transport", transport))
+        sni = (req.sni or "").strip()
+        if sni and sni != "www.chess.com":
+            params.append(("sni", sni))
+        if req.fragment:
+            params.append(("fragment", "1"))
+            if (req.fragment_size or "").strip():
+                params.append(("fragment_size", req.fragment_size.strip()))
+            if (req.fragment_delay or "").strip():
+                params.append(("fragment_delay", req.fragment_delay.strip()))
+        warp_used = psiphon != "only" and tor != "only"
+        if req.ech and warp_used:
+            params.append(("ech", "1"))
+            if (req.ech_dns or "").strip():
+                params.append(("ech_dns", req.ech_dns.strip()))
+            if (req.ech_domain or "").strip():
+                params.append(("ech_domain", req.ech_domain.strip()))
+        fp = (req.fingerprint or "chrome").strip().lower()
+        if fp and fp != "chrome":
+            params.append(("fingerprint", fp))
+        opener = (req.opener or "auto").strip().lower()
+        if opener in ("stun", "quic-v2", "off") and not masque_over_h2:
+            params.append(("opener", opener))
+
+    hv = (req.handshake_via or "").strip().upper()
+    if len(hv) == 2 and hv.isalpha() and over_masque and not masque_over_h2 and psiphon != "only" and tor != "only":
+        params.append(("handshake_via", hv))
+    else:
+        hv = ""
+
+    if two_hops:
+        if (req.outer or "").strip():
+            params.append(("outer", req.outer.strip()))
+        if (req.inner or "").strip():
+            params.append(("inner", req.inner.strip()))
+    if proto == "wg-over-masque" and (req.nat64 or "").strip() and req.nat64.strip().lower() != "auto":
+        params.append(("nat64", req.nat64.strip()))
+
+    eff_region = (region_override if region_override is not None else (req.region or "")).strip().upper()
+    if eff_region == "AUTO":
+        eff_region = ""
+
+    if psiphon != "off" or hv:
+        if psiphon != "off":
+            params.append(("psiphon", psiphon))
+        p_mode = (req.psiphon_mode or "direct").strip().lower()
+        if p_mode not in ("auto", "cdn", "direct"):
+            p_mode = "direct"
+        params.append(("psiphon_mode", p_mode))
+        p_tac = (req.psiphon_tactics or "auto").strip().lower()
+        if p_tac in ("on", "off"):
+            params.append(("psiphon_tactics", p_tac))
+        if p_mode != "direct":
+            if (req.cdn_ips or "").strip():
+                params.append(("cdn_ips", req.cdn_ips.strip()))
+            if (req.cdn_sni or "").strip():
+                params.append(("cdn_sni", req.cdn_sni.strip()))
+            if (req.cdn_sets or "").strip():
+                params.append(("cdn_sets", req.cdn_sets.strip()))
+        if psiphon != "off" and len(eff_region) == 2 and eff_region.isalpha():
+            params.append(("region", eff_region))
+
+    if tor != "off":
+        params.append(("tor", tor))
+        tb = (req.tor_bridges or "auto").strip().lower()
+        if tb not in ("auto", "first", "never", "own"):
+            tb = "auto"
+        params.append(("tor_bridges", tb))
+        tr = (req.tor_relays or "auto").strip().lower()
+        if tr not in ("auto", "only", "off"):
+            tr = "auto"
+        params.append(("tor_relays", tr))
+
+    ep = "" if two_hops else (req.endpoint or "").strip()
+    query_str = "&".join(f"{k}={urllib.parse.quote(str(v), safe=':,!')}" for k, v in params)
+    remark = (remark_override or req.custom_name_fa or req.custom_name_en or "Aether").strip()
+    return f"aether://{ep}?{query_str}#{urllib.parse.quote(remark, safe='')}"
+
+
+@app.post("/api/admin/aether/build")
+def admin_build_and_publish_aether(req: AetherBuildReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    regions_list: list[str] = []
+    if req.extra_regions:
+        for r in req.extra_regions:
+            rc = (r or "").strip().upper()
+            if (len(rc) == 2 and rc.isalpha()) or rc == "AUTO":
+                if rc not in regions_list:
+                    regions_list.append(rc)
+    base_reg = (req.region or "").strip().upper()
+    if not regions_list:
+        regions_list = [base_reg]
+
+    mult = max(0.0, min(20.0, round(float(req.traffic_multiplier if req.traffic_multiplier is not None else 1.0), 2)))
+    now = int(time.time())
+    built_items = []
+
+    with get_db() as db:
+        for idx, reg in enumerate(regions_list):
+            clean_reg = "" if reg == "AUTO" else reg
+            cc = (req.country_code or "").strip().upper()[:4]
+            if (not cc or len(regions_list) > 1) and clean_reg in _COUNTRY_BY_CODE:
+                cc = clean_reg
+            if not cc or cc not in _COUNTRY_BY_CODE:
+                cc = clean_reg if clean_reg in _COUNTRY_BY_CODE else "GL"
+
+            c_info = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])
+            if len(regions_list) > 1 or not req.custom_name_fa.strip():
+                suffix_fa = "Aether سایفون" if req.psiphon != "off" else "Aether MASQUE"
+                name_fa = f"{c_info['fa']} • {suffix_fa}" if cc != "GL" else suffix_fa
+            else:
+                name_fa = req.custom_name_fa.strip()[:80]
+
+            if len(regions_list) > 1 or not req.custom_name_en.strip():
+                suffix_en = "Aether Psiphon" if req.psiphon != "off" else "Aether MASQUE"
+                name_en = f"{c_info['en']} • {suffix_en}" if cc != "GL" else suffix_en
+            else:
+                name_en = req.custom_name_en.strip()[:80]
+
+            uri = build_canonical_aether_uri(req, region_override=clean_reg, remark_override=name_fa)
+            built_items.append({"uri": uri, "name_fa": name_fa, "name_en": name_en, "country_code": cc})
+
+            if req.publish:
+                db.execute(
+                    """INSERT INTO global_extra_links (raw_uri, custom_name_fa, custom_name_en, country_code, is_enabled, sort_order, traffic_multiplier, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (uri, name_fa, name_en, cc, 1 if req.is_enabled else 0, int(req.sort_order) + idx, mult, now + idx)
+                )
+        if req.publish:
+            db.commit()
+            bump_global_servers_rev()
+        rows = db.execute("SELECT * FROM global_extra_links ORDER BY sort_order ASC, id DESC").fetchall()
+    return {
+        "ok": True,
+        "uri": built_items[0]["uri"] if built_items else "",
+        "built": built_items,
+        "links": [dict(r) for r in rows],
+    }
+
+
 @app.get("/api/admin/global-links")
 def admin_list_global_links(authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
@@ -4400,17 +4997,31 @@ def admin_add_global_link(req: GlobalExtraLinkReq, authorization: Optional[str] 
     verify_admin_header(authorization)
     uri = (req.raw_uri or "").strip()
     if not uri or "://" not in uri:
-        raise HTTPException(status_code=400, detail="لینک معتبر نیست (مثلاً sudoku:// یا vless://)")
-    cc = (req.country_code or "GL").strip().upper()[:4] or "GL"
-    mult = max(0.1, min(20.0, round(float(req.traffic_multiplier or 1.0), 2)))
+        raise HTTPException(status_code=400, detail="لینک معتبر نیست (مثلاً aether://، sudoku:// یا vless://)")
+    cc = (req.country_code or "").strip().upper()[:4]
+    fa_name = req.custom_name_fa.strip()[:80]
+    en_name = req.custom_name_en.strip()[:80]
+    if uri.lower().startswith("aether://"):
+        am = _extract_aether_meta(uri)
+        a_reg = am.get("region") or ""
+        if a_reg in _COUNTRY_BY_CODE and (not cc or cc in ("GL", "US")):
+            cc = a_reg
+        c_info = _COUNTRY_BY_CODE.get(cc or "GL", _COUNTRY_BY_CODE["GL"])
+        if not fa_name:
+            fa_name = f"{c_info['fa']} • Aether" if (cc and cc != "GL") else "سرور Aether MASQUE"
+        if not en_name:
+            en_name = f"{c_info['en']} • Aether" if (cc and cc != "GL") else "Aether MASQUE"
+    cc = cc or "GL"
+    mult = max(0.0, min(20.0, round(float(req.traffic_multiplier if req.traffic_multiplier is not None else 1.0), 2)))
     now = int(time.time())
     with get_db() as db:
         db.execute(
             """INSERT INTO global_extra_links (raw_uri, custom_name_fa, custom_name_en, country_code, is_enabled, sort_order, traffic_multiplier, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (uri, req.custom_name_fa.strip()[:80], req.custom_name_en.strip()[:80], cc, 1 if req.is_enabled else 0, int(req.sort_order), mult, now)
+            (uri, fa_name, en_name, cc, 1 if req.is_enabled else 0, int(req.sort_order), mult, now)
         )
         db.commit()
+        bump_global_servers_rev()
         rows = db.execute("SELECT * FROM global_extra_links ORDER BY sort_order ASC, id DESC").fetchall()
     return {"ok": True, "links": [dict(r) for r in rows]}
 
@@ -4427,13 +5038,18 @@ def admin_toggle_global_link(link_id: int, req: dict, authorization: Optional[st
         fa = str(req.get("custom_name_fa", row["custom_name_fa"])).strip()[:80]
         en = str(req.get("custom_name_en", row["custom_name_en"])).strip()[:80]
         cc = (str(req.get("country_code", row["country_code"])).strip().upper()[:4] or "GL")
-        cur_mult = float(row["traffic_multiplier"] or 1.0) if "traffic_multiplier" in row.keys() else 1.0
-        mult = max(0.1, min(20.0, round(float(req.get("traffic_multiplier", cur_mult) or 1.0), 2)))
+        raw_uri = str(req.get("raw_uri", row["raw_uri"]) or row["raw_uri"]).strip()
+        if fa and "://" in raw_uri:
+            raw_uri = rewrite_share_link_remark(raw_uri, fa)
+        cur_mult = float(row["traffic_multiplier"] if row["traffic_multiplier"] is not None else 1.0) if "traffic_multiplier" in row.keys() else 1.0
+        raw_m = req.get("traffic_multiplier", cur_mult)
+        mult = max(0.0, min(20.0, round(float(cur_mult if raw_m is None else raw_m), 2)))
         db.execute(
-            "UPDATE global_extra_links SET is_enabled = ?, custom_name_fa = ?, custom_name_en = ?, country_code = ?, traffic_multiplier = ?, created_at = ? WHERE id = ?",
-            (is_en, fa, en, cc, mult, now, link_id)
+            "UPDATE global_extra_links SET raw_uri = ?, is_enabled = ?, custom_name_fa = ?, custom_name_en = ?, country_code = ?, traffic_multiplier = ?, created_at = ? WHERE id = ?",
+            (raw_uri, is_en, fa, en, cc, mult, now, link_id)
         )
         db.commit()
+        bump_global_servers_rev()
     return {"ok": True}
 
 
@@ -4443,6 +5059,7 @@ def admin_delete_global_link(link_id: int, authorization: Optional[str] = Header
     with get_db() as db:
         db.execute("DELETE FROM global_extra_links WHERE id = ?", (link_id,))
         db.commit()
+        bump_global_servers_rev()
     return {"ok": True}
 
 
@@ -5213,6 +5830,1209 @@ def admin_clear_push_notifications(authorization: Optional[str] = Header(default
         db.execute("DELETE FROM push_notifications")
         db.commit()
     return {"ok": True}
+
+
+# ==================== IN-APP SUBSCRIPTION SHOP (CARD-TO-CARD AUTO SMS + USDT BEP20) ====================
+
+BSC_USDT_CONTRACT = "0x55d398326f99059ff775485246999027b3197955"
+ERC20_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+BSC_RPC_ENDPOINTS = [
+    "https://bsc-dataseed.binance.org",
+    "https://bsc-dataseed1.defibit.io",
+    "https://bsc.publicnode.com",
+]
+
+_shop_fulfill_lock = asyncio.Lock()
+
+
+def _normalize_digits_and_fa(text: str) -> str:
+    if not text:
+        return ""
+    trans = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩يك", "01234567890123456789یک")
+    return text.translate(trans)
+
+
+def _get_shop_cfg(db: sqlite3.Connection) -> dict:
+    rows = {r["k"]: r["v"] for r in db.execute("SELECT k, v FROM shop_settings").fetchall()}
+    sms_sec = rows.get("sms_bridge_secret", "").strip()
+    if not sms_sec:
+        sms_sec = secrets.token_hex(16)
+        db.execute("INSERT OR REPLACE INTO shop_settings (k, v) VALUES ('sms_bridge_secret', ?)", (sms_sec,))
+        db.commit()
+    return {
+        "shop_enabled": rows.get("shop_enabled", "1") != "0",
+        "card_number": rows.get("card_number", "").strip(),
+        "card_holder": rows.get("card_holder", "").strip(),
+        "bank_name": rows.get("bank_name", "").strip(),
+        "bep20_wallet": rows.get("bep20_wallet", "").strip(),
+        "usdt_rate_toman": max(10000, int(float(rows.get("usdt_rate_toman", "85000") or "85000"))),
+        "sms_bridge_secret": sms_sec,
+        "sms_allowed_senders": rows.get("sms_allowed_senders", "Bank Mellat,MELLAT,ملت,SADERAT,BLU,SEPAH,TEJARAT,PASARGAD,SAMAN,RESALAT,AYANDEH,983000,982000").strip(),
+        "pg_default_group_ids": rows.get("pg_default_group_ids", "1,4").strip(),
+        "order_expire_minutes": max(10, min(120, int(rows.get("order_expire_minutes", "30") or "30"))),
+        "default_max_devices": max(1, min(20, int(rows.get("default_max_devices", "3") or "3"))),
+    }
+
+
+def _set_shop_cfg_kv(db: sqlite3.Connection, key: str, val: str):
+    db.execute("INSERT INTO shop_settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (key, val))
+
+
+def _ensure_default_shop_plans(db: sqlite3.Connection):
+    cnt = db.execute("SELECT COUNT(*) AS c FROM shop_plans").fetchone()["c"]
+    if cnt == 0:
+        now_ts = int(time.time())
+        defaults = [
+            ("یک‌ماهه ۵۰ گیگ", "1 Month • 50 GB", "اقتصادی", "مناسب استفاده روزمره، وب‌گردی و شبکه‌های اجتماعی", 50.0, 30, 3, 145000, 1.8, 0, 1, 10, now_ts),
+            ("یک‌ماهه ۱۰۰ گیگ", "1 Month • 100 GB", "پرفروش‌ترین 🔥", "سرعت نامحدود، مناسب استریم، یوتیوب و کار روزانه", 100.0, 30, 3, 245000, 3.0, 1, 1, 20, now_ts),
+            ("سه‌ماهه ۲۵۰ گیگ", "3 Months • 250 GB", "به‌صرفه ✦", "۳ ماه اتصال پایدار بدون دغدغه تمدید ماهانه", 250.0, 90, 4, 590000, 7.2, 0, 1, 30, now_ts),
+        ]
+        db.executemany(
+            """INSERT INTO shop_plans
+               (name_fa, name_en, badge_text, description_fa, data_gb, duration_days, max_devices,
+                price_toman, price_usdt, is_featured, is_enabled, sort_order, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            defaults,
+        )
+        db.commit()
+
+
+def _parse_group_ids(raw: str) -> list[int]:
+    out = []
+    for part in (raw or "").replace(";", ",").split(","):
+        p = part.strip()
+        if p.isdigit():
+            out.append(int(p))
+    return out or [1, 4]
+
+
+def _evaluate_coupon(db: sqlite3.Connection, code_raw: str, base_toman: int) -> tuple[bool, str, int, str]:
+    code = (code_raw or "").strip().upper()
+    if not code:
+        return True, "", 0, ""
+    row = db.execute("SELECT * FROM shop_coupons WHERE upper(code) = ? AND is_enabled = 1", (code,)).fetchone()
+    if not row:
+        return False, "", 0, "کد تخفیف معتبر نیست"
+    now_ts = int(time.time())
+    if int(row["expires_at"] or 0) > 0 and int(row["expires_at"]) < now_ts:
+        return False, "", 0, "مهلت این کد تخفیف به پایان رسیده است"
+    if int(row["max_uses"] or 0) > 0 and int(row["used_count"] or 0) >= int(row["max_uses"]):
+        return False, "", 0, "ظرفیت استفاده از این کد تخفیف تکمیل شده است"
+    dtype = (row["discount_type"] or "percent").lower()
+    dval = float(row["discount_value"] or 0.0)
+    if dtype == "fixed_toman":
+        disc = min(max(0, int(round(dval))), max(0, base_toman - 1000))
+    else:
+        pct = max(0.0, min(95.0, dval))
+        disc = int(round(base_toman * (pct / 100.0)))
+        disc = min(disc, max(0, base_toman - 1000))
+    return True, row["code"].upper(), disc, ""
+
+
+def _allocate_unique_toman(db: sqlite3.Connection, base_toman: int, now_ts: int) -> int:
+    active = {
+        int(r["exact_toman"])
+        for r in db.execute(
+            "SELECT exact_toman FROM shop_orders WHERE status = 'pending' AND payment_method = 'card' AND expires_at > ?",
+            (now_ts,),
+        ).fetchall()
+    }
+    # Add a unique 3-digit Toman suffix (111..989) so every pending card order has an unmistakable amount
+    for _ in range(120):
+        offset = secrets.randbelow(879) + 111
+        cand = int(base_toman) + offset
+        if cand not in active:
+            return cand
+    return int(base_toman) + (now_ts % 899) + 101
+
+
+def _allocate_unique_usdt(db: sqlite3.Connection, base_usdt: float, now_ts: int) -> float:
+    active = {
+        round(float(r["exact_usdt"]), 3)
+        for r in db.execute(
+            "SELECT exact_usdt FROM shop_orders WHERE status = 'pending' AND payment_method = 'bep20' AND expires_at > ?",
+            (now_ts,),
+        ).fetchall()
+    }
+    base_clean = max(0.5, round(float(base_usdt), 2))
+    for _ in range(120):
+        micro = (secrets.randbelow(89) + 11) / 1000.0  # +0.011 .. +0.099 USDT
+        cand = round(base_clean + micro, 3)
+        if cand not in active:
+            return cand
+    return round(base_clean + 0.017, 3)
+
+
+def parse_iran_bank_sms(body_raw: str) -> tuple[bool, list[int]]:
+    """
+    Parses Iranian bank SMS text.
+    Returns (is_deposit, candidate_toman_amounts).
+    Handles both Rial and Toman automatically and ignores withdrawals/debits.
+    """
+    txt = _normalize_digits_and_fa(body_raw or "")
+    low = txt.lower()
+    deposit_kw = ("واریز", "واريز", "انتقال به", "دریافت", "بستانکار", "افزایش", "شارژ حساب", "مبلغ:+", "مبلغ:+ ", "+")
+    withdraw_kw = ("برداشت", "انتقال از", "کسر از", "خرید", "پرداخت", "بدهکار", "کاهش", "مبلغ:-")
+
+    has_dep = any(k in low for k in deposit_kw)
+    has_wd = any(k in low for k in withdraw_kw)
+    # Must look like a deposit (not a withdrawal)
+    if has_wd and not any(k in low for k in ("واریز", "واريز", "انتقال به", "بستانکار")):
+        return False, []
+    if not has_dep:
+        return False, []
+
+    # Extract deposit amount(s): FIRST prioritize numbers immediately following deposit keywords (e.g. واريز1,456,290 or واریز: 150,000)
+    nums: list[int] = []
+    # Strip dates & times (e.g., 1405/09/24, 05/09/24-01:15) and masked card numbers
+    cleaned = re.sub(r"\b\d{2,4}[/-]\d{1,2}[/-]\d{1,4}\b", " ", txt)
+    cleaned = re.sub(r"\b\d{1,2}:\d{2}(?::\d{2})?\b", " ", cleaned)
+    cleaned = re.sub(r"\d{4}[-*]+\d{2,4}", " ", cleaned)
+
+    is_explicit_toman = ("تومان" in low or "تومن" in low) and ("ریال" not in low)
+    is_explicit_rial = ("ریال" in low or "rial" in low) and ("تومان" not in low)
+
+    def _add_amount_val(val: int):
+        if val < 1000:
+            return
+        if is_explicit_rial:
+            if val % 10 == 0 and val >= 10000:
+                nums.append(val // 10)
+            nums.append(val)
+        elif is_explicit_toman:
+            nums.append(val)
+        else:
+            # Iranian banks (like Bank Mellat: واريز1,456,290) almost always report in Rials when unit is omitted
+            if val % 10 == 0 and val >= 10000:
+                nums.append(val // 10)
+            nums.append(val)
+
+    # Priority 1: Number right after واریز / انتقال به / مبلغ / بستانکار (even with ZERO space, e.g. واريز1,456,290)
+    for m in re.finditer(r"(?:واریز|انتقال\s*به|بستانکار|دریافت|مبلغ)\s*[:+\-]?\s*(\d{1,3}(?:[,،.]\d{3})+|\d{4,11})", cleaned):
+        raw_num = re.sub(r"[^\d]", "", m.group(1))
+        if raw_num and len(raw_num) <= 11:
+            _add_amount_val(int(raw_num))
+
+    # Priority 2: Other numbers excluding account numbers (حساب...) and balances (مانده...)
+    no_acc_bal = re.sub(r"(?:حساب|شماره\s*حساب|مانده|موجودی)\s*[:]?\s*[\d,،.]+", " ", cleaned)
+    for m in re.finditer(r"(?<![\d/:-])(\d{1,3}(?:[,،.]\d{3})+|\d{4,11})(?![\d/:-])", no_acc_bal):
+        raw_num = re.sub(r"[^\d]", "", m.group(1))
+        if raw_num and len(raw_num) <= 11:
+            _add_amount_val(int(raw_num))
+
+    # Deduplicate preserving order
+    seen: set[int] = set()
+    uniq: list[int] = []
+    for n in nums:
+        if n not in seen:
+            seen.add(n)
+            uniq.append(n)
+    return True, uniq
+
+
+async def fulfill_shop_order(order_id: int, verified_by: str, tx_ref: str = "") -> dict:
+    """
+    Atomically marks a pending order as paid and provisions/renews the user on PasarGuard + Seyyed DB.
+    Sends an instant FCM/in-app notification upon completion.
+    """
+    async with _shop_fulfill_lock:
+        with get_db() as db:
+            order = db.execute("SELECT * FROM shop_orders WHERE id = ?", (int(order_id),)).fetchone()
+            if not order:
+                raise HTTPException(status_code=404, detail="سفارش پیدا نشد")
+            if order["status"] == "paid":
+                return {"ok": True, "already_paid": True, "order_code": order["order_code"]}
+            cfg = _get_shop_cfg(db)
+            order_dict = dict(order)
+
+        now_ts = int(time.time())
+        group_ids = _parse_group_ids(cfg["pg_default_group_ids"])
+        created_pg_user = ""
+        created_acc_id = order_dict.get("account_id")
+        notif_title = "✅ اشتراک Seyyed شما فعال شد!"
+        notif_body = f"پلن «{order_dict['plan_name_fa']}» با موفقیت روی حساب شما اعمال شد. لذت ببرید!"
+
+        if order_dict["order_type"] == "new_account":
+            base_u = re.sub(r"[^a-zA-Z0-9_]", "", (order_dict["desired_username"] or "").strip()) or f"user{secrets.randbelow(90000)+10000}"
+            pg_uname = f"sy_{base_u.lower()[:18]}_{secrets.token_hex(2)}"
+            pg_res = await pg.create_shop_user(
+                pg_username=pg_uname,
+                data_gb=float(order_dict["data_gb"]),
+                duration_days=int(order_dict["duration_days"]),
+                group_ids=group_ids,
+                note=f"Seyyed Shop #{order_dict['order_code']} ({verified_by})",
+            )
+            created_pg_user = str(pg_res.get("username") or pg_uname)
+            sub_path = str(pg_res.get("subscription_url") or "")
+            sub_full = sub_path if sub_path.startswith("http") else (f"{PG_BASE_URL}{sub_path}" if sub_path else "")
+
+            with get_db() as db:
+                desired_u = (order_dict["desired_username"] or created_pg_user).strip()
+                ex = db.execute("SELECT id FROM accounts WHERE lower(app_username) = lower(?)", (desired_u,)).fetchone()
+                if ex:
+                    desired_u = f"{desired_u}_{secrets.token_hex(2)}"
+                access_code = f"SVPN-{secrets.token_hex(4).upper()}"
+                cur = db.execute(
+                    """INSERT INTO accounts
+                       (pg_username, sub_url, app_username, password_hash, access_code,
+                        max_devices, is_blocked, created_at, last_login_at)
+                       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)""",
+                    (
+                        created_pg_user,
+                        sub_full,
+                        desired_u,
+                        order_dict["desired_password_hash"],
+                        access_code,
+                        max(1, int(order_dict["max_devices"] or cfg["default_max_devices"])),
+                        now_ts,
+                        now_ts,
+                    ),
+                )
+                created_acc_id = int(cur.lastrowid)
+                if order_dict["coupon_code"]:
+                    db.execute("UPDATE shop_coupons SET used_count = used_count + 1 WHERE upper(code) = upper(?)", (order_dict["coupon_code"],))
+                db.execute(
+                    """UPDATE shop_orders
+                       SET status = 'paid', verified_by = ?, tx_ref = ?, created_pg_username = ?,
+                           created_account_id = ?, desired_username = ?, paid_at = ?
+                       WHERE id = ?""",
+                    (verified_by, tx_ref[:140], created_pg_user, created_acc_id, desired_u, now_ts, int(order_id)),
+                )
+                db.commit()
+            return {"ok": True, "order_code": order_dict["order_code"], "created_username": desired_u, "account_id": created_acc_id}
+        else:
+            # Renew / Top-up existing account
+            with get_db() as db:
+                acc = db.execute("SELECT * FROM accounts WHERE id = ?", (int(order_dict["account_id"]),)).fetchone()
+                if not acc:
+                    raise HTTPException(status_code=404, detail="حساب کاربری سفارش پیدا نشد")
+                root_acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["parent_account_id"],)).fetchone() if acc["parent_account_id"] else acc
+                if not root_acc:
+                    raise HTTPException(status_code=404, detail="حساب اصلی پیدا نشد")
+                pg_uname = (root_acc["pg_username"] or "").strip()
+                sub_url = (root_acc["sub_url"] or "").strip()
+                root_id = int(root_acc["id"])
+
+            await pg.extend_shop_user(
+                pg_username=pg_uname,
+                data_gb=float(order_dict["data_gb"]),
+                duration_days=int(order_dict["duration_days"]),
+            )
+            try:
+                await asyncio.wait_for(_fetch_live_pg_and_cache(root_id, pg_uname, sub_url), timeout=8.0)
+            except Exception:
+                pass
+
+            with get_db() as db:
+                if order_dict["coupon_code"]:
+                    db.execute("UPDATE shop_coupons SET used_count = used_count + 1 WHERE upper(code) = upper(?)", (order_dict["coupon_code"],))
+                db.execute(
+                    """UPDATE shop_orders
+                       SET status = 'paid', verified_by = ?, tx_ref = ?, created_pg_username = ?, paid_at = ?
+                       WHERE id = ?""",
+                    (verified_by, tx_ref[:140], pg_uname, now_ts, int(order_id)),
+                )
+                push_cfg = _get_push_cfg(db)
+                db.execute(
+                    "INSERT INTO push_notifications (title, body, kind, target_account_id, target_platform, sent_fcm_count, created_at) VALUES (?, ?, 'alert', ?, 'all', 0, ?)",
+                    (notif_title, notif_body, int(order_dict["account_id"]), now_ts),
+                )
+                toks = [r["fcm_token"] for r in db.execute("SELECT fcm_token FROM devices WHERE account_id = ? AND fcm_token != ''", (int(order_dict["account_id"]),)).fetchall()]
+                db.commit()
+
+            if push_cfg.get("firebase_sa_json") and toks:
+                try:
+                    await _send_fcm_v1_to_tokens(push_cfg["firebase_sa_json"], toks, notif_title, notif_body, kind="alert")
+                except Exception:
+                    pass
+            return {"ok": True, "order_code": order_dict["order_code"], "pg_username": pg_uname}
+
+
+async def fulfill_shop_order_with_retry(order_id: int, verified_by: str, tx_ref: str = "", attempts: int = 3) -> dict:
+    """Calls fulfill_shop_order with automatic retry on transient PasarGuard 502/503/network errors."""
+    last_exc = None
+    for attempt in range(1, max(1, attempts) + 1):
+        try:
+            return await fulfill_shop_order(int(order_id), verified_by=verified_by, tx_ref=tx_ref)
+        except HTTPException as he:
+            # Don't retry client/business errors (4xx); only retry 5xx
+            if he.status_code < 500:
+                raise
+            last_exc = he
+        except Exception as exc:
+            last_exc = exc
+        print(f"[SHOP] fulfill_shop_order(id={order_id}, by={verified_by}) attempt {attempt}/{attempts} failed: {last_exc}", flush=True)
+        if attempt < attempts:
+            await asyncio.sleep(2.0 * attempt)
+    raise last_exc
+
+
+async def reconcile_matched_sms_orders() -> int:
+    """Self-healing loop: if a bank SMS matched an order while PasarGuard had a momentary 503, auto-fulfill it."""
+    cutoff = int(time.time()) - 7200  # last 2 hours
+    with get_db() as db:
+        rows = db.execute(
+            """SELECT o.id AS order_id, o.order_code, l.id AS log_id, l.sender
+               FROM shop_sms_logs l
+               JOIN shop_orders o ON upper(o.order_code) = upper(l.matched_order_code)
+               WHERE l.status = 'matched'
+                 AND l.matched_order_code != ''
+                 AND l.received_at >= ?
+                 AND o.status IN ('pending', 'expired')
+               ORDER BY l.id DESC LIMIT 10""",
+            (cutoff,),
+        ).fetchall()
+    healed = 0
+    for r in rows:
+        try:
+            await fulfill_shop_order_with_retry(
+                int(r["order_id"]),
+                verified_by="auto_sms",
+                tx_ref=f"SMS:{str(r['sender'] or '')[:30]}#{r['log_id']}",
+                attempts=2,
+            )
+            print(f"[SHOP] Self-healed matched SMS order {r['order_code']} (id={r['order_id']})", flush=True)
+            healed += 1
+        except Exception as exc:
+            print(f"[SHOP] Self-heal retry failed for {r['order_code']}: {exc}", flush=True)
+    return healed
+
+
+async def _bsc_rpc_call(method: str, params: list) -> Optional[dict]:
+    payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    for ep in BSC_RPC_ENDPOINTS:
+        try:
+            async with make_ipv4_client(timeout=10.0) as client:
+                r = await client.post(ep, json=payload)
+                if r.status_code == 200:
+                    data = r.json()
+                    if "result" in data and data["result"] is not None:
+                        return data
+        except Exception:
+            continue
+    return None
+
+
+async def poll_bep20_pending_orders() -> int:
+    """Checks BSC USDT Transfer logs to admin wallet and auto-fulfills matching pending BEP20 orders."""
+    now_ts = int(time.time())
+    with get_db() as db:
+        db.execute("UPDATE shop_orders SET status = 'expired' WHERE status = 'pending' AND expires_at > 0 AND expires_at < ?", (now_ts,))
+        db.commit()
+        pending = db.execute(
+            "SELECT * FROM shop_orders WHERE status = 'pending' AND payment_method = 'bep20' AND expires_at >= ?",
+            (now_ts,),
+        ).fetchall()
+        if not pending:
+            return 0
+        cfg = _get_shop_cfg(db)
+        wallet = (cfg["bep20_wallet"] or "").strip().lower()
+        used_txs = {
+            (r["tx_ref"] or "").lower()
+            for r in db.execute("SELECT tx_ref FROM shop_orders WHERE status = 'paid' AND tx_ref != ''").fetchall()
+        }
+
+    if not re.fullmatch(r"0x[a-f0-9]{40}", wallet):
+        return 0
+
+    blk_res = await _bsc_rpc_call("eth_blockNumber", [])
+    if not blk_res:
+        return 0
+    latest_blk = int(blk_res["result"], 16)
+    from_blk = max(0, latest_blk - 650)  # ~32 minutes on BSC (3s/block)
+    padded_wallet = "0x" + ("0" * 24) + wallet[2:]
+
+    logs_res = await _bsc_rpc_call(
+        "eth_getLogs",
+        [{
+            "fromBlock": hex(from_blk),
+            "toBlock": "latest",
+            "address": BSC_USDT_CONTRACT,
+            "topics": [ERC20_TRANSFER_TOPIC, None, padded_wallet],
+        }],
+    )
+    if not logs_res or not isinstance(logs_res.get("result"), list):
+        return 0
+
+    matched = 0
+    for lg in logs_res["result"]:
+        tx_hash = str(lg.get("transactionHash") or "").lower()
+        if not tx_hash or tx_hash in used_txs:
+            continue
+        raw_data = str(lg.get("data") or "0x0")
+        try:
+            amt_usdt = int(raw_data, 16) / (10 ** 18)
+        except Exception:
+            continue
+        for ord_row in pending:
+            target = float(ord_row["exact_usdt"] or 0.0)
+            if target > 0 and abs(amt_usdt - target) <= 0.0006:
+                try:
+                    await fulfill_shop_order_with_retry(int(ord_row["id"]), verified_by="auto_bep20", tx_ref=tx_hash, attempts=3)
+                    used_txs.add(tx_hash)
+                    matched += 1
+                except Exception as exc:
+                    print(f"[SHOP] BEP20 auto-fulfill failed for order {ord_row['order_code']}: {exc}", flush=True)
+                break
+    return matched
+
+
+async def verify_single_bep20_tx(order_row: dict, wallet_raw: str, tx_hash_raw: str) -> tuple[bool, str]:
+    tx_hash = (tx_hash_raw or "").strip().lower()
+    if not re.fullmatch(r"0x[a-f0-9]{64}", tx_hash):
+        return False, "فرمت TxHash نامعتبر است (باید با 0x شروع شود و ۶۶ کاراکتر باشد)"
+    wallet = (wallet_raw or "").strip().lower()
+    if not re.fullmatch(r"0x[a-f0-9]{40}", wallet):
+        return False, "آدرس ولت BEP20 در پنل ادمین تنظیم نشده است"
+
+    with get_db() as db:
+        dup = db.execute("SELECT id FROM shop_orders WHERE lower(tx_ref) = ? AND status = 'paid'", (tx_hash,)).fetchone()
+        if dup:
+            return False, "این تراکنش قبلاً برای سفارش دیگری ثبت شده است"
+
+    rcpt = await _bsc_rpc_call("eth_getTransactionReceipt", [tx_hash])
+    if not rcpt or not isinstance(rcpt.get("result"), dict):
+        return False, "تراکنش هنوز روی شبکه BSC تایید نشده؛ ۳۰ ثانیه دیگر دوباره بزنید"
+    res = rcpt["result"]
+    if str(res.get("status") or "").lower() != "0x1":
+        return False, "تراکنش روی بلاک‌چین ناموفق (Failed) بوده است"
+
+    padded_wallet = "0x" + ("0" * 24) + wallet[2:]
+    target = float(order_row["exact_usdt"] or 0.0)
+    for lg in res.get("logs") or []:
+        if str(lg.get("address") or "").lower() != BSC_USDT_CONTRACT:
+            continue
+        topics = [str(t).lower() for t in (lg.get("topics") or [])]
+        if len(topics) >= 3 and topics[0] == ERC20_TRANSFER_TOPIC and topics[2] == padded_wallet:
+            try:
+                amt = int(str(lg.get("data") or "0x0"), 16) / (10 ** 18)
+            except Exception:
+                continue
+            if abs(amt - target) <= 0.0006:
+                await fulfill_shop_order_with_retry(int(order_row["id"]), verified_by="auto_bep20", tx_ref=tx_hash, attempts=3)
+                return True, "تراکنش BEP20 تایید و اشتراک شما فعال شد ✅"
+            return False, f"مبلغ واریزی ({amt:.3f} USDT) با مبلغ دقیق سفارش ({target:.3f} USDT) مطابقت ندارد"
+    return False, "در این تراکنش واریز USDT به ولت مقصد پیدا نشد"
+
+
+@app.on_event("startup")
+async def _start_bep20_shop_poller():
+    async def _bep20_loop():
+        await asyncio.sleep(20)
+        while True:
+            try:
+                await poll_bep20_pending_orders()
+            except Exception:
+                pass
+            try:
+                await reconcile_matched_sms_orders()
+            except Exception:
+                pass
+            await asyncio.sleep(18)
+    asyncio.create_task(_bep20_loop())
+
+
+class ShopCouponCheckReq(BaseModel):
+    plan_id: int
+    coupon_code: str = ""
+
+
+class ShopCreateOrderReq(BaseModel):
+    plan_id: int
+    payment_method: str = "card"  # card | bep20
+    order_type: str = "renew"  # renew | new_account
+    coupon_code: str = ""
+    desired_username: str = ""
+    desired_password: str = ""
+
+
+class ShopVerifyTxReq(BaseModel):
+    tx_hash: str = ""
+    receipt_note: str = ""
+    receipt_image_b64: str = ""
+
+
+class IncomingSmsReq(BaseModel):
+    sender: str = ""
+    body: str = ""
+    received_at: int = 0
+    client_trusted_sender: bool = False
+
+
+class SyncSmsSendersReq(BaseModel):
+    senders: str = ""
+
+
+class AdminShopSettingsReq(BaseModel):
+    shop_enabled: bool = True
+    card_number: str = ""
+    card_holder: str = ""
+    bank_name: str = ""
+    bep20_wallet: str = ""
+    usdt_rate_toman: int = 85000
+    sms_allowed_senders: str = ""
+    pg_default_group_ids: str = "1,4"
+    order_expire_minutes: int = 30
+    default_max_devices: int = 3
+
+
+class AdminShopPlanReq(BaseModel):
+    id: int = 0
+    name_fa: str
+    name_en: str = ""
+    badge_text: str = ""
+    description_fa: str = ""
+    data_gb: float = 50.0
+    duration_days: int = 30
+    max_devices: int = 3
+    price_toman: int = 150000
+    price_usdt: float = 0.0
+    is_featured: bool = False
+    is_enabled: bool = True
+    sort_order: int = 10
+
+
+class AdminShopCouponReq(BaseModel):
+    code: str
+    discount_type: str = "percent"  # percent | fixed_toman
+    discount_value: float = 10.0
+    max_uses: int = 0
+    expires_days: int = 0
+
+
+@app.get("/api/v1/shop/catalog")
+def client_shop_catalog():
+    with get_db() as db:
+        _ensure_default_shop_plans(db)
+        cfg = _get_shop_cfg(db)
+        rows = db.execute("SELECT * FROM shop_plans WHERE is_enabled = 1 ORDER BY sort_order ASC, id ASC").fetchall()
+    rate = cfg["usdt_rate_toman"]
+    plans = []
+    for r in rows:
+        d = dict(r)
+        if float(d.get("price_usdt") or 0) <= 0:
+            d["price_usdt"] = round(max(0.5, float(d["price_toman"]) / float(rate)), 2)
+        plans.append(d)
+    return {
+        "ok": True,
+        "shop_enabled": cfg["shop_enabled"],
+        "card_enabled": bool(cfg["card_number"]),
+        "bep20_enabled": bool(re.fullmatch(r"0x[a-fA-F0-9]{40}", cfg["bep20_wallet"])),
+        "usdt_rate_toman": rate,
+        "plans": plans,
+    }
+
+
+@app.post("/api/v1/shop/validate-coupon")
+def client_validate_coupon(req: ShopCouponCheckReq):
+    with get_db() as db:
+        plan = db.execute("SELECT * FROM shop_plans WHERE id = ? AND is_enabled = 1", (int(req.plan_id),)).fetchone()
+        if not plan:
+            raise HTTPException(status_code=404, detail="پلن انتخابی پیدا نشد")
+        cfg = _get_shop_cfg(db)
+        ok, code, disc_toman, err = _evaluate_coupon(db, req.coupon_code, int(plan["price_toman"]))
+        if not ok:
+            raise HTTPException(status_code=400, detail=err)
+        final_toman = max(1000, int(plan["price_toman"]) - disc_toman)
+        base_usdt = float(plan["price_usdt"] or 0.0) or round(float(plan["price_toman"]) / float(cfg["usdt_rate_toman"]), 2)
+        ratio = final_toman / max(1.0, float(plan["price_toman"]))
+        final_usdt = round(max(0.5, base_usdt * ratio), 2)
+    return {
+        "ok": True,
+        "coupon_code": code,
+        "original_toman": int(plan["price_toman"]),
+        "discount_toman": disc_toman,
+        "final_toman": final_toman,
+        "final_usdt": final_usdt,
+    }
+
+
+@app.post("/api/v1/shop/orders")
+def client_create_shop_order(
+    req: ShopCreateOrderReq,
+    authorization: Optional[str] = Header(default=None),
+    x_session_token: Optional[str] = Header(default=None),
+):
+    now_ts = int(time.time())
+    method = (req.payment_method or "card").strip().lower()
+    if method not in ("card", "bep20"):
+        raise HTTPException(status_code=400, detail="روش پرداخت نامعتبر است")
+    otype = (req.order_type or "renew").strip().lower()
+    if otype not in ("renew", "new_account"):
+        otype = "renew"
+
+    tok = ""
+    if authorization and authorization.startswith("Bearer "):
+        tok = authorization[7:].strip()
+    elif x_session_token:
+        tok = x_session_token.strip()
+
+    with get_db() as db:
+        _ensure_default_shop_plans(db)
+        cfg = _get_shop_cfg(db)
+        if not cfg["shop_enabled"]:
+            raise HTTPException(status_code=403, detail="فروشگاه موقتاً غیرفعال است")
+        if method == "card" and not cfg["card_number"]:
+            raise HTTPException(status_code=400, detail="پرداخت کارت به کارت هنوز تنظیم نشده است")
+        if method == "bep20" and not re.fullmatch(r"0x[a-fA-F0-9]{40}", cfg["bep20_wallet"]):
+            raise HTTPException(status_code=400, detail="آدرس ولت BEP20 هنوز تنظیم نشده است")
+
+        plan = db.execute("SELECT * FROM shop_plans WHERE id = ? AND is_enabled = 1", (int(req.plan_id),)).fetchone()
+        if not plan:
+            raise HTTPException(status_code=404, detail="پلن انتخابی پیدا نشد")
+
+        account_id = None
+        desired_u = ""
+        desired_pw_hash = ""
+        if otype == "renew":
+            if not tok:
+                raise HTTPException(status_code=401, detail="برای تمدید اشتراک ابتدا وارد حساب شوید")
+            dev = db.execute("SELECT account_id FROM devices WHERE session_token = ?", (tok,)).fetchone()
+            if not dev:
+                raise HTTPException(status_code=401, detail="نشست کاربری نامعتبر است")
+            account_id = int(dev["account_id"])
+        else:
+            desired_u = (req.desired_username or "").strip()
+            desired_pw = (req.desired_password or "").strip()
+            if len(desired_u) < 3 or len(desired_u) > 32 or not re.fullmatch(r"[a-zA-Z0-9_.-]+", desired_u):
+                raise HTTPException(status_code=400, detail="نام کاربری باید ۳ تا ۳۲ کاراکتر انگلیسی/عدد باشد")
+            if len(desired_pw) < 4:
+                raise HTTPException(status_code=400, detail="رمز عبور باید حداقل ۴ کاراکتر باشد")
+            ex_acc = db.execute("SELECT id FROM accounts WHERE lower(app_username) = lower(?)", (desired_u,)).fetchone()
+            if ex_acc:
+                raise HTTPException(status_code=409, detail="این نام کاربری قبلاً ثبت شده؛ نام دیگری انتخاب کنید")
+            desired_pw_hash = hash_password(desired_pw)
+
+        ok_c, code_norm, disc_toman, err_c = _evaluate_coupon(db, req.coupon_code, int(plan["price_toman"]))
+        if not ok_c:
+            raise HTTPException(status_code=400, detail=err_c)
+
+        orig_toman = int(plan["price_toman"])
+        after_disc_toman = max(1000, orig_toman - disc_toman)
+        base_usdt = float(plan["price_usdt"] or 0.0) or round(float(orig_toman) / float(cfg["usdt_rate_toman"]), 2)
+        after_disc_usdt = round(max(0.5, base_usdt * (after_disc_toman / max(1.0, float(orig_toman)))), 2)
+
+        # Expire old pending orders first
+        db.execute("UPDATE shop_orders SET status = 'expired' WHERE status = 'pending' AND expires_at < ?", (now_ts,))
+
+        exact_toman = _allocate_unique_toman(db, after_disc_toman, now_ts) if method == "card" else after_disc_toman
+        exact_usdt = _allocate_unique_usdt(db, after_disc_usdt, now_ts) if method == "bep20" else after_disc_usdt
+        exp_ts = now_ts + (cfg["order_expire_minutes"] * 60)
+        order_code = f"SY-{secrets.token_hex(3).upper()}"
+
+        cur = db.execute(
+            """INSERT INTO shop_orders
+               (order_code, order_type, account_id, desired_username, desired_password_hash,
+                plan_id, plan_name_fa, data_gb, duration_days, max_devices, payment_method,
+                coupon_code, original_toman, discount_toman, exact_toman, exact_usdt,
+                status, expires_at, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
+            (
+                order_code, otype, account_id, desired_u, desired_pw_hash,
+                int(plan["id"]), plan["name_fa"], float(plan["data_gb"]), int(plan["duration_days"]),
+                int(plan["max_devices"] or cfg["default_max_devices"]), method,
+                code_norm, orig_toman, disc_toman, exact_toman, exact_usdt,
+                exp_ts, now_ts,
+            ),
+        )
+        db.commit()
+
+    return {
+        "ok": True,
+        "order": {
+            "id": cur.lastrowid,
+            "order_code": order_code,
+            "order_type": otype,
+            "plan_name_fa": plan["name_fa"],
+            "payment_method": method,
+            "original_toman": orig_toman,
+            "discount_toman": disc_toman,
+            "exact_toman": exact_toman,
+            "exact_usdt": exact_usdt,
+            "card_number": cfg["card_number"] if method == "card" else "",
+            "card_holder": cfg["card_holder"] if method == "card" else "",
+            "bank_name": cfg["bank_name"] if method == "card" else "",
+            "bep20_wallet": cfg["bep20_wallet"] if method == "bep20" else "",
+            "status": "pending",
+            "expires_at": exp_ts,
+            "expires_in_sec": max(0, exp_ts - now_ts),
+        },
+    }
+
+
+@app.get("/api/v1/shop/orders/{order_code}")
+def client_get_shop_order(order_code: str):
+    now_ts = int(time.time())
+    with get_db() as db:
+        row = db.execute("SELECT * FROM shop_orders WHERE upper(order_code) = upper(?)", (order_code.strip(),)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="سفارش پیدا نشد")
+        st = row["status"]
+        if st == "pending" and int(row["expires_at"] or 0) < now_ts:
+            db.execute("UPDATE shop_orders SET status = 'expired' WHERE id = ?", (row["id"],))
+            db.commit()
+            st = "expired"
+        cfg = _get_shop_cfg(db)
+    return {
+        "ok": True,
+        "order_code": row["order_code"],
+        "order_type": row["order_type"],
+        "plan_name_fa": row["plan_name_fa"],
+        "payment_method": row["payment_method"],
+        "exact_toman": int(row["exact_toman"]),
+        "exact_usdt": float(row["exact_usdt"]),
+        "status": st,
+        "verified_by": row["verified_by"],
+        "created_username": row["desired_username"] if st == "paid" and row["order_type"] == "new_account" else "",
+        "expires_at": int(row["expires_at"]),
+        "expires_in_sec": max(0, int(row["expires_at"]) - now_ts),
+        "manual_unlock_in_sec": max(0, (int(row["created_at"]) + 300) - now_ts),
+        "has_receipt": bool((row["receipt_file"] or "").strip()) if "receipt_file" in row.keys() else False,
+        "receipt_note": row["receipt_note"] or "",
+        "card_number": cfg["card_number"] if row["payment_method"] == "card" else "",
+        "card_holder": cfg["card_holder"] if row["payment_method"] == "card" else "",
+        "bank_name": cfg["bank_name"] if row["payment_method"] == "card" else "",
+        "bep20_wallet": cfg["bep20_wallet"] if row["payment_method"] == "bep20" else "",
+    }
+
+
+@app.post("/api/v1/shop/orders/{order_code}/verify-tx")
+async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq):
+    with get_db() as db:
+        row = db.execute("SELECT * FROM shop_orders WHERE upper(order_code) = upper(?)", (order_code.strip(),)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="سفارش پیدا نشد")
+        if row["status"] == "paid":
+            return {"ok": True, "status": "paid", "message": "این سفارش قبلاً تایید و فعال شده است ✅"}
+        cfg = _get_shop_cfg(db)
+        row_d = dict(row)
+
+    if row_d["payment_method"] == "bep20":
+        if not (req.tx_hash or "").strip():
+            # Trigger immediate on-chain poll
+            await poll_bep20_pending_orders()
+            with get_db() as db:
+                fresh = db.execute("SELECT status FROM shop_orders WHERE id = ?", (row_d["id"],)).fetchone()
+            if fresh and fresh["status"] == "paid":
+                return {"ok": True, "status": "paid", "message": "پرداخت BEP20 تایید و اشتراک شما فعال شد ✅"}
+            return {"ok": False, "status": "pending", "message": "هنوز واریز روی شبکه BSC دیده نشد؛ چند لحظه بعد دوباره بررسی می‌شود."}
+        ok_v, msg = await verify_single_bep20_tx(row_d, cfg["bep20_wallet"], req.tx_hash)
+        return {"ok": ok_v, "status": "paid" if ok_v else "pending", "message": msg}
+    else:
+        note = (req.receipt_note or req.tx_hash or "").strip()[:240]
+        img_b64 = (req.receipt_image_b64 or "").strip()
+        saved_rel = ""
+        if img_b64:
+            if "," in img_b64[:60]:
+                img_b64 = img_b64.split(",", 1)[1]
+            try:
+                raw_img = base64.b64decode(img_b64)
+                if len(raw_img) > 4 * 1024 * 1024:
+                    raise HTTPException(status_code=400, detail="حجم تصویر رسید نباید بیشتر از ۴ مگابایت باشد")
+                rcpt_dir = DATA_DIR / "receipts"
+                rcpt_dir.mkdir(parents=True, exist_ok=True)
+                ext = "png" if raw_img[:4] == b"\x89PNG" else "jpg"
+                fname = f"{row_d['order_code']}.{ext}"
+                (rcpt_dir / fname).write_bytes(raw_img)
+                saved_rel = fname
+            except HTTPException:
+                raise
+            except Exception:
+                raise HTTPException(status_code=400, detail="تصویر رسید معتبر نیست")
+        with get_db() as db:
+            if saved_rel:
+                db.execute("UPDATE shop_orders SET receipt_note = ?, receipt_file = ? WHERE id = ?", (note, saved_rel, row_d["id"]))
+            elif note:
+                db.execute("UPDATE shop_orders SET receipt_note = ? WHERE id = ?", (note, row_d["id"]))
+            db.commit()
+        return {"ok": True, "status": "pending", "has_receipt": bool(saved_rel), "message": "رسید واریزی ثبت شد و برای تایید دستی به پنل ادمین ارسال گردید ✅"}
+
+
+@app.get("/api/admin/shop/orders/{order_id}/receipt")
+def admin_get_order_receipt(order_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        row = db.execute("SELECT receipt_file FROM shop_orders WHERE id = ?", (int(order_id),)).fetchone()
+    if not row or not (row["receipt_file"] or "").strip():
+        raise HTTPException(status_code=404, detail="رسیدی برای این سفارش آپلود نشده است")
+    fpath = (DATA_DIR / "receipts" / Path(row["receipt_file"]).name)
+    if not fpath.exists():
+        raise HTTPException(status_code=404, detail="فایل رسید یافت نشد")
+    media = "image/png" if fpath.suffix.lower() == ".png" else "image/jpeg"
+    return FileResponse(str(fpath), media_type=media)
+
+
+@app.get("/api/v1/shop/my-orders")
+def client_my_shop_orders(
+    authorization: Optional[str] = Header(default=None),
+    x_session_token: Optional[str] = Header(default=None),
+):
+    tok = (authorization[7:].strip() if (authorization and authorization.startswith("Bearer ")) else (x_session_token or "").strip())
+    if not tok:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    with get_db() as db:
+        dev = db.execute("SELECT account_id FROM devices WHERE session_token = ?", (tok,)).fetchone()
+        if not dev:
+            raise HTTPException(status_code=401, detail="Invalid session")
+        rows = db.execute(
+            """SELECT order_code, order_type, plan_name_fa, payment_method, exact_toman, exact_usdt,
+                      status, verified_by, created_at, paid_at
+               FROM shop_orders
+               WHERE account_id = ? OR created_account_id = ?
+               ORDER BY id DESC LIMIT 25""",
+            (int(dev["account_id"]), int(dev["account_id"])),
+        ).fetchall()
+    return {"ok": True, "orders": [dict(r) for r in rows]}
+
+
+@app.post("/api/internal/sms/ping")
+def internal_sms_ping(x_sms_secret: Optional[str] = Header(default=None)):
+    now_ts = int(time.time())
+    with get_db() as db:
+        cfg = _get_shop_cfg(db)
+        expected = cfg["sms_bridge_secret"]
+        provided = (x_sms_secret or "").strip()
+        if not expected or not provided or not hmac.compare_digest(expected, provided):
+            raise HTTPException(status_code=401, detail="Invalid SMS bridge secret")
+        row = db.execute(
+            "SELECT COUNT(*) AS c FROM shop_orders WHERE status = 'pending' AND payment_method = 'card' AND expires_at >= ?",
+            (now_ts - 900,),
+        ).fetchone()
+    return {
+        "ok": True,
+        "shop_enabled": bool(cfg["shop_enabled"]),
+        "sms_allowed_senders": cfg["sms_allowed_senders"],
+        "pending_card_orders": int(row["c"]) if row else 0,
+    }
+
+
+@app.post("/api/internal/sms/sync-senders")
+def internal_sms_sync_senders(
+    req: SyncSmsSendersReq,
+    x_sms_secret: Optional[str] = Header(default=None),
+):
+    with get_db() as db:
+        cfg = _get_shop_cfg(db)
+        expected = cfg["sms_bridge_secret"]
+        provided = (x_sms_secret or "").strip()
+        if not expected or not provided or not hmac.compare_digest(expected, provided):
+            raise HTTPException(status_code=401, detail="Invalid SMS bridge secret")
+        cleaned = (req.senders or "").strip()[:500]
+        _set_shop_cfg_kv(db, "sms_allowed_senders", cleaned)
+        db.commit()
+    return {"ok": True, "sms_allowed_senders": cleaned}
+
+
+@app.post("/api/internal/sms/incoming")
+async def internal_incoming_bank_sms(
+    req: IncomingSmsReq,
+    x_sms_secret: Optional[str] = Header(default=None),
+):
+    now_ts = int(time.time())
+    sender = (req.sender or "").strip()
+    body = (req.body or "").strip()
+    with get_db() as db:
+        cfg = _get_shop_cfg(db)
+        expected = cfg["sms_bridge_secret"]
+        provided = (x_sms_secret or "").strip()
+        if not expected or not provided or not hmac.compare_digest(expected, provided):
+            raise HTTPException(status_code=401, detail="Invalid SMS bridge secret")
+
+        dup = db.execute(
+            "SELECT id, status, matched_order_code, parsed_toman FROM shop_sms_logs WHERE sender = ? AND body = ? AND received_at >= ? ORDER BY id DESC LIMIT 1",
+            (sender[:80], body[:600], now_ts - 60),
+        ).fetchone()
+        if dup:
+            return {
+                "ok": True,
+                "duplicate": True,
+                "matched": dup["status"] == "matched",
+                "status": dup["status"],
+                "order_code": dup["matched_order_code"] or "",
+                "parsed_toman": int(dup["parsed_toman"] or 0),
+                "reason_fa": "پیامک تکراری (قبلاً در ۶۰ ثانیه اخیر ثبت شده است)",
+            }
+
+        allowed_raw = [s.strip().lower() for s in cfg["sms_allowed_senders"].split(",") if s.strip()]
+        sender_low = sender.lower()
+        body_low = _normalize_digits_and_fa(body).lower()
+        sender_ok = bool(req.client_trusted_sender) or (not allowed_raw) or any((k in sender_low or k in body_low) for k in allowed_raw)
+
+        if not sender_ok:
+            db.execute(
+                "INSERT INTO shop_sms_logs (sender, body, parsed_toman, is_deposit, matched_order_code, status, received_at) VALUES (?, ?, 0, 0, '', 'ignored_sender', ?)",
+                (sender[:80], body[:600], now_ts),
+            )
+            db.commit()
+            return {
+                "ok": True,
+                "matched": False,
+                "status": "ignored_sender",
+                "parsed_toman": 0,
+                "order_code": "",
+                "reason_fa": "سرشماره در لیست مجاز سرور نیست",
+            }
+
+        is_dep, cands = parse_iran_bank_sms(body)
+        if not is_dep or not cands:
+            db.execute(
+                "INSERT INTO shop_sms_logs (sender, body, parsed_toman, is_deposit, matched_order_code, status, received_at) VALUES (?, ?, 0, 0, '', 'ignored_withdrawal', ?)",
+                (sender[:80], body[:600], now_ts),
+            )
+            db.commit()
+            return {
+                "ok": True,
+                "matched": False,
+                "status": "ignored_withdrawal",
+                "parsed_toman": 0,
+                "order_code": "",
+                "reason_fa": "پیامک واریزی تشخیص داده نشد (برداشت یا پیام اطلاع‌رسانی)",
+            }
+
+        # Match against active pending card orders (plus 15-min grace window after expiry)
+        pending_orders = db.execute(
+            """SELECT id, order_code, exact_toman FROM shop_orders
+               WHERE status = 'pending' AND payment_method = 'card' AND expires_at >= ?
+               ORDER BY id DESC""",
+            (now_ts - 900,),
+        ).fetchall()
+
+        matched_ord = None
+        matched_amt = cands[0]
+        for cand in cands:
+            for po in pending_orders:
+                if int(po["exact_toman"]) == int(cand):
+                    matched_ord = dict(po)
+                    matched_amt = int(cand)
+                    break
+            if matched_ord:
+                break
+
+        log_cur = db.execute(
+            "INSERT INTO shop_sms_logs (sender, body, parsed_toman, is_deposit, matched_order_code, status, received_at) VALUES (?, ?, ?, 1, ?, ?, ?)",
+            (
+                sender[:80], body[:600], matched_amt,
+                matched_ord["order_code"] if matched_ord else "",
+                "matched" if matched_ord else "unmatched",
+                now_ts,
+            ),
+        )
+        log_id = log_cur.lastrowid
+        db.commit()
+
+    if matched_ord:
+        try:
+            await fulfill_shop_order_with_retry(
+                int(matched_ord["id"]),
+                verified_by="auto_sms",
+                tx_ref=f"SMS:{sender[:30]}#{log_id}",
+                attempts=3,
+            )
+            return {
+                "ok": True,
+                "matched": True,
+                "status": "matched",
+                "order_code": matched_ord["order_code"],
+                "amount_toman": matched_amt,
+                "parsed_toman": matched_amt,
+                "reason_fa": f"تطبیق موفق با سفارش {matched_ord['order_code']} و شارژ خودکار اشتراک",
+            }
+        except Exception as exc:
+            print(f"[SHOP] SMS matched {matched_ord['order_code']} but immediate fulfill failed (will self-heal): {exc}", flush=True)
+            return {
+                "ok": True,
+                "matched": True,
+                "status": "matched_healing",
+                "order_code": matched_ord["order_code"],
+                "amount_toman": matched_amt,
+                "parsed_toman": matched_amt,
+                "reason_fa": f"تطبیق با سفارش {matched_ord['order_code']} ثبت شد (در حال تکمیل خودکار در پس‌زمینه)",
+                "error": str(exc),
+            }
+    return {
+        "ok": True,
+        "matched": False,
+        "status": "unmatched",
+        "parsed_toman": matched_amt,
+        "parsed_candidates": cands,
+        "order_code": "",
+        "reason_fa": f"واریز {matched_amt:,} تومان ثبت شد، اما سفارش کارت‌به‌کارت منتظری با این مبلغ دقیق وجود نداشت",
+    }
+
+
+@app.get("/api/admin/shop/overview")
+def admin_shop_overview(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    now_ts = int(time.time())
+    with get_db() as db:
+        _ensure_default_shop_plans(db)
+        db.execute("UPDATE shop_orders SET status = 'expired' WHERE status = 'pending' AND expires_at > 0 AND expires_at < ?", (now_ts,))
+        db.commit()
+        cfg = _get_shop_cfg(db)
+        plans = [dict(r) for r in db.execute("SELECT * FROM shop_plans ORDER BY sort_order ASC, id ASC").fetchall()]
+        coupons = [dict(r) for r in db.execute("SELECT * FROM shop_coupons ORDER BY id DESC").fetchall()]
+        orders = [
+            dict(r)
+            for r in db.execute(
+                """SELECT o.*, a.app_username AS linked_username
+                   FROM shop_orders o
+                   LEFT JOIN accounts a ON a.id = COALESCE(o.account_id, o.created_account_id)
+                   ORDER BY o.id DESC LIMIT 60"""
+            ).fetchall()
+        ]
+        sms_logs = [dict(r) for r in db.execute("SELECT * FROM shop_sms_logs ORDER BY id DESC LIMIT 30").fetchall()]
+    return {"ok": True, "settings": cfg, "plans": plans, "coupons": coupons, "orders": orders, "sms_logs": sms_logs}
+
+
+@app.post("/api/admin/shop/settings")
+def admin_save_shop_settings(req: AdminShopSettingsReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        _set_shop_cfg_kv(db, "shop_enabled", "1" if req.shop_enabled else "0")
+        _set_shop_cfg_kv(db, "card_number", req.card_number.strip()[:40])
+        _set_shop_cfg_kv(db, "card_holder", req.card_holder.strip()[:80])
+        _set_shop_cfg_kv(db, "bank_name", req.bank_name.strip()[:60])
+        _set_shop_cfg_kv(db, "bep20_wallet", req.bep20_wallet.strip()[:80])
+        _set_shop_cfg_kv(db, "usdt_rate_toman", str(max(10000, int(req.usdt_rate_toman or 85000))))
+        _set_shop_cfg_kv(db, "sms_allowed_senders", req.sms_allowed_senders.strip()[:500])
+        _set_shop_cfg_kv(db, "pg_default_group_ids", req.pg_default_group_ids.strip()[:80] or "1,4")
+        _set_shop_cfg_kv(db, "order_expire_minutes", str(max(10, min(120, int(req.order_expire_minutes or 30)))))
+        _set_shop_cfg_kv(db, "default_max_devices", str(max(1, min(20, int(req.default_max_devices or 3)))))
+        db.commit()
+        cfg = _get_shop_cfg(db)
+    return {"ok": True, "settings": cfg}
+
+
+@app.post("/api/admin/shop/plans")
+def admin_save_shop_plan(req: AdminShopPlanReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    now_ts = int(time.time())
+    with get_db() as db:
+        if req.id > 0:
+            db.execute(
+                """UPDATE shop_plans
+                   SET name_fa=?, name_en=?, badge_text=?, description_fa=?, data_gb=?,
+                       duration_days=?, max_devices=?, price_toman=?, price_usdt=?,
+                       is_featured=?, is_enabled=?, sort_order=?
+                   WHERE id=?""",
+                (
+                    req.name_fa.strip()[:80], req.name_en.strip()[:80], req.badge_text.strip()[:40],
+                    req.description_fa.strip()[:200], max(0.0, float(req.data_gb)),
+                    max(1, int(req.duration_days)), max(1, int(req.max_devices)),
+                    max(1000, int(req.price_toman)), max(0.0, float(req.price_usdt)),
+                    1 if req.is_featured else 0, 1 if req.is_enabled else 0,
+                    int(req.sort_order), int(req.id),
+                ),
+            )
+        else:
+            db.execute(
+                """INSERT INTO shop_plans
+                   (name_fa, name_en, badge_text, description_fa, data_gb, duration_days, max_devices,
+                    price_toman, price_usdt, is_featured, is_enabled, sort_order, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    req.name_fa.strip()[:80], req.name_en.strip()[:80], req.badge_text.strip()[:40],
+                    req.description_fa.strip()[:200], max(0.0, float(req.data_gb)),
+                    max(1, int(req.duration_days)), max(1, int(req.max_devices)),
+                    max(1000, int(req.price_toman)), max(0.0, float(req.price_usdt)),
+                    1 if req.is_featured else 0, 1 if req.is_enabled else 0,
+                    int(req.sort_order), now_ts,
+                ),
+            )
+        db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/admin/shop/plans/{plan_id}")
+def admin_delete_shop_plan(plan_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("DELETE FROM shop_plans WHERE id = ?", (int(plan_id),))
+        db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/admin/shop/coupons")
+def admin_add_shop_coupon(req: AdminShopCouponReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    code = (req.code or "").strip().upper()
+    if len(code) < 2 or len(code) > 32:
+        raise HTTPException(status_code=400, detail="کد تخفیف باید ۲ تا ۳۲ کاراکتر باشد")
+    dtype = "fixed_toman" if (req.discount_type or "").lower() == "fixed_toman" else "percent"
+    now_ts = int(time.time())
+    exp_ts = (now_ts + int(req.expires_days) * 86400) if int(req.expires_days or 0) > 0 else 0
+    with get_db() as db:
+        try:
+            db.execute(
+                """INSERT INTO shop_coupons (code, discount_type, discount_value, max_uses, used_count, expires_at, is_enabled, created_at)
+                   VALUES (?, ?, ?, ?, 0, ?, 1, ?)""",
+                (code, dtype, max(1.0, float(req.discount_value)), max(0, int(req.max_uses or 0)), exp_ts, now_ts),
+            )
+            db.commit()
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=409, detail="این کد تخفیف قبلاً ثبت شده است")
+    return {"ok": True}
+
+
+@app.delete("/api/admin/shop/coupons/{coupon_id}")
+def admin_delete_shop_coupon(coupon_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("DELETE FROM shop_coupons WHERE id = ?", (int(coupon_id),))
+        db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/admin/shop/orders/{order_id}/approve")
+async def admin_approve_shop_order(order_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    return await fulfill_shop_order_with_retry(int(order_id), verified_by="admin", tx_ref="ADMIN_MANUAL", attempts=3)
+
+
+@app.post("/api/admin/shop/orders/{order_id}/reject")
+def admin_reject_shop_order(order_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        db.execute("UPDATE shop_orders SET status = 'rejected', verified_by = 'admin' WHERE id = ? AND status = 'pending'", (int(order_id),))
+        db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/admin/shop/sms/{sms_id}/match/{order_id}")
+async def admin_match_sms_to_order(sms_id: int, order_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        sms_row = db.execute("SELECT * FROM shop_sms_logs WHERE id = ?", (int(sms_id),)).fetchone()
+        if not sms_row:
+            raise HTTPException(status_code=404, detail="پیامک انتخاب‌شده پیدا نشد")
+        ord_row = db.execute("SELECT * FROM shop_orders WHERE id = ?", (int(order_id),)).fetchone()
+        if not ord_row:
+            raise HTTPException(status_code=404, detail="سفارش انتخاب‌شده پیدا نشد")
+        if ord_row["status"] == "paid":
+            raise HTTPException(status_code=400, detail="این سفارش قبلاً تایید و شارژ شده است")
+        ord_code = ord_row["order_code"]
+        sender = str(sms_row["sender"] or "")[:30]
+
+    res = await fulfill_shop_order_with_retry(
+        int(order_id),
+        verified_by="admin_sms_match",
+        tx_ref=f"SMS_MANUAL:{sender}#{sms_id}",
+        attempts=3,
+    )
+    with get_db() as db:
+        db.execute(
+            "UPDATE shop_sms_logs SET status = 'matched', matched_order_code = ? WHERE id = ?",
+            (ord_code, int(sms_id)),
+        )
+        db.commit()
+    return {"ok": True, "matched_order_code": ord_code, **res}
+
+
+@app.post("/api/admin/shop/poll-bep20")
+async def admin_trigger_bep20_poll(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    matched = await poll_bep20_pending_orders()
+    return {"ok": True, "matched": matched}
 
 
 @app.get("/admin", response_class=HTMLResponse)

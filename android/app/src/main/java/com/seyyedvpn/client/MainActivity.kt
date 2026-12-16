@@ -586,6 +586,8 @@ class MainActivity : Activity() {
         BackendApi.initDeviceContext(this)
         storage = StorageManager(this)
         settings = storage.loadSettings()
+        if ((settings.uiStyle as String?).isNullOrBlank()) settings.uiStyle = "obsidian"
+        com.seyyedvpn.client.ThemeRemap.style = settings.uiStyle
         com.seyyedvpn.client.model.UiDigitLocalizer.isPersianUi = (settings.language == "fa")
         vault = storage.loadVault()
 
@@ -1060,15 +1062,15 @@ class MainActivity : Activity() {
         dockFloatAnimator?.cancel()
         if (!introPlayedThisSession && introOverlay != null) releaseIntroPlayer()
         @Suppress("DEPRECATION")
-        window.statusBarColor = Color.parseColor(bgCanvas)
+        window.statusBarColor = com.seyyedvpn.client.ThemeRemap.pc(bgCanvas)
         @Suppress("DEPRECATION")
-        window.navigationBarColor = Color.parseColor(bgCanvas)
+        window.navigationBarColor = com.seyyedvpn.client.ThemeRemap.pc(bgCanvas)
 
         val isFa = settings.language == "fa"
         com.seyyedvpn.client.model.UiDigitLocalizer.isPersianUi = isFa
 
         rootStack = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
 
@@ -1179,7 +1181,7 @@ class MainActivity : Activity() {
         val isLight = settings.isLightTheme
 
         val shell = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             clipChildren = false
             clipToPadding = false
@@ -1211,7 +1213,7 @@ class MainActivity : Activity() {
         val settingsGearBtn = TextView(this).apply {
             text = "⚙"
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor(txtSecondary))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             background = makeRoundedBox(bgCard, borderCol, 18f)
             layoutParams = FrameLayout.LayoutParams(dp(36f), dp(36f), Gravity.START or Gravity.CENTER_VERTICAL)
@@ -1253,7 +1255,7 @@ class MainActivity : Activity() {
             text = (vault.account?.appUsername?.firstOrNull()?.uppercaseChar() ?: 'S').toString()
             gravity = Gravity.CENTER
             typeface = AppFonts.spaceBold(this@MainActivity)
-            setTextColor(Color.parseColor(if (isLight) "#5B21B6" else "#F6F6FF"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#5B21B6" else "#F6F6FF"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER)
         }
@@ -1263,7 +1265,7 @@ class MainActivity : Activity() {
         root.addView(header)
 
         root.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor(borderCol))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(borderCol))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
         })
 
@@ -1518,7 +1520,7 @@ class MainActivity : Activity() {
             text = T("SmartAutoBadge")
             typeface = AppFonts.bold(this@MainActivity)
             includeFontPadding = false
-            setTextColor(Color.parseColor("#4FE4BD"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#4FE4BD"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
             background = makeRoundedBox("#224FE4BD", "#664FE4BD", 7f)
             setPadding(dp(5f), dp(1.5f), dp(5f), dp(1.5f))
@@ -1533,7 +1535,7 @@ class MainActivity : Activity() {
             typeface = AppFonts.spaceBold(this@MainActivity)
             includeFontPadding = false
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setTextColor(Color.parseColor("#FBBF24"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#FBBF24"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
             background = makeRoundedBox("#22F59E0B", "#66F59E0B", 7f)
             setPadding(dp(5f), dp(1.5f), dp(5f), dp(1.5f))
@@ -1754,11 +1756,11 @@ class MainActivity : Activity() {
 
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(if (isLight) "#FFFFFF" else "#0C0D18"))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#FFFFFF" else "#0C0D18"))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         shell.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor(borderCol))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(borderCol))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
         })
 
@@ -1790,7 +1792,7 @@ class MainActivity : Activity() {
                 }
             }
             val iconView = BottomNavIconView(this, screenKey).apply {
-                iconColor = Color.parseColor(txtMuted)
+                iconColor = com.seyyedvpn.client.ThemeRemap.pc(txtMuted)
                 layoutParams = LinearLayout.LayoutParams(dp(22f), dp(22f))
             }
             val labelTv = makeLabel(label, 10f, txtMuted, bold = true).apply {
@@ -1824,9 +1826,9 @@ class MainActivity : Activity() {
             indicator.background = makeRoundedBox(accentIndigo, accentIndigo, 2f)
             bottomNavIcons[key]?.let { iv ->
                 iv.isActiveTab = active
-                iv.iconColor = Color.parseColor(if (active) accentIndigo else txtMuted)
+                iv.iconColor = com.seyyedvpn.client.ThemeRemap.pc(if (active) accentIndigo else txtMuted)
             }
-            bottomNavLabels[key]?.setTextColor(Color.parseColor(if (active) txtPrimary else txtMuted))
+            bottomNavLabels[key]?.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (active) txtPrimary else txtMuted))
         }
     }
 
@@ -2171,6 +2173,9 @@ class MainActivity : Activity() {
                 navigateToScreenAnimated("SubUsers")
             }
         }
+        addActionRow(if (isFa) "💎 خرید / تمدید اشتراک (آنی)" else "💎 Buy / Renew Subscription", accentEmerald) {
+            openInAppShop("renew")
+        }
         addActionRow(if (isFa) "🔐 تغییر نام کاربری و رمز عبور" else "🔐 Change Username & Password") {
             showChangeCredentialsDialog()
         }
@@ -2192,7 +2197,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -2218,7 +2223,7 @@ class MainActivity : Activity() {
         root.addView(hdr)
 
         root.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor(borderCol))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(borderCol))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
         })
 
@@ -2551,7 +2556,7 @@ class MainActivity : Activity() {
     private fun buildLocationsScreen(): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -2594,6 +2599,40 @@ class MainActivity : Activity() {
         titleBox.addView(makeLabel(T("AllTitle1"), 16f, txtPrimary, bold = true))
         titleBox.addView(makeLabel(T("AllTitle2"), 16f, "#818CF8", bold = true))
         header.addView(titleBox)
+
+        val syncHeaderChip = makeChip(
+            if (settings.language == "fa") "↻ بروزرسانی" else "↻ Sync",
+            bgCardElevated,
+            "#66818CF8",
+            "#818CF8"
+        ).apply {
+            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
+            setOnClickListener {
+                val btn = this
+                val isFaNow = settings.language == "fa"
+                btn.isEnabled = false
+                btn.text = "⏳"
+                uiScope.launch {
+                    try {
+                        if (vault.sessionToken.isNotBlank()) {
+                            syncAccountSilent(notifyUser = false, forceFresh = true)
+                        }
+                        if (vault.externalSubs.isNotEmpty()) {
+                            refreshExternalSubsSilent(notifyUser = false)
+                        }
+                        toast(
+                            if (isFaNow) com.seyyedvpn.client.model.UiDigitLocalizer.digits("✅ لیست سرورها بروزرسانی شد (${allProfiles.size} سرور)")
+                            else "✅ Server list updated (${allProfiles.size} servers)"
+                        )
+                    } finally {
+                        btn.isEnabled = true
+                        btn.text = if (settings.language == "fa") "↻ بروزرسانی" else "↻ Sync"
+                    }
+                }
+            }
+        }
+        header.addView(syncHeaderChip)
 
         favFilterBtn = makeChip("★", bgCardElevated, borderCol, txtPrimary).apply {
             setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
@@ -2688,7 +2727,7 @@ class MainActivity : Activity() {
         mCol1.addView(connHeroDown)
 
         val mDiv1 = View(this).apply {
-            setBackgroundColor(Color.parseColor(borderCol))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(borderCol))
             layoutParams = LinearLayout.LayoutParams(dp(1f), dp(26f))
         }
 
@@ -2725,7 +2764,7 @@ class MainActivity : Activity() {
         mCol2Outer.addView(connHeroPingBox)
 
         val mDiv2 = View(this).apply {
-            setBackgroundColor(Color.parseColor(borderCol))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(borderCol))
             layoutParams = LinearLayout.LayoutParams(dp(1f), dp(26f))
         }
 
@@ -2876,8 +2915,8 @@ class MainActivity : Activity() {
         searchBox = EditText(this).apply {
             hint = T("SearchHint")
             typeface = AppFonts.regular(this@MainActivity)
-            setHintTextColor(Color.parseColor(txtMuted))
-            setTextColor(Color.parseColor(txtPrimary))
+            setHintTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtMuted))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtPrimary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             isSingleLine = true
             background = makeRoundedBox(bgInput, borderCol, 12f)
@@ -2939,7 +2978,7 @@ class MainActivity : Activity() {
     private fun buildSubsScreen(): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -2983,7 +3022,7 @@ class MainActivity : Activity() {
     private fun buildLogsScreen(): LinearLayout {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -3032,7 +3071,7 @@ class MainActivity : Activity() {
         val isFa = settings.language == "fa"
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -3269,7 +3308,7 @@ class MainActivity : Activity() {
                 val stPill = TextView(this).apply {
                     text = if (isFa) "تست نشده" else "Untested"
                     typeface = AppFonts.bold(this@MainActivity)
-                    setTextColor(Color.parseColor(txtMuted))
+                    setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtMuted))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
                     gravity = Gravity.CENTER
                     maxLines = 1
@@ -3391,9 +3430,9 @@ class MainActivity : Activity() {
         releaseIntroPlayer()
 
         @Suppress("DEPRECATION")
-        window.statusBarColor = Color.parseColor(bgCanvas)
+        window.statusBarColor = com.seyyedvpn.client.ThemeRemap.pc(bgCanvas)
         @Suppress("DEPRECATION")
-        window.navigationBarColor = Color.parseColor(bgCanvas)
+        window.navigationBarColor = com.seyyedvpn.client.ThemeRemap.pc(bgCanvas)
 
         val ov = introOverlay
         val finishCleanup = cleanup@{
@@ -3561,7 +3600,7 @@ class MainActivity : Activity() {
             visibility = View.INVISIBLE
             text = T("SkipIntro")
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#E2E8F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             background = makeRoundedBox("#401E293B", "#5594A3B8", 14f)
             setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
@@ -3602,14 +3641,14 @@ class MainActivity : Activity() {
         val loadingLabelTv = TextView(this).apply {
             text = if (settings.language == "en") "Loading Seyyed..." else "در حال آماده‌سازی..."
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#C4B5FD"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#C4B5FD"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         progressPctTv = TextView(this).apply {
             text = "0%"
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#E9D5FF"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#E9D5FF"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         }
         labelRow.addView(loadingLabelTv)
@@ -3618,7 +3657,7 @@ class MainActivity : Activity() {
 
         progressTrack = FrameLayout(this).apply {
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#26A78BFA"))
+                setColor(com.seyyedvpn.client.ThemeRemap.pc("#26A78BFA"))
                 cornerRadius = dpF(4f)
             }
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6f))
@@ -3627,9 +3666,9 @@ class MainActivity : Activity() {
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(
-                    Color.parseColor("#7C3AED"),
-                    Color.parseColor("#A855F7"),
-                    Color.parseColor("#38BDF8")
+                    com.seyyedvpn.client.ThemeRemap.pc("#7C3AED"),
+                    com.seyyedvpn.client.ThemeRemap.pc("#A855F7"),
+                    com.seyyedvpn.client.ThemeRemap.pc("#38BDF8")
                 )
             ).apply {
                 cornerRadius = dpF(4f)
@@ -3648,7 +3687,7 @@ class MainActivity : Activity() {
     private fun buildLoginOverlay(): FrameLayout {
         val isFa = settings.language == "fa"
         val frame = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         frame.addView(CyberGlobeView(this).apply { isLightMode = settings.isLightTheme })
@@ -3674,6 +3713,17 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
             setOnClickListener {
                 settings.language = if (settings.language == "fa") "en" else "fa"
+                storage.saveSettings(settings)
+                rebuildEntireScreen(animateCrossFade = true)
+            }
+        })
+        topTools.addView(makeChip("🎨", bgCard, borderCol, "#A78BFA").apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6f) }
+            setOnClickListener {
+                val order = listOf("obsidian", "gold", "chrome", "spatial")
+                val nextStyle = order[(order.indexOf(settings.uiStyle).coerceAtLeast(0) + 1) % order.size]
+                settings.uiStyle = nextStyle
+                com.seyyedvpn.client.ThemeRemap.style = nextStyle
                 storage.saveSettings(settings)
                 rebuildEntireScreen(animateCrossFade = true)
             }
@@ -3918,6 +3968,19 @@ class MainActivity : Activity() {
             setOnClickListener { submitLoginFlow() }
         }
         formCard.addView(loginSubmitBtn)
+        formCard.addView(TextView(this).apply {
+            text = if (settings.language == "fa") "💎 خرید اشتراک جدید (تحویل آنی و خودکار)" else "💎 Buy New Subscription (Instant)"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#4FE4BD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            background = makeRoundedBox("#1E10B981", "#5534D399", 14f)
+            setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(10f)
+            }
+            setOnClickListener { openInAppShop("new_account") }
+        })
 
         loginErrorText = makeLabel("", 11.5f, "#FB7185").apply {
             gravity = Gravity.CENTER
@@ -3974,7 +4037,7 @@ class MainActivity : Activity() {
 
         fun styleBtn(b: TextView, active: Boolean) {
             b.background = if (active) makeAccentGradient(10f) else makeRoundedBox(bgCard, bgCard, 10f)
-            b.setTextColor(if (active) Color.WHITE else Color.parseColor(txtPrimary))
+            b.setTextColor(if (active) Color.WHITE else com.seyyedvpn.client.ThemeRemap.pc(txtPrimary))
         }
 
         val isSignIn = loginMode == "signin"
@@ -4159,21 +4222,13 @@ class MainActivity : Activity() {
         var anyUpdated = false
         for (s in vault.externalSubs.toList()) {
             try {
-                val prevByKey = vault.externalProfiles
-                    .filter { it.subscriptionId == s.id }
-                    .associateBy { "${it.address}:${it.port}:${it.protocol}".lowercase() }
-                val fetched = SubscriptionFetcher.fetch(s)
-                fetched.forEach { p ->
-                    val prev = prevByKey["${p.address}:${p.port}:${p.protocol}".lowercase()]
-                    if (prev != null) {
-                        p.id = prev.id
-                        p.isFavorite = prev.isFavorite
-                        p.latencyMs = prev.latencyMs
-                        p.jitterMs = prev.jitterMs
-                        p.downMBps = prev.downMBps
-                        p.upMBps = prev.upMBps
-                    }
+                val prevForSub = vault.externalProfiles.filter { it.subscriptionId == s.id }
+                val reserved = HashSet<String>().apply {
+                    vault.accountProfiles.forEach { if (it.id.isNotBlank()) add(it.id) }
+                    vault.externalProfiles.filter { it.subscriptionId != s.id }.forEach { if (it.id.isNotBlank()) add(it.id) }
                 }
+                val fetched = SubscriptionFetcher.fetch(s)
+                ServerProfile.mergePreservingLocalState(prevForSub, fetched, reserved)
                 vault.externalProfiles.removeAll { it.subscriptionId == s.id }
                 vault.externalProfiles.addAll(fetched)
                 anyUpdated = true
@@ -4235,21 +4290,13 @@ class MainActivity : Activity() {
     private var lastServersRev: Long = 0L
 
     private fun applySyncResult(res: SyncPayloadResult) {
-        val prevByKey = vault.accountProfiles.associateBy { "${it.address}:${it.port}:${it.protocol}".lowercase() }
         if (res.sessionToken.isNotBlank()) vault.sessionToken = res.sessionToken
         vault.account = res.account
         if (res.serversRev > 0L) lastServersRev = res.serversRev
-        res.lockedProfiles.forEach { p ->
-            val prev = prevByKey["${p.address}:${p.port}:${p.protocol}".lowercase()]
-            if (prev != null) {
-                p.id = prev.id
-                p.isFavorite = prev.isFavorite
-                p.latencyMs = prev.latencyMs
-                p.jitterMs = prev.jitterMs
-                p.downMBps = prev.downMBps
-                p.upMBps = prev.upMBps
-            }
+        val reserved = HashSet<String>().apply {
+            vault.externalProfiles.forEach { if (it.id.isNotBlank()) add(it.id) }
         }
+        ServerProfile.mergePreservingLocalState(vault.accountProfiles, res.lockedProfiles, reserved)
         vault.boundDeviceId = settings.deviceId
         vault.accountProfiles = res.lockedProfiles.toMutableList()
         storage.saveSettings(settings)
@@ -4309,15 +4356,17 @@ class MainActivity : Activity() {
     }
 
     private fun rebuildCombinedProfiles() {
-        val prevKey = selectedProfile?.let { "${it.address}:${it.port}:${it.protocol}".lowercase() }
+        val prevSel = selectedProfile
         allProfiles.clear()
         allProfiles.addAll(vault.accountProfiles)
         allProfiles.addAll(vault.externalProfiles)
+        ServerProfile.ensureUniqueIds(allProfiles)
         CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
         applyIspHealthBadgesToProfiles()
 
-        selectedProfile = if (prevKey != null) {
-            allProfiles.firstOrNull { "${it.address}:${it.port}:${it.protocol}".lowercase() == prevKey }
+        selectedProfile = if (prevSel != null) {
+            ServerProfile.findMatching(allProfiles, prevSel)
+                ?: allProfiles.firstOrNull { it.id == settings.selectedServerId }
                 ?: allProfiles.firstOrNull()
         } else {
             allProfiles.firstOrNull { it.id == settings.selectedServerId } ?: allProfiles.firstOrNull()
@@ -4392,7 +4441,7 @@ class MainActivity : Activity() {
             val diff = (acc.expireUnix * 1000L) - System.currentTimeMillis()
             if (diff <= 0L) {
                 accountPillExpText.text = T("ExpiredLong")
-                accountPillExpText.setTextColor(Color.parseColor("#FF5C5C"))
+                accountPillExpText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#FF5C5C"))
                 accountExpPillBox.background = makeRoundedBox("#24FF5C5C", "#66FF5C5C", 9f)
                 homeAccDot.background = makeCircle("#FF5C5C")
             } else {
@@ -4400,13 +4449,13 @@ class MainActivity : Activity() {
                 accountPillExpText.text = "${com.seyyedvpn.client.model.UiDigitLocalizer.digits(days.toString())} ${T("DaysLeftLong")}"
                 val low = days <= 5
                 val fg = if (low) "#FF9E2C" else "#4CD08A"
-                accountPillExpText.setTextColor(Color.parseColor(fg))
+                accountPillExpText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(fg))
                 accountExpPillBox.background = makeRoundedBox(if (low) "#24FF9E2C" else "#1E4CD08A", if (low) "#66FF9E2C" else "#554CD08A", 9f)
                 homeAccDot.background = makeCircle(fg)
             }
         } else {
             accountPillExpText.text = T("UnlimitedLong")
-            accountPillExpText.setTextColor(Color.parseColor("#4CD08A"))
+            accountPillExpText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#4CD08A"))
             accountExpPillBox.background = makeRoundedBox("#1E4CD08A", "#554CD08A", 9f)
             homeAccDot.background = makeCircle("#4CD08A")
         }
@@ -4654,13 +4703,13 @@ class MainActivity : Activity() {
             )
         }
 
-        val accentInt = Color.parseColor(meta.accentHex)
+        val accentInt = com.seyyedvpn.client.ThemeRemap.pc(meta.accentHex)
         val cardBgHex = if (settings.isLightTheme) "#FFFFFF" else "#13182A"
-        val cardBgInt = Color.parseColor(cardBgHex)
+        val cardBgInt = com.seyyedvpn.client.ThemeRemap.pc(cardBgHex)
         val strokePx = dpF(1.5f).toInt().coerceAtLeast(2)
 
         tutorialBackdropView.accentColor = accentInt
-        tutorialBackdropView.dimColor = Color.parseColor(if (settings.isLightTheme) "#BC0B1020" else "#D4030610")
+        tutorialBackdropView.dimColor = com.seyyedvpn.client.ThemeRemap.pc(if (settings.isLightTheme) "#BC0B1020" else "#D4030610")
 
         tutorialPopupCard.layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         tutorialPopupCard.background = GradientDrawable().apply {
@@ -4683,14 +4732,14 @@ class MainActivity : Activity() {
         tutorialStepBadge.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpF(10f)
-            setColor(Color.parseColor(meta.badgeBgHex))
+            setColor(com.seyyedvpn.client.ThemeRemap.pc(meta.badgeBgHex))
             setStroke(dp(1f), semiAccentBorder)
         }
 
         tutorialIconBox.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpF(12f)
-            setColor(Color.parseColor(meta.badgeBgHex))
+            setColor(com.seyyedvpn.client.ThemeRemap.pc(meta.badgeBgHex))
             setStroke(dp(1.2f), semiAccentBorder)
         }
         tutorialIconText.text = meta.icon
@@ -4708,7 +4757,7 @@ class MainActivity : Activity() {
         }
 
         tutorialDotsRow.removeAllViews()
-        val inactiveDotCol = Color.parseColor(if (settings.isLightTheme) "#CBD5E1" else "#303956")
+        val inactiveDotCol = com.seyyedvpn.client.ThemeRemap.pc(if (settings.isLightTheme) "#CBD5E1" else "#303956")
         for (i in 1..total) {
             val active = (i == activeTutorialStep)
             val dot = View(this).apply {
@@ -4908,8 +4957,8 @@ class MainActivity : Activity() {
         val spotRect = RectF()
         var isCircle = false
         var cornerPx = dpF(18f)
-        var accentColor = Color.parseColor("#A78BFA")
-        var dimColor = Color.parseColor("#D4030610")
+        var accentColor = com.seyyedvpn.client.ThemeRemap.pc("#A78BFA")
+        var dimColor = com.seyyedvpn.client.ThemeRemap.pc("#D4030610")
 
         private val fullPath = Path()
         private val spotPath = Path()
@@ -4983,8 +5032,8 @@ class MainActivity : Activity() {
 
     private inner class SpotlightPointerView(context: android.content.Context) : View(context) {
         var pointingUp = true
-        var fillColor = Color.parseColor("#13182A")
-        var strokeColor = Color.parseColor("#A78BFA")
+        var fillColor = com.seyyedvpn.client.ThemeRemap.pc("#13182A")
+        var strokeColor = com.seyyedvpn.client.ThemeRemap.pc("#A78BFA")
 
         private val fillPath = Path()
         private val strokePath = Path()
@@ -5345,7 +5394,7 @@ class MainActivity : Activity() {
         val btnLater = TextView(this).apply {
             text = T("UpdateLater")
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(txtSecondary))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
             gravity = Gravity.CENTER
             background = makeRoundedBox(bgInput, borderCol, 13f)
@@ -5369,7 +5418,7 @@ class MainActivity : Activity() {
         val btnBrowserSite = TextView(this).apply {
             text = if (isFa) "مرورگر (سایت)" else "Browser (Site)"
             typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#94A3B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
             setPadding(dp(8f), dp(6f), dp(8f), dp(2f))
         }
@@ -5379,7 +5428,7 @@ class MainActivity : Activity() {
         val btnBrowserGh = TextView(this).apply {
             text = if (isFa) "مرورگر (گیت‌هاب)" else "Browser (GitHub)"
             typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#94A3B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.8f)
             setPadding(dp(8f), dp(6f), dp(8f), dp(2f))
         }
@@ -5517,7 +5566,7 @@ class MainActivity : Activity() {
             probeJob.cancel()
             setSourceCardsEnabled(false)
             if (upd.isForce) btnLater.isEnabled = false
-            dlStatusText.setTextColor(Color.parseColor("#A5B4FC"))
+            dlStatusText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#A5B4FC"))
             dlStatusText.visibility = View.VISIBLE
             progressTrack.visibility = View.VISIBLE
             progressFill.layoutParams = FrameLayout.LayoutParams(dp(8f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
@@ -5526,7 +5575,7 @@ class MainActivity : Activity() {
             val targetApk = File(updatesDir, "Seyyed-v${upd.versionName}-code${upd.versionCode}.apk")
             if (isValidDownloadedApk(targetApk)) {
                 downloadedReadyFile = targetApk
-                dlStatusText.setTextColor(Color.parseColor("#6EE7B7"))
+                dlStatusText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#6EE7B7"))
                 dlStatusText.text = if (isFa) "✓ فایل آپدیت آماده است! در حال اجرای نصب‌کننده..." else "✓ Update ready! Launching installer..."
                 progressFill.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
                 btnInstallReady.visibility = View.VISIBLE
@@ -5561,11 +5610,11 @@ class MainActivity : Activity() {
 
                         if (stepIdx > 0) {
                             progressFill.layoutParams = FrameLayout.LayoutParams(dp(8f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.LEFT)
-                            dlStatusText.setTextColor(Color.parseColor("#FBBF24"))
+                            dlStatusText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#FBBF24"))
                             dlStatusText.text = if (isFa) "⚠ منبع اول پاسخ نداد؛ سوییچ خودکار به دانلود از $srcFa..."
                             else "⚠ Primary source failed; switching to $srcEn..."
                         } else {
-                            dlStatusText.setTextColor(Color.parseColor("#A5B4FC"))
+                            dlStatusText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#A5B4FC"))
                             dlStatusText.text = if (isFa) "در حال اتصال و دانلود از $srcFa..."
                             else "Connecting & downloading from $srcEn..."
                         }
@@ -5603,7 +5652,7 @@ class MainActivity : Activity() {
                                             spdStr
                                         )
                                     }
-                                    dlStatusText.setTextColor(Color.parseColor("#6EE7B7"))
+                                    dlStatusText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#6EE7B7"))
                                     dlStatusText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawProgress)
                                 }
                             }
@@ -5625,7 +5674,7 @@ class MainActivity : Activity() {
 
                     val finalApk = savedApk ?: throw (lastErr ?: IllegalStateException("Download failed"))
                     downloadedReadyFile = finalApk
-                    dlStatusText.setTextColor(Color.parseColor("#6EE7B7"))
+                    dlStatusText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#6EE7B7"))
                     dlStatusText.text = if (isFa) "✓ دانلود کامل شد! در حال اجرای نصب‌کننده..." else "✓ Download complete! Launching installer..."
                     btnInstallReady.visibility = View.VISIBLE
                     setSourceCardsEnabled(true)
@@ -5634,7 +5683,7 @@ class MainActivity : Activity() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    dlStatusText.setTextColor(Color.parseColor("#FB7185"))
+                    dlStatusText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#FB7185"))
                     dlStatusText.text = if (isFa) "خطا در دانلود: ${e.message}" else "Download failed: ${e.message}"
                     setSourceCardsEnabled(true)
                     btnLater.isEnabled = true
@@ -5666,7 +5715,7 @@ class MainActivity : Activity() {
     private fun showAddExtSubDialog() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#101A2D"))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc("#101A2D"))
             setPadding(dp(18f), dp(16f), dp(18f), dp(10f))
         }
         val nameIn = makeEdit("Name (Optional)")
@@ -5815,10 +5864,10 @@ class MainActivity : Activity() {
                 statusDotView.background = makeCircle(accentAmber)
                 timerHudPill.background = null
                 statusTextView.text = if (isFa) "در حال اتصال..." else "Connecting..."
-                statusTextView.setTextColor(Color.parseColor(accentAmber))
+                statusTextView.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentAmber))
                 val hint = snap.connectingHint.trim()
                 securitySubTextView.text = hint
-                securitySubTextView.setTextColor(Color.parseColor(txtSecondary))
+                securitySubTextView.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
                 securitySubTextView.visibility = if (hint.isNotEmpty()) View.VISIBLE else View.GONE
                 timerTextView.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("00:00:00")
             }
@@ -5826,9 +5875,9 @@ class MainActivity : Activity() {
                 statusDotView.background = makeCircle(accentEmerald)
                 timerHudPill.background = null
                 statusTextView.text = if (isFa) "متصل شدید ✓" else "Connected ✓"
-                statusTextView.setTextColor(Color.parseColor(accentEmerald))
+                statusTextView.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentEmerald))
                 securitySubTextView.text = if (isFa) "اتصال امن برقرار است" else "Encrypted tunnel active"
-                securitySubTextView.setTextColor(Color.parseColor(accentEmerald))
+                securitySubTextView.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentEmerald))
                 securitySubTextView.visibility = View.VISIBLE
                 downSpeedText.text = "\u200E${SubscriptionItem.formatBytes(snap.downBps)}/s\u200E"
                 upSpeedText.text = "\u200E${SubscriptionItem.formatBytes(snap.upBps)}/s\u200E"
@@ -5838,12 +5887,12 @@ class MainActivity : Activity() {
                 statusDotView.background = makeCircle(accentRed)
                 timerHudPill.background = null
                 statusTextView.text = if (isFa) "خطای اتصال" else "Connection Error"
-                statusTextView.setTextColor(Color.parseColor(accentRed))
+                statusTextView.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentRed))
                 val err = snap.lastError.ifBlank {
                     if (isFa) "ارتباط قطع شد یا سرور پاسخ نداد" else "Connection dropped or unreachable"
                 }
                 securitySubTextView.text = err
-                securitySubTextView.setTextColor(Color.parseColor(accentRed))
+                securitySubTextView.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentRed))
                 securitySubTextView.visibility = View.VISIBLE
                 downSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
                 upSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
@@ -5852,7 +5901,7 @@ class MainActivity : Activity() {
                 statusDotView.background = makeCircle(txtMuted)
                 timerHudPill.background = null
                 statusTextView.text = T("Disconnected")
-                statusTextView.setTextColor(Color.parseColor(txtSecondary))
+                statusTextView.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
                 securitySubTextView.visibility = View.GONE
                 timerTextView.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("00:00:00")
                 downSpeedText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("0.0 KB/s")
@@ -5896,32 +5945,32 @@ class MainActivity : Activity() {
         when {
             latencyMs == -2 -> {
                 label.text = "..."
-                label.setTextColor(Color.parseColor(accentViolet))
+                label.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentViolet))
                 pill.background = makeRoundedBox(if (isLight) "#186D28D9" else "#1F8B5CFF", if (isLight) "#556D28D9" else "#668B5CFF", 12f)
             }
             latencyMs < 0 -> {
                 label.text = T("TapTestPing")
-                label.setTextColor(Color.parseColor(accentViolet))
+                label.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentViolet))
                 pill.background = makeRoundedBox(if (isLight) "#146D28D9" else "#188B5CFF", if (isLight) "#446D28D9" else "#448B5CFF", 12f)
             }
             latencyMs == 0 -> {
                 label.text = "Timeout"
-                label.setTextColor(Color.parseColor(accentRed))
+                label.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentRed))
                 pill.background = makeRoundedBox(if (isLight) "#18BE123C" else "#1FFB7185", if (isLight) "#55BE123C" else "#55FB7185", 12f)
             }
             latencyMs < 180 -> {
                 label.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$latencyMs ms")
-                label.setTextColor(Color.parseColor(accentEmerald))
+                label.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentEmerald))
                 pill.background = makeRoundedBox(if (isLight) "#18047857" else "#1A4FE4BD", if (isLight) "#55047857" else "#554FE4BD", 12f)
             }
             latencyMs < 350 -> {
                 label.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$latencyMs ms")
-                label.setTextColor(Color.parseColor(accentAmber))
+                label.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentAmber))
                 pill.background = makeRoundedBox(if (isLight) "#18B45309" else "#1AFBBF24", if (isLight) "#55B45309" else "#55FBBF24", 12f)
             }
             else -> {
                 label.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("$latencyMs ms")
-                label.setTextColor(Color.parseColor(accentRed))
+                label.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentRed))
                 pill.background = makeRoundedBox(if (isLight) "#18BE123C" else "#1AFB7185", if (isLight) "#55BE123C" else "#55FB7185", 12f)
             }
         }
@@ -5931,8 +5980,8 @@ class MainActivity : Activity() {
         return GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(
-                Color.parseColor("#F59E0B"),
-                Color.parseColor("#8B5CF6")
+                com.seyyedvpn.client.ThemeRemap.pc("#F59E0B"),
+                com.seyyedvpn.client.ThemeRemap.pc("#8B5CF6")
             )
         ).apply {
             cornerRadius = dpF(cornerDp)
@@ -5952,16 +6001,16 @@ class MainActivity : Activity() {
         val activeBg = makeAccentGradient(9f)
         val idleBg = makeRoundedBox("#00000000", "#00000000", 9f)
         dpiOffBtn.background = if (norm == "off") activeBg else idleBg
-        dpiOffBtn.setTextColor(if (norm == "off") Color.WHITE else Color.parseColor(txtSecondary))
+        dpiOffBtn.setTextColor(if (norm == "off") Color.WHITE else com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
 
         dpiMciBtn.background = if (norm == "oob") makeAccentGradient(9f) else idleBg
-        dpiMciBtn.setTextColor(if (norm == "oob") Color.WHITE else Color.parseColor(txtSecondary))
+        dpiMciBtn.setTextColor(if (norm == "oob") Color.WHITE else com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
 
         dpiIrancellBtn.background = if (norm == "fragA") makeAccentGradient(9f) else idleBg
-        dpiIrancellBtn.setTextColor(if (norm == "fragA") Color.WHITE else Color.parseColor(txtSecondary))
+        dpiIrancellBtn.setTextColor(if (norm == "fragA") Color.WHITE else com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
 
         dpiAutoBtn.background = if (norm == "auto") makeAccentGradient(9f) else idleBg
-        dpiAutoBtn.setTextColor(if (norm == "auto") Color.WHITE else Color.parseColor(txtSecondary))
+        dpiAutoBtn.setTextColor(if (norm == "auto") Color.WHITE else com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
 
         if (::homeShieldValueText.isInitialized) {
             val isFa = settings.language == "fa"
@@ -5971,7 +6020,7 @@ class MainActivity : Activity() {
                 "auto" -> if (isFa) "خودکار (هوشمند)" else "Auto (Smart)"
                 else -> if (isFa) "خاموش" else "Off"
             }
-            homeShieldValueText.setTextColor(Color.parseColor(if (norm == "off") txtMuted else accentEmerald))
+            homeShieldValueText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (norm == "off") txtMuted else accentEmerald))
         }
     }
 
@@ -6010,7 +6059,7 @@ class MainActivity : Activity() {
         card.addView(TextView(this).apply {
             text = if (isFa) "🛡 راهنمای سپر عبور از فیلترینگ" else "🛡 Anti-DPI Shield Guide"
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#38BDF8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10f)
@@ -6032,7 +6081,7 @@ class MainActivity : Activity() {
         card.addView(TextView(this).apply {
             text = bodyText
             typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#E2E8F0"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
             setLineSpacing(dpF(3f), 1f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -6058,13 +6107,13 @@ class MainActivity : Activity() {
         if (!::warpOffBtn.isInitialized) return
         val m = settings.warpMode.coerceIn(0, 2)
         warpOffBtn.background = if (m == 0) makeAccentGradient(9f) else makeRoundedBox("#00000000", "#00000000", 9f)
-        warpOffBtn.setTextColor(if (m == 0) Color.WHITE else Color.parseColor(txtSecondary))
+        warpOffBtn.setTextColor(if (m == 0) Color.WHITE else com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
 
         warpSmartBtn.background = if (m == 1) makeWarpGradient(9f) else makeRoundedBox("#00000000", "#00000000", 9f)
-        warpSmartBtn.setTextColor(if (m == 1) Color.WHITE else Color.parseColor(txtSecondary))
+        warpSmartBtn.setTextColor(if (m == 1) Color.WHITE else com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
 
         warpFullBtn.background = if (m == 2) makeWarpGradient(9f) else makeRoundedBox("#00000000", "#00000000", 9f)
-        warpFullBtn.setTextColor(if (m == 2) Color.WHITE else Color.parseColor(txtSecondary))
+        warpFullBtn.setTextColor(if (m == 2) Color.WHITE else com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
 
         if (::homeWarpBadge.isInitialized) {
             if (m == 0) {
@@ -6081,7 +6130,7 @@ class MainActivity : Activity() {
                 2 -> if (isFa) "کامل" else "Full"
                 else -> if (isFa) "خاموش" else "Off"
             }
-            homeWarpValueText.setTextColor(Color.parseColor(if (m == 0) txtMuted else accentViolet))
+            homeWarpValueText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (m == 0) txtMuted else accentViolet))
         }
     }
 
@@ -6239,7 +6288,7 @@ class MainActivity : Activity() {
             if (sel != null && latestSnapshot.activeServerId.isNotBlank() && sel.id != latestSnapshot.activeServerId) {
                 uiScope.launch {
                     ensureFreshParsedProfiles()
-                    val refreshed = allProfiles.firstOrNull { it.address == sel.address && it.port == sel.port && it.protocol == sel.protocol } ?: sel
+                    val refreshed = ServerProfile.findMatching(allProfiles, sel) ?: sel
                     requestAndStartVpn(refreshed)
                 }
                 return
@@ -6266,7 +6315,7 @@ class MainActivity : Activity() {
         val p = selectedProfile ?: run { toast("Sync account first"); return }
         uiScope.launch {
             ensureFreshParsedProfiles()
-            val refreshed = allProfiles.firstOrNull { it.address == p.address && it.port == p.port && it.protocol == p.protocol } ?: p
+            val refreshed = ServerProfile.findMatching(allProfiles, p) ?: p
             requestAndStartVpn(refreshed)
         }
     }
@@ -6498,7 +6547,7 @@ class MainActivity : Activity() {
             smartAutoBestCard.background = makeRoundedBox(if (isLight) "#ECFDF5" else "#1610B981", "#4CD08A", 15f)
             smartAutoIconOrb.background = makeRoundedBox("#2810B981", "#8810B981", 12f)
             smartAutoTogglePill.background = makeRoundedBox("#2210B981", "#6610B981", 10f)
-            smartAutoToggleText.setTextColor(Color.parseColor(if (isLight) "#059669" else "#4CD08A"))
+            smartAutoToggleText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#059669" else "#4CD08A"))
             smartAutoSwitchTrack.background = makeRoundedBox("#22C55E", "#22C55E", 8f)
             smartAutoSwitchKnob.background = makeCircle("#FFFFFF")
             lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
@@ -6506,7 +6555,7 @@ class MainActivity : Activity() {
             smartAutoBestCard.background = makeRoundedBox(bgCardElevated, "#55818CF8", 15f)
             smartAutoIconOrb.background = makeRoundedBox("#1F818CF8", "#55818CF8", 12f)
             smartAutoTogglePill.background = makeRoundedBox(bgInput, borderCol, 10f)
-            smartAutoToggleText.setTextColor(Color.parseColor(txtSecondary))
+            smartAutoToggleText.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
             smartAutoSwitchTrack.background = makeRoundedBox("#223354", "#223354", 8f)
             smartAutoSwitchKnob.background = makeCircle("#CBD5E1")
             lp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -6570,10 +6619,52 @@ class MainActivity : Activity() {
         }
     }
 
+    private var pendingReceiptCallback: ((android.net.Uri?) -> Unit)? = null
+    private val REQ_SHOP_RECEIPT = 4912
+
+    private fun openInAppShop(mode: String) {
+        com.seyyedvpn.client.ui.ShopSheetManager(
+            activity = this,
+            apiBaseUrl = "https://api.itcenter.blog",
+            isFa = settings.language == "fa",
+            isLight = settings.isLightTheme,
+            sessionTokenProvider = { vault.sessionToken },
+            onPickReceiptImage = { cb ->
+                pendingReceiptCallback = cb
+                try {
+                    val i = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent.createChooser(i, "انتخاب تصویر رسید"), REQ_SHOP_RECEIPT)
+                } catch (_: Exception) {
+                    pendingReceiptCallback = null
+                    cb(null)
+                }
+            },
+            onRenewSuccess = {
+                toast(if (settings.language == "fa") "🎉 اشتراک شما تمدید و همگام‌سازی شد!" else "🎉 Subscription renewed!")
+                uiScope.launch {
+                    syncAccountSilent(notifyUser = false, forceFresh = true)
+                }
+            },
+            onNewAccountSuccess = { username, password ->
+                setLoginModeUi("signin", 1)
+                loginUserInput.setText(username)
+                loginPassInput.setText(password)
+                loginSubmitBtn.performClick()
+            }
+        ).open(mode)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SHOP_RECEIPT) {
+            val cb = pendingReceiptCallback
+            pendingReceiptCallback = null
+            cb?.invoke(if (resultCode == RESULT_OK) data?.data else null)
+            return
+        }
         if (requestCode == REQ_VPN_PERMISSION && resultCode == RESULT_OK) {
             if (pendingSmartAutoLaunch) {
                 pendingSmartAutoLaunch = false
@@ -6871,7 +6962,7 @@ class MainActivity : Activity() {
             val w = width.toFloat()
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
-            val col = Color.parseColor(colorHex)
+            val col = com.seyyedvpn.client.ThemeRemap.pc(colorHex)
             strokePaint.color = col
             strokePaint.strokeWidth = dp(1.75f).toFloat()
             fillPaint.color = col
@@ -7019,7 +7110,7 @@ class MainActivity : Activity() {
         }
 
         drawerBackdropView = View(this).apply {
-            setBackgroundColor(Color.parseColor(if (settings.isLightTheme) "#880F172A" else "#D806080E"))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(if (settings.isLightTheme) "#880F172A" else "#D806080E"))
             alpha = 0f
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setOnClickListener { closeSideNavigationDrawer(animated = true) }
@@ -7100,15 +7191,15 @@ class MainActivity : Activity() {
         val cascadeViews = ArrayList<View>()
 
         drawerSheetCard.background = makeRoundedBox(bgCard, "#4D818CF8", 22f)
-        drawerBackdropView.setBackgroundColor(Color.parseColor(if (light) "#7A0F172A" else "#DC06080E"))
+        drawerBackdropView.setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(if (light) "#7A0F172A" else "#DC06080E"))
 
         // Top Ambient Aurora Wash
         val auroraWash = View(this).apply {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(
-                    Color.parseColor("#2B6D4AFF"),
-                    Color.parseColor("#1438BDF8"),
+                    com.seyyedvpn.client.ThemeRemap.pc("#2B6D4AFF"),
+                    com.seyyedvpn.client.ThemeRemap.pc("#1438BDF8"),
                     Color.TRANSPARENT
                 )
             )
@@ -7340,7 +7431,7 @@ class MainActivity : Activity() {
 
         // Divider + Section 2: Tools & System
         navCol.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor(borderCol))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(borderCol))
             alpha = 0.65f
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
                 setMargins(dp(6f), dp(5f), dp(6f), dp(5f))
@@ -7454,7 +7545,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         footerWrap.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor(borderCol))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(borderCol))
             alpha = 0.7f
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
                 setMargins(dp(2f), dp(6f), dp(2f), dp(8f))
@@ -7496,6 +7587,49 @@ class MainActivity : Activity() {
             }
         )
         footerWrap.addView(prefFooterRow)
+        footerWrap.addView(TextView(this).apply {
+            text = if (isFa) "🎨 سبک ظاهری برنامه" else "🎨 App visual style"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtMuted))
+            typeface = AppFonts.bold(this@MainActivity)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2f), 0, dp(5f))
+        })
+        val styleSwatchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        listOf(
+            "obsidian" to listOf("#7C3AED", "#10B981"),
+            "gold" to listOf("#FDE047", "#B45309"),
+            "chrome" to listOf("#F8FAFC", "#38BDF8"),
+            "spatial" to listOf("#FFFFFF", "#30D158")
+        ).forEach { (styleKey, swCols) ->
+            val styleOn = settings.uiStyle == styleKey
+            styleSwatchRow.addView(View(this).apply {
+                background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(android.graphics.Color.parseColor(swCols[0]), android.graphics.Color.parseColor(swCols[1]))
+                ).apply {
+                    cornerRadius = dp(99f).toFloat()
+                    setStroke(dp(if (styleOn) 2.6f else 1f), android.graphics.Color.parseColor(if (styleOn) "#FFFFFF" else "#66FFFFFF"))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { marginStart = dp(7f); marginEnd = dp(7f) }
+                setOnClickListener {
+                    if (settings.uiStyle != styleKey) {
+                        closeSideNavigationDrawer(animated = false)
+                        settings.uiStyle = styleKey
+                        com.seyyedvpn.client.ThemeRemap.style = styleKey
+                        storage.saveSettings(settings)
+                        rebuildEntireScreen(animateCrossFade = true)
+                    }
+                }
+            })
+        }
+        footerWrap.addView(styleSwatchRow)
         footerWrap.addView(
             makeChip(
                 if (isFa) "↻ بررسی آپدیت برنامه" else "↻ Check App Update",
@@ -7880,7 +8014,7 @@ class MainActivity : Activity() {
                 try {
                     ensureFreshParsedProfiles()
                     val activeQueue = queue.map { q ->
-                        allProfiles.firstOrNull { it.address == q.address && it.port == q.port && it.name == q.name } ?: q
+                        ServerProfile.findMatching(allProfiles, q) ?: q
                     }
                     if (activeQueue.size > 1) {
                         activeQueue.forEach {
@@ -8050,7 +8184,7 @@ class MainActivity : Activity() {
         val titleTv = TextView(this).apply {
             text = if (isFa) "⚙ تنظیمات Seyyed" else "⚙ Seyyed Settings"
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#F8FAFC"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -8058,7 +8192,7 @@ class MainActivity : Activity() {
             text = "✕"
             gravity = Gravity.CENTER
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             background = makeRoundedBox("#1C2340", "#388B5CF6", 12f)
             layoutParams = LinearLayout.LayoutParams(dp(30f), dp(30f))
@@ -8120,7 +8254,7 @@ class MainActivity : Activity() {
             val tv = TextView(this).apply {
                 text = label
                 typeface = AppFonts.regular(this@MainActivity)
-                setTextColor(Color.parseColor("#E2E8F0"))
+                setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#E2E8F0"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
@@ -8128,9 +8262,9 @@ class MainActivity : Activity() {
             val sw = android.widget.Switch(this).apply {
                 isChecked = checked
                 thumbDrawable?.setTint(Color.WHITE)
-                trackDrawable?.setTint(if (checked) Color.parseColor("#8B5CF6") else Color.parseColor("#334155"))
+                trackDrawable?.setTint(if (checked) com.seyyedvpn.client.ThemeRemap.pc("#8B5CF6") else com.seyyedvpn.client.ThemeRemap.pc("#334155"))
                 setOnCheckedChangeListener { _, isOn ->
-                    trackDrawable?.setTint(if (isOn) Color.parseColor("#8B5CF6") else Color.parseColor("#334155"))
+                    trackDrawable?.setTint(if (isOn) com.seyyedvpn.client.ThemeRemap.pc("#8B5CF6") else com.seyyedvpn.client.ThemeRemap.pc("#334155"))
                 }
             }
             row.setOnClickListener { sw.toggle() }
@@ -8272,7 +8406,7 @@ class MainActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#7C3AED"), Color.parseColor("#A855F7"))
+                intArrayOf(com.seyyedvpn.client.ThemeRemap.pc("#7C3AED"), com.seyyedvpn.client.ThemeRemap.pc("#A855F7"))
             ).apply { cornerRadius = dpF(14f) }
             setPadding(0, dp(11f), 0, dp(11f))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply {
@@ -8298,7 +8432,7 @@ class MainActivity : Activity() {
             text = if (isFa) "انصراف" else "Cancel"
             gravity = Gravity.CENTER
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             background = makeRoundedBox("#181E38", "#338B5CF6", 14f)
             setPadding(0, dp(11f), 0, dp(11f))
@@ -8338,7 +8472,7 @@ class MainActivity : Activity() {
         card.addView(TextView(this).apply {
             text = if (isFa) "🔐 تغییر نام کاربری و رمز عبور" else "🔐 Change Username & Password"
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#F8FAFC"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(12f)
@@ -8364,7 +8498,7 @@ class MainActivity : Activity() {
         card.addView(newPwIn)
 
         val errTv = TextView(this).apply {
-            setTextColor(Color.parseColor("#F87171"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#F87171"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -8395,7 +8529,7 @@ class MainActivity : Activity() {
             text = if (isFa) "انصراف" else "Cancel"
             gravity = Gravity.CENTER
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             background = makeRoundedBox("#181E38", "#338B5CF6", 13f)
             setPadding(0, dp(10f), 0, dp(10f))
@@ -8727,10 +8861,10 @@ class MainActivity : Activity() {
         aiWarpToggleChip.text = if (aiTestWithWarp) T("AiModeWarp") else T("AiModeDirect")
         if (aiTestWithWarp) {
             aiWarpToggleChip.background = makeRoundedBox("#24F59E0B", "#88F59E0B", 11f)
-            aiWarpToggleChip.setTextColor(Color.parseColor(if (settings.isLightTheme) "#D97706" else "#FBBF24"))
+            aiWarpToggleChip.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (settings.isLightTheme) "#D97706" else "#FBBF24"))
         } else {
             aiWarpToggleChip.background = makeRoundedBox(bgInput, borderCol, 11f)
-            aiWarpToggleChip.setTextColor(Color.parseColor(txtSecondary))
+            aiWarpToggleChip.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
         }
     }
 
@@ -8740,7 +8874,7 @@ class MainActivity : Activity() {
         aiDetectedIpView.text = "🌐 IP: ---.---.---.---"
         aiHeaderScorePill.text = "AI RADAR"
         aiHeaderScorePill.background = makeRoundedBox("#1F818CF8", "#55818CF8", 11f)
-        aiHeaderScorePill.setTextColor(Color.parseColor("#A78BFA"))
+        aiHeaderScorePill.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#A78BFA"))
         aiRecommendationCard.visibility = View.GONE
         aiScanStatusView.text = T("AiRadarSub")
 
@@ -8787,7 +8921,7 @@ class MainActivity : Activity() {
             if (::aiHeaderScorePill.isInitialized) {
                 aiHeaderScorePill.text = if (settings.language == "fa") "⏳ در حال پایش" else "⏳ SCANNING"
                 aiHeaderScorePill.background = makeRoundedBox("#1F818CF8", "#55818CF8", 11f)
-                aiHeaderScorePill.setTextColor(Color.parseColor("#A78BFA"))
+                aiHeaderScorePill.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#A78BFA"))
             }
             if (::aiRecommendationCard.isInitialized) aiRecommendationCard.visibility = View.GONE
             setAiMatrixToChecking()
@@ -8858,7 +8992,7 @@ class MainActivity : Activity() {
 
         refs.card.background = makeRoundedBox(bgCard, cardBorderHex, 16f)
         refs.statusPill.text = badgeText
-        refs.statusPill.setTextColor(Color.parseColor(fgHex))
+        refs.statusPill.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(fgHex))
         refs.statusPill.background = makeRoundedBox(pillBgHex, "#00000000", 9f)
         refs.detailText.text = if (isFa) snap.detailFa else snap.detailEn
     }
@@ -8904,9 +9038,7 @@ class MainActivity : Activity() {
         aiScanJob = uiScope.launch {
             try {
                 ensureFreshParsedProfiles()
-                val liveTarget = allProfiles.firstOrNull {
-                    it.address == target.address && it.port == target.port && it.protocol == target.protocol
-                } ?: target
+                val liveTarget = ServerProfile.findMatching(allProfiles, target) ?: target
                 aiTargetProfile = liveTarget
 
                 var warpAcc = vault.warpAccount
@@ -9180,15 +9312,15 @@ class MainActivity : Activity() {
         when {
             summary.openCount == 6 -> {
                 aiHeaderScorePill.background = makeRoundedBox("#1F10B981", "#5510B981", 11f)
-                aiHeaderScorePill.setTextColor(Color.parseColor("#4CD08A"))
+                aiHeaderScorePill.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#4CD08A"))
             }
             summary.openCount >= 4 -> {
                 aiHeaderScorePill.background = makeRoundedBox("#1FF59E0B", "#55F59E0B", 11f)
-                aiHeaderScorePill.setTextColor(Color.parseColor("#FBBF24"))
+                aiHeaderScorePill.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#FBBF24"))
             }
             else -> {
                 aiHeaderScorePill.background = makeRoundedBox("#1FFB7185", "#55FB7185", 11f)
-                aiHeaderScorePill.setTextColor(Color.parseColor("#FB7185"))
+                aiHeaderScorePill.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#FB7185"))
             }
         }
 
@@ -9649,7 +9781,7 @@ class MainActivity : Activity() {
     private fun updateFavFilterButtonUi() {
         if (!::favFilterBtn.isInitialized) return
         favFilterBtn.background = if (favFilterOnly) makeAccentGradient(10f) else makeRoundedBox(bgCardElevated, borderCol, 10f)
-        favFilterBtn.setTextColor(if (favFilterOnly) Color.WHITE else Color.parseColor(txtPrimary))
+        favFilterBtn.setTextColor(if (favFilterOnly) Color.WHITE else com.seyyedvpn.client.ThemeRemap.pc(txtPrimary))
     }
 
     private fun refreshVisibleServers() {
@@ -9920,6 +10052,12 @@ class MainActivity : Activity() {
         }
         val num = com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawNum)
         val (label, bg, bd, fg) = when {
+            mult <= 0.001 -> listOf(
+                if (isFa) "رایگان • ۰x" else "Free • 0x",
+                if (isLight) "#1A047857" else "#2210B981",
+                if (isLight) "#77047857" else "#8834D399",
+                if (isLight) "#047857" else "#4FE4BD"
+            )
             mult < 0.95 -> listOf(
                 if (isFa) "ضریب کمتر $num" else "Lower $num",
                 if (isLight) "#1A047857" else "#2210B981",
@@ -9945,15 +10083,15 @@ class MainActivity : Activity() {
                 if (isLight) "#047857" else "#4FE4BD"
             )
         }
-        return makeLabel(label, 9.6f, fg, bold = true).apply {
+            return makeLabel(label, 9.6f, fg, bold = true).apply {
             background = makeRoundedBox(bg, bd, 99f)
-            setPadding(dp(7f), dp(2f), dp(7f), dp(2f))
+            setPadding(dp(7.5f), dp(2.5f), dp(7.5f), dp(2.5f))
             maxLines = 1
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginStart = dp(6f)
+                marginEnd = dp(6f)
             }
         }
     }
@@ -9995,22 +10133,15 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f)).apply { marginEnd = dp(10f) }
             })
 
-            val nameWrap = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutDirection = if (isFaRow) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            val nameLabel = makeLabel(p.name, 14f, txtPrimary, bold = true).apply {
+                gravity = Gravity.START
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginEnd = dp(8f)
                 }
             }
-            nameWrap.addView(makeLabel(p.name, 14f, txtPrimary, bold = true).apply {
-                gravity = Gravity.START
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            })
-            nameWrap.addView(buildMultiplierNeonPill(p.trafficMultiplier, isFaRow, isLight))
-            topRow.addView(nameWrap)
+            topRow.addView(nameLabel)
 
             // Bold Neon Animated Ping Pill
             val (pingLabel, pingFg, pingBg, pingBorder, shouldPulse) = when {
@@ -10062,9 +10193,24 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 layoutDirection = if (isFaRow) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(8f)
+                    marginEnd = dp(6f)
                 }
             }
+            val protoBadgeTxt = when (p.protocol.uppercase(Locale.ROOT)) {
+                "SHADOWSOCKS" -> "SS"
+                "HYSTERIA2" -> "HY2"
+                else -> p.protocol.uppercase(Locale.ROOT)
+            }
+            ispWrap.addView(makeLabel(protoBadgeTxt, 9.4f, txtMuted, bold = true).apply {
+                typeface = AppFonts.spaceBold(this@MainActivity)
+                maxLines = 1
+                background = makeRoundedBox(bgInput, borderCol, 6f)
+                setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(5f)
+                }
+            })
+            ispWrap.addView(buildMultiplierNeonPill(p.trafficMultiplier, isFaRow, isLight))
             val ispBadgeTxt = p.ispHealthBadgeText(isFaRow)
             if (ispBadgeTxt.isNotBlank()) {
                 val (bBg, bBd, bFg) = when (p.ispHealthStatus) {
@@ -10074,16 +10220,17 @@ class MainActivity : Activity() {
                     "outage" -> Triple("#1FF43F5E", "#55F43F5E", if (isLight) "#BE123C" else "#FB7185")
                     else -> Triple("#1C10B981", "#4410B981", if (isLight) "#047857" else "#4FE4BD")
                 }
-                ispWrap.addView(makeLabel(ispBadgeTxt, 10.2f, bFg, bold = true).apply {
+                ispWrap.addView(makeLabel(ispBadgeTxt, 9.8f, bFg, bold = true).apply {
                     gravity = Gravity.START
                     maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                     background = makeRoundedBox(bBg, bBd, 7f)
-                    setPadding(dp(7.5f), dp(2.5f), dp(7.5f), dp(2.5f))
+                    setPadding(dp(7f), dp(2f), dp(7f), dp(2f))
                 })
             } else if (isActive) {
-                ispWrap.addView(makeLabel(if (isFaRow) "● متصل" else "● Connected", 10.2f, accentEmerald, bold = true).apply {
+                ispWrap.addView(makeLabel(if (isFaRow) "● متصل" else "● Connected", 9.8f, accentEmerald, bold = true).apply {
                     background = makeRoundedBox(if (isLight) "#18047857" else "#204FE4BD", accentEmerald, 7f)
-                    setPadding(dp(7.5f), dp(2.5f), dp(7.5f), dp(2.5f))
+                    setPadding(dp(7f), dp(2f), dp(7f), dp(2f))
                 })
             }
             bottomRow.addView(ispWrap)
@@ -10151,9 +10298,7 @@ class MainActivity : Activity() {
                 if (shouldInstantSwitch) {
                     uiScope.launch {
                         ensureFreshParsedProfiles()
-                        val refreshed = allProfiles.firstOrNull {
-                            it.address == p.address && it.port == p.port && it.protocol == p.protocol
-                        } ?: p
+                        val refreshed = ServerProfile.findMatching(allProfiles, p) ?: p
                         requestAndStartVpn(refreshed)
                     }
                 }
@@ -10196,21 +10341,13 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     uiScope.launch {
                         try {
-                            val prevByKey = vault.externalProfiles
-                                .filter { it.subscriptionId == sub.id }
-                                .associateBy { "${it.address}:${it.port}:${it.protocol}".lowercase() }
-                            val fetched = SubscriptionFetcher.fetch(sub)
-                            fetched.forEach { p ->
-                                val prev = prevByKey["${p.address}:${p.port}:${p.protocol}".lowercase()]
-                                if (prev != null) {
-                                    p.id = prev.id
-                                    p.isFavorite = prev.isFavorite
-                                    p.latencyMs = prev.latencyMs
-                                    p.jitterMs = prev.jitterMs
-                                    p.downMBps = prev.downMBps
-                                    p.upMBps = prev.upMBps
-                                }
+                            val prevForSub = vault.externalProfiles.filter { it.subscriptionId == sub.id }
+                            val reserved = HashSet<String>().apply {
+                                vault.accountProfiles.forEach { if (it.id.isNotBlank()) add(it.id) }
+                                vault.externalProfiles.filter { it.subscriptionId != sub.id }.forEach { if (it.id.isNotBlank()) add(it.id) }
                             }
+                            val fetched = SubscriptionFetcher.fetch(sub)
+                            ServerProfile.mergePreservingLocalState(prevForSub, fetched, reserved)
                             vault.externalProfiles.removeAll { it.subscriptionId == sub.id }
                             vault.externalProfiles.addAll(fetched)
                             storage.saveVault(vault)
@@ -10270,7 +10407,7 @@ class MainActivity : Activity() {
             text = txt
             typeface = if (bold) AppFonts.bold(this@MainActivity) else AppFonts.regular(this@MainActivity)
             includeFontPadding = false
-            setTextColor(Color.parseColor(hexColor))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(hexColor))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         }
     }
@@ -10279,8 +10416,8 @@ class MainActivity : Activity() {
         return EditText(this).apply {
             hint = hintTxt
             typeface = AppFonts.regular(this@MainActivity)
-            setHintTextColor(Color.parseColor(txtMuted))
-            setTextColor(Color.parseColor(txtPrimary))
+            setHintTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtMuted))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtPrimary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             isSingleLine = true
             if (ltr) layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -10294,7 +10431,7 @@ class MainActivity : Activity() {
         return TextView(this).apply {
             text = label
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(textHex))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(textHex))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             gravity = Gravity.CENTER
             background = makeRoundedBox(bgHex, strokeHex, 11f)
@@ -10306,8 +10443,8 @@ class MainActivity : Activity() {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpF(cornerDp)
-            setColor(Color.parseColor(bgHex))
-            setStroke(dp(1f), Color.parseColor(strokeHex))
+            setColor(com.seyyedvpn.client.ThemeRemap.pc(bgHex))
+            setStroke(dp(1f), com.seyyedvpn.client.ThemeRemap.pc(strokeHex))
         }
     }
 
@@ -10315,9 +10452,9 @@ class MainActivity : Activity() {
         return GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(
-                Color.parseColor("#3B5BFF"),
-                Color.parseColor("#6D4AFF"),
-                Color.parseColor("#8B5CF6")
+                com.seyyedvpn.client.ThemeRemap.pc("#3B5BFF"),
+                com.seyyedvpn.client.ThemeRemap.pc("#6D4AFF"),
+                com.seyyedvpn.client.ThemeRemap.pc("#8B5CF6")
             )
         ).apply {
             cornerRadius = dpF(cornerDp)
@@ -10329,9 +10466,9 @@ class MainActivity : Activity() {
         return GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(
-                Color.parseColor("#059669"),
-                Color.parseColor("#10B981"),
-                Color.parseColor("#34D399")
+                com.seyyedvpn.client.ThemeRemap.pc("#059669"),
+                com.seyyedvpn.client.ThemeRemap.pc("#10B981"),
+                com.seyyedvpn.client.ThemeRemap.pc("#34D399")
             )
         ).apply {
             cornerRadius = dpF(cornerDp)
@@ -10342,7 +10479,7 @@ class MainActivity : Activity() {
     private fun makeCircle(colorHex: String): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor(colorHex))
+            setColor(com.seyyedvpn.client.ThemeRemap.pc(colorHex))
         }
     }
 
@@ -10356,7 +10493,7 @@ class MainActivity : Activity() {
         val isFa = settings.language == "fa"
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -10623,7 +10760,7 @@ class MainActivity : Activity() {
             }
         }
         usageSubUsersSection.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor(borderCol))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(borderCol))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
                 bottomMargin = dp(8f)
             }
@@ -10872,10 +11009,10 @@ class MainActivity : Activity() {
         val light = settings.isLightTheme
         if (active) {
             tv.background = makeRoundedBox(if (light) "#EFECE6" else "#222534", if (light) "#551A1512" else "#66FFA640", 6f)
-            tv.setTextColor(Color.parseColor(if (light) "#1A1512" else "#F7F7F7"))
+            tv.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (light) "#1A1512" else "#F7F7F7"))
         } else {
             tv.background = makeRoundedBox("#00000000", if (light) "#201A1512" else "#1CFFFFFF", 6f)
-            tv.setTextColor(Color.parseColor(if (light) "#615953" else "#89898B"))
+            tv.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (light) "#615953" else "#89898B"))
         }
     }
 
@@ -11375,7 +11512,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -11477,7 +11614,7 @@ class MainActivity : Activity() {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             background = GradientDrawable().apply {
                 cornerRadius = dp(5f).toFloat()
-                setColor(Color.parseColor(bgInput))
+                setColor(com.seyyedvpn.client.ThemeRemap.pc(bgInput))
             }
             outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
             clipToOutline = true
@@ -11486,15 +11623,15 @@ class MainActivity : Activity() {
             }
         }
         subSegPersonalView = View(this).apply {
-            setBackgroundColor(Color.parseColor("#2ACC8A"))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc("#2ACC8A"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.25f)
         }
         subSegAllocatedView = View(this).apply {
-            setBackgroundColor(Color.parseColor("#FFA640"))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc("#FFA640"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.15f)
         }
         subSegFreeView = View(this).apply {
-            setBackgroundColor(Color.parseColor("#5538BDF8"))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc("#5538BDF8"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.60f)
         }
         segTrack.addView(subSegPersonalView)
@@ -11520,7 +11657,7 @@ class MainActivity : Activity() {
                 addView(View(this@MainActivity).apply {
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        setColor(Color.parseColor(colorHex))
+                        setColor(com.seyyedvpn.client.ThemeRemap.pc(colorHex))
                     }
                     layoutParams = LinearLayout.LayoutParams(dp(7f), dp(7f)).apply {
                         marginEnd = dp(4f)
@@ -11915,7 +12052,7 @@ class MainActivity : Activity() {
             headRow.addView(TextView(this).apply {
                 text = initial
                 typeface = AppFonts.bold(this@MainActivity)
-                setTextColor(Color.parseColor(barColor))
+                setTextColor(com.seyyedvpn.client.ThemeRemap.pc(barColor))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
                 gravity = Gravity.CENTER
                 background = makeRoundedBox(avatarBg, avatarBorder, 11f)
@@ -12358,16 +12495,16 @@ class MainActivity : Activity() {
                 val active = kotlin.math.abs(gbVal - pNum) < 0.01
                 if (active) {
                     chip.background = makeRoundedBox(if (light) "#EDE9FE" else "#28818CF8", "#818CF8", 11f)
-                    chip.setTextColor(Color.parseColor(if (light) "#4F46E5" else "#E0E7FF"))
+                    chip.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (light) "#4F46E5" else "#E0E7FF"))
                 } else {
                     chip.background = makeRoundedBox(bgInput, borderCol, 11f)
-                    chip.setTextColor(Color.parseColor(txtSecondary))
+                    chip.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
                 }
             }
 
             val dto = cachedSubUsersOverview
             if (gbVal <= 0.05) {
-                livePreviewTxt.setTextColor(Color.parseColor("#34D399"))
+                livePreviewTxt.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#34D399"))
                 livePreviewTxt.background = makeRoundedBox("#142ACC8A", "#382ACC8A", 11f)
                 livePreviewTxt.text = if (isFa) {
                     "💡 حجم مورد نظر به گیگابایت را وارد یا از دکمه‌های بالا انتخاب کنید."
@@ -12379,7 +12516,7 @@ class MainActivity : Activity() {
 
             val reqBytes = kotlin.math.round(gbVal * 1073741824.0).toLong()
             if (dto == null || dto.isUnlimitedPlan) {
-                livePreviewTxt.setTextColor(Color.parseColor("#34D399"))
+                livePreviewTxt.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#34D399"))
                 livePreviewTxt.background = makeRoundedBox("#142ACC8A", "#382ACC8A", 11f)
                 livePreviewTxt.text = if (isFa) {
                     "💡 حجم اختصاصی این کاربر: ${formatSmartQuota(reqBytes)} (اشتراک اصلی شما نامحدود است)"
@@ -12392,7 +12529,7 @@ class MainActivity : Activity() {
             val prevEditingQuota = editingItem?.quotaBytes ?: 0L
             val maxAllowed = dto.maxAllocatableNewBytes + prevEditingQuota
             if (reqBytes > maxAllowed) {
-                livePreviewTxt.setTextColor(Color.parseColor("#FB7185"))
+                livePreviewTxt.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#FB7185"))
                 livePreviewTxt.background = makeRoundedBox("#1FFB7185", "#4DFB7185", 11f)
                 livePreviewTxt.text = if (isFa) {
                     "⚠ این مقدار از سقف قابل اختصاص شما (${formatSmartQuota(maxAllowed)}) بیشتر است!"
@@ -12401,7 +12538,7 @@ class MainActivity : Activity() {
                 }
             } else {
                 val newOwnerCap = (dto.ownerEffectiveTotalBytes + prevEditingQuota - reqBytes).coerceAtLeast(0L)
-                livePreviewTxt.setTextColor(Color.parseColor("#34D399"))
+                livePreviewTxt.setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#34D399"))
                 livePreviewTxt.background = makeRoundedBox("#142ACC8A", "#382ACC8A", 11f)
                 livePreviewTxt.text = if (isFa) {
                     "💡 پس از ثبت ${formatSmartQuota(reqBytes)}، سقف شخصی شما ${formatSmartQuota(newOwnerCap)} خواهد بود."
@@ -12442,12 +12579,12 @@ class MainActivity : Activity() {
         )
         val tintList = android.content.res.ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(Color.parseColor("#10B981"), Color.parseColor(txtMuted))
+            intArrayOf(com.seyyedvpn.client.ThemeRemap.pc("#10B981"), com.seyyedvpn.client.ThemeRemap.pc(txtMuted))
         )
         val modalAdBlockChk = android.widget.CheckBox(this).apply {
             text = if (isFa) "🚫 حذف تبلیغات مزاحم و ردیاب‌ها (AdBlock Shield)" else "🚫 Block intrusive ads & trackers (AdBlock Shield)"
             typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.parseColor(txtPrimary))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtPrimary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.1f)
             buttonTintList = tintList
             isChecked = editingItem?.adblockEnabled == true
@@ -12456,7 +12593,7 @@ class MainActivity : Activity() {
         val modalFamilySafeChk = android.widget.CheckBox(this).apply {
             text = if (isFa) "🛡️ سپر کودک و خانواده — مسدودسازی محتوای نامناسب و فیشینگ" else "🛡️ Child & Family Safe — block adult content & phishing"
             typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.parseColor(txtPrimary))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtPrimary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.1f)
             buttonTintList = tintList
             isChecked = editingItem?.familySafeEnabled == true
@@ -12692,7 +12829,7 @@ class MainActivity : Activity() {
         val warnIcon = TextView(this).apply {
             text = "⚠"
             gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#FCA5A5"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#FCA5A5"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             background = makeRoundedBox("#2AEF4444", "#55EF4444", 10f)
             layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f)).apply {
@@ -12702,7 +12839,7 @@ class MainActivity : Activity() {
         val titleTv = TextView(this).apply {
             text = if (isFa) "حذف کاربر زیرمجموعه" else "Delete Sub-User"
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#F8FAFC"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#F8FAFC"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         }
         hdr.addView(warnIcon); hdr.addView(titleTv)
@@ -12715,7 +12852,7 @@ class MainActivity : Activity() {
                 "Delete sub-user '${su.username}'?\n\n• Already consumed traffic ($usedStr) stays deducted from your plan.\n• Unused allocated quota ($freeReturnStr) returns to your personal balance and their VPN disconnects immediately."
             }
             typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.3f)
             setLineSpacing(dpF(3f), 1f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(16f) }
@@ -12760,7 +12897,7 @@ class MainActivity : Activity() {
             text = if (isFa) "انصراف" else "Cancel"
             gravity = Gravity.CENTER
             typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
             background = makeRoundedBox("#1B223C", "#3394A3B8", 13f)
             setPadding(0, dp(10f), 0, dp(10f))
@@ -12809,9 +12946,9 @@ class MainActivity : Activity() {
             val rect = RectF(inset, inset, w - inset, h - inset)
 
             if (isCheckedState) {
-                boxPaint.color = Color.parseColor("#10B981")
+                boxPaint.color = com.seyyedvpn.client.ThemeRemap.pc("#10B981")
                 canvas.drawRoundRect(rect, rad, rad, boxPaint)
-                borderPaint.color = Color.parseColor("#34D399")
+                borderPaint.color = com.seyyedvpn.client.ThemeRemap.pc("#34D399")
                 borderPaint.strokeWidth = dpF(1.6f)
                 canvas.drawRoundRect(rect, rad, rad, borderPaint)
 
@@ -12822,7 +12959,7 @@ class MainActivity : Activity() {
                 checkPath.lineTo(w * 0.77f, h * 0.31f)
                 canvas.drawPath(checkPath, checkPaint)
             } else {
-                borderPaint.color = Color.parseColor(if (settings.isLightTheme) "#94A3B8" else "#64748B")
+                borderPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (settings.isLightTheme) "#94A3B8" else "#64748B")
                 borderPaint.strokeWidth = dpF(1.7f)
                 canvas.drawRoundRect(rect, rad, rad, borderPaint)
             }
@@ -12934,7 +13071,7 @@ class MainActivity : Activity() {
         val isFa = settings.language == "fa"
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             visibility = View.GONE
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
@@ -13096,12 +13233,12 @@ class MainActivity : Activity() {
             tunAppsLiveFilterBtn.background = makeAccentGradient(8f)
             tunAppsLiveFilterBtn.setTextColor(Color.WHITE)
             tunAppsAllFilterBtn.background = makeRoundedBox("#00000000", "#00000000", 8f)
-            tunAppsAllFilterBtn.setTextColor(Color.parseColor(txtSecondary))
+            tunAppsAllFilterBtn.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
         } else {
             tunAppsAllFilterBtn.background = makeAccentGradient(8f)
             tunAppsAllFilterBtn.setTextColor(Color.WHITE)
             tunAppsLiveFilterBtn.background = makeRoundedBox("#00000000", "#00000000", 8f)
-            tunAppsLiveFilterBtn.setTextColor(Color.parseColor(txtSecondary))
+            tunAppsLiveFilterBtn.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
         }
     }
 
@@ -13248,7 +13385,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -13339,7 +13476,7 @@ class MainActivity : Activity() {
         lanShareHeroIconView = com.seyyedvpn.client.ui.LanShareVectorIconView(
             this,
             "wifi",
-            Color.parseColor("#38BDF8")
+            com.seyyedvpn.client.ThemeRemap.pc("#38BDF8")
         ).apply {
             layoutParams = FrameLayout.LayoutParams(dp(19f), dp(19f), Gravity.CENTER)
         }
@@ -13428,7 +13565,7 @@ class MainActivity : Activity() {
             val ic = com.seyyedvpn.client.ui.LanShareVectorIconView(
                 this,
                 iconKind,
-                Color.parseColor(txtSecondary)
+                com.seyyedvpn.client.ThemeRemap.pc(txtSecondary)
             ).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(14f), dp(14f)).apply {
                     marginEnd = dp(6f)
@@ -13527,7 +13664,7 @@ class MainActivity : Activity() {
             val copyIc = com.seyyedvpn.client.ui.LanShareVectorIconView(
                 this,
                 "copy",
-                Color.parseColor(valColor)
+                com.seyyedvpn.client.ThemeRemap.pc(valColor)
             ).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(12.5f), dp(12.5f)).apply {
                     marginStart = dp(6f)
@@ -13709,7 +13846,7 @@ class MainActivity : Activity() {
             lanShareSwitchThumb.layoutParams = thumbLp
             lanShareSwitchThumb.background = makeRoundedBox("#FFFFFF", "#00000000", 10f)
             lanShareHeroIconOrb.background = makeRoundedBox("#2010B981", "#4D10B981", 12f)
-            lanShareHeroIconView.setTint(Color.parseColor("#34D399"))
+            lanShareHeroIconView.setTint(com.seyyedvpn.client.ThemeRemap.pc("#34D399"))
             lanShareMasterCard.background = makeRoundedBox(bgCard, "#4D10B981", 16f)
         } else {
             lanShareSwitchTrack.background = makeRoundedBox(if (light) "#CBD5E1" else "#3364748B", if (light) "#94A3B8" else "#5564748B", 13f)
@@ -13717,7 +13854,7 @@ class MainActivity : Activity() {
             lanShareSwitchThumb.layoutParams = thumbLp
             lanShareSwitchThumb.background = makeRoundedBox(if (light) "#FFFFFF" else "#CBD5E1", "#00000000", 10f)
             lanShareHeroIconOrb.background = makeRoundedBox("#1A38BDF8", "#4038BDF8", 12f)
-            lanShareHeroIconView.setTint(Color.parseColor("#38BDF8"))
+            lanShareHeroIconView.setTint(com.seyyedvpn.client.ThemeRemap.pc("#38BDF8"))
             lanShareMasterCard.background = makeRoundedBox(bgCard, borderCol, 16f)
         }
 
@@ -13760,7 +13897,7 @@ class MainActivity : Activity() {
             lanShareAdaptersRow.addView(chipRow)
         }
 
-        val secCol = Color.parseColor(txtSecondary)
+        val secCol = com.seyyedvpn.client.ThemeRemap.pc(txtSecondary)
         if (!lanShareTelegramQrMode) {
             lanQrModeWifiBox.background = makeAccentGradient(10f)
             lanQrModeWifiTxt.setTextColor(Color.WHITE)
@@ -13774,7 +13911,7 @@ class MainActivity : Activity() {
             lanQrModeWifiTxt.setTextColor(secCol)
             lanQrModeWifiIcon.setTint(secCol)
 
-            val tgCol = Color.parseColor(if (light) "#0369A1" else "#7DD3FC")
+            val tgCol = com.seyyedvpn.client.ThemeRemap.pc(if (light) "#0369A1" else "#7DD3FC")
             lanQrModeTelegramBox.background = makeRoundedBox("#2438BDF8", "#7738BDF8", 10f)
             lanQrModeTelegramTxt.setTextColor(tgCol)
             lanQrModeTelegramIcon.setTint(tgCol)
@@ -13805,7 +13942,7 @@ class MainActivity : Activity() {
     private fun updateLanShareGuideTabsUi() {
         if (!::lanShareStepsListHost.isInitialized) return
         val isFa = settings.language == "fa"
-        val secCol = Color.parseColor(txtSecondary)
+        val secCol = com.seyyedvpn.client.ThemeRemap.pc(txtSecondary)
 
         fun styleTab(box: LinearLayout, txt: TextView, ic: com.seyyedvpn.client.ui.LanShareVectorIconView, active: Boolean) {
             if (active) {
@@ -13948,7 +14085,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor(bgCanvas))
+            setBackgroundColor(com.seyyedvpn.client.ThemeRemap.pc(bgCanvas))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -14038,9 +14175,9 @@ class MainActivity : Activity() {
         if (!::internetStatusWindow15Btn.isInitialized) return
         val is15 = internetStatusWindow == "15m"
         internetStatusWindow15Btn.background = if (is15) makeAccentGradient(9f) else null
-        internetStatusWindow15Btn.setTextColor(Color.parseColor(if (is15) "#FFFFFF" else txtSecondary))
+        internetStatusWindow15Btn.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (is15) "#FFFFFF" else txtSecondary))
         internetStatusWindow60Btn.background = if (!is15) makeAccentGradient(9f) else null
-        internetStatusWindow60Btn.setTextColor(Color.parseColor(if (!is15) "#FFFFFF" else txtSecondary))
+        internetStatusWindow60Btn.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (!is15) "#FFFFFF" else txtSecondary))
     }
 
     private fun updateHomeRadarSummaryUi() {
@@ -14051,7 +14188,7 @@ class MainActivity : Activity() {
         if (uCard == null) {
             internetRadarSummaryPill.visibility = if (internetProvider != null && vault.sessionToken.isNotBlank()) View.VISIBLE else View.GONE
             internetRadarSummaryPill.text = if (isFa) "📡 مشاهده وضعیت اتصال و لینک‌های متصل اپراتور ›" else "📡 View live ISP & connected links status ›"
-            internetRadarSummaryPill.setTextColor(Color.parseColor(txtMuted))
+            internetRadarSummaryPill.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtMuted))
             return
         }
         val msg = if (isFa) r.verdictFa else r.verdictEn
@@ -14067,7 +14204,7 @@ class MainActivity : Activity() {
         } else ""
         internetRadarSummaryPill.visibility = View.VISIBLE
         internetRadarSummaryPill.text = "📡 $msg$onTxt ›"
-        internetRadarSummaryPill.setTextColor(Color.parseColor(col))
+        internetRadarSummaryPill.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(col))
     }
 
     private fun refreshInternetStatusAsync(showLoading: Boolean) {

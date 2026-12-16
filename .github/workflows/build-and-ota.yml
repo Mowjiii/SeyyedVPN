@@ -230,13 +230,35 @@ jobs:
             $za.Dispose()
           }
 
+          # 2c. Official patterniha/Aether (WARP MASQUE + Psiphon + Lyrebird) & signed Psiphon server list
+          Invoke-WebRequest "https://github.com/patterniha/Aether/releases/latest/download/aether-windows-x86_64.zip" -OutFile "$env:TEMP\aether-win.zip"
+          Expand-Archive "$env:TEMP\aether-win.zip" -DestinationPath "$env:TEMP\aether_ext" -Force
+          foreach ($b in @("aether.exe", "psiphon-tunnel-core.exe", "lyrebird.exe")) {
+            $found = Get-ChildItem "$env:TEMP\aether_ext" -Filter $b -Recurse | Select-Object -First 1
+            if ($found) { Copy-Item $found.FullName "windows/core/$b" -Force }
+          }
+          try {
+            Invoke-WebRequest "https://s3.amazonaws.com//psiphon/web/mjr4-p23r-puwl/server_list_compressed" -OutFile "windows/Assets/psiphon_servers.dat"
+          } catch {
+            Write-Host "Using committed windows/Assets/psiphon_servers.dat fallback"
+          }
+
           # 3. Compress cores for Single-File Portable embedding
-          foreach ($pair in @(@("windows/core/sing-box.exe","windows/Assets/sing-box.gz"), @("windows/core/xray.exe","windows/Assets/xray.gz"), @("windows/core/sudoku.exe","windows/Assets/sudoku.gz"))) {
-              $inStream = [IO.File]::OpenRead((Resolve-Path $pair[0]))
-              $outStream = [IO.File]::Create((Join-Path $PWD $pair[1]))
-              $gzip = New-Object IO.Compression.GZipStream($outStream, [IO.Compression.CompressionLevel]::Optimal)
-              $inStream.CopyTo($gzip)
-              $gzip.Close(); $outStream.Close(); $inStream.Close()
+          foreach ($pair in @(
+              @("windows/core/sing-box.exe","windows/Assets/sing-box.gz"),
+              @("windows/core/xray.exe","windows/Assets/xray.gz"),
+              @("windows/core/sudoku.exe","windows/Assets/sudoku.gz"),
+              @("windows/core/aether.exe","windows/Assets/aether.gz"),
+              @("windows/core/psiphon-tunnel-core.exe","windows/Assets/psiphon-tunnel-core.gz"),
+              @("windows/core/lyrebird.exe","windows/Assets/lyrebird.gz")
+          )) {
+              if (Test-Path $pair[0]) {
+                  $inStream = [IO.File]::OpenRead((Resolve-Path $pair[0]))
+                  $outStream = [IO.File]::Create((Join-Path $PWD $pair[1]))
+                  $gzip = New-Object IO.Compression.GZipStream($outStream, [IO.Compression.CompressionLevel]::Optimal)
+                  $inStream.CopyTo($gzip)
+                  $gzip.Close(); $outStream.Close(); $inStream.Close()
+              }
           }
 
       - name: Stamp Version & Build Windows Setup + Portable
@@ -296,6 +318,9 @@ jobs:
           Copy-Item "windows/core/sing-box.exe" "$instStage\core\sing-box.exe" -Force
           Copy-Item "windows/core/xray.exe" "$instStage\core\xray.exe" -Force
           Copy-Item "windows/core/sudoku.exe" "$instStage\core\sudoku.exe" -Force
+          foreach ($b in @("aether.exe", "psiphon-tunnel-core.exe", "lyrebird.exe")) {
+            if (Test-Path "windows/core/$b") { Copy-Item "windows/core/$b" "$instStage\core\$b" -Force }
+          }
 
           $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           & $csc /nologo /target:winexe /optimize+ `
@@ -377,6 +402,22 @@ jobs:
             (cd ssh-gateway && go mod tidy && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o ../android/app/src/main/jniLibs/arm64-v8a/libsshbridge.so ./cmd/client)
             chmod +x android/app/src/main/jniLibs/arm64-v8a/libsshbridge.so
           fi
+
+          # Fetch official patterniha/Aether (WARP MASQUE + Psiphon + Lyrebird) for Android ABIs & signed Psiphon server list
+          mkdir -p android/app/src/main/assets
+          curl --retry 4 --retry-delay 2 -fL "https://s3.amazonaws.com//psiphon/web/mjr4-p23r-puwl/server_list_compressed" \
+            -o android/app/src/main/assets/psiphon_servers.dat || echo "Using committed android psiphon_servers.dat fallback"
+          for pair in "arm64-v8a:aether-android-arm64.tar.gz" "armeabi-v7a:aether-android-armv7.tar.gz" "x86_64:aether-android-x86_64.tar.gz"; do
+            ABI="${pair%%:*}"
+            ARCH_TAR="${pair##*:}"
+            mkdir -p "android/app/src/main/jniLibs/${ABI}" "/tmp/ae_${ABI}"
+            curl --retry 4 --retry-delay 2 -fL "https://github.com/patterniha/Aether/releases/latest/download/${ARCH_TAR}" -o "/tmp/${ARCH_TAR}"
+            tar -xzf "/tmp/${ARCH_TAR}" -C "/tmp/ae_${ABI}"
+            cp "$(find "/tmp/ae_${ABI}" -type f -name 'aether' | head -n 1)" "android/app/src/main/jniLibs/${ABI}/libaether.so"
+            cp "$(find "/tmp/ae_${ABI}" -type f -name 'psiphon-tunnel-core' | head -n 1)" "android/app/src/main/jniLibs/${ABI}/libpsiphon-tunnel-core.so"
+            cp "$(find "/tmp/ae_${ABI}" -type f -name 'lyrebird' | head -n 1)" "android/app/src/main/jniLibs/${ABI}/liblyrebird.so"
+            chmod +x "android/app/src/main/jniLibs/${ABI}/libaether.so" "android/app/src/main/jniLibs/${ABI}/libpsiphon-tunnel-core.so" "android/app/src/main/jniLibs/${ABI}/liblyrebird.so"
+          done
 
       - name: Restore Release Keystore, Stamp Version & Build APKs
         env:
@@ -520,6 +561,22 @@ jobs:
             (cd ssh-gateway && go mod tidy && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o "../$APP_DIR/Contents/Resources/core/ssh-bridge" ./cmd/client) || true
             chmod +x "$APP_DIR/Contents/Resources/core/ssh-bridge" 2>/dev/null || true
           fi
+
+          # Download patterniha/Aether (WARP MASQUE + Psiphon + Lyrebird) for macOS arm64 & signed Psiphon list
+          mkdir -p /tmp/aether-mac
+          curl -fsSL "https://github.com/patterniha/Aether/releases/latest/download/aether-macos-arm64.tar.gz" -o /tmp/aether-mac.tar.gz
+          tar -xzf /tmp/aether-mac.tar.gz -C /tmp/aether-mac
+          for b in aether psiphon-tunnel-core lyrebird; do
+            BIN_F=$(find /tmp/aether-mac -type f -name "$b" | head -n 1 || true)
+            if [ -n "$BIN_F" ]; then
+              cp "$BIN_F" "$APP_DIR/Contents/Resources/core/$b"
+              chmod +x "$APP_DIR/Contents/Resources/core/$b"
+            fi
+          done
+          if ! curl -fsSL "https://s3.amazonaws.com//psiphon/web/mjr4-p23r-puwl/server_list_compressed" -o "$APP_DIR/Contents/Resources/core/psiphon_servers.dat"; then
+            cp windows/Assets/psiphon_servers.dat "$APP_DIR/Contents/Resources/core/psiphon_servers.dat"
+          fi
+          python3 -c "import json,zlib; pkg=json.loads(zlib.decompress(open('$APP_DIR/Contents/Resources/core/psiphon_servers.dat','rb').read())); open('$APP_DIR/Contents/Resources/core/psiphon-servers.txt','w',encoding='utf-8').write(pkg['data'])"
 
           # Generate macOS AppIcon.icns from 512x512 logo
           mkdir -p /tmp/AppIcon.iconset

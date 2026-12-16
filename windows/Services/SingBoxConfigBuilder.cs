@@ -488,6 +488,12 @@ public static class SingBoxConfigBuilder
 
         if (settings.Mode == ConnectionMode.Tun)
         {
+            rules.Add(new JsonObject
+            {
+                ["process_name"] = new JsonArray("xray.exe", "sudoku.exe", "aether.exe", "psiphon-tunnel-core.exe", "lyrebird.exe"),
+                ["server"] = "dns-direct"
+            });
+
             var bypassedProcs = TunProcessMonitorService.ParseBypassSet(settings.TunBypassProcesses);
             if (bypassedProcs.Count > 0)
             {
@@ -846,7 +852,7 @@ public static class SingBoxConfigBuilder
         {
             new JsonObject
             {
-                ["process_name"] = new JsonArray("xray.exe"),
+                ["process_name"] = new JsonArray("xray.exe", "sudoku.exe", "aether.exe", "psiphon-tunnel-core.exe", "lyrebird.exe"),
                 ["outbound"] = "direct"
             },
             new JsonObject
@@ -867,6 +873,12 @@ public static class SingBoxConfigBuilder
 
         if (settings.Mode == ConnectionMode.Tun)
         {
+            rules.Add(new JsonObject
+            {
+                ["process_name"] = new JsonArray("xray.exe", "sudoku.exe", "aether.exe", "psiphon-tunnel-core.exe", "lyrebird.exe"),
+                ["server"] = "dns-direct"
+            });
+
             var bypassedProcs = TunProcessMonitorService.ParseBypassSet(settings.TunBypassProcesses);
             if (bypassedProcs.Count > 0)
             {

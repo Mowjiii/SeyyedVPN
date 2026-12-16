@@ -605,6 +605,15 @@ class SeyyedVpnService : VpnService() {
                         throw IllegalStateException("SSH tunnel connection failed: $errOut")
                     }
                     VpnStateBus.appendLog("[SSH] Local bridge started (${profile.network}) on 127.0.0.1:10819")
+                } else if (profile.protocol.equals("aether", ignoreCase = true)) {
+                    val hint = if (settings.language == "fa") "اتصال تونل Aether MASQUE..." else "Connecting Aether MASQUE..."
+                    VpnStateBus.update { it.copy(connectingHint = hint) }
+                    val effectiveAetherUri = com.seyyedvpn.client.core.AetherBridgeHelper.resolveProfileUri(profile)
+                    sudokuProcess = com.seyyedvpn.client.core.AetherBridgeHelper.startAetherSession(
+                        context = this@SeyyedVpnService,
+                        rawUri = effectiveAetherUri,
+                        dialPort = 10820
+                    )
                 }
                 val fd = establishTunFd()
                 vpnInterface = fd
@@ -645,13 +654,14 @@ class SeyyedVpnService : VpnService() {
             var pfd: ParcelFileDescriptor
             var controller: CoreController
 
-            if (settings.warpMode == 0) {
+            val isAetherProfile = profile.protocol.equals("aether", ignoreCase = true)
+            if (settings.warpMode == 0 || isAetherProfile) {
                 val directCfg = XrayConfigBuilder.buildConfig(
                     profile = profile,
                     settings = settings,
                     includeTun = true,
                     warpAccount = null,
-                    preResolvedServerIp = preResolvedIp
+                    preResolvedServerIp = if (isAetherProfile) null else preResolvedIp
                 )
                 val pair = startCoreInstance(directCfg)
                 pfd = pair.first
@@ -659,7 +669,8 @@ class SeyyedVpnService : VpnService() {
 
                 val verifyHint = if (settings.language == "fa") "بررسی ارتباط تونل..." else "Verifying tunnel..."
                 VpnStateBus.update { it.copy(connectingHint = verifyHint) }
-                val alive = WarpManager.probeWarpTunnel(10809, 3800) || measureActiveDelayMs() > 0L
+                val probeTimeout = if (isAetherProfile) 9500 else 3800
+                val alive = WarpManager.probeWarpTunnel(10809, probeTimeout) || measureActiveDelayMs() > 0L
                 if (!alive) {
                     throw IllegalStateException(
                         if (settings.language == "fa") "✕ خطا در اتصال به «${profile.name}»"
@@ -1317,11 +1328,7 @@ class SeyyedVpnService : VpnService() {
 
         val su = sudokuProcess
         sudokuProcess = null
-        try {
-            su?.destroy()
-            su?.destroyForcibly()
-        } catch (_: Exception) {
-        }
+        com.seyyedvpn.client.core.AetherBridgeHelper.stopAetherSession(this, su)
 
         val ctrl = coreController
         coreController = null

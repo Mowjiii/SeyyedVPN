@@ -46,6 +46,7 @@ struct ServerProfile: Identifiable, Codable, Hashable {
     }
 
     func multiplierPillText(isFa: Bool) -> String {
+        if trafficMultiplier <= 0.001 { return isFa ? "رایگان • ۰x" : "Free • 0x" }
         let num = multiplierShortLabel(isFa: isFa)
         if trafficMultiplier < 0.95 { return isFa ? "ضریب کمتر \(num)" : "Lower \(num)" }
         if trafficMultiplier > 1.05 { return isFa ? "ضریب \(num)" : num }

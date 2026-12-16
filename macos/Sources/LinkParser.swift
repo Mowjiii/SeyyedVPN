@@ -25,7 +25,66 @@ enum LinkParser {
         if lower.hasPrefix("ss://") { return parseShadowsocks(uri) }
         if lower.hasPrefix("sudoku://") { return parseSudoku(uri) }
         if lower.hasPrefix("ssh://") { return parseSsh(uri) }
+        if lower.hasPrefix("aether://") { return parseAether(uri) }
         return nil
+    }
+
+    private static func parseAether(_ uri: String) -> ServerProfile? {
+        let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("aether://") else { return nil }
+        let afterScheme = String(trimmed.dropFirst("aether://".count))
+        let hashSplit = afterScheme.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let beforeFrag = String(hashSplit[0])
+        let fragName = hashSplit.count > 1 ? String(hashSplit[1]).removingPercentEncoding?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+
+        let qSplit = beforeFrag.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let auth = String(qSplit[0]).trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let qRaw = qSplit.count > 1 ? String(qSplit[1]) : ""
+
+        var q: [String: String] = [:]
+        for part in qRaw.split(separator: "&") {
+            let kv = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            if kv.count == 2 {
+                let k = (String(kv[0]).removingPercentEncoding ?? String(kv[0])).lowercased()
+                let v = (String(kv[1]).removingPercentEncoding ?? String(kv[1]))
+                q[k] = v
+            }
+        }
+
+        var host = "162.159.198.1"
+        let tr = (q["transport"] ?? "h3").lowercased() == "h2" ? "h2" : "h3"
+        var port = tr == "h2" ? 443 : 8443
+        if !auth.isEmpty {
+            if auth.hasPrefix("["), let close = auth.firstIndex(of: "]") {
+                host = String(auth[auth.index(after: auth.startIndex)..<close])
+                let tail = String(auth[auth.index(after: close)...])
+                if tail.hasPrefix(":"), let p = Int(tail.dropFirst()) { port = p }
+            } else if let colon = auth.lastIndex(of: ":"), let p = Int(auth[auth.index(after: colon)...]) {
+                host = String(auth[..<colon])
+                port = p
+            } else {
+                host = auth
+            }
+        }
+
+        let proto = (q["protocol"] ?? "masque").lowercased()
+        let psiphon = (q["psiphon"] ?? "off").lowercased()
+        let region = (q["region"] ?? "").uppercased()
+        let fallbackName = region.count == 2 ? "Aether (\(region))" : "Aether MASQUE"
+        let uriWithoutFrag = "aether://\(beforeFrag)"
+        return ServerProfile(
+            id: stableId(uri),
+            name: (fragName?.isEmpty == false ? fragName! : fallbackName),
+            countryCode: region.count == 2 ? region : "GL",
+            rawUri: uri,
+            protocolType: "aether",
+            address: host.isEmpty ? "162.159.198.1" : host,
+            port: port,
+            uuidOrPassword: uriWithoutFrag,
+            network: tr,
+            security: psiphon != "off" ? "\(proto)+psiphon" : proto,
+            sni: (q["sni"]?.isEmpty == false ? q["sni"]! : "www.chess.com")
+        )
     }
 
     private static func parseSsh(_ uri: String) -> ServerProfile? {
@@ -199,7 +258,7 @@ enum LinkParser {
         return String(data: data, encoding: .utf8)
     }
 
-    private static func stableId(_ s: String) -> String {
+    static func stableId(_ s: String) -> String {
         var hash: UInt64 = 5381
         for byte in s.utf8 { hash = ((hash << 5) &+ hash) &+ UInt64(byte) }
         return String(format: "%016llx", hash)

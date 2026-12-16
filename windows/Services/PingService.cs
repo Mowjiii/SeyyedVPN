@@ -34,11 +34,20 @@ public static class PingService
         foreach (var p in profiles)
             p.LatencyMs = -2; // "..." testing state
 
+        var aetherList = profiles.Where(p => p.Protocol.Equals("aether", StringComparison.OrdinalIgnoreCase)).ToList();
         var sudokuList = profiles.Where(p => p.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase)).ToList();
-        var xrayList = profiles.Where(p => !p.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase) && XrayWinConfigBuilder.IsXrayProtocol(p)).ToList();
-        var sbList = profiles.Where(p => !p.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase) && !XrayWinConfigBuilder.IsXrayProtocol(p)).ToList();
+        var xrayList = profiles.Where(p =>
+            !p.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase) &&
+            !p.Protocol.Equals("aether", StringComparison.OrdinalIgnoreCase) &&
+            XrayWinConfigBuilder.IsXrayProtocol(p)).ToList();
+        var sbList = profiles.Where(p =>
+            !p.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase) &&
+            !p.Protocol.Equals("aether", StringComparison.OrdinalIgnoreCase) &&
+            !XrayWinConfigBuilder.IsXrayProtocol(p)).ToList();
 
-        var jobs = new List<Task>(3);
+        var jobs = new List<Task>(4);
+        if (aetherList.Count > 0)
+            jobs.Add(PingAetherBatchAsync(aetherList, maxConcurrency, ct));
         if (sudokuList.Count > 0)
             jobs.Add(PingSudokuBatchAsync(sudokuList, maxConcurrency, ct));
         if (xrayList.Count > 0)
@@ -47,6 +56,48 @@ public static class PingService
             jobs.Add(PingSingBoxBatchAsync(sbList, maxConcurrency, ct));
 
         await Task.WhenAll(jobs);
+    }
+
+    private static async Task PingAetherBatchAsync(
+        List<ServerProfile> profiles,
+        int maxConcurrency,
+        CancellationToken ct)
+    {
+        using var sem = new SemaphoreSlim(Math.Max(1, Math.Min(6, maxConcurrency)));
+        var tasks = profiles.Select(async p =>
+        {
+            await sem.WaitAsync(ct);
+            try
+            {
+                string host = string.IsNullOrWhiteSpace(p.Address) ? "162.159.198.1" : p.Address.Trim().Trim('[', ']');
+                int tcpProbePort = p.Port is 80 or 443 or 2053 or 2083 or 2087 or 2096 or 8443 ? p.Port : 443;
+                var sw = Stopwatch.StartNew();
+                using var tcp = new TcpClient();
+                await tcp.ConnectAsync(host, tcpProbePort, ct).AsTask().WaitAsync(TimeSpan.FromMilliseconds(2600), ct);
+                sw.Stop();
+                p.LatencyMs = Math.Max(1, (int)sw.ElapsedMilliseconds);
+            }
+            catch
+            {
+                try
+                {
+                    var sw2 = Stopwatch.StartNew();
+                    using var tcp2 = new TcpClient();
+                    await tcp2.ConnectAsync("162.159.198.2", 443, ct).AsTask().WaitAsync(TimeSpan.FromMilliseconds(2200), ct);
+                    sw2.Stop();
+                    p.LatencyMs = Math.Max(1, (int)sw2.ElapsedMilliseconds);
+                }
+                catch
+                {
+                    p.LatencyMs = 0;
+                }
+            }
+            finally
+            {
+                sem.Release();
+            }
+        });
+        await Task.WhenAll(tasks);
     }
 
     private static async Task PingSudokuBatchAsync(

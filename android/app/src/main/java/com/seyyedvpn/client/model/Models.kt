@@ -263,6 +263,77 @@ data class ServerProfile(
         val txt = if (isFa) ispHealthLabelFa else ispHealthLabelEn
         return txt.ifBlank { if (isFa) ispHealthLabelEn else ispHealthLabelFa }
     }
+
+    fun stableSyncKey(): String {
+        val sk = serverKey.trim()
+        if (sk.isNotEmpty()) return "sk:${sk.lowercase(Locale.ROOT)}"
+        val cc = adminCountryCode.trim().ifEmpty { countryCode.trim() }
+        return "ep:${protocol.trim()}|${address.trim()}|$port|${uuidOrPassword.trim()}|${path.trim()}|${sni.trim()}|$cc|${customNameFa.trim()}|${customNameEn.trim()}|${name.trim()}".lowercase(Locale.ROOT)
+    }
+
+    companion object {
+        fun newUniqueId(): String = UUID.randomUUID().toString().replace("-", "")
+
+        fun findMatching(candidates: Iterable<ServerProfile>, target: ServerProfile?): ServerProfile? {
+            if (target == null) return null
+            val tid = target.id.trim()
+            if (tid.isNotEmpty()) {
+                candidates.firstOrNull { it.id == tid }?.let { return it }
+            }
+            val key = target.stableSyncKey()
+            return candidates.firstOrNull { it.stableSyncKey() == key }
+        }
+
+        fun ensureUniqueIds(vararg lists: Iterable<ServerProfile>) {
+            val seen = HashSet<String>()
+            for (list in lists) {
+                for (p in list) {
+                    val cur = p.id.trim()
+                    if (cur.isEmpty() || !seen.add(cur)) {
+                        var fresh = newUniqueId()
+                        while (!seen.add(fresh)) fresh = newUniqueId()
+                        p.id = fresh
+                    }
+                }
+            }
+        }
+
+        fun mergePreservingLocalState(
+            previous: Iterable<ServerProfile>,
+            incoming: Iterable<ServerProfile>,
+            reservedIds: MutableSet<String> = HashSet()
+        ) {
+            val prevQueues = HashMap<String, ArrayDeque<ServerProfile>>()
+            for (old in previous) {
+                prevQueues.getOrPut(old.stableSyncKey()) { ArrayDeque() }.addLast(old)
+            }
+            for (p in incoming) {
+                val match = prevQueues[p.stableSyncKey()]?.removeFirstOrNull()
+                if (match != null) {
+                    val candidateId = match.id.trim()
+                    if (candidateId.isNotEmpty() && reservedIds.add(candidateId)) {
+                        p.id = candidateId
+                    } else {
+                        var fresh = newUniqueId()
+                        while (!reservedIds.add(fresh)) fresh = newUniqueId()
+                        p.id = fresh
+                    }
+                    p.isFavorite = match.isFavorite
+                    p.latencyMs = match.latencyMs
+                    p.jitterMs = match.jitterMs
+                    p.downMBps = match.downMBps
+                    p.upMBps = match.upMBps
+                } else {
+                    val cur = p.id.trim()
+                    if (cur.isEmpty() || !reservedIds.add(cur)) {
+                        var fresh = newUniqueId()
+                        while (!reservedIds.add(fresh)) fresh = newUniqueId()
+                        p.id = fresh
+                    }
+                }
+            }
+        }
+    }
     val jitterText: String
         get() = if (jitterMs >= 0) UiDigitLocalizer.digits("$jitterMs ms") else "—"
 
@@ -410,6 +481,7 @@ data class WarpAccount(
 data class AppSettings(
     var language: String = "fa", // "fa" or "en"
     var isLightTheme: Boolean = false,
+    var uiStyle: String = "obsidian",
     var tutorialDone: Boolean = false,
     var spotlightTourDone: Boolean = false,
     var deviceId: String = UUID.randomUUID().toString().replace("-", ""),

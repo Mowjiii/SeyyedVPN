@@ -48,6 +48,9 @@ public class StorageService
         _ = ResolveAndEnsureSingBoxBinary();
         _ = ResolveAndEnsureXrayBinary();
         _ = ResolveAndEnsureSudokuBinary();
+        _ = ResolveAndEnsureAetherBinary();
+        _ = ResolveAndEnsurePsiphonBinary();
+        _ = ResolveAndEnsureLyrebirdBinary();
 
         // Clean up any old unencrypted v1 files so no raw links ever stay on disk
         TryDeleteLegacyPlaintext("profiles.json");
@@ -195,6 +198,38 @@ public class StorageService
 
     public static string ResolveAndEnsureXrayBinary() => ResolveAndEnsureCoreBinary("xray.exe", "xray.gz");
     public static string ResolveAndEnsureSudokuBinary() => ResolveAndEnsureCoreBinary("sudoku.exe", "sudoku.gz");
+    public static string ResolveAndEnsureAetherBinary() => ResolveAndEnsureCoreBinary("aether.exe", "aether.gz");
+    public static string ResolveAndEnsurePsiphonBinary() => ResolveAndEnsureCoreBinary("psiphon-tunnel-core.exe", "psiphon-tunnel-core.gz");
+    public static string ResolveAndEnsureLyrebirdBinary() => ResolveAndEnsureCoreBinary("lyrebird.exe", "lyrebird.gz");
+
+    public static string? ResolveAndEnsurePsiphonEntries()
+    {
+        string dataDir = ResolveWritableDataDirectory();
+        string workDir = Path.Combine(dataDir, "aether");
+        Directory.CreateDirectory(workDir);
+        string entriesPath = Path.Combine(workDir, "psiphon-servers.txt");
+        string? rawDat = ExtractEmbeddedBinaryRule("psiphon_servers.dat", "psiphon_servers_v252.dat");
+        if (string.IsNullOrWhiteSpace(rawDat) || !File.Exists(rawDat))
+            return File.Exists(entriesPath) ? entriesPath : null;
+
+        string stampPath = Path.Combine(workDir, "psiphon-servers.source");
+        var fi = new FileInfo(rawDat);
+        string stamp = $"{fi.Length}:{fi.LastWriteTimeUtc.Ticks}";
+        try
+        {
+            if (File.Exists(entriesPath) && File.Exists(stampPath) && File.ReadAllText(stampPath).Trim() == stamp)
+                return entriesPath;
+            byte[] packed = File.ReadAllBytes(rawDat);
+            string? unpacked = AetherBridgeHelper.UnpackVerifiedPsiphonEntries(packed, entriesPath);
+            if (!string.IsNullOrWhiteSpace(unpacked))
+                File.WriteAllText(stampPath, stamp);
+            return unpacked;
+        }
+        catch
+        {
+            return File.Exists(entriesPath) ? entriesPath : null;
+        }
+    }
 
     private static IReadOnlyList<(uint Start, uint End)>? _cachedIranV4Intervals;
     private static readonly object IranRuleLock = new();
@@ -509,20 +544,51 @@ public class StorageService
             vault.ExternalProfiles.RemoveAll(p => CountryDetector.IsDummyInfoProfile(p.Name, p.Address, p.Port));
             foreach (var p in vault.AccountProfiles)
             {
-                var fromRemark = CountryDetector.DetectAndClean(p.Name, "").CountryCode;
-                if (fromRemark != "GL")
-                    p.CountryCode = fromRemark;
-                else if (string.IsNullOrWhiteSpace(p.CountryCode) || p.CountryCode == "GL")
-                    p.CountryCode = CountryDetector.DetectAndClean(p.Name, p.Address).CountryCode;
+                if (!string.IsNullOrWhiteSpace(p.AdminCountryCode))
+                {
+                    p.CountryCode = p.AdminCountryCode.Trim().ToUpperInvariant();
+                }
+                else if (string.Equals(p.Protocol, "aether", StringComparison.OrdinalIgnoreCase))
+                {
+                    string reg = AetherBridgeHelper.ParseUri(AetherBridgeHelper.ResolveProfileUri(p))?.Region ?? "";
+                    if (reg.Length == 2)
+                        p.CountryCode = reg;
+                    else if (string.IsNullOrWhiteSpace(p.CountryCode) || p.CountryCode == "GL")
+                        p.CountryCode = CountryDetector.DetectAndClean(p.Name, "").CountryCode;
+                }
+                else
+                {
+                    var fromRemark = CountryDetector.DetectAndClean(p.Name, "").CountryCode;
+                    if (fromRemark != "GL")
+                        p.CountryCode = fromRemark;
+                    else if (string.IsNullOrWhiteSpace(p.CountryCode) || p.CountryCode == "GL")
+                        p.CountryCode = CountryDetector.DetectAndClean(p.Name, p.Address).CountryCode;
+                }
             }
             foreach (var p in vault.ExternalProfiles)
             {
-                var fromRemark = CountryDetector.DetectAndClean(p.Name, "").CountryCode;
-                if (fromRemark != "GL")
-                    p.CountryCode = fromRemark;
-                else if (string.IsNullOrWhiteSpace(p.CountryCode) || p.CountryCode == "GL")
-                    p.CountryCode = CountryDetector.DetectAndClean(p.Name, p.Address).CountryCode;
+                if (!string.IsNullOrWhiteSpace(p.AdminCountryCode))
+                {
+                    p.CountryCode = p.AdminCountryCode.Trim().ToUpperInvariant();
+                }
+                else if (string.Equals(p.Protocol, "aether", StringComparison.OrdinalIgnoreCase))
+                {
+                    string reg = AetherBridgeHelper.ParseUri(AetherBridgeHelper.ResolveProfileUri(p))?.Region ?? "";
+                    if (reg.Length == 2)
+                        p.CountryCode = reg;
+                    else if (string.IsNullOrWhiteSpace(p.CountryCode) || p.CountryCode == "GL")
+                        p.CountryCode = CountryDetector.DetectAndClean(p.Name, "").CountryCode;
+                }
+                else
+                {
+                    var fromRemark = CountryDetector.DetectAndClean(p.Name, "").CountryCode;
+                    if (fromRemark != "GL")
+                        p.CountryCode = fromRemark;
+                    else if (string.IsNullOrWhiteSpace(p.CountryCode) || p.CountryCode == "GL")
+                        p.CountryCode = CountryDetector.DetectAndClean(p.Name, p.Address).CountryCode;
+                }
             }
+            ServerProfile.EnsureUniqueIds(vault.AccountProfiles, vault.ExternalProfiles);
             return vault;
         }
         catch
@@ -535,6 +601,7 @@ public class StorageService
     {
         try
         {
+            ServerProfile.EnsureUniqueIds(vault.AccountProfiles, vault.ExternalProfiles);
             // Enforce RawUri wipe on all stored profiles before encrypting
             foreach (var p in vault.AccountProfiles) { p.RawUri = ""; p.IsLocked = true; }
             foreach (var p in vault.ExternalProfiles) { p.RawUri = ""; p.IsLocked = true; }

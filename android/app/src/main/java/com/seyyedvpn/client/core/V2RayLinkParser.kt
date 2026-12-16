@@ -8,7 +8,7 @@ import java.util.TreeMap
 
 object V2RayLinkParser {
 
-    private val schemes = listOf("vless://", "vmess://", "trojan://", "ss://", "sudoku://", "ssh://")
+    private val schemes = listOf("vless://", "vmess://", "trojan://", "ss://", "sudoku://", "ssh://", "aether://")
 
     data class ParseResult(
         val profiles: List<ServerProfile>,
@@ -63,11 +63,41 @@ object V2RayLinkParser {
                 link.startsWith("ss://", true) -> parseShadowsocks(link, groupName, subscriptionId)
                 link.startsWith("sudoku://", true) -> parseSudoku(link, groupName, subscriptionId)
                 link.startsWith("ssh://", true) -> parseSsh(link, groupName, subscriptionId)
+                link.startsWith("aether://", true) -> parseAether(link, groupName, subscriptionId)
                 else -> null
             }
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun parseAether(link: String, groupName: String, subscriptionId: String): ServerProfile? {
+        val parsed = AetherBridgeHelper.parseUri(link) ?: return null
+        val host = parsed.endpointHost.ifBlank { "162.159.198.1" }
+        val port = if (parsed.endpointPort > 0) parsed.endpointPort else if (parsed.transport == "h2") 443 else 8443
+        val (detectedCc, cleanName) = CountryDetector.detectAndClean(parsed.remark, host)
+        val cc = if (parsed.region.length == 2) {
+            parsed.region
+        } else {
+            detectedCc.ifBlank { "GL" }
+        }
+        val secBadge = if (parsed.psiphon != "off") "${parsed.protocol}+psiphon" else parsed.protocol
+        val hashIdx = link.indexOf('#')
+        val uriWithoutFrag = (if (hashIdx >= 0) link.substring(0, hashIdx) else link).trim()
+        return ServerProfile(
+            protocol = "aether",
+            name = cleanName.ifBlank { "Aether MASQUE" },
+            countryCode = cc,
+            address = host,
+            port = port,
+            uuidOrPassword = uriWithoutFrag,
+            network = parsed.transport,
+            security = secBadge,
+            sni = parsed.masqueSni.ifBlank { AetherBridgeHelper.DEFAULT_MASQUE_SNI },
+            rawUri = link,
+            groupName = groupName,
+            subscriptionId = subscriptionId
+        )
     }
 
     private fun parseSsh(link: String, groupName: String, subscriptionId: String): ServerProfile? {

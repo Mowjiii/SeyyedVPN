@@ -1117,7 +1117,7 @@
                           Visibility="Collapsed"
                           Background="{DynamicResource ThemeBgCanvas}"
                           RenderTransformOrigin="0.5,0.5">
-                        <Grid MaxWidth="880" HorizontalAlignment="Stretch" Margin="8,0">
+                        <Grid MaxWidth="940" HorizontalAlignment="Stretch" Margin="10,0">
                         <Grid.RenderTransform>
                             <TransformGroup>
                                 <ScaleTransform x:Name="LocationsPanelScale" ScaleX="1" ScaleY="1"/>
@@ -1132,165 +1132,215 @@
                             <RowDefinition Height="*"/>
                         </Grid.RowDefinitions>
 
-                        <!-- Header Bar + Top Sheet Pull-Down Handle (Swipe down or click ← to return Home) -->
+                        <!-- Row 0: Sleek Command Header Bar + Server Count + Sync / Fav / Settings -->
                         <StackPanel Grid.Row="0"
                                     Background="Transparent"
                                     MouseLeftButtonDown="LocationsHeader_MouseLeftButtonDown"
                                     MouseMove="LocationsHeader_MouseMove"
                                     MouseLeftButtonUp="LocationsHeader_MouseLeftButtonUp">
-                            <Border Width="42" Height="4"
+                            <Border Width="38" Height="3.5"
                                     CornerRadius="2"
-                                    Background="#66818CF8"
+                                    Background="#55818CF8"
                                     HorizontalAlignment="Center"
-                                    Margin="0,8,0,0"
+                                    Margin="0,7,0,0"
                                     Cursor="SizeNS"
                                     ToolTip="بکشید به پایین برای بستن / Pull down to close"/>
                             <Grid FlowDirection="LeftToRight"
-                                  Margin="18,9,18,10"
+                                  Margin="14,7,14,8"
                                   Background="Transparent">
-                            <Button Width="36" Height="36"
-                                    Style="{StaticResource FlatActionButton}"
-                                    Padding="0"
-                                    HorizontalAlignment="Left"
-                                    ToolTip="Back / بازگشت"
-                                    Click="BackToHome_Click">
-                                <TextBlock Text="←" FontSize="15" FontWeight="Bold"/>
-                            </Button>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
 
-                            <StackPanel x:Name="AllLocTitleStack" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <TextBlock x:Name="AllLocTitle1" Text="لیست " Foreground="{DynamicResource ThemeTextPrimary}" FontSize="16" FontWeight="ExtraBold"/>
-                                <TextBlock x:Name="AllLocTitle2" Text="سرورها" Foreground="#818CF8" FontSize="16" FontWeight="ExtraBold"/>
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <Button x:Name="TabAllBtn" Visibility="Collapsed"/>
-                                <Button x:Name="TabFavBtn"
-                                        Content="★"
-                                        Visibility="Collapsed"
-                                        Click="ToggleFavFilter_Click"/>
-                                <Button Content="⚙"
-                                        Width="36" Height="36"
+                                <Button Grid.Column="0"
+                                        Width="34" Height="34"
                                         Style="{StaticResource FlatActionButton}"
                                         Padding="0"
-                                        ToolTip="تنظیمات / Preferences"
-                                        Click="OpenSettings_Click"/>
-                            </StackPanel>
+                                        HorizontalAlignment="Left"
+                                        ToolTip="Back / بازگشت"
+                                        Click="BackToHome_Click">
+                                    <TextBlock Text="←" FontSize="14.5" FontWeight="Bold"/>
+                                </Button>
+
+                                <StackPanel Grid.Column="1"
+                                            Orientation="Horizontal"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                    <StackPanel x:Name="AllLocTitleStack" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="AllLocTitle1" Text="لیست " Foreground="{DynamicResource ThemeTextPrimary}" FontSize="15.5" FontWeight="ExtraBold"/>
+                                        <TextBlock x:Name="AllLocTitle2" Text="سرورها" Foreground="#818CF8" FontSize="15.5" FontWeight="ExtraBold"/>
+                                    </StackPanel>
+                                    <Border Background="{DynamicResource ThemeVioletBg}"
+                                            BorderBrush="{DynamicResource ThemeVioletBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="9"
+                                            Padding="8,2"
+                                            Margin="8,0,0,0"
+                                            VerticalAlignment="Center">
+                                        <TextBlock x:Name="ServersCountBadgeText"
+                                                   Text="۰ سرور"
+                                                   Foreground="#818CF8"
+                                                   FontSize="10.2"
+                                                   FontWeight="ExtraBold"/>
+                                    </Border>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button x:Name="TabAllBtn" Visibility="Collapsed"/>
+                                    <Button x:Name="SyncServersBtn"
+                                            Content="↻ بروزرسانی لینک‌ها"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Background="{DynamicResource ThemeVioletBg}"
+                                            BorderBrush="#66818CF8"
+                                            Foreground="#818CF8"
+                                            Height="34"
+                                            Padding="11,0"
+                                            Margin="0,0,6,0"
+                                            FontSize="11"
+                                            FontWeight="ExtraBold"
+                                            ToolTip="همگام‌سازی و دریافت آخرین لیست سرورها از پنل"
+                                            Click="SyncServersToolbar_Click"/>
+                                    <Button x:Name="TabFavBtn"
+                                            Content="★"
+                                            Width="34" Height="34"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Padding="0"
+                                            Margin="0,0,6,0"
+                                            FontSize="13.5"
+                                            ToolTip="فیلتر سرورهای منتخب / Favorites"
+                                            Click="ToggleFavFilter_Click"/>
+                                    <Button Content="⚙"
+                                            Width="34" Height="34"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Padding="0"
+                                            ToolTip="تنظیمات / Preferences"
+                                            Click="OpenSettings_Click"/>
+                                </StackPanel>
                             </Grid>
                         </StackPanel>
 
-                        <!-- PINNED CONNECTED SERVER HERO CARD (cc_ui_lab + Animated Slide-to-Disconnect) -->
+                        <!-- Row 1: COMPACT SINGLE-ROW LIVE CONNECTION HUD (Saves ~120px of vertical height!) -->
                         <Border x:Name="ConnectedServerHeroCard"
                                 Grid.Row="1"
-                                Margin="16,0,16,10"
-                                CornerRadius="22"
+                                Margin="14,0,14,7"
+                                CornerRadius="16"
                                 Background="{DynamicResource ThemeBgCardElevated}"
-                                BorderBrush="#556D4AFF"
+                                BorderBrush="{DynamicResource ThemeEmeraldBorder}"
                                 BorderThickness="1.2"
-                                Padding="15,13"
+                                Padding="12,8"
                                 Visibility="Collapsed">
-                            <StackPanel>
-                                <!-- Row 1: Uncropped 3:2 Flag + Country Name + Locked Endpoint Info -->
-                                <Grid Margin="0,0,0,11">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <controls:CountryFlagBadge x:Name="ConnHeroFlag"
-                                                               Grid.Column="0"
-                                                               CountryCode="GL"
-                                                               IsCircular="False"
-                                                               Width="48" Height="32"
-                                                               VerticalAlignment="Center"
-                                                               Margin="0,0,12,0"/>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <controls:CountryFlagBadge x:Name="ConnHeroFlag"
+                                                           Grid.Column="0"
+                                                           CountryCode="GL"
+                                                           IsCircular="False"
+                                                           Width="39" Height="26"
+                                                           VerticalAlignment="Center"
+                                                           Margin="0,0,10,0"/>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock x:Name="ConnHeroNameText"
                                                    Text="Server"
                                                    Foreground="{DynamicResource ThemeTextPrimary}"
-                                                   FontSize="15"
+                                                   FontSize="13.2"
                                                    FontWeight="ExtraBold"
+                                                   VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock x:Name="ConnHeroIpText"
-                                                   Text="🌐 Secured Node"
-                                                   FlowDirection="LeftToRight"
-                                                   HorizontalAlignment="Left"
-                                                   Foreground="{DynamicResource ThemeTextMuted}"
-                                                   FontSize="11.2"
-                                                   Margin="0,2,0,0"/>
+                                        <Border Background="{DynamicResource ThemeEmeraldBg}"
+                                                BorderBrush="{DynamicResource ThemeEmeraldBorder}"
+                                                BorderThickness="1"
+                                                CornerRadius="7"
+                                                Padding="6,1.5"
+                                                Margin="7,0,0,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="● متصل" Foreground="{DynamicResource ThemeEmeraldText}" FontSize="9.2" FontWeight="ExtraBold"/>
+                                        </Border>
                                     </StackPanel>
-                                    <Border Grid.Column="2"
-                                            Background="{DynamicResource ThemeEmeraldBg}"
-                                            BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                            BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="8,3"
-                                            VerticalAlignment="Center">
-                                        <TextBlock Text="● ONLINE" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeEmeraldText}" FontSize="9.5" FontWeight="ExtraBold"/>
-                                    </Border>
-                                </Grid>
+                                    <TextBlock x:Name="ConnHeroIpText"
+                                               Text="🌐 Secured Node"
+                                               FlowDirection="LeftToRight"
+                                               HorizontalAlignment="Left"
+                                               Foreground="{DynamicResource ThemeTextMuted}"
+                                               FontSize="10.4"
+                                               Margin="0,2,0,0"/>
+                                </StackPanel>
 
-                                <!-- Row 2: 3-Column Download | Ping | Upload Strip -->
-                                <Grid FlowDirection="LeftToRight" Margin="0,0,0,11">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="1"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="1"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-
-                                    <StackPanel Grid.Column="0" HorizontalAlignment="Center">
-                                        <TextBlock Text="↙ Download" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.2" HorizontalAlignment="Center"/>
-                                        <TextBlock x:Name="ConnHeroDownText" Text="0.0 MB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="12.5" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                <!-- Compact Live Download / Upload Pill -->
+                                <Border Grid.Column="2"
+                                        Background="{DynamicResource ThemeBgInput}"
+                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="11"
+                                        Padding="9,5"
+                                        Margin="0,0,7,0"
+                                        VerticalAlignment="Center"
+                                        FlowDirection="LeftToRight">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="↙ " Foreground="{DynamicResource ThemeEmeraldText}" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ConnHeroDownText" Text="0.0 KB/s" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="11" FontWeight="ExtraBold" VerticalAlignment="Center"/>
+                                        <Border Width="1" Height="13" Background="{DynamicResource ThemeBorder}" Margin="8,0"/>
+                                        <TextBlock Text="↗ " Foreground="#818CF8" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ConnHeroUpText" Text="0.0 KB/s" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="11" FontWeight="ExtraBold" VerticalAlignment="Center"/>
                                     </StackPanel>
+                                </Border>
 
-                                    <Border Grid.Column="1" Width="1" Background="{DynamicResource ThemeBorder}" Margin="0,3"/>
-
-                                    <Border x:Name="ConnHeroPingBtn"
-                                            Grid.Column="2"
-                                            HorizontalAlignment="Center"
-                                            CornerRadius="12"
-                                            Background="#16818CF8"
-                                            BorderBrush="#3D818CF8"
-                                            BorderThickness="1"
-                                            Padding="11,4"
-                                            Cursor="Hand"
-                                            ToolTip="کلیک برای تست پینگ همین سرور متصل"
-                                            MouseLeftButtonUp="ManualTestPing_Click">
-                                        <StackPanel HorizontalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                                <controls:SignalBarsBadge x:Name="ConnHeroSignal" LatencyMs="120" Width="14" Height="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                                                <TextBlock Text="Ping ↻" Foreground="{DynamicResource ThemeTextSecondary}" FontSize="10.2" FontWeight="SemiBold"/>
-                                            </StackPanel>
-                                            <TextBlock x:Name="ConnHeroPingText" Text="تست پینگ" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeEmeraldText}" FontSize="12.2" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
-                                        </StackPanel>
-                                    </Border>
-
-                                    <Border Grid.Column="3" Width="1" Background="{DynamicResource ThemeBorder}" Margin="0,3"/>
-
-                                    <StackPanel Grid.Column="4" HorizontalAlignment="Center">
-                                        <TextBlock Text="↗ Upload" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.2" HorizontalAlignment="Center"/>
-                                        <TextBlock x:Name="ConnHeroUpText" Text="0.0 MB/s" FlowDirection="LeftToRight" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="12.5" FontWeight="ExtraBold" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                <!-- Clickable Live Ping Capsule -->
+                                <Border x:Name="ConnHeroPingBtn"
+                                        Grid.Column="3"
+                                        CornerRadius="11"
+                                        Background="{DynamicResource ThemeVioletBg}"
+                                        BorderBrush="{DynamicResource ThemeVioletBorder}"
+                                        BorderThickness="1"
+                                        Padding="10,5"
+                                        Margin="0,0,8,0"
+                                        VerticalAlignment="Center"
+                                        Cursor="Hand"
+                                        FlowDirection="LeftToRight"
+                                        ToolTip="کلیک برای تست پینگ همین سرور متصل"
+                                        MouseLeftButtonUp="ManualTestPing_Click">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <controls:SignalBarsBadge x:Name="ConnHeroSignal" LatencyMs="120" Width="13" Height="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ConnHeroPingText" Text="تست پینگ" Foreground="{DynamicResource ThemeEmeraldText}" FontSize="11.2" FontWeight="ExtraBold" VerticalAlignment="Center"/>
                                     </StackPanel>
-                                </Grid>
+                                </Border>
 
-                                <!-- Row 3: Interactive Bidirectional Slide-to-Disconnect Track -->
+                                <!-- Compact Slide-to-Disconnect -->
                                 <controls:SlideToDisconnectControl x:Name="HeroSlideDisconnect"
-                                                                   Height="44"
-                                                                   LabelText="برای قطع اتصال بکشید"
+                                                                   Grid.Column="4"
+                                                                   Width="172"
+                                                                   Height="34"
+                                                                   VerticalAlignment="Center"
+                                                                   LabelText="بکشید برای قطع"
                                                                    SlideCompleted="HeroSlideDisconnect_SlideCompleted"/>
-                            </StackPanel>
+                            </Grid>
                         </Border>
 
-                        <!-- Smart Auto-Best (Ping + Speed + Auto-Failover & Speed Upgrade) Option + One-Shot Best Connect Bar -->
-                        <StackPanel Grid.Row="2">
+                        <!-- Row 2: Unified Single-Row Smart Auto-Best + Quick Best-Ping Strip -->
+                        <Grid Grid.Row="2" Margin="14,0,14,7">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
                             <Border x:Name="SmartAutoBestCard"
-                                    Margin="16,0,16,7"
-                                    CornerRadius="15"
+                                    Grid.Column="0"
+                                    CornerRadius="14"
                                     Background="{DynamicResource ThemeBgCardElevated}"
-                                    BorderBrush="#55818CF8"
-                                    BorderThickness="1.3"
-                                    Padding="11,9"
+                                    BorderBrush="#44818CF8"
+                                    BorderThickness="1.1"
+                                    Padding="11,7"
                                     Cursor="Hand"
                                     MouseLeftButtonDown="SmartAutoBestCard_MouseLeftButtonDown"
                                     MouseLeftButtonUp="SmartAutoBestCard_Click">
@@ -1303,43 +1353,43 @@
 
                                     <Border x:Name="SmartAutoIconOrb"
                                             Grid.Column="0"
-                                            Width="36" Height="36"
-                                            CornerRadius="12"
-                                            Background="#2210B981"
-                                            BorderBrush="#6610B981"
+                                            Width="32" Height="32"
+                                            CornerRadius="10"
+                                            Background="{DynamicResource ThemeEmeraldBg}"
+                                            BorderBrush="{DynamicResource ThemeEmeraldBorder}"
                                             BorderThickness="1"
                                             VerticalAlignment="Center"
-                                            Margin="0,0,10,0">
+                                            Margin="0,0,9,0">
                                         <TextBlock Text="⚡"
-                                                   FontSize="16"
-                                                   Foreground="#4CD08A"
+                                                   FontSize="14"
+                                                   Foreground="{DynamicResource ThemeEmeraldText}"
                                                    HorizontalAlignment="Center"
                                                    VerticalAlignment="Center"/>
                                     </Border>
 
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,7,0">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                                         <TextBlock x:Name="SmartAutoTitleText"
                                                    Text="اتصال هوشمند بهترین لینک (پینگ + سرعت)"
                                                    Foreground="{DynamicResource ThemeTextPrimary}"
-                                                   FontSize="11.1"
+                                                   FontSize="11.2"
                                                    FontWeight="ExtraBold"
                                                    TextTrimming="CharacterEllipsis"/>
                                         <TextBlock x:Name="SmartAutoSubText"
-                                                   Text="سوییچ خودکار هنگام قطعی لینک یا بهتر شدن سرعت لینک دیگر"
+                                                   Text="سوییچ خودکار هنگام قطعی یا یافتن لینک سریع‌تر"
                                                    Foreground="{DynamicResource ThemeTextMuted}"
                                                    FontSize="9.4"
                                                    FontWeight="SemiBold"
-                                                   Margin="0,2,0,0"
+                                                   Margin="0,1,0,0"
                                                    TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
 
                                     <Border x:Name="SmartAutoTogglePill"
                                             Grid.Column="2"
-                                            CornerRadius="10"
+                                            CornerRadius="9"
                                             Background="{DynamicResource ThemeBgInput}"
                                             BorderBrush="{DynamicResource ThemeBorder}"
                                             BorderThickness="1"
-                                            Padding="9,5"
+                                            Padding="8,4"
                                             VerticalAlignment="Center"
                                             Cursor="Hand"
                                             MouseLeftButtonUp="SmartAutoToggleSwitch_Click">
@@ -1347,18 +1397,18 @@
                                             <TextBlock x:Name="SmartAutoToggleText"
                                                        Text="انتخاب"
                                                        Foreground="{DynamicResource ThemeTextSecondary}"
-                                                       FontSize="10.2"
+                                                       FontSize="10"
                                                        FontWeight="ExtraBold"
                                                        VerticalAlignment="Center"
                                                        Margin="0,0,6,0"/>
                                             <Border x:Name="SmartAutoSwitchTrack"
-                                                    Width="30" Height="16"
-                                                    CornerRadius="8"
+                                                    Width="28" Height="15"
+                                                    CornerRadius="7.5"
                                                     Background="#223354"
                                                     FlowDirection="LeftToRight"
                                                     Padding="2">
                                                 <Ellipse x:Name="SmartAutoSwitchKnob"
-                                                         Width="12" Height="12"
+                                                         Width="11" Height="11"
                                                          Fill="#CBD5E1"
                                                          HorizontalAlignment="Left"/>
                                             </Border>
@@ -1367,23 +1417,27 @@
                                 </Grid>
                             </Border>
 
-                            <Grid x:Name="ServersBestConnectRow" Margin="16,0,16,7">
+                            <Grid x:Name="ServersBestConnectRow" Grid.Column="2">
                                 <Button x:Name="BestPingBtn"
                                         Content="⚡ اتصال بهترین پینگ"
-                                        Style="{StaticResource GoldPrimaryButton}"
-                                        Background="{StaticResource EmeraldAccentGradient}"
-                                        Padding="8,8"
-                                        FontSize="11.6"
+                                        Style="{StaticResource FlatActionButton}"
+                                        Background="{DynamicResource ThemeEmeraldBg}"
+                                        BorderBrush="{DynamicResource ThemeEmeraldBorder}"
+                                        Foreground="{DynamicResource ThemeEmeraldText}"
+                                        Padding="14,0"
+                                        FontSize="11.4"
+                                        FontWeight="ExtraBold"
+                                        VerticalAlignment="Stretch"
                                         Click="ConnectBestPing_Click"/>
                                 <Button x:Name="BestSpeedBtn"
                                         Visibility="Collapsed"
                                         Content="🚀 اتصال بهترین سرعت"
                                         Click="ConnectBestSpeed_Click"/>
                             </Grid>
-                        </StackPanel>
+                        </Grid>
 
-                        <!-- Search Box + Ping All + Speedometer Studio Trigger -->
-                        <StackPanel x:Name="ServersSearchToolbar" Grid.Row="3" Margin="16,0,16,6">
+                        <!-- Row 3: Unified Search & Action Toolbar -->
+                        <StackPanel x:Name="ServersSearchToolbar" Grid.Row="3" Margin="14,0,14,6">
                             <Border x:Name="InlineSpeedBanner"
                                     CornerRadius="11"
                                     Background="#224F46E5"
@@ -1411,11 +1465,13 @@
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="6"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="6"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="5"/>
+                                    <ColumnDefinition Width="6"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="6"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
@@ -1432,43 +1488,56 @@
                                                IsHitTestVisible="False"/>
                                 </Grid>
 
-                                <Button x:Name="PingAllBtn"
+                                <Button x:Name="SyncServersQuickBtn"
                                         Grid.Column="2"
+                                        Content="↻ بروزرسانی"
+                                        Style="{StaticResource FlatActionButton}"
+                                        BorderBrush="#55818CF8"
+                                        Foreground="#818CF8"
+                                        Padding="10,7"
+                                        FontSize="10.8"
+                                        FontWeight="Bold"
+                                        ToolTip="دریافت آخرین لینک‌ها و نام‌های سرور از پنل"
+                                        Click="SyncServersToolbar_Click"/>
+
+                                <Button x:Name="PingAllBtn"
+                                        Grid.Column="4"
                                         Content="📡 پینگ"
                                         Style="{StaticResource FlatActionButton}"
-                                        Padding="8,7"
+                                        Padding="10,7"
                                         FontSize="10.8"
                                         Click="PingAll_Click"/>
 
                                 <Button x:Name="SpeedTestBtn"
-                                        Grid.Column="4"
+                                        Grid.Column="6"
                                         Content="👁 مخفی‌سازی قطع‌ها"
                                         Style="{StaticResource FlatActionButton}"
-                                        Padding="8,7"
-                                        FontSize="10.4"
+                                        Padding="10,7"
+                                        FontSize="10.5"
                                         ToolTip="مخفی کردن سرورهای Timeout"
                                         Click="ToggleHideTimeout_Click"/>
 
                                 <Button x:Name="AiRadarToolbarBtn"
-                                        Grid.Column="6"
+                                        Grid.Column="8"
                                         Content="✨ هوش مصنوعی"
                                         Style="{StaticResource FlatActionButton}"
                                         BorderBrush="{DynamicResource ThemeEmeraldBorder}"
                                         Foreground="{DynamicResource ThemeEmeraldText}"
-                                        Padding="8,7"
+                                        Padding="10,7"
                                         FontSize="10.8"
                                         ToolTip="سیستم پایش هوش مصنوعی / AI Compatibility Radar"
                                         Click="OpenAiRadarScreen_Click"/>
                             </Grid>
                         </StackPanel>
 
-                        <!-- Server Cards List (Uncropped 3:2 Flags + Country Name + Signal Bars + Speedometer + Tactile Spring Hover) -->
+                        <!-- Row 4: Spacious 2-Row Bento Server Cards (100% Unclipped Names & Badges!) -->
                         <ListBox x:Name="ServersListBox"
                                  Grid.Row="4"
                                  Background="Transparent"
                                  BorderThickness="0"
-                                 Padding="0,3,0,2"
-                                 Margin="12,2,12,14"
+                                 Padding="0,2,0,6"
+                                 Margin="10,0,10,12"
+                                 ClipToBounds="True"
                                  HorizontalContentAlignment="Stretch"
                                  VirtualizingPanel.IsVirtualizing="False"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -1483,7 +1552,7 @@
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem">
                                     <Setter Property="Padding" Value="0"/>
-                                    <Setter Property="Margin" Value="4,3,4,5"/>
+                                    <Setter Property="Margin" Value="5,4"/>
                                     <Setter Property="Background" Value="Transparent"/>
                                     <Setter Property="Template">
                                         <Setter.Value>
@@ -1491,9 +1560,9 @@
                                                 <Border x:Name="ItemBd"
                                                         Background="{DynamicResource ThemeBgRow}"
                                                         BorderBrush="{DynamicResource ThemeBorder}"
-                                                        BorderThickness="1"
-                                                        CornerRadius="15"
-                                                        Padding="11,9"
+                                                        BorderThickness="1.1"
+                                                        CornerRadius="16"
+                                                        Padding="13,10"
                                                         Cursor="Hand"
                                                         RenderTransformOrigin="0.5,0.5"
                                                         MouseLeftButtonDown="ServerItemCard_MouseLeftButtonDown"
@@ -1513,18 +1582,18 @@
                                                         <Trigger.EnterActions>
                                                             <BeginStoryboard>
                                                                 <Storyboard>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.005" Duration="0:0:0.15"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.005" Duration="0:0:0.15"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="-1" Duration="0:0:0.15"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.006" Duration="0:0:0.14"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.006" Duration="0:0:0.14"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="-1.5" Duration="0:0:0.14"/>
                                                                 </Storyboard>
                                                             </BeginStoryboard>
                                                         </Trigger.EnterActions>
                                                         <Trigger.ExitActions>
                                                             <BeginStoryboard>
                                                                 <Storyboard>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.16"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.16"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.16"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.15"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.15"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.15"/>
                                                                 </Storyboard>
                                                             </BeginStoryboard>
                                                         </Trigger.ExitActions>
@@ -1532,7 +1601,7 @@
                                                     <Trigger Property="IsSelected" Value="True">
                                                         <Setter TargetName="ItemBd" Property="Background" Value="{DynamicResource ThemeBgRowSelected}"/>
                                                         <Setter TargetName="ItemBd" Property="BorderBrush" Value="#818CF8"/>
-                                                        <Setter TargetName="ItemBd" Property="BorderThickness" Value="1.4"/>
+                                                        <Setter TargetName="ItemBd" Property="BorderThickness" Value="1.5"/>
                                                     </Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
@@ -1544,36 +1613,151 @@
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
 
-                                        <!-- Sleek Circular Country Flag + Multiplier Arc -->
-                                        <controls:CountryFlagBadge Grid.Column="0"
-                                                                   CountryCode="{Binding CountryCode}"
-                                                                   TrafficMultiplier="{Binding TrafficMultiplier}"
-                                                                   IsCircular="True"
-                                                                   Width="36" Height="36"
-                                                                   VerticalAlignment="Center"
-                                                                   Margin="0,0,10,0"/>
+                                        <!-- CARD TOP ROW: Circular Flag + FULL Unclipped Server Name + Ping Pill + Active Check -->
+                                        <Grid Grid.Row="0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
 
-                                        <!-- Clean Country Name + Inline Neon Multiplier Pill + ISP Health -->
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}"
-                                                           Foreground="{DynamicResource ThemeTextPrimary}"
-                                                           FontSize="12.6"
-                                                           FontWeight="Bold"
+                                            <controls:CountryFlagBadge Grid.Column="0"
+                                                                       CountryCode="{Binding CountryCode}"
+                                                                       TrafficMultiplier="{Binding TrafficMultiplier}"
+                                                                       IsCircular="True"
+                                                                       Width="36" Height="36"
+                                                                       VerticalAlignment="Center"
+                                                                       Margin="0,0,10,0"/>
+
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding Name}"
+                                                       ToolTip="{Binding Name}"
+                                                       Foreground="{DynamicResource ThemeTextPrimary}"
+                                                       FontSize="13.2"
+                                                       FontWeight="ExtraBold"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,0,8,0"
+                                                       TextTrimming="CharacterEllipsis"/>
+
+                                            <!-- High-Contrast Theme-Aware Ping Pill -->
+                                            <Border Grid.Column="2"
+                                                    CornerRadius="10"
+                                                    BorderThickness="1"
+                                                    Padding="9,4"
+                                                    VerticalAlignment="Center"
+                                                    Margin="0,0,6,0"
+                                                    FlowDirection="LeftToRight">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="{DynamicResource ThemeVioletBg}"/>
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource ThemeVioletBorder}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding LatencyCategory}" Value="Good">
+                                                                <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding LatencyCategory}" Value="Medium">
+                                                                <Setter Property="Background" Value="{DynamicResource ThemeAmberBg}"/>
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeAmberBorder}"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding LatencyCategory}" Value="Bad">
+                                                                <Setter Property="Background" Value="{DynamicResource ThemeCrimsonBg}"/>
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeCrimsonBorder}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <controls:SignalBarsBadge LatencyMs="{Binding LatencyMs}" Width="13" Height="10" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="{Binding PingPillText}" FontSize="11.2" FontWeight="ExtraBold" VerticalAlignment="Center">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="{DynamicResource ThemeTextSecondary}"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding LatencyCategory}" Value="Good"><Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding LatencyCategory}" Value="Medium"><Setter Property="Foreground" Value="{DynamicResource ThemeAmberText}"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding LatencyCategory}" Value="Bad"><Setter Property="Foreground" Value="{DynamicResource ThemeCrimsonText}"/></DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Active / Select Indicator Circle -->
+                                            <Border Grid.Column="3"
+                                                    Width="23" Height="23"
+                                                    CornerRadius="11.5"
+                                                    VerticalAlignment="Center">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="{DynamicResource ThemeBgInput}"/>
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorder}"/>
+                                                        <Setter Property="BorderThickness" Value="1"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock HorizontalAlignment="Center"
                                                            VerticalAlignment="Center"
-                                                           MaxWidth="165"
-                                                           TextTrimming="CharacterEllipsis"/>
-                                                <Border CornerRadius="8" BorderThickness="1" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                           FontWeight="ExtraBold"
+                                                           FontSize="11">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Text" Value="›"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource ThemeTextMuted}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                    <Setter Property="Text" Value="✓"/>
+                                                                    <Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- CARD BOTTOM ROW: Protocol Chip + Full Multiplier Pill + ISP Health Pill + Favorite & AI Actions -->
+                                        <Grid Grid.Row="1" Margin="0,7,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <!-- Protocol Chip -->
+                                                <Border CornerRadius="6"
+                                                        Background="{DynamicResource ThemeBgInput}"
+                                                        BorderBrush="{DynamicResource ThemeBorder}"
+                                                        BorderThickness="1"
+                                                        Padding="6,1.5"
+                                                        Margin="0,0,5,2"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding ProtocolBadge}"
+                                                               FlowDirection="LeftToRight"
+                                                               FontFamily="Consolas"
+                                                               FontSize="9.4"
+                                                               FontWeight="ExtraBold"
+                                                               Foreground="{DynamicResource ThemeTextSecondary}"/>
+                                                </Border>
+
+                                                <!-- Full Unclipped Multiplier Pill -->
+                                                <Border CornerRadius="7"
+                                                        BorderThickness="1"
+                                                        Padding="7,1.5"
+                                                        Margin="0,0,5,2"
+                                                        VerticalAlignment="Center">
                                                     <Border.Style>
                                                         <Style TargetType="Border">
                                                             <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
@@ -1590,7 +1774,7 @@
                                                             </Style.Triggers>
                                                         </Style>
                                                     </Border.Style>
-                                                    <TextBlock Text="{Binding MultiplierTagText}" FontSize="9.2" FontWeight="Bold">
+                                                    <TextBlock Text="{Binding MultiplierTagText}" FontSize="9.5" FontWeight="ExtraBold">
                                                         <TextBlock.Style>
                                                             <Style TargetType="TextBlock">
                                                                 <Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/>
@@ -1602,158 +1786,80 @@
                                                         </TextBlock.Style>
                                                     </TextBlock>
                                                 </Border>
-                                            </StackPanel>
-                                            <Border HorizontalAlignment="Left"
-                                                    CornerRadius="5"
-                                                    BorderThickness="1"
-                                                    Padding="6,1"
-                                                    Margin="0,3,0,0">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                        <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasIspHealth}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible"/>
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding IspHealthStatus}" Value="good">
-                                                                <Setter Property="Background" Value="{DynamicResource ThemeCyanBg}"/>
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeCyanBorder}"/>
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding IspHealthStatus}" Value="degraded">
-                                                                <Setter Property="Background" Value="{DynamicResource ThemeAmberBg}"/>
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeAmberBorder}"/>
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding IspHealthStatus}" Value="outage">
-                                                                <Setter Property="Background" Value="{DynamicResource ThemeCrimsonBg}"/>
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeCrimsonBorder}"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock Text="{Binding IspHealthBadgeText}"
-                                                           FontSize="9.2"
-                                                           FontWeight="Bold">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/>
+
+                                                <!-- Full Unclipped ISP Health Pill -->
+                                                <Border CornerRadius="7"
+                                                        BorderThickness="1"
+                                                        Padding="7,1.5"
+                                                        Margin="0,0,4,2"
+                                                        VerticalAlignment="Center">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                            <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
                                                             <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasIspHealth}" Value="True">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                </DataTrigger>
                                                                 <DataTrigger Binding="{Binding IspHealthStatus}" Value="good">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource ThemeCyanText}"/>
+                                                                    <Setter Property="Background" Value="{DynamicResource ThemeCyanBg}"/>
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeCyanBorder}"/>
                                                                 </DataTrigger>
                                                                 <DataTrigger Binding="{Binding IspHealthStatus}" Value="degraded">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource ThemeAmberText}"/>
+                                                                    <Setter Property="Background" Value="{DynamicResource ThemeAmberBg}"/>
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeAmberBorder}"/>
                                                                 </DataTrigger>
                                                                 <DataTrigger Binding="{Binding IspHealthStatus}" Value="outage">
-                                                                    <Setter Property="Foreground" Value="{DynamicResource ThemeCrimsonText}"/>
+                                                                    <Setter Property="Background" Value="{DynamicResource ThemeCrimsonBg}"/>
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeCrimsonBorder}"/>
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </Border>
-                                        </StackPanel>
-
-                                        <!-- High-Contrast Theme-Aware Ping Pill -->
-                                        <Border Grid.Column="2"
-                                                CornerRadius="10"
-                                                BorderThickness="1"
-                                                Padding="9,4"
-                                                VerticalAlignment="Center"
-                                                Margin="4,0,6,0"
-                                                FlowDirection="LeftToRight">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="Background" Value="{DynamicResource ThemeVioletBg}"/>
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeVioletBorder}"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding LatencyCategory}" Value="Good">
-                                                            <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding LatencyCategory}" Value="Medium">
-                                                            <Setter Property="Background" Value="{DynamicResource ThemeAmberBg}"/>
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource ThemeAmberBorder}"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding LatencyCategory}" Value="Bad">
-                                                            <Setter Property="Background" Value="{DynamicResource ThemeCrimsonBg}"/>
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource ThemeCrimsonBorder}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <controls:SignalBarsBadge LatencyMs="{Binding LatencyMs}" Width="14" Height="11" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                                <TextBlock Text="{Binding PingPillText}" FontSize="11.5" FontWeight="ExtraBold" VerticalAlignment="Center">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{DynamicResource ThemeTextSecondary}"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding LatencyCategory}" Value="Good"><Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/></DataTrigger>
-                                                                <DataTrigger Binding="{Binding LatencyCategory}" Value="Medium"><Setter Property="Foreground" Value="{DynamicResource ThemeAmberText}"/></DataTrigger>
-                                                                <DataTrigger Binding="{Binding LatencyCategory}" Value="Bad"><Setter Property="Foreground" Value="{DynamicResource ThemeCrimsonText}"/></DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </StackPanel>
-                                        </Border>
-
-                                        <!-- Per-Server Individual AI Radar Test Button -->
-                                        <Button Grid.Column="5"
-                                                Content="✦ AI"
-                                                Tag="{Binding}"
-                                                ToolTip="پایش هوش مصنوعی این لینک / Test AI Compatibility"
-                                                Click="RowAiRadarTest_Click"
-                                                Style="{StaticResource FlatActionButton}"
-                                                Background="{DynamicResource ThemeEmeraldBg}"
-                                                BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                                Foreground="{DynamicResource ThemeEmeraldText}"
-                                                FontFamily="Consolas"
-                                                FontWeight="ExtraBold"
-                                                Height="26"
-                                                VerticalAlignment="Center"
-                                                Padding="6,0"
-                                                Margin="3,0,5,0"
-                                                FontSize="9.8"/>
-
-                                        <!-- Subtle Active/Select Chevron Indicator -->
-                                        <Border Grid.Column="6"
-                                                Width="24" Height="24"
-                                                CornerRadius="12"
-                                                VerticalAlignment="Center">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="Background" Value="{DynamicResource ThemeBgInput}"/>
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorder}"/>
-                                                    <Setter Property="BorderThickness" Value="1"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                            <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <TextBlock HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center"
-                                                       FontWeight="ExtraBold"
-                                                       FontSize="11.5">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Text" Value="›"/>
-                                                        <Setter Property="Foreground" Value="{DynamicResource ThemeTextMuted}"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                                <Setter Property="Text" Value="✓"/>
+                                                    </Border.Style>
+                                                    <TextBlock Text="{Binding IspHealthBadgeText}" FontSize="9.4" FontWeight="Bold">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
                                                                 <Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                        </Border>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IspHealthStatus}" Value="good"><Setter Property="Foreground" Value="{DynamicResource ThemeCyanText}"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IspHealthStatus}" Value="degraded"><Setter Property="Foreground" Value="{DynamicResource ThemeAmberText}"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IspHealthStatus}" Value="outage"><Setter Property="Foreground" Value="{DynamicResource ThemeCrimsonText}"/></DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Border>
+                                            </WrapPanel>
+
+                                            <!-- Right/Left Quick Action Cluster: Favorite Star + AI Compatibility Test -->
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Button Content="{Binding FavoriteStar}"
+                                                        Tag="{Binding}"
+                                                        ToolTip="افزودن به سرورهای منتخب / Favorite"
+                                                        Click="ToggleFavorite_Click"
+                                                        Style="{StaticResource FlatActionButton}"
+                                                        Foreground="#F59E0B"
+                                                        Width="24" Height="23"
+                                                        Padding="0"
+                                                        Margin="4,0,4,0"
+                                                        FontSize="12.5"/>
+                                                <Button Content="✦ AI"
+                                                        Tag="{Binding}"
+                                                        ToolTip="پایش هوش مصنوعی این لینک / Test AI Compatibility"
+                                                        Click="RowAiRadarTest_Click"
+                                                        Style="{StaticResource FlatActionButton}"
+                                                        Background="{DynamicResource ThemeEmeraldBg}"
+                                                        BorderBrush="{DynamicResource ThemeEmeraldBorder}"
+                                                        Foreground="{DynamicResource ThemeEmeraldText}"
+                                                        FontFamily="Consolas"
+                                                        FontWeight="ExtraBold"
+                                                        Height="23"
+                                                        VerticalAlignment="Center"
+                                                        Padding="7,0"
+                                                        FontSize="9.6"/>
+                                            </StackPanel>
+                                        </Grid>
                                     </Grid>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>

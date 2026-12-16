@@ -353,15 +353,15 @@ class CountryFlagView(context: Context) : View(context) {
             bgPaint.style = Paint.Style.FILL
             bgPaint.shader = LinearGradient(
                 0f, 0f, w, h,
-                Color.parseColor("#1E243B"),
-                Color.parseColor("#0F1322"),
+                com.seyyedvpn.client.ThemeRemap.pc("#1E243B"),
+                com.seyyedvpn.client.ThemeRemap.pc("#0F1322"),
                 Shader.TileMode.CLAMP
             )
             canvas.drawRect(dstRect, bgPaint)
             bgPaint.shader = null
             bgPaint.style = Paint.Style.STROKE
             bgPaint.strokeWidth = context.dpF(1.3f)
-            bgPaint.color = Color.parseColor("#7C93FF")
+            bgPaint.color = com.seyyedvpn.client.ThemeRemap.pc("#7C93FF")
             val cx = w / 2f
             val cy = h / 2f
             val gr = min(w, h) * 0.34f
@@ -523,7 +523,7 @@ class SpeedGaugeView(context: Context) : View(context) {
 
         // 1. Background 180° Arc
         arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
-        trackPaint.color = Color.parseColor(if (isLightMode) "#E2E4EC" else "#212638")
+        trackPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#E2E4EC" else "#212638")
         canvas.drawArc(arcRect, 180f, 180f, false, trackPaint)
 
         // 2. Active Gradient Arc
@@ -533,17 +533,17 @@ class SpeedGaugeView(context: Context) : View(context) {
             canvas.drawArc(arcRect, 180f, sweep, false, haloPaint)
 
             activePaint.shader = if (ph == "up") {
-                LinearGradient(cx - radius, cy, cx + radius, cy, Color.parseColor("#7C3AED"), Color.parseColor("#FF8A00"), Shader.TileMode.CLAMP)
+                LinearGradient(cx - radius, cy, cx + radius, cy, com.seyyedvpn.client.ThemeRemap.pc("#7C3AED"), com.seyyedvpn.client.ThemeRemap.pc("#FF8A00"), Shader.TileMode.CLAMP)
             } else {
-                LinearGradient(cx - radius, cy, cx + radius, cy, Color.parseColor("#3B5BFF"), Color.parseColor("#4CD08A"), Shader.TileMode.CLAMP)
+                LinearGradient(cx - radius, cy, cx + radius, cy, com.seyyedvpn.client.ThemeRemap.pc("#3B5BFF"), com.seyyedvpn.client.ThemeRemap.pc("#4CD08A"), Shader.TileMode.CLAMP)
             }
             canvas.drawArc(arcRect, 180f, sweep, false, activePaint)
             activePaint.shader = null
         }
 
         // 3. Radial Ticks
-        val litCol = Color.parseColor(if (ph == "up") "#FF9E2C" else "#4CD08A")
-        val dimCol = Color.parseColor(if (isLightMode) "#CBD0DE" else "#343B52")
+        val litCol = com.seyyedvpn.client.ThemeRemap.pc(if (ph == "up") "#FF9E2C" else "#4CD08A")
+        val dimCol = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#CBD0DE" else "#343B52")
         val totalTicks = 25
         for (i in 0..totalTicks) {
             val tRatio = i / totalTicks.toFloat()
@@ -564,7 +564,7 @@ class SpeedGaugeView(context: Context) : View(context) {
 
         // Endpoints 0 & maxScale
         textPaint.textSize = context.dpF(9.5f)
-        textPaint.color = Color.parseColor(if (isLightMode) "#64748B" else "#6E7894")
+        textPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#64748B" else "#6E7894")
         textPaint.textAlign = Paint.Align.CENTER
         canvas.drawText("0", cx - radius, cy + context.dpF(13f), textPaint)
         canvas.drawText(maxScale.roundToInt().toString(), cx + radius, cy + context.dpF(13f), textPaint)
@@ -572,9 +572,9 @@ class SpeedGaugeView(context: Context) : View(context) {
         // 4. Hollow-Center Ring Pointer Needle
         val nRad = ((180f - ratio * 180f) * PI / 180.0)
         val nCol = when (ph) {
-            "up" -> Color.parseColor("#FF9E2C")
-            "done" -> Color.parseColor("#4CD08A")
-            else -> Color.parseColor("#60A5FA")
+            "up" -> com.seyyedvpn.client.ThemeRemap.pc("#FF9E2C")
+            "done" -> com.seyyedvpn.client.ThemeRemap.pc("#4CD08A")
+            else -> com.seyyedvpn.client.ThemeRemap.pc("#60A5FA")
         }
         val nInner = radius * 0.60f
         val nOuter = radius - context.dpF(3f)
@@ -585,7 +585,7 @@ class SpeedGaugeView(context: Context) : View(context) {
 
         needleGlowPaint.color = Color.argb(88, Color.red(nCol), Color.green(nCol), Color.blue(nCol))
         canvas.drawLine(nx1, ny1, nx2, ny2, needleGlowPaint)
-        needleCorePaint.color = Color.parseColor(if (isLightMode) "#1E293B" else "#F8FAFC")
+        needleCorePaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#1E293B" else "#F8FAFC")
         canvas.drawLine(nx1, ny1, nx2, ny2, needleCorePaint)
         tipPaint.color = nCol
         canvas.drawCircle(nx2, ny2, context.dpF(3.6f), tipPaint)
@@ -593,11 +593,11 @@ class SpeedGaugeView(context: Context) : View(context) {
         // 5. Center Digital Readout
         labelPaint.textSize = context.dpF(10f)
         labelPaint.color = when (ph) {
-            "down" -> Color.parseColor("#38BDF8")
-            "up" -> Color.parseColor("#FF8A00")
-            "done" -> Color.parseColor("#4CD08A")
-            "ping" -> Color.parseColor("#A78BFA")
-            else -> Color.parseColor(if (isLightMode) "#64748B" else "#8B95B0")
+            "down" -> com.seyyedvpn.client.ThemeRemap.pc("#38BDF8")
+            "up" -> com.seyyedvpn.client.ThemeRemap.pc("#FF8A00")
+            "done" -> com.seyyedvpn.client.ThemeRemap.pc("#4CD08A")
+            "ping" -> com.seyyedvpn.client.ThemeRemap.pc("#A78BFA")
+            else -> com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#64748B" else "#8B95B0")
         }
         canvas.drawText(phaseLabel.ifBlank { "READY" }, cx, cy - radius * 0.46f, labelPaint)
 
@@ -607,12 +607,12 @@ class SpeedGaugeView(context: Context) : View(context) {
             String.format(Locale.US, "%.2f", displaySpeed)
         }
         textPaint.textSize = context.dpF(24f)
-        textPaint.color = Color.parseColor(if (isLightMode) "#0F172A" else "#F4F6FB")
+        textPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#0F172A" else "#F4F6FB")
         textPaint.textAlign = Paint.Align.CENTER
         canvas.drawText("$numStr MB/s", cx, cy - context.dpF(17f), textPaint)
 
         textPaint.textSize = context.dpF(10.5f)
-        textPaint.color = Color.parseColor(if (isLightMode) "#64748B" else "#7682A3")
+        textPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#64748B" else "#7682A3")
         canvas.drawText(String.format(Locale.US, "%.1f Mbps", displaySpeed * 8f), cx, cy - context.dpF(2f), textPaint)
     }
 }
@@ -784,11 +784,11 @@ class SlideToDisconnectView(context: Context) : View(context) {
         val p = progress.coerceIn(0f, 1f)
 
         rect.set(pad * 0.2f, pad * 0.2f, w - pad * 0.2f, h - pad * 0.2f)
-        trackPaint.color = Color.parseColor(if (isLightMode) "#EEF0F6" else "#101320")
+        trackPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#EEF0F6" else "#101320")
         borderPaint.color = if (p > 0.1f) {
             Color.argb((90 + p * 145).toInt().coerceIn(0, 255), 255, 92, 92)
         } else {
-            Color.parseColor(if (isLightMode) "#D5DAE6" else "#283048")
+            com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#D5DAE6" else "#283048")
         }
         canvas.drawRoundRect(rect, radius, radius, trackPaint)
         canvas.drawRoundRect(rect, radius, radius, borderPaint)
@@ -815,7 +815,7 @@ class SlideToDisconnectView(context: Context) : View(context) {
 
         val textAlpha = (1f - p * 1.45f).coerceIn(0f, 1f)
         if (textAlpha > 0.03f) {
-            val baseCol = Color.parseColor(if (isLightMode) "#334155" else "#D8DFEE")
+            val baseCol = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#334155" else "#D8DFEE")
             textPaint.textSize = context.dpF(12.5f)
             textPaint.color = Color.argb((textAlpha * 235).toInt(), Color.red(baseCol), Color.green(baseCol), Color.blue(baseCol))
             val textY = h / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
@@ -841,9 +841,9 @@ class SlideToDisconnectView(context: Context) : View(context) {
         canvas.drawCircle(tcx, tcy, tr + context.dpF(2.5f), thumbGlowPaint)
 
         thumbPaint.shader = if (p > 0.48f) {
-            LinearGradient(thumbX, pad, thumbX + thumbSize, pad + thumbSize, Color.parseColor("#FF6B6B"), Color.parseColor("#E11D48"), Shader.TileMode.CLAMP)
+            LinearGradient(thumbX, pad, thumbX + thumbSize, pad + thumbSize, com.seyyedvpn.client.ThemeRemap.pc("#FF6B6B"), com.seyyedvpn.client.ThemeRemap.pc("#E11D48"), Shader.TileMode.CLAMP)
         } else {
-            LinearGradient(thumbX, pad, thumbX + thumbSize, pad + thumbSize, Color.parseColor("#4F6BFF"), Color.parseColor("#7C3AED"), Shader.TileMode.CLAMP)
+            LinearGradient(thumbX, pad, thumbX + thumbSize, pad + thumbSize, com.seyyedvpn.client.ThemeRemap.pc("#4F6BFF"), com.seyyedvpn.client.ThemeRemap.pc("#7C3AED"), Shader.TileMode.CLAMP)
         }
         canvas.drawCircle(tcx, tcy, tr, thumbPaint)
         thumbPaint.shader = null
@@ -891,13 +891,13 @@ class SignalBarsView(context: Context) : View(context) {
         if (w <= 0f || h <= 0f) return
 
         val (litCount, activeCol) = when {
-            latencyMs == -2 -> 2 to Color.parseColor("#818CF8")
-            latencyMs == -1 -> 0 to Color.parseColor("#3364748B")
-            latencyMs == 0 -> 1 to Color.parseColor("#EF4444")
-            latencyMs <= 150 -> 4 to Color.parseColor("#4CD08A")
-            latencyMs <= 250 -> 3 to Color.parseColor("#4CD08A")
-            latencyMs <= 380 -> 2 to Color.parseColor("#F59E0B")
-            else -> 1 to Color.parseColor("#EF4444")
+            latencyMs == -2 -> 2 to com.seyyedvpn.client.ThemeRemap.pc("#818CF8")
+            latencyMs == -1 -> 0 to com.seyyedvpn.client.ThemeRemap.pc("#3364748B")
+            latencyMs == 0 -> 1 to com.seyyedvpn.client.ThemeRemap.pc("#EF4444")
+            latencyMs <= 150 -> 4 to com.seyyedvpn.client.ThemeRemap.pc("#4CD08A")
+            latencyMs <= 250 -> 3 to com.seyyedvpn.client.ThemeRemap.pc("#4CD08A")
+            latencyMs <= 380 -> 2 to com.seyyedvpn.client.ThemeRemap.pc("#F59E0B")
+            else -> 1 to com.seyyedvpn.client.ThemeRemap.pc("#EF4444")
         }
         val mutedCol = Color.argb(65, 100, 116, 139)
 
@@ -1042,10 +1042,10 @@ class CyberGlobeView(context: Context) : View(context) {
 
         if (tunnelState != TunnelState.DISCONNECTED) {
             val bCol = when (tunnelState) {
-                TunnelState.CONNECTED -> Color.parseColor("#22C55E")
-                TunnelState.CONNECTING -> Color.parseColor("#FBBF24")
-                TunnelState.ERROR -> Color.parseColor("#EF4444")
-                TunnelState.DISCONNECTED -> Color.parseColor("#6366F1")
+                TunnelState.CONNECTED -> com.seyyedvpn.client.ThemeRemap.pc("#22C55E")
+                TunnelState.CONNECTING -> com.seyyedvpn.client.ThemeRemap.pc("#FBBF24")
+                TunnelState.ERROR -> com.seyyedvpn.client.ThemeRemap.pc("#EF4444")
+                TunnelState.DISCONNECTED -> com.seyyedvpn.client.ThemeRemap.pc("#6366F1")
             }
             val bx = w * 0.37f
             val by = h * 0.73f
@@ -1112,7 +1112,7 @@ class PowerRingButtonView(context: Context) : View(context) {
     private val connectedRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = context.dpF(3.0f)
-        color = Color.parseColor("#4FE4BD")
+        color = com.seyyedvpn.client.ThemeRemap.pc("#4FE4BD")
     }
     private val pulseRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -1122,12 +1122,12 @@ class PowerRingButtonView(context: Context) : View(context) {
         style = Paint.Style.STROKE
         strokeWidth = context.dpF(3.4f)
         strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#FBBF24")
+        color = com.seyyedvpn.client.ThemeRemap.pc("#FBBF24")
     }
     private val errorRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = context.dpF(3.0f)
-        color = Color.parseColor("#FB7185")
+        color = com.seyyedvpn.client.ThemeRemap.pc("#FB7185")
     }
     private val arcRect = RectF()
     private val dstRect = RectF()
@@ -1301,7 +1301,7 @@ class PowerRingButtonView(context: Context) : View(context) {
  * latest sample at right) matching DESIGN.fa.md 1-to-1.
  */
 class LiveSpeedSparklineView(context: Context, colorHex: String) : View(context) {
-    private val lineColor = Color.parseColor(colorHex)
+    private val lineColor = com.seyyedvpn.client.ThemeRemap.pc(colorHex)
     private val samples = FloatArray(32) { 0f }
     private var hasNonZero = false
 
@@ -1476,9 +1476,9 @@ class AnimatedPullUpOrbView(context: Context) : View(context) {
         orbFillPaint.shader = LinearGradient(
             cx - coreR, cy - coreR, cx + coreR, cy + coreR,
             intArrayOf(
-                Color.parseColor("#3B5BFF"),
-                Color.parseColor("#6D4AFF"),
-                Color.parseColor("#9333EA")
+                com.seyyedvpn.client.ThemeRemap.pc("#3B5BFF"),
+                com.seyyedvpn.client.ThemeRemap.pc("#6D4AFF"),
+                com.seyyedvpn.client.ThemeRemap.pc("#9333EA")
             ),
             floatArrayOf(0f, 0.52f, 1f),
             Shader.TileMode.CLAMP
@@ -1809,10 +1809,10 @@ class AnimatedWaveBackdropView(context: Context) : View(context) {
 
         // 2. Animated flowing neon energy ribbons + drifting luminous particles in pure complementary state colors
         val (primaryCol, secondaryCol) = when (tunnelState) {
-            TunnelState.CONNECTED -> if (isLightMode) Pair(Color.parseColor("#047857"), Color.parseColor("#10B981")) else Pair(Color.parseColor("#4FE4BD"), Color.parseColor("#10B981"))
-            TunnelState.CONNECTING -> if (isLightMode) Pair(Color.parseColor("#B45309"), Color.parseColor("#F59E0B")) else Pair(Color.parseColor("#FBBF24"), Color.parseColor("#FDE68A"))
-            TunnelState.ERROR -> if (isLightMode) Pair(Color.parseColor("#BE123C"), Color.parseColor("#EF4444")) else Pair(Color.parseColor("#FB7185"), Color.parseColor("#EF4444"))
-            TunnelState.DISCONNECTED -> if (isLightMode) Pair(Color.parseColor("#6D28D9"), Color.parseColor("#8B5CF6")) else Pair(Color.parseColor("#8B5CFF"), Color.parseColor("#AE94FF"))
+            TunnelState.CONNECTED -> if (isLightMode) Pair(com.seyyedvpn.client.ThemeRemap.pc("#047857"), com.seyyedvpn.client.ThemeRemap.pc("#10B981")) else Pair(com.seyyedvpn.client.ThemeRemap.pc("#4FE4BD"), com.seyyedvpn.client.ThemeRemap.pc("#10B981"))
+            TunnelState.CONNECTING -> if (isLightMode) Pair(com.seyyedvpn.client.ThemeRemap.pc("#B45309"), com.seyyedvpn.client.ThemeRemap.pc("#F59E0B")) else Pair(com.seyyedvpn.client.ThemeRemap.pc("#FBBF24"), com.seyyedvpn.client.ThemeRemap.pc("#FDE68A"))
+            TunnelState.ERROR -> if (isLightMode) Pair(com.seyyedvpn.client.ThemeRemap.pc("#BE123C"), com.seyyedvpn.client.ThemeRemap.pc("#EF4444")) else Pair(com.seyyedvpn.client.ThemeRemap.pc("#FB7185"), com.seyyedvpn.client.ThemeRemap.pc("#EF4444"))
+            TunnelState.DISCONNECTED -> if (isLightMode) Pair(com.seyyedvpn.client.ThemeRemap.pc("#6D28D9"), com.seyyedvpn.client.ThemeRemap.pc("#8B5CF6")) else Pair(com.seyyedvpn.client.ThemeRemap.pc("#8B5CFF"), com.seyyedvpn.client.ThemeRemap.pc("#AE94FF"))
         }
 
         val centerY = h * 0.44f
@@ -1851,7 +1851,7 @@ class AnimatedWaveBackdropView(context: Context) : View(context) {
         }
 
         // 3. Seamless top & bottom vignette blend into canvas color (ZERO rectangular edges!)
-        val bg = Color.parseColor(if (isLightMode) "#F4F5FA" else "#090A12")
+        val bg = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#F4F5FA" else "#090A12")
         val bgZero = Color.argb(0, Color.red(bg), Color.green(bg), Color.blue(bg))
         vignettePaint.shader = LinearGradient(
             0f, 0f, 0f, h,
@@ -1869,7 +1869,7 @@ class AnimatedWaveBackdropView(context: Context) : View(context) {
  * (Home, Servers, SpeedTest, InternetStatus/Radar, Usage) with smooth active neon glow.
  */
 class BottomNavIconView(context: Context, private val iconKey: String) : View(context) {
-    var iconColor: Int = Color.parseColor("#858AA4")
+    var iconColor: Int = com.seyyedvpn.client.ThemeRemap.pc("#858AA4")
         set(value) {
             field = value
             strokePaint.color = value

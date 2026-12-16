@@ -514,12 +514,12 @@ public class BackendApiClient
         req.Headers.TryAddWithoutValidation("X-Os-Version", Uri.EscapeDataString(AppSettings.HardwareOsSummary));
         req.Headers.TryAddWithoutValidation("X-App-Version", AppSettings.CurrentVersionName);
         req.Headers.TryAddWithoutValidation("X-App-Build", AppSettings.CurrentVersionCode.ToString());
+        if (!string.IsNullOrWhiteSpace(_radarServerKey))
+            req.Headers.TryAddWithoutValidation("X-Active-Server-Key", _radarServerKey);
         if (_radarOptIn)
         {
             if (!string.IsNullOrWhiteSpace(_radarIspId))
                 req.Headers.TryAddWithoutValidation("X-Isp-Id", _radarIspId);
-            if (!string.IsNullOrWhiteSpace(_radarServerKey))
-                req.Headers.TryAddWithoutValidation("X-Active-Server-Key", _radarServerKey);
             if (!string.IsNullOrWhiteSpace(_radarRouteType))
                 req.Headers.TryAddWithoutValidation("X-Active-Route", _radarRouteType);
             string rHash = ComputeRadarReporterHash(deviceId);
@@ -1236,7 +1236,7 @@ public class BackendApiClient
                         p.CustomNameFa = (faEl.GetString() ?? "").Trim();
                     if (m.TryGetProperty("name_en", out var enEl))
                         p.CustomNameEn = (enEl.GetString() ?? "").Trim();
-                    if (m.TryGetProperty("traffic_multiplier", out var tmEl) && tmEl.ValueKind == JsonValueKind.Number && tmEl.TryGetDouble(out var tmVal) && tmVal > 0)
+                    if (m.TryGetProperty("traffic_multiplier", out var tmEl) && tmEl.ValueKind == JsonValueKind.Number && tmEl.TryGetDouble(out var tmVal) && tmVal >= 0)
                         p.TrafficMultiplier = Math.Round(tmVal, 2);
                 }
 

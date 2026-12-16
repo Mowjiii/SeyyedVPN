@@ -32,4 +32,8 @@
 windows/core/*.exe
 windows/Assets/*.gz
 android/app/libs/*.aar
+android/app/src/main/jniLibs/**/*.so
+*.apk
+*.bak_*
+**/__pycache__/
 releases/

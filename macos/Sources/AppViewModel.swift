@@ -229,7 +229,10 @@ final class AppViewModel: ObservableObject {
     }
 
     private func applySyncResponse(_ res: SyncApiResponse, fallbackUsername: String) {
-        let oldLatencies = Dictionary(uniqueKeysWithValues: vault.profiles.map { ($0.id, ($0.latencyMs, $0.speedMbps)) })
+        let oldLatencies = Dictionary(
+            vault.profiles.map { ($0.id, ($0.latencyMs, $0.speedMbps)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let favSet = Set(settings.favoriteIds)
         var merged = res.profiles
         for i in merged.indices {

@@ -763,13 +763,14 @@ class SeyyedVpnWidgetProvider : AppWidgetProvider() {
                         if (vault.sessionToken.isNotBlank()) {
                             val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
                             val res = BackendApi.syncSession(vault.sessionToken, devId, forceFresh = true)
-                            val prevById = vault.accountProfiles.associateBy { it.id }
-                            for (p in res.lockedProfiles) {
-                                prevById[p.id]?.let { old ->
-                                    if (p.latencyMs <= 0 && old.latencyMs > 0) p.latencyMs = old.latencyMs
-                                    if (p.downMBps <= 0.0 && old.downMBps > 0.0) p.downMBps = old.downMBps
-                                }
+                            val reserved = HashSet<String>().apply {
+                                vault.externalProfiles.forEach { if (it.id.isNotBlank()) add(it.id) }
                             }
+                            com.seyyedvpn.client.model.ServerProfile.mergePreservingLocalState(
+                                vault.accountProfiles,
+                                res.lockedProfiles,
+                                reserved
+                            )
                             vault.sessionToken = res.sessionToken.ifBlank { vault.sessionToken }
                             vault.account = res.account
                             vault.accountProfiles.clear()

@@ -12,9 +12,9 @@
     <AssemblyName>SeyyedVPN</AssemblyName>
     <RootNamespace>WindRay</RootNamespace>
     <ApplicationIcon>Assets\seyyedvpn.ico</ApplicationIcon>
-    <Version>4.3.0</Version>
-    <AssemblyVersion>4.3.0.0</AssemblyVersion>
-    <FileVersion>4.3.0.430</FileVersion>
+    <Version>4.3.1</Version>
+    <AssemblyVersion>4.3.1.0</AssemblyVersion>
+    <FileVersion>4.3.1.431</FileVersion>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <Authors>SeyyedVPN</Authors>
     <Product>SeyyedVPN Client</Product>
@@ -42,12 +42,19 @@
     <EmbeddedResource Include="Assets\geosite-ir.srs" Condition="Exists('Assets\geosite-ir.srs')" />
     <EmbeddedResource Include="Assets\geoip-ir.srs" Condition="Exists('Assets\geoip-ir.srs')" />
     <EmbeddedResource Include="Assets\geoip-ir-v4.bin" Condition="Exists('Assets\geoip-ir-v4.bin')" />
+    <EmbeddedResource Include="Assets\psiphon_servers.dat" Condition="Exists('Assets\psiphon_servers.dat')" />
     <EmbeddedResource Include="Assets\sing-box.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\sing-box.gz')" />
     <EmbeddedResource Include="Assets\xray.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\xray.gz')" />
     <EmbeddedResource Include="Assets\sudoku.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\sudoku.gz')" />
+    <EmbeddedResource Include="Assets\aether.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\aether.gz')" />
+    <EmbeddedResource Include="Assets\psiphon-tunnel-core.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\psiphon-tunnel-core.gz')" />
+    <EmbeddedResource Include="Assets\lyrebird.gz" Condition="'$(EmbedCore)' == 'true' And Exists('Assets\lyrebird.gz')" />
     <None Include="core\sing-box.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\sing-box.exe')" />
     <None Include="core\xray.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\xray.exe')" />
     <None Include="core\sudoku.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\sudoku.exe')" />
+    <None Include="core\aether.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\aether.exe')" />
+    <None Include="core\psiphon-tunnel-core.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\psiphon-tunnel-core.exe')" />
+    <None Include="core\lyrebird.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('core\lyrebird.exe')" />
   </ItemGroup>
 
 </Project>

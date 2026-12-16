@@ -89,6 +89,7 @@ final class CoreManager: @unchecked Sendable {
         let listenAddr = settings.lanShareEnabled ? "0.0.0.0" : "127.0.0.1"
         let isSudoku = profile.protocolType.lowercased() == "sudoku"
         let isSsh = profile.protocolType.lowercased() == "ssh"
+        let isAether = profile.protocolType.lowercased() == "aether"
 
         guard let xrayBin = Self.locateCoreBinary("xray") else {
             throw NSError(domain: "SeyyedCore", code: 2, userInfo: [NSLocalizedDescriptionKey: "هسته Xray 26.12.8 در بسته برنامه یافت نشد"])
@@ -175,10 +176,104 @@ final class CoreManager: @unchecked Sendable {
                 stopCoreOnly()
                 throw NSError(domain: "SeyyedCore", code: Int(code), userInfo: [NSLocalizedDescriptionKey: "اتصال SSH برقرار نشد (کد \(code))"])
             }
+        } else if isAether {
+            guard let aetherBin = Self.locateCoreBinary("aether") else {
+                throw NSError(domain: "SeyyedCore", code: 1, userInfo: [NSLocalizedDescriptionKey: "هسته Aether در بسته برنامه یافت نشد"])
+            }
+            let bridgePort = Self.findFreePort(startingAt: 16240)
+            let auxPort1 = Self.findFreePort(startingAt: bridgePort + 1)
+            let auxPort2 = Self.findFreePort(startingAt: auxPort1 + 1)
+            let appSupp = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+                .appendingPathComponent("SeyyedVPN", isDirectory: true)
+            let workDir = appSupp.appendingPathComponent("aether", isDirectory: true)
+            let psiphonDir = appSupp.appendingPathComponent("psiphon", isDirectory: true)
+            try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: psiphonDir, withIntermediateDirectories: true)
+
+            let entriesPath = Self.prepareMacPsiphonEntries(workDir: workDir)
+            let effectiveUri = !profile.rawUri.isEmpty ? profile.rawUri : profile.uuidOrPassword
+            let (cliArgs, usesPsiphon) = Self.buildMacAetherArgs(
+                rawUri: effectiveUri,
+                dialPort: bridgePort,
+                aux1: auxPort1,
+                aux2: auxPort2,
+                entriesPath: entriesPath
+            )
+
+            let ap = Process()
+            ap.executableURL = URL(fileURLWithPath: aetherBin)
+            ap.currentDirectoryURL = workDir
+            ap.arguments = cliArgs
+
+            var aEnv = ProcessInfo.processInfo.environment
+            for k in Array(aEnv.keys) where k.uppercased().hasPrefix("AETHER_") || k.uppercased() == "RUST_LOG" {
+                aEnv.removeValue(forKey: k)
+            }
+            aEnv["AETHER_CONFIG"] = workDir.appendingPathComponent("aether.toml").path
+            aEnv["AETHER_MASQUE_CONFIG"] = workDir.appendingPathComponent("aether-masque.toml").path
+            aEnv["AETHER_WG_CONFIG"] = workDir.appendingPathComponent("aether-wg.toml").path
+            aEnv["AETHER_PSIPHON_DIR"] = psiphonDir.path
+            aEnv["NO_COLOR"] = "1"
+            if let psiBin = Self.locateCoreBinary("psiphon-tunnel-core") {
+                aEnv["AETHER_PSIPHON_BIN"] = psiBin
+            }
+            if let lyreBin = Self.locateCoreBinary("lyrebird") {
+                let pts = ["obfs4", "snowflake", "webtunnel", "meek_lite", "obfs3", "scramblesuit"]
+                aEnv["AETHER_TOR_PT"] = pts.map { "\($0)=\(lyreBin)" }.joined(separator: ";")
+            }
+            ap.environment = aEnv
+            let inPipe = Pipe()
+            ap.standardInput = inPipe
+
+            final class AtomicFlag: @unchecked Sendable {
+                private let lk = NSLock()
+                private var val: Bool
+                init(_ initial: Bool) { self.val = initial }
+                func setTrue() { lk.lock(); val = true; lk.unlock() }
+                func get() -> Bool { lk.lock(); defer { lk.unlock() }; return val }
+            }
+            let psiphonReady = AtomicFlag(!usesPsiphon)
+            let aPipe = Pipe()
+            ap.standardOutput = aPipe
+            ap.standardError = aPipe
+            aPipe.fileHandleForReading.readabilityHandler = { [weak self] fh in
+                let d = fh.availableData
+                if d.isEmpty {
+                    fh.readabilityHandler = nil
+                    return
+                }
+                if let txt = String(data: d, encoding: .utf8) {
+                    for line in txt.components(separatedBy: .newlines) where !line.isEmpty {
+                        if line.lowercased().contains("psiphon is ready") {
+                            psiphonReady.setTrue()
+                        }
+                        self?.emit("[AETHER] \(line)")
+                    }
+                }
+            }
+            try ap.run()
+            try? inPipe.fileHandleForWriting.close()
+            lock.lock(); sudokuProc = ap; lock.unlock()
+            sudokuBridgePort = bridgePort
+            activeAntiDpiProfile = "none"
+            emit("[AETHER] Connecting MASQUE tunnel on 127.0.0.1:\(bridgePort)...")
+
+            let deadline = Date().addingTimeInterval(usesPsiphon ? 35.0 : 22.0)
+            while ap.isRunning && Date() < deadline {
+                if psiphonReady.get() && Self.probeLocalSocks5(port: bridgePort) {
+                    break
+                }
+                Thread.sleep(forTimeInterval: 0.22)
+            }
+            if !ap.isRunning {
+                let code = ap.terminationStatus
+                stopCoreOnly()
+                throw NSError(domain: "SeyyedCore", code: Int(code), userInfo: [NSLocalizedDescriptionKey: "هسته Aether متوقف شد (کد \(code))"])
+            }
         }
 
         let dpi: String
-        if isSudoku || isSsh {
+        if isSudoku || isSsh || isAether {
             dpi = "none"
         } else if let ov = overrideDpi {
             dpi = ov
@@ -199,8 +294,8 @@ final class CoreManager: @unchecked Sendable {
             sudokuBridgePort: sudokuBridgePort,
             bypassIran: settings.bypassIran,
             antiDpi: dpi,
-            warpMode: settings.warpMode,
-            warpAccount: warpAccount,
+            warpMode: isAether ? 0 : settings.warpMode,
+            warpAccount: isAether ? nil : warpAccount,
             adblock: quota.adblockEnabled,
             familySafe: quota.familySafeEnabled
         )
@@ -263,6 +358,8 @@ final class CoreManager: @unchecked Sendable {
             (s.standardOutput as? Pipe)?.fileHandleForReading.readabilityHandler = nil
             if s.isRunning { s.terminate() }
         }
+        _ = Self.runWithTimeout("/usr/bin/pkill", args: ["-f", "Contents/Resources/core/psiphon-tunnel-core"], timeoutSec: 1.0)
+        _ = Self.runWithTimeout("/usr/bin/pkill", args: ["-f", "Contents/Resources/core/aether"], timeoutSec: 1.0)
         if let url = tmp { try? FileManager.default.removeItem(at: url) }
         activeAntiDpiProfile = "none"
     }
@@ -281,7 +378,8 @@ final class CoreManager: @unchecked Sendable {
                 "tag": tag,
                 "protocol": "socks",
                 "settings": [
-                    "servers": [["address": "127.0.0.1", "port": sPort]]
+                    "address": "127.0.0.1",
+                    "port": sPort
                 ]
             ]
         }
@@ -588,11 +686,21 @@ final class CoreManager: @unchecked Sendable {
     ) async {
         let xrayProfiles = profiles.filter {
             let p = $0.protocolType.lowercased()
-            return p != "sudoku" && p != "ssh"
+            return p != "sudoku" && p != "ssh" && p != "aether"
         }
         let sudokuProfiles = profiles.filter {
             let p = $0.protocolType.lowercased()
-            return p == "sudoku" || p == "ssh"
+            return p == "sudoku"
+        }
+        let tcpDirectProfiles = profiles.filter {
+            let p = $0.protocolType.lowercased()
+            return p == "ssh" || p == "aether"
+        }
+        for p in tcpDirectProfiles {
+            let host = p.address.isEmpty ? "162.159.198.1" : p.address
+            let port = (p.protocolType.lowercased() == "aether" && ![80, 443, 2053, 2083, 2087, 2096, 8443].contains(p.port)) ? 443 : p.port
+            let ms = Self.probeTcpConnectMs(host: host, port: port)
+            onResult(p.id, ms)
         }
 
         if !xrayProfiles.isEmpty, let xrayBin = Self.locateCoreBinary("xray") {
@@ -912,6 +1020,173 @@ final class CoreManager: @unchecked Sendable {
     }
 
     // MARK: - Socket, LAN IP & Traffic Utilities
+
+    static func probeLocalSocks5(port: Int) -> Bool {
+        let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        if sock < 0 { return false }
+        defer { Darwin.close(sock) }
+        var tv = timeval(tv_sec: 0, tv_usec: 500_000)
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let connected = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if connected != 0 { return false }
+        var greet: [UInt8] = [0x05, 0x01, 0x00]
+        if Darwin.send(sock, &greet, 3, 0) != 3 { return false }
+        var resp = [UInt8](repeating: 0, count: 2)
+        let n = Darwin.recv(sock, &resp, 2, 0)
+        return n == 2 && resp[0] == 0x05 && resp[1] == 0x00
+    }
+
+    static func probeTcpConnectMs(host: String, port: Int) -> Int {
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        if sock < 0 { return 0 }
+        defer { Darwin.close(sock) }
+        var tv = timeval(tv_sec: 2, tv_usec: 400_000)
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var hints = addrinfo()
+        hints.ai_family = AF_INET
+        hints.ai_socktype = SOCK_STREAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, "\(port)", &hints, &res) == 0, let info = res else { return 0 }
+        defer { freeaddrinfo(res) }
+        if Darwin.connect(sock, info.pointee.ai_addr, info.pointee.ai_addrlen) == 0 {
+            return max(1, Int((DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000))
+        }
+        return 0
+    }
+
+    static func prepareMacPsiphonEntries(workDir: URL) -> String? {
+        guard let dir = locateCoreDir() else { return nil }
+        let outFile = workDir.appendingPathComponent("psiphon-servers.txt")
+        let preUnpacked = (dir as NSString).appendingPathComponent("psiphon-servers.txt")
+        if FileManager.default.fileExists(atPath: preUnpacked) {
+            try? FileManager.default.removeItem(at: outFile)
+            try? FileManager.default.copyItem(atPath: preUnpacked, toPath: outFile.path)
+            if FileManager.default.fileExists(atPath: outFile.path) { return outFile.path }
+            return preUnpacked
+        }
+        let datPath = (dir as NSString).appendingPathComponent("psiphon_servers.dat")
+        guard let raw = try? Data(contentsOf: URL(fileURLWithPath: datPath)), raw.count > 6 else { return nil }
+        let deflatePayload = raw.subdata(in: 2..<(raw.count - 4))
+        if let decompressed = try? (deflatePayload as NSData).decompressed(using: .zlib) as Data,
+           let obj = try? JSONSerialization.jsonObject(with: decompressed) as? [String: Any],
+           let entries = obj["data"] as? String, !entries.isEmpty {
+            try? entries.write(to: outFile, atomically: true, encoding: .utf8)
+            if FileManager.default.fileExists(atPath: outFile.path) { return outFile.path }
+        }
+        return nil
+    }
+
+    static func buildMacAetherArgs(rawUri: String, dialPort: Int, aux1: Int, aux2: Int, entriesPath: String?) -> ([String], Bool) {
+        let trimmed = rawUri.trimmingCharacters(in: .whitespacesAndNewlines)
+        let after = trimmed.lowercased().hasPrefix("aether://") ? String(trimmed.dropFirst("aether://".count)) : trimmed
+        let beforeFrag = String(after.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0])
+        let qSplit = beforeFrag.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let auth = String(qSplit[0]).trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let qRaw = qSplit.count > 1 ? String(qSplit[1]) : ""
+
+        var q: [String: String] = [:]
+        for part in qRaw.split(separator: "&") {
+            let kv = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            if kv.count == 2 {
+                let k = (String(kv[0]).removingPercentEncoding ?? String(kv[0])).lowercased()
+                let v = (String(kv[1]).removingPercentEncoding ?? String(kv[1])).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !v.hasPrefix("-") { q[k] = v }
+            }
+        }
+
+        let proto = (q["protocol"] ?? "masque").lowercased()
+        let overMasque = ["masque", "mim", "wg-over-masque"].contains(proto)
+        let twoHops = ["gool", "mim", "wg-over-masque"].contains(proto)
+        let tr = (q["transport"] ?? "h3").lowercased() == "h2" ? "h2" : "h3"
+        let scan = (q["scan"] ?? "balanced").lowercased()
+        let ip = (q["ip"] ?? "v4").lowercased()
+        let noize = (q["noize"] ?? "auto").lowercased()
+        let opener = (q["opener"] ?? "auto").lowercased()
+        let psiphon = (q["psiphon"] ?? "off").lowercased()
+        let psiphonMode = (q["psiphon_mode"] ?? "auto").lowercased()
+        let region = (q["region"] ?? "").uppercased()
+        let hv = (q["handshake_via"] ?? "").uppercased()
+        let tor = (q["tor"] ?? "off").lowercased()
+        let masqueH2 = overMasque && (tr == "h2" || psiphon == "reverse" || tor == "reverse")
+        let usesPsiphon = psiphon != "off" || hv.count == 2
+
+        let dialsPsiphon = psiphon == "chain"
+        let dialsTor = tor == "chain" && !dialsPsiphon
+        let ownBind = (dialsPsiphon || dialsTor) ? aux1 : dialPort
+
+        var args: [String] = ["--bind", "127.0.0.1:\(ownBind)"]
+        if psiphon != "only" && tor != "only" {
+            args += ["--protocol", proto == "wg-over-masque" ? "gool" : proto]
+            if proto == "gool" { args.append("--gool-classic") }
+            args += ["--scan", scan]
+            if noize != "auto" && !masqueH2 { args += ["--noize", noize] }
+            args += ["--ip", ["v4", "v6", "both"].contains(ip) ? ip : "v4"]
+            if let dns = q["dns"], !dns.isEmpty { args += ["--dns", dns] }
+            if let el = q["exit_loc"], !el.isEmpty { args += ["--exit-loc", el.uppercased()] }
+            if overMasque {
+                let sni = (q["sni"]?.isEmpty == false) ? q["sni"]! : "www.chess.com"
+                args += ["--masque-sni", sni]
+                if tr == "h2" {
+                    args.append("--h2")
+                    if q["fragment"] == "1" {
+                        args.append("--fragment")
+                        if let fs = q["fragment_size"], !fs.isEmpty { args += ["--fragment-size", fs] }
+                        if let fd = q["fragment_delay"], !fd.isEmpty { args += ["--fragment-delay", fd] }
+                    }
+                } else {
+                    args.append("--h3")
+                }
+                if q["ech"] == "1" {
+                    args += ["--ech", "auto", "--ech-dns", q["ech_dns"] ?? "udp://1.1.1.1", "--ech-domain", q["ech_domain"] ?? "cloudflare-ech.com"]
+                }
+                if !masqueH2 && opener != "auto" { args += ["--opener", opener] }
+            }
+            if hv.count == 2 && overMasque && !masqueH2 { args += ["--handshake-via", hv] }
+            if proto == "wg-over-masque" {
+                if let o = q["outer"], !o.isEmpty { args += ["--peer", o] }
+                if let i = q["inner"], !i.isEmpty { args += ["--gool-peer", i] }
+                if let n64 = q["nat64"], !n64.isEmpty, n64.lowercased() != "auto" { args += ["--nat64", n64] }
+            } else if twoHops {
+                let hp = proto == "mim" ? "--mim" : "--wiw"
+                if let o = q["outer"], !o.isEmpty { args += ["\(hp)-outer", o] }
+                if let i = q["inner"], !i.isEmpty { args += ["\(hp)-inner", i] }
+                if (q["outer"] ?? "").isEmpty && (q["inner"] ?? "").isEmpty { args.append("\(hp)-scan") }
+            } else if !auth.isEmpty && auth.contains(":") {
+                args += ["--peer", auth]
+            }
+            args.append("--quick-reconnect")
+        }
+
+        if tor == "chain" { args += ["--tor", "--tor-bind", "127.0.0.1:\(dialsTor ? dialPort : aux2)"] }
+        else if tor == "reverse" { args += ["--tor-reverse", "--tor-bind", "127.0.0.1:\(aux2)"] }
+        else if tor == "only" { args.append("--tor-only") }
+
+        if psiphon == "chain" { args += ["--psiphon", "--psiphon-bind", "127.0.0.1:\(dialPort)"] }
+        else if psiphon == "reverse" { args += ["--psiphon-reverse", "--psiphon-bind", "127.0.0.1:0"] }
+        else if psiphon == "only" { args.append("--psiphon-only") }
+
+        if usesPsiphon {
+            args += ["--psiphon-mode", ["auto", "cdn", "direct"].contains(psiphonMode) ? psiphonMode : "auto"]
+            if psiphon != "off" && region.count == 2 { args += ["--psiphon-region", region] }
+            if q["psiphon_bundled"] != "0", let ep = entriesPath {
+                args += ["--psiphon-server-entries", ep]
+            }
+        }
+        args += ["--log-level", "info"]
+        return (args, usesPsiphon)
+    }
 
     static func findFreePort(startingAt start: Int) -> Int {
         for p in start..<(start + 300) {

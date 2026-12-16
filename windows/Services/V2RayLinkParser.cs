@@ -7,7 +7,7 @@ namespace WindRay.Services;
 public static class V2RayLinkParser
 {
     private static readonly string[] SupportedSchemes =
-        ["vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://", "tuic://", "sudoku://", "ssh://"];
+        ["vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://", "tuic://", "sudoku://", "ssh://", "aether://"];
 
     public static (List<ServerProfile> Profiles, List<string> SubscriptionUrls) ParseInput(
         string rawInput,
@@ -95,6 +95,8 @@ public static class V2RayLinkParser
                 return ParseSudoku(link, groupName, subscriptionId);
             if (link.StartsWith("ssh://", StringComparison.OrdinalIgnoreCase))
                 return ParseSsh(link, groupName, subscriptionId);
+            if (link.StartsWith("aether://", StringComparison.OrdinalIgnoreCase))
+                return ParseAether(link, groupName, subscriptionId);
         }
         catch
         {
@@ -102,6 +104,41 @@ public static class V2RayLinkParser
         }
 
         return null;
+    }
+
+    private static ServerProfile? ParseAether(string link, string groupName, string subscriptionId)
+    {
+        var parsed = AetherBridgeHelper.ParseUri(link);
+        if (parsed == null)
+            return null;
+
+        string host = !string.IsNullOrWhiteSpace(parsed.EndpointHost) ? parsed.EndpointHost : "162.159.198.1";
+        int port = parsed.EndpointPort > 0 ? parsed.EndpointPort : (parsed.Transport == "h2" ? 443 : 8443);
+        var (detectedCc, cleanName) = CountryDetector.DetectAndClean(parsed.Remark, host);
+        string cc = parsed.Region.Length == 2 ? parsed.Region : detectedCc;
+
+        string secBadge = parsed.Psiphon != "off"
+            ? $"{parsed.Protocol}+psiphon"
+            : parsed.Protocol;
+
+        int hashIdx = link.IndexOf('#');
+        string uriWithoutFrag = (hashIdx >= 0 ? link[..hashIdx] : link).Trim();
+
+        return new ServerProfile
+        {
+            Protocol = "aether",
+            Name = string.IsNullOrWhiteSpace(cleanName) ? "Aether MASQUE" : cleanName,
+            CountryCode = string.IsNullOrWhiteSpace(cc) ? "GL" : cc,
+            Address = host,
+            Port = port,
+            UuidOrPassword = uriWithoutFrag,
+            Network = parsed.Transport,
+            Security = secBadge,
+            Sni = string.IsNullOrWhiteSpace(parsed.MasqueSni) ? AetherBridgeHelper.DefaultMasqueSni : parsed.MasqueSni,
+            RawUri = link,
+            GroupName = groupName,
+            SubscriptionId = subscriptionId
+        };
     }
 
     private static ServerProfile? ParseSsh(string link, string groupName, string subscriptionId)
