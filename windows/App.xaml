@@ -8,20 +8,37 @@
         <FontFamily x:Key="SpaceGroteskFont">pack://application:,,,/Assets/Fonts/#Space Grotesk</FontFamily>
 
         <!-- Reference Dark Glass & Spatial Depth Palette -->
-        <SolidColorBrush x:Key="ThemeBgCanvas" Color="#090A12"/>
-        <SolidColorBrush x:Key="ThemeBgCard" Color="#11131F"/>
-        <SolidColorBrush x:Key="ThemeBgCardElevated" Color="#1D1838"/>
-        <SolidColorBrush x:Key="ThemeBgInput" Color="#141624"/>
-        <SolidColorBrush x:Key="ThemeBgRow" Color="#11131F"/>
-        <SolidColorBrush x:Key="ThemeBgRowHover" Color="#18162C"/>
-        <SolidColorBrush x:Key="ThemeBgRowSelected" Color="#1D1838"/>
-        <SolidColorBrush x:Key="ThemeBorder" Color="#25283A"/>
+        <SolidColorBrush x:Key="ThemeBgCanvas" Color="#080C16"/>
+        <SolidColorBrush x:Key="ThemeRailBg" Color="#0A0F1E"/>
+        <SolidColorBrush x:Key="ThemeChromeBg" Color="#080C18"/>
+        <SolidColorBrush x:Key="ThemeBgCard" Color="#10172A"/>
+        <SolidColorBrush x:Key="ThemeBgCardElevated" Color="#162038"/>
+        <SolidColorBrush x:Key="ThemeBgInput" Color="#0C1324"/>
+        <SolidColorBrush x:Key="ThemeBgRow" Color="#10172A"/>
+        <SolidColorBrush x:Key="ThemeBgRowHover" Color="#17223B"/>
+        <SolidColorBrush x:Key="ThemeBgRowSelected" Color="#1D2847"/>
+        <SolidColorBrush x:Key="ThemeBorder" Color="#243049"/>
         <SolidColorBrush x:Key="ThemeAccent" Color="#8B5CFF"/>
         <SolidColorBrush x:Key="ThemeEmerald" Color="#4FE4BD"/>
-        <SolidColorBrush x:Key="ThemeTextPrimary" Color="#F6F6FF"/>
-        <SolidColorBrush x:Key="ThemeTextSecondary" Color="#AEB3CC"/>
-        <SolidColorBrush x:Key="ThemeTextMuted" Color="#858AA4"/>
+        <SolidColorBrush x:Key="ThemeTextPrimary" Color="#F8FAFC"/>
+        <SolidColorBrush x:Key="ThemeTextSecondary" Color="#CBD5E1"/>
+        <SolidColorBrush x:Key="ThemeTextMuted" Color="#7B8EA8"/>
         <SolidColorBrush x:Key="ThemeOverlayBg" Color="#E606070D"/>
+        <SolidColorBrush x:Key="ThemeEmeraldBg" Color="#1E10B981"/>
+        <SolidColorBrush x:Key="ThemeEmeraldBorder" Color="#6634D399"/>
+        <SolidColorBrush x:Key="ThemeEmeraldText" Color="#34D399"/>
+        <SolidColorBrush x:Key="ThemeAmberBg" Color="#22F59E0B"/>
+        <SolidColorBrush x:Key="ThemeAmberBorder" Color="#77FBBF24"/>
+        <SolidColorBrush x:Key="ThemeAmberText" Color="#FBBF24"/>
+        <SolidColorBrush x:Key="ThemeCrimsonBg" Color="#22F43F5E"/>
+        <SolidColorBrush x:Key="ThemeCrimsonBorder" Color="#77FB7185"/>
+        <SolidColorBrush x:Key="ThemeCrimsonText" Color="#FB7185"/>
+        <SolidColorBrush x:Key="ThemeCyanBg" Color="#1C38BDF8"/>
+        <SolidColorBrush x:Key="ThemeCyanBorder" Color="#5538BDF8"/>
+        <SolidColorBrush x:Key="ThemeCyanText" Color="#38BDF8"/>
+        <SolidColorBrush x:Key="ThemeVioletBg" Color="#1A8B5CFF"/>
+        <SolidColorBrush x:Key="ThemeVioletBorder" Color="#558B5CFF"/>
+        <SolidColorBrush x:Key="ThemeVioletText" Color="#A78BFA"/>
 
         <LinearGradientBrush x:Key="BrandAccentGradient" StartPoint="0,0" EndPoint="1,0">
             <GradientStop Color="#6540E7" Offset="0"/>

@@ -173,7 +173,7 @@ public sealed class AiPlatformCardItem : INotifyPropertyChanged
 
     private static SolidColorBrush BrushHex(string hex)
     {
-        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(hex)));
         b.Freeze();
         return b;
     }
@@ -245,7 +245,7 @@ public sealed class ServerAiScanSummary
 
     private static SolidColorBrush FrozenBrush(string hex)
     {
-        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(hex)));
         b.Freeze();
         return b;
     }

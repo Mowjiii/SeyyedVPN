@@ -179,7 +179,7 @@ public sealed class AiBrandLogoBadge : FrameworkElement
 
     private static SolidColorBrush FrozenSolid(string hex)
     {
-        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(hex)));
         b.Freeze();
         return b;
     }
@@ -189,7 +189,7 @@ public sealed class AiBrandLogoBadge : FrameworkElement
         var col = new GradientStopCollection();
         foreach (var (hex, off) in stops)
         {
-            col.Add(new GradientStop((Color)ColorConverter.ConvertFromString(hex), off));
+            col.Add(new GradientStop((Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(hex)), off));
         }
         var lg = new LinearGradientBrush(col, start, end);
         lg.Freeze();

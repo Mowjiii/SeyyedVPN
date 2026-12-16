@@ -188,7 +188,7 @@ public class SlideToDisconnectControl : FrameworkElement
         }
     }
 
-    private static Color Hex(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+    private static Color Hex(string hex) => (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(hex));
 
     protected override void OnRender(DrawingContext dc)
     {

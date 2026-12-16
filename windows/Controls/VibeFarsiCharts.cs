@@ -44,7 +44,7 @@ internal static class VibeDrawHelpers
     }
 
     public static Color ParseHex(string hex) =>
-        (Color)ColorConverter.ConvertFromString(hex);
+        (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(hex));
 
     public static SolidColorBrush BrushHex(string hex, double opacity = 1.0)
     {

@@ -21,8 +21,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 429;
-    public const string CurrentVersionName = "4.2.9";
+    public const int CurrentVersionCode = 430;
+    public const string CurrentVersionName = "4.3.0";
 
     private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static readonly Lazy<string> CachedMachineGuid = new(ReadWindowsMachineGuid);
@@ -120,6 +120,7 @@ public class AppSettings
 
     public string Language { get; set; } = "fa"; // "fa" or "en"
     public bool IsLightTheme { get; set; } = false;
+    public string UiStyle { get; set; } = "obsidian";
     public bool TutorialCompleted { get; set; } = false;
     public bool SpotlightTourDone { get; set; } = false;
     public string DeviceId { get; set; } = ComputeDefaultHardwareDeviceId();

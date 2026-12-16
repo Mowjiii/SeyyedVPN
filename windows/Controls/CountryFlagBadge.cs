@@ -141,13 +141,13 @@ public class CountryFlagBadge : FrameworkElement
         else
         {
             var grad = new LinearGradientBrush(
-                (Color)ColorConverter.ConvertFromString("#1E243B"),
-                (Color)ColorConverter.ConvertFromString("#0F1322"),
+                (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#1E243B")),
+                (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#0F1322")),
                 45);
             dc.DrawRectangle(grad, null, rect);
 
             double gr = Math.Min(w, h) * 0.34;
-            var accentPen = new Pen(new SolidColorBrush((Color)ColorConverter.ConvertFromString("#7C93FF")), 1.3);
+            var accentPen = new Pen(new SolidColorBrush((Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#7C93FF"))), 1.3);
             dc.DrawEllipse(null, accentPen, center, gr, gr);
             dc.DrawEllipse(null, accentPen, center, gr * 0.48, gr);
             dc.DrawLine(accentPen, new Point(center.X - gr, center.Y), new Point(center.X + gr, center.Y));

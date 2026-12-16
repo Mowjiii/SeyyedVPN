@@ -83,6 +83,15 @@ jobs:
           repo_code = int(code_m.group(1)) if code_m else 251
           repo_name = name_m.group(1) if name_m else "2.5.1"
 
+          if os.path.exists("windows/Models/AppSettings.cs"):
+              win_txt = open("windows/Models/AppSettings.cs", encoding="utf-8").read()
+              w_code_m = re.search(r"CurrentVersionCode\s*=\s*(\d+)", win_txt)
+              w_name_m = re.search(r'CurrentVersionName\s*=\s*"([^"]+)"', win_txt)
+              if w_code_m and int(w_code_m.group(1)) > repo_code:
+                  repo_code = int(w_code_m.group(1))
+                  if w_name_m:
+                      repo_name = w_name_m.group(1)
+
           api_url = (os.environ.get("OTA_API_URL") or "https://api.itcenter.blog").rstrip("/")
           live_max = 0
           for plat in ("windows", "android"):
@@ -615,27 +624,35 @@ jobs:
           WIN_SETUP="release-assets/SeyyedVPN-Setup-v${VER_NAME}-code${VER_CODE}.exe"
           AND_ARM64="release-assets/SeyyedVPN-Android-arm64-v${VER_NAME}-code${VER_CODE}.apk"
 
-          echo "Pushing Windows v${VER_NAME} (code ${VER_CODE}) to OTA server..."
-          curl -fsS -X POST "${API}/api/admin/releases" \
-            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
-            -F "platform=windows" \
-            -F "version_name=${VER_NAME}" \
-            -F "version_code=${VER_CODE}" \
-            -F "changelog_fa=${CL_FA}" \
-            -F "changelog_en=${CL_EN}" \
-            -F "is_force=${IS_FORCE}" \
-            -F "binary_file=@${WIN_SETUP}"
-          echo ""
+          if [ -f "$WIN_SETUP" ]; then
+            echo "Pushing Windows v${VER_NAME} (code ${VER_CODE}) to OTA server..."
+            curl -fsS -X POST "${API}/api/admin/releases" \
+              -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+              -F "platform=windows" \
+              -F "version_name=${VER_NAME}" \
+              -F "version_code=${VER_CODE}" \
+              -F "changelog_fa=${CL_FA}" \
+              -F "changelog_en=${CL_EN}" \
+              -F "is_force=${IS_FORCE}" \
+              -F "binary_file=@${WIN_SETUP}"
+            echo ""
+          else
+            echo "Windows setup binary not built in this run; leaving Windows OTA unchanged."
+          fi
 
-          echo "Pushing Android v${VER_NAME} (code ${VER_CODE}) to OTA server..."
-          curl -fsS -X POST "${API}/api/admin/releases" \
-            -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
-            -F "platform=android" \
-            -F "version_name=${VER_NAME}" \
-            -F "version_code=${VER_CODE}" \
-            -F "changelog_fa=${CL_FA}" \
-            -F "changelog_en=${CL_EN}" \
-            -F "is_force=${IS_FORCE}" \
-            -F "binary_file=@${AND_ARM64}"
-          echo ""
-          echo "Direct OTA updates published to BOTH Windows & Android!"
+          if [ -f "$AND_ARM64" ]; then
+            echo "Pushing Android v${VER_NAME} (code ${VER_CODE}) to OTA server..."
+            curl -fsS -X POST "${API}/api/admin/releases" \
+              -H "Authorization: Bearer ${OTA_DEPLOY_TOKEN}" \
+              -F "platform=android" \
+              -F "version_name=${VER_NAME}" \
+              -F "version_code=${VER_CODE}" \
+              -F "changelog_fa=${CL_FA}" \
+              -F "changelog_en=${CL_EN}" \
+              -F "is_force=${IS_FORCE}" \
+              -F "binary_file=@${AND_ARM64}"
+            echo ""
+          else
+            echo "Android APK not built in this run; leaving Android OTA unchanged."
+          fi
+          echo "Direct OTA update step completed!"

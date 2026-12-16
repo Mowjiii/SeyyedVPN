@@ -733,7 +733,8 @@ public static class PingService
         ServerProfile profile,
         int activeMixedPort,
         Action<string, double, double>? onProgress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool fastBatchMode = false)
     {
         int proxyPort = activeMixedPort;
         Process? tempProc = null;
@@ -819,37 +820,40 @@ public static class PingService
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) SeyyedVPN/2.5");
 
             // =========================================================================
-            // PHASE 1: REAL PING & JITTER (Warm-up + 5 keep-alive HTTP 204 RTT samples)
+            // PHASE 1: REAL PING & JITTER (Warm-up + keep-alive HTTP 204 RTT samples)
             // =========================================================================
             onProgress?.Invoke("ping", 0, 0);
-            using var pingSession = await OpenWarmHttp204SessionAsync(profile, proxyPort, 6000, ct);
-            if (pingSession is null)
+            if (!(fastBatchMode && profile.LatencyMs > 0))
             {
-                profile.LatencyMs = 0;
-                return (0, 0);
-            }
-            int warmMs = pingSession.WarmMs;
-            var rttSamples = await SampleWarmReferenceAsync(pingSession, 5, ct);
-            pingSession.Dispose();
+                using var pingSession = await OpenWarmHttp204SessionAsync(profile, proxyPort, fastBatchMode ? 3600 : 6000, ct);
+                if (pingSession is null)
+                {
+                    profile.LatencyMs = 0;
+                    return (0, 0);
+                }
+                int warmMs = pingSession.WarmMs;
+                var rttSamples = await SampleWarmReferenceAsync(pingSession, fastBatchMode ? 2 : 3, ct);
+                pingSession.Dispose();
 
-            if (rttSamples.Count >= 2)
-            {
-                var sorted = rttSamples.OrderBy(x => x).ToList();
-                profile.LatencyMs = sorted[sorted.Count / 2];
-                double sumDiff = 0;
-                for (int i = 1; i < rttSamples.Count; i++)
-                    sumDiff += Math.Abs(rttSamples[i] - rttSamples[i - 1]);
-                profile.JitterMs = Math.Max(1, (int)Math.Round(sumDiff / (rttSamples.Count - 1)));
-            }
-            else if (rttSamples.Count == 1)
-            {
-                profile.LatencyMs = rttSamples[0];
-                profile.JitterMs = Math.Max(1, Math.Abs(warmMs - rttSamples[0]) / 3);
-            }
-            else
-            {
-                profile.LatencyMs = warmMs;
-                profile.JitterMs = 1;
+                if (rttSamples.Count >= 2)
+                {
+                    var sorted = rttSamples.OrderBy(x => x).ToList();
+                    profile.LatencyMs = sorted[sorted.Count / 2];
+                    double sumDiff = 0;
+                    for (int i = 1; i < rttSamples.Count; i++)
+                        sumDiff += Math.Abs(rttSamples[i] - rttSamples[i - 1]);
+                    profile.JitterMs = Math.Max(1, (int)Math.Round(sumDiff / (rttSamples.Count - 1)));
+                }
+                else if (rttSamples.Count == 1)
+                {
+                    profile.LatencyMs = rttSamples[0];
+                    profile.JitterMs = Math.Max(1, Math.Abs(warmMs - rttSamples[0]) / 3);
+                }
+                else
+                {
+                    profile.LatencyMs = warmMs;
+                    profile.JitterMs = 1;
+                }
             }
 
             onProgress?.Invoke("ping", 0, 0);
@@ -861,10 +865,15 @@ public static class PingService
             double downMBps = 0;
             onProgress?.Invoke("down", 0, 0);
 
+            int dlTargetBytes = fastBatchMode ? 3145728 : 8000000;
+            int dlWindowMs = fastBatchMode ? 1800 : 2800;
+            double dlHdrSec = fastBatchMode ? 3.2 : 4.2;
+            double dlBodySec = fastBatchMode ? 2.6 : 3.6;
+
             string[] downEndpoints =
             [
-                CfDownUrl,
-                $"{BackendApiClient.ApiBaseUrl}/api/v1/speedtest/down?bytes_count=12000000"
+                fastBatchMode ? $"https://speed.cloudflare.com/__down?bytes={dlTargetBytes}" : CfDownUrl,
+                $"{BackendApiClient.ApiBaseUrl}/api/v1/speedtest/down?bytes_count={dlTargetBytes}"
             ];
 
             foreach (string dlUrl in downEndpoints)
@@ -873,18 +882,18 @@ public static class PingService
                 try
                 {
                     using var hdrCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    hdrCts.CancelAfter(TimeSpan.FromSeconds(4.5));
+                    hdrCts.CancelAfter(TimeSpan.FromSeconds(dlHdrSec));
 
                     var swTotal = Stopwatch.StartNew();
                     using var resp = await client.GetAsync(dlUrl, HttpCompletionOption.ResponseHeadersRead, hdrCts.Token);
                     if (!resp.IsSuccessStatusCode) continue;
 
                     using var bodyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    bodyCts.CancelAfter(TimeSpan.FromSeconds(5.4));
+                    bodyCts.CancelAfter(TimeSpan.FromSeconds(dlBodySec));
 
                     await using var stream = await resp.Content.ReadAsStreamAsync(bodyCts.Token);
                     byte[] buf = new byte[32768];
-                    const long warmDiscardBytes = 65536; // 64 KB TCP/TLS warm-up discard
+                    long warmDiscardBytes = fastBatchMode ? 16384 : 49152;
                     long warmRead = 0;
                     long measuredBytes = 0;
                     Stopwatch? swDl = null;
@@ -909,7 +918,7 @@ public static class PingService
                             }
 
                             measuredBytes += r;
-                            if (swDl != null && swDl.ElapsedMilliseconds >= 200)
+                            if (swDl != null && swDl.ElapsedMilliseconds >= 160)
                             {
                                 downMBps = (measuredBytes / (1024.0 * 1024.0)) / swDl.Elapsed.TotalSeconds;
                                 if (swDl.ElapsedMilliseconds - lastUiMs >= 130)
@@ -917,14 +926,14 @@ public static class PingService
                                     lastUiMs = swDl.ElapsedMilliseconds;
                                     onProgress?.Invoke("down", downMBps, 0);
                                 }
-                                if (swDl.ElapsedMilliseconds >= 5000)
+                                if (swDl.ElapsedMilliseconds >= dlWindowMs)
                                     break;
                             }
                         }
                     }
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                     {
-                        // 5.4s cap reached cleanly
+                        // Window cap reached cleanly
                     }
 
                     if (swDl != null && swDl.ElapsedMilliseconds >= 120 && measuredBytes > 0)
@@ -971,13 +980,15 @@ public static class PingService
             ];
 
             // Warm-up 16 KB POST to establish connection and pick working endpoint
+            double upProbeSec = fastBatchMode ? 2.4 : 4.0;
+            int upWindowMs = fastBatchMode ? 1450 : 2400;
             foreach (string candidateUrl in upEndpoints)
             {
                 ct.ThrowIfCancellationRequested();
                 try
                 {
                     using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    probeCts.CancelAfter(TimeSpan.FromSeconds(4.2));
+                    probeCts.CancelAfter(TimeSpan.FromSeconds(upProbeSec));
                     using var warmContent = new ByteArrayContent(randomPool, 0, 16384);
                     warmContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
                     using var warmUpResp = await client.PostAsync(candidateUrl, warmContent, probeCts.Token);
@@ -999,12 +1010,12 @@ public static class PingService
                 long ackedBytes = 0;
                 var swUp = Stopwatch.StartNew();
 
-                while (swUp.ElapsedMilliseconds < 4800)
+                while (swUp.ElapsedMilliseconds < upWindowMs)
                 {
                     ct.ThrowIfCancellationRequested();
 
                     int chunkSize = upMBps >= 3.0 ? 262144 : (upMBps >= 1.0 ? 131072 : 65536);
-                    double remainSec = Math.Max(1.6, 5.8 - swUp.Elapsed.TotalSeconds);
+                    double remainSec = Math.Max(1.2, (upWindowMs / 1000.0 + 1.0) - swUp.Elapsed.TotalSeconds);
 
                     try
                     {

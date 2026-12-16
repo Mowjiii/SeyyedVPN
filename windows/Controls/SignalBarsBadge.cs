@@ -40,7 +40,7 @@ public class SignalBarsBadge : FrameworkElement
 
     private static SolidColorBrush FreezeBrush(string hex)
     {
-        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(hex)));
         b.Freeze();
         return b;
     }

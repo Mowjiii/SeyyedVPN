@@ -163,6 +163,19 @@ public class ServerProfile : INotifyPropertyChanged
             _isActive = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(ConnectPillText));
+            OnPropertyChanged(nameof(SpeedRowConnectText));
+        }
+    }
+
+    private bool _isFastestWinner;
+    [JsonIgnore]
+    public bool IsFastestWinner
+    {
+        get => _isFastestWinner;
+        set
+        {
+            _isFastestWinner = value;
+            OnPropertyChanged();
         }
     }
 
@@ -252,6 +265,14 @@ public class ServerProfile : INotifyPropertyChanged
 
     [JsonIgnore]
     public string ConnectPillText => IsActive ? "Connected" : "Connect";
+
+    [JsonIgnore]
+    public string SpeedRowConnectText => IsActive
+        ? (UiDigitLocalizer.IsPersianUi ? "✓ متصل" : "✓ Active")
+        : (UiDigitLocalizer.IsPersianUi ? "اتصال" : "Connect");
+
+    [JsonIgnore]
+    public string FastestWinnerText => UiDigitLocalizer.IsPersianUi ? "🏆 سریع‌ترین" : "🏆 Fastest";
 
     [JsonIgnore]
     public string PingDisplayLine
@@ -370,6 +391,9 @@ public class ServerProfile : INotifyPropertyChanged
         OnPropertyChanged(nameof(DownSpeedCellText));
         OnPropertyChanged(nameof(UpSpeedCellText));
         OnPropertyChanged(nameof(SingleTestButtonText));
+        OnPropertyChanged(nameof(SpeedRowConnectText));
+        OnPropertyChanged(nameof(FastestWinnerText));
+        OnPropertyChanged(nameof(MultiplierTagText));
         OnPropertyChanged(nameof(PingDisplayLine));
         OnPropertyChanged(nameof(IspHealthBadgeText));
         OnPropertyChanged(nameof(HasIspHealth));

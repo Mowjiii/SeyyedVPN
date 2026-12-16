@@ -164,6 +164,7 @@ public partial class MainWindow : Window
         _usageService = new UsageAnalyticsService(_storage.BaseDataDir);
 
         _settings = _storage.LoadSettings();
+        ThemeRemap.Style = string.IsNullOrWhiteSpace(_settings.UiStyle) ? "obsidian" : _settings.UiStyle;
         _vault = _storage.LoadVault();
 
         UsageLinksRankingItems.ItemsSource = _usageLinkRows;
@@ -241,6 +242,8 @@ public partial class MainWindow : Window
         InitializeAnimations();
         InitializeSystemTray();
 
+        InstallStylePicker();
+        Loaded += (_, _) => Dispatcher.BeginInvoke(new Action(() => ThemeRemap.RemapAll(this)), System.Windows.Threading.DispatcherPriority.ContextIdle);
         ApplyThemePalette();
         ApplyLocalization();
         SetLoginTabUi("signin");
@@ -269,6 +272,7 @@ public partial class MainWindow : Window
         UpdateSmartAutoBestUi();
         UpdateActiveServerHeroUi();
         HighlightActiveTab("Home");
+        StartKineticHudAnimations();
 
         SizeChanged += (_, _) =>
         {
@@ -387,6 +391,7 @@ public partial class MainWindow : Window
             UpdateWarpPillsUi();
         }
         finally { _suppressAnimations = prevSuppress; }
+        ThemeRemap.RemapAll(this);
 
         if (!_suppressAnimations)
             MainFlowGrid.BeginAnimation(OpacityProperty, new DoubleAnimation(0.55, 1.0, TimeSpan.FromMilliseconds(195)));
@@ -395,39 +400,125 @@ public partial class MainWindow : Window
             ShowTutorialStep(_tutorialStep);
     }
 
+    private readonly Dictionary<string, System.Windows.Media.Brush> _origStyleRes = new();
+
+    private void ApplyStyleToResources()
+    {
+        var res = Application.Current.Resources;
+        foreach (var key in new[] { "BrandAccentGradient", "EmeraldAccentGradient", "AmberVioletGradient", "CyanVioletGradient", "ThemeAccent", "ThemeEmerald", "ThemeRailBg", "ThemeChromeBg" })
+        {
+            if (!_origStyleRes.ContainsKey(key) && res[key] is System.Windows.Media.Brush ob) _origStyleRes[key] = ob;
+            if (_origStyleRes.TryGetValue(key, out var o)) res[key] = ThemeRemap.RemapBrush(o) ?? o;
+        }
+    }
+
+    private void InstallStylePicker()
+    {
+        if (ThemeToggleBtn.Parent is not System.Windows.Controls.StackPanel sp) return;
+        var btn = new System.Windows.Controls.Button { Content = "🎨", FontSize = 13, ToolTip = "سبک ظاهری / Visual style" };
+        if (TryFindResource("IconChromeBtn") is Style st) btn.Style = st;
+        btn.Click += (_, _) =>
+        {
+            var cm = new System.Windows.Controls.ContextMenu { FlowDirection = System.Windows.FlowDirection.RightToLeft };
+            foreach (var (key, title) in new[] { ("obsidian", "🟣 اوبسیدین نئون"), ("gold", "🟡 مشکی و طلایی VIP"), ("chrome", "🔵 کروم و آبی یخی"), ("spatial", "⚪ اپل Spatial Dark") })
+            {
+                var mi = new System.Windows.Controls.MenuItem { Header = title, IsCheckable = true, IsChecked = _settings.UiStyle == key };
+                string k = key;
+                mi.Click += (_, _) => SetUiStyle(k);
+                cm.Items.Add(mi);
+            }
+            cm.PlacementTarget = btn;
+            cm.IsOpen = true;
+        };
+        sp.Children.Insert(sp.Children.IndexOf(ThemeToggleBtn), btn);
+    }
+
+    private void SetUiStyle(string key)
+    {
+        _settings.UiStyle = key;
+        ThemeRemap.Style = key;
+        _storage.SaveSettings(_settings);
+        ApplyThemePalette();
+        UpdateHeroConnectionStateUi();
+        UpdateModePillsUi();
+        UpdateWarpPillsUi();
+        ThemeRemap.RemapAll(this);
+    }
+
     private void ApplyThemePalette()
     {
         var res = Application.Current.Resources;
+        ApplyStyleToResources();
+        if (HomeQuantumBackdrop != null)
+        {
+            HomeQuantumBackdrop.IsLightMode = _settings.IsLightTheme;
+            HomeQuantumBackdrop.ThemeKey = _settings.UiStyle ?? "obsidian";
+            if (_suppressAnimations) HomeQuantumBackdrop.SnapPaletteImmediate();
+        }
         if (_settings.IsLightTheme)
         {
-            res["ThemeBgCanvas"] = BrushHex("#F4F5F8");
+            res["ThemeBgCanvas"] = BrushHex("#F1F5F9");
+            res["ThemeRailBg"] = BrushHex("#FFFFFF");
+            res["ThemeChromeBg"] = BrushHex("#FFFFFF");
             res["ThemeBgCard"] = BrushHex("#FFFFFF");
             res["ThemeBgCardElevated"] = BrushHex("#FFFFFF");
-            res["ThemeBgInput"] = BrushHex("#ECEFF6");
+            res["ThemeBgInput"] = BrushHex("#F8FAFC");
             res["ThemeBgRow"] = BrushHex("#FFFFFF");
-            res["ThemeBgRowHover"] = BrushHex("#F1EFFF");
-            res["ThemeBgRowSelected"] = BrushHex("#E7E4FF");
-            res["ThemeBorder"] = BrushHex("#DCE0EC");
+            res["ThemeBgRowHover"] = BrushHex("#EEF2FF");
+            res["ThemeBgRowSelected"] = BrushHex("#E0E7FF");
+            res["ThemeBorder"] = BrushHex("#CBD5E1");
             res["ThemeTextPrimary"] = BrushHex("#0F172A");
             res["ThemeTextSecondary"] = BrushHex("#334155");
             res["ThemeTextMuted"] = BrushHex("#64748B");
-            res["ThemeOverlayBg"] = BrushHex("#EAF4F5F8");
+            res["ThemeOverlayBg"] = BrushHex("#EAF1F5F9");
+            res["ThemeEmeraldBg"] = BrushHex("#ECFDF5");
+            res["ThemeEmeraldBorder"] = BrushHex("#6EE7B7");
+            res["ThemeEmeraldText"] = BrushHex("#047857");
+            res["ThemeAmberBg"] = BrushHex("#FFFBEB");
+            res["ThemeAmberBorder"] = BrushHex("#FCD34D");
+            res["ThemeAmberText"] = BrushHex("#B45309");
+            res["ThemeCrimsonBg"] = BrushHex("#FFF1F2");
+            res["ThemeCrimsonBorder"] = BrushHex("#FDA4AF");
+            res["ThemeCrimsonText"] = BrushHex("#BE123C");
+            res["ThemeCyanBg"] = BrushHex("#F0F9FF");
+            res["ThemeCyanBorder"] = BrushHex("#7DD3FC");
+            res["ThemeCyanText"] = BrushHex("#0369A1");
+            res["ThemeVioletBg"] = BrushHex("#EEF2FF");
+            res["ThemeVioletBorder"] = BrushHex("#A5B4FC");
+            res["ThemeVioletText"] = BrushHex("#4338CA");
             ThemeToggleBtn.Content = "🌙";
         }
         else
         {
-            res["ThemeBgCanvas"] = BrushHex("#090A12");
-            res["ThemeBgCard"] = BrushHex("#11131F");
-            res["ThemeBgCardElevated"] = BrushHex("#1D1838");
-            res["ThemeBgInput"] = BrushHex("#141624");
-            res["ThemeBgRow"] = BrushHex("#11131F");
-            res["ThemeBgRowHover"] = BrushHex("#18162C");
-            res["ThemeBgRowSelected"] = BrushHex("#1D1838");
-            res["ThemeBorder"] = BrushHex("#25283A");
-            res["ThemeTextPrimary"] = BrushHex("#F6F6FF");
-            res["ThemeTextSecondary"] = BrushHex("#AEB3CC");
-            res["ThemeTextMuted"] = BrushHex("#858AA4");
+            res["ThemeBgCanvas"] = BrushHex("#080C16");
+            res["ThemeRailBg"] = BrushHex("#0A0F1E");
+            res["ThemeChromeBg"] = BrushHex("#080C18");
+            res["ThemeBgCard"] = BrushHex("#10172A");
+            res["ThemeBgCardElevated"] = BrushHex("#162038");
+            res["ThemeBgInput"] = BrushHex("#0C1324");
+            res["ThemeBgRow"] = BrushHex("#10172A");
+            res["ThemeBgRowHover"] = BrushHex("#17223B");
+            res["ThemeBgRowSelected"] = BrushHex("#1D2847");
+            res["ThemeBorder"] = BrushHex("#243049");
+            res["ThemeTextPrimary"] = BrushHex("#F8FAFC");
+            res["ThemeTextSecondary"] = BrushHex("#CBD5E1");
+            res["ThemeTextMuted"] = BrushHex("#7B8EA8");
             res["ThemeOverlayBg"] = BrushHex("#E606070D");
+            res["ThemeEmeraldBg"] = BrushHex("#1E10B981");
+            res["ThemeEmeraldBorder"] = BrushHex("#6634D399");
+            res["ThemeEmeraldText"] = BrushHex("#34D399");
+            res["ThemeAmberBg"] = BrushHex("#22F59E0B");
+            res["ThemeAmberBorder"] = BrushHex("#77FBBF24");
+            res["ThemeAmberText"] = BrushHex("#FBBF24");
+            res["ThemeCrimsonBg"] = BrushHex("#22F43F5E");
+            res["ThemeCrimsonBorder"] = BrushHex("#77FB7185");
+            res["ThemeCrimsonText"] = BrushHex("#FB7185");
+            res["ThemeCyanBg"] = BrushHex("#1C38BDF8");
+            res["ThemeCyanBorder"] = BrushHex("#5538BDF8");
+            res["ThemeCyanText"] = BrushHex("#38BDF8");
+            res["ThemeVioletBg"] = BrushHex("#1A8B5CFF");
+            res["ThemeVioletBorder"] = BrushHex("#558B5CFF");
+            res["ThemeVioletText"] = BrushHex("#A78BFA");
             ThemeToggleBtn.Content = "☀";
         }
         GlobeBackdrop.IsLightMode = _settings.IsLightTheme;
@@ -458,6 +549,7 @@ public partial class MainWindow : Window
         if (UpSpeedText != null) UpSpeedText.Foreground = viBrush;
         if (UpSparkLine != null) UpSparkLine.Stroke = viBrush;
         if (SpeedPageCounterText != null) SpeedPageCounterText.Foreground = viBrush;
+        if (LogsTextBox != null) LogsTextBox.Foreground = BrushHex(_settings.IsLightTheme ? "#4338CA" : "#A78BFA");
         foreach (var aiCard in _aiMatrixCards)
             aiCard.SetLanguageAndTheme(_settings.Language, _settings.IsLightTheme);
         UpdateAiWarpModeToggleUi();
@@ -489,8 +581,21 @@ public partial class MainWindow : Window
         bool isFa = _settings.Language == "fa";
         UiDigitLocalizer.IsPersianUi = isFa;
         MainFlowGrid.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        if (StageContentFlowHost != null)
+            StageContentFlowHost.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
         AllLocTitleStack.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
         LangToggleBtn.Content = isFa ? "EN" : "FA";
+        if (RailHomeBtn != null) RailHomeBtn.ToolTip = isFa ? "خانه" : "Home";
+        if (RailServersBtn != null) RailServersBtn.ToolTip = isFa ? "لیست سرورها" : "Servers";
+        if (RailSpeedBtn != null) RailSpeedBtn.ToolTip = isFa ? "تست سرعت" : "Speed Test";
+        if (RailRadarBtn != null) RailRadarBtn.ToolTip = isFa ? "رادار اینترنت" : "Internet Radar";
+        if (RailAiBtn != null) RailAiBtn.ToolTip = isFa ? "رادار هوش مصنوعی" : "AI Radar";
+        if (RailUsageBtn != null) RailUsageBtn.ToolTip = isFa ? "آمار مصرف" : "Usage Analytics";
+        if (RailLanBtn != null) RailLanBtn.ToolTip = isFa ? "اشتراک‌گذاری شبکه محلی (LAN)" : "LAN VPN Share";
+        if (RailShopBtn != null) RailShopBtn.ToolTip = isFa ? "خرید و تمدید اشتراک" : "Shop & Renew";
+        if (RailMoreToolsBtn != null) RailMoreToolsBtn.ToolTip = isFa ? "سایر ابزارها (زیرمجموعه، TUN، لاگ، راهنما)" : "More Tools (Sub-Users, TUN Apps, Logs)";
+        if (RailSettingsBtn != null) RailSettingsBtn.ToolTip = isFa ? "تنظیمات" : "Settings";
+        if (RailProfileBtn != null) RailProfileBtn.ToolTip = isFa ? "حساب کاربری" : "Account Profile";
         UpdateInternetProviderUi();
 
         CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
@@ -500,7 +605,8 @@ public partial class MainWindow : Window
 
         ConnectingTimeCaption.Text = T("ConnectingTimeLabel");
         BypassIranHomeLabelText.Text = T("BypassIranHome");
-        FirewallLabelText.Text = $"🛡 {T("Firewall")}";
+        FirewallLabelText.Text = T("Firewall");
+        if (ShieldQuickLabelText != null) ShieldQuickLabelText.Text = isFa ? "سپر" : "Shield";
         ModeProxyText.Text = T("SystemProxy");
         ModeTunText.Text = isFa ? "حالت TUN" : "TUN VPN";
         WarpLabelText.Text = T("WarpTitle");
@@ -518,7 +624,7 @@ public partial class MainWindow : Window
         BestSpeedBtn.Content = T("BestSpeedConnectBtn");
         UpdateSmartAutoBestUi();
         PingAllBtn.Content = T("PingAllShort");
-        SpeedTestBtn.Content = T("SpeedStudioShort");
+        UpdateHideTimeoutButtonUi();
         AiRadarToolbarBtn.Content = T("AiRadarShort");
         SearchPlaceholder.Text = T("SearchHint");
         UpdateAllSubsBtn.Content = T("UpdateExtSubs");
@@ -674,7 +780,7 @@ public partial class MainWindow : Window
     }
 
     private static SolidColorBrush BrushHex(string hex)
-        => new((Color)ColorConverter.ConvertFromString(hex));
+        => new((Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(hex)));
 
     #endregion
 
@@ -1628,7 +1734,7 @@ public partial class MainWindow : Window
 
         var accentBrush = BrushHex(accentHex);
         var badgeBgBrush = BrushHex(badgeBgHex);
-        var accentColor = (Color)ColorConverter.ConvertFromString(accentHex);
+        var accentColor = (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(accentHex));
         var cardBg = BrushHex(_settings.IsLightTheme ? "#FFFFFF" : "#13182A");
 
         TutorialDimPath.Fill = BrushHex(_settings.IsLightTheme ? "#BC0B1020" : "#D4030610");
@@ -1999,30 +2105,30 @@ public partial class MainWindow : Window
     {
         if (preferGithub == true)
         {
-            UpdateGithubCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#22C55E"));
+            UpdateGithubCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#22C55E")));
             UpdateGithubCard.BorderThickness = new Thickness(2.0);
-            UpdateGithubCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#182E2A"));
-            UpdateSiteCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#334155"));
+            UpdateGithubCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#182E2A")));
+            UpdateSiteCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#334155")));
             UpdateSiteCard.BorderThickness = new Thickness(1.2);
-            UpdateSiteCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#151F34"));
+            UpdateSiteCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#151F34")));
         }
         else if (preferGithub == false)
         {
-            UpdateSiteCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#22C55E"));
+            UpdateSiteCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#22C55E")));
             UpdateSiteCard.BorderThickness = new Thickness(2.0);
-            UpdateSiteCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#162E2B"));
-            UpdateGithubCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#334155"));
+            UpdateSiteCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#162E2B")));
+            UpdateGithubCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#334155")));
             UpdateGithubCard.BorderThickness = new Thickness(1.2);
-            UpdateGithubCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#151F34"));
+            UpdateGithubCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#151F34")));
         }
         else
         {
-            UpdateSiteCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#10B981"));
+            UpdateSiteCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#10B981")));
             UpdateSiteCard.BorderThickness = new Thickness(1.5);
-            UpdateSiteCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#17243D"));
-            UpdateGithubCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#6366F1"));
+            UpdateSiteCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#17243D")));
+            UpdateGithubCard.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#6366F1")));
             UpdateGithubCard.BorderThickness = new Thickness(1.5);
-            UpdateGithubCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#17223B"));
+            UpdateGithubCard.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#17223B")));
         }
     }
 
@@ -2150,7 +2256,7 @@ public partial class MainWindow : Window
         if (_pendingUpdate.IsForce) UpdateLaterBtn.IsEnabled = false;
         UpdateProgressBar.Value = 0;
         UpdateProgressBar.Visibility = Visibility.Visible;
-        UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#A5B4FC"));
+        UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#A5B4FC")));
         UpdateProgressStatusText.Visibility = Visibility.Visible;
 
         var plan = preferGithubFirst
@@ -2180,7 +2286,7 @@ public partial class MainWindow : Window
                 if (step > 0)
                 {
                     UpdateProgressBar.Value = 0;
-                    UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#FBBF24"));
+                    UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#FBBF24")));
                     UpdateProgressStatusText.Text = isFa
                         ? $"⚠ منبع اول پاسخ نداد؛ سوییچ خودکار به دانلود از {srcLabelFa}..."
                         : $"⚠ Primary source failed; automatically switching to {srcLabelEn}...";
@@ -2214,7 +2320,7 @@ public partial class MainWindow : Window
                                     : (isFa
                                         ? $"در حال دانلود از {srcLabelFa}... {gotMb:F1} MB{spdTxt}"
                                         : $"Downloading from {srcLabelEn}... {gotMb:F1} MB{spdTxt}");
-                                UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#6EE7B7"));
+                                UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#6EE7B7")));
                                 UpdateProgressStatusText.Text = UiDigitLocalizer.Digits(line);
                             });
                         },
@@ -2287,7 +2393,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#FB7185"));
+            UpdateProgressStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#FB7185")));
             UpdateProgressStatusText.Text = isFa ? $"خطا در دانلود: {ex.Message}" : $"Update failed: {ex.Message}";
             ShowToast(isFa ? $"خطا در دانلود آپدیت: {ex.Message}" : $"Update failed: {ex.Message}");
             SetUpdateSourceCardsEnabled(true);
@@ -2568,40 +2674,65 @@ public partial class MainWindow : Window
         _pulseStoryboard.Children.Add(scaleY);
         _pulseStoryboard.Children.Add(fade);
 
-        // Living breathing & drifting backdrop wave animation
-        if (HomeWaveScale != null && HomeWaveShift != null)
-        {
-            var breathX = new DoubleAnimation(1.03, 1.09, new Duration(TimeSpan.FromSeconds(5.2)))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            var breathY = new DoubleAnimation(1.03, 1.09, new Duration(TimeSpan.FromSeconds(5.2)))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            var swayX = new DoubleAnimation(-10.0, 10.0, new Duration(TimeSpan.FromSeconds(7.0)))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            var swayY = new DoubleAnimation(-5.0, 5.0, new Duration(TimeSpan.FromSeconds(4.6)))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            HomeWaveScale.BeginAnimation(ScaleTransform.ScaleXProperty, breathX);
-            HomeWaveScale.BeginAnimation(ScaleTransform.ScaleYProperty, breathY);
-            HomeWaveShift.BeginAnimation(TranslateTransform.XProperty, swayX);
-            HomeWaveShift.BeginAnimation(TranslateTransform.YProperty, swayY);
-        }
-
         StartDockIdleFloatAnimation();
+    }
+
+    private string _lastHudSpinMood = "";
+    private bool _kineticAnimationsStarted;
+
+    private void StartKineticHudAnimations()
+    {
+        if (_suppressAnimations || _kineticAnimationsStarted) return;
+        _kineticAnimationsStarted = true;
+
+        IspBorderRotate?.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(3.4))
+        {
+            RepeatBehavior = RepeatBehavior.Forever
+        });
+        if (IspSonarPulseScale != null && IspSonarPulseRing != null)
+        {
+            var pulseEase = new CubicEase { EasingMode = EasingMode.EaseOut };
+            IspSonarPulseScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.75, 2.35, TimeSpan.FromSeconds(2.1)) { RepeatBehavior = RepeatBehavior.Forever, EasingFunction = pulseEase });
+            IspSonarPulseScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.75, 2.35, TimeSpan.FromSeconds(2.1)) { RepeatBehavior = RepeatBehavior.Forever, EasingFunction = pulseEase });
+            IspSonarPulseRing.BeginAnimation(OpacityProperty, new DoubleAnimation(0.9, 0.0, TimeSpan.FromSeconds(2.1)) { RepeatBehavior = RepeatBehavior.Forever, EasingFunction = pulseEase });
+        }
+        IspEcgWaveShift?.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, -38, TimeSpan.FromSeconds(1.5))
+        {
+            RepeatBehavior = RepeatBehavior.Forever
+        });
+        HudCompassRotate?.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(34.0))
+        {
+            RepeatBehavior = RepeatBehavior.Forever
+        });
+        HudSecondaryRotate?.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(360, 0, TimeSpan.FromSeconds(9.0))
+        {
+            RepeatBehavior = RepeatBehavior.Forever
+        });
+        UpdateHudPrimarySpinForMood(CurrentHeroMoodKey());
+    }
+
+    private void UpdateHudPrimarySpinForMood(string mood)
+    {
+        if (HudPrimaryRotate == null) return;
+        if (_suppressAnimations)
+        {
+            HudPrimaryRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+            HudPrimaryRotate.Angle = 0;
+            _lastHudSpinMood = "";
+            return;
+        }
+        if (_lastHudSpinMood == mood) return;
+        _lastHudSpinMood = mood;
+        double sec = mood switch
+        {
+            "connecting" => 2.1,
+            "connected" => 7.5,
+            _ => 14.0
+        };
+        HudPrimaryRotate.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(sec))
+        {
+            RepeatBehavior = RepeatBehavior.Forever
+        });
     }
 
     private void StartDockIdleFloatAnimation()
@@ -3303,8 +3434,8 @@ public partial class MainWindow : Window
         {
             GradientOrigin = new Point(0.35, 0.30)
         };
-        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(topHex), 0.0));
-        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(bottomHex), 1.0));
+        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(topHex)), 0.0));
+        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(bottomHex)), 1.0));
         g.Freeze();
         return g;
     }
@@ -3417,17 +3548,16 @@ public partial class MainWindow : Window
                 : "pack://application:,,,/Assets/art/power-on.png";
             PowerOrbArtImage.Source = GetStateRecoloredArt(artUri, mood);
         }
-        if (HomeWaveImage != null)
+        // Replace cropped static raster wave with 60 FPS Quantum Silk Aurora & Optical Circuits backdrop
+        if (HomeQuantumBackdrop != null)
         {
-            ApplyHeroWaveArtForCurrentState();
-            HomeWaveImage.Opacity = mood switch
-            {
-                "connected" => isLight ? 0.56 : 0.98,
-                "connecting" => isLight ? 0.44 : 0.84,
-                "error" => isLight ? 0.46 : 0.88,
-                _ => isLight ? 0.28 : 0.68
-            };
+            HomeQuantumBackdrop.TunnelMood = mood;
+            HomeQuantumBackdrop.IsLightMode = isLight;
+            HomeQuantumBackdrop.ThemeKey = _settings.UiStyle ?? "obsidian";
+            if (_suppressAnimations)
+                HomeQuantumBackdrop.SnapPaletteImmediate();
         }
+        UpdateHudPrimarySpinForMood(mood);
 
         // Pure Full-Panel State Ambient Wash + Border Tint
         if (AmbientWashStop0 != null && AmbientWashStop1 != null)
@@ -3439,17 +3569,32 @@ public partial class MainWindow : Window
                 "error" => (isLight ? "#2CEF4444" : "#42EF4444", isLight ? "#0FBE123C" : "#18FB7185", "#55EF4444", "#EF4444"),
                 _ => (isLight ? "#208B5CFF" : "#348B5CFF", isLight ? "#0A6D28D9" : "#146540E7", "", "#6540E7")
             };
-            AmbientWashStop0.Color = (Color)ColorConverter.ConvertFromString(c0);
-            AmbientWashStop1.Color = (Color)ColorConverter.ConvertFromString(c1);
-            if (HomeHeroPanelBorder != null && !_isCompactLayout)
-            {
-                if (!string.IsNullOrEmpty(borderHex))
-                    HomeHeroPanelBorder.BorderBrush = BrushHex(borderHex);
-                else
-                    HomeHeroPanelBorder.SetResourceReference(Border.BorderBrushProperty, "ThemeBorder");
-            }
+            AmbientWashStop0.Color = (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(c0));
+            AmbientWashStop1.Color = (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(c1));
             if (HomeDockGlowEffect != null)
-                HomeDockGlowEffect.Color = (Color)ColorConverter.ConvertFromString(glowHex);
+                HomeDockGlowEffect.Color = (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map(glowHex));
+
+            var hudStrokeHex = mood switch
+            {
+                "connected" => isLight ? "#059669" : "#34D399",
+                "connecting" => isLight ? "#D97706" : "#FBBF24",
+                "error" => isLight ? "#BE123C" : "#FB7185",
+                _ => isLight ? "#4F46E5" : "#8B5CFF"
+            };
+            var hudSubHex = mood switch
+            {
+                "connected" => isLight ? "#0284C7" : "#38BDF8",
+                "connecting" => isLight ? "#B45309" : "#FDE047",
+                "error" => isLight ? "#E11D48" : "#FDA4AF",
+                _ => isLight ? "#0284C7" : "#38BDF8"
+            };
+            var hudPrimaryBrush = BrushHex(hudStrokeHex);
+            var hudSecondaryBrush = BrushHex(hudSubHex);
+            if (HudPrimaryRing != null) HudPrimaryRing.Stroke = hudPrimaryBrush;
+            if (HudSecondaryRing != null) HudSecondaryRing.Stroke = hudSecondaryBrush;
+            if (HudCoreBorder != null) HudCoreBorder.BorderBrush = hudPrimaryBrush;
+            if (HudPowerArcPath != null) HudPowerArcPath.Stroke = hudPrimaryBrush;
+            if (HudPowerStemPath != null) HudPowerStemPath.Stroke = hudPrimaryBrush;
         }
 
         TimerHudPill.BorderBrush = Brushes.Transparent;
@@ -3552,48 +3697,25 @@ public partial class MainWindow : Window
     private void ApplyLivePingCapsuleStyle(Border pill, TextBlock label, Controls.SignalBarsBadge signal, int latencyMs)
     {
         signal.LatencyMs = latencyMs;
+        void ApplyKind(string prefix, string text)
+        {
+            label.Text = text;
+            label.SetResourceReference(TextBlock.ForegroundProperty, $"{prefix}Text");
+            pill.SetResourceReference(Border.BackgroundProperty, $"{prefix}Bg");
+            pill.SetResourceReference(Border.BorderBrushProperty, $"{prefix}Border");
+        }
         if (latencyMs == -2)
-        {
-            label.Text = "...";
-            label.Foreground = AccentVioletBrush();
-            pill.Background = BrushHex("#1F818CF8");
-            pill.BorderBrush = BrushHex("#66818CF8");
-        }
+            ApplyKind("ThemeViolet", "...");
         else if (latencyMs < 0)
-        {
-            label.Text = T("TapTestPing");
-            label.Foreground = AccentVioletBrush();
-            pill.Background = BrushHex("#18818CF8");
-            pill.BorderBrush = BrushHex("#44818CF8");
-        }
+            ApplyKind("ThemeViolet", T("TapTestPing"));
         else if (latencyMs == 0)
-        {
-            label.Text = "Timeout";
-            label.Foreground = AccentRedBrush();
-            pill.Background = BrushHex("#1FFB7185");
-            pill.BorderBrush = BrushHex("#55FB7185");
-        }
+            ApplyKind("ThemeCrimson", "Timeout");
         else if (latencyMs < 180)
-        {
-            label.Text = UiDigitLocalizer.Digits($"{latencyMs} ms");
-            label.Foreground = AccentEmeraldBrush();
-            pill.Background = BrushHex("#1A4CD08A");
-            pill.BorderBrush = BrushHex("#554CD08A");
-        }
+            ApplyKind("ThemeEmerald", UiDigitLocalizer.Digits($"{latencyMs} ms"));
         else if (latencyMs < 350)
-        {
-            label.Text = UiDigitLocalizer.Digits($"{latencyMs} ms");
-            label.Foreground = AccentAmberBrush();
-            pill.Background = BrushHex("#1AFBBF24");
-            pill.BorderBrush = BrushHex("#55FBBF24");
-        }
+            ApplyKind("ThemeAmber", UiDigitLocalizer.Digits($"{latencyMs} ms"));
         else
-        {
-            label.Text = UiDigitLocalizer.Digits($"{latencyMs} ms");
-            label.Foreground = AccentRedBrush();
-            pill.Background = BrushHex("#1AFB7185");
-            pill.BorderBrush = BrushHex("#55FB7185");
-        }
+            ApplyKind("ThemeCrimson", UiDigitLocalizer.Digits($"{latencyMs} ms"));
     }
 
     private void UpdateWarpPillsUi()
@@ -3601,8 +3723,8 @@ public partial class MainWindow : Window
         UpdateAntiDpiPillsUi();
         var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
         var warpGrad = new LinearGradientBrush(
-            (Color)ColorConverter.ConvertFromString("#F59E0B"),
-            (Color)ColorConverter.ConvertFromString("#8B5CF6"),
+            (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#F59E0B")),
+            (Color)ColorConverter.ConvertFromString(WindRay.ThemeRemap.Map("#8B5CF6")),
             0.0);
         var secText = (SolidColorBrush)FindResource("ThemeTextSecondary");
 
@@ -3951,19 +4073,48 @@ public partial class MainWindow : Window
     private void UpdateModePillsUi()
     {
         var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
+        var tunGrad = new LinearGradientBrush(BrushHex("#10B981").Color, BrushHex("#0EA5E9").Color, 0);
         var secText = (SolidColorBrush)FindResource("ThemeTextSecondary");
-        if (_settings.Mode == ConnectionMode.Tun)
+        bool isTun = _settings.Mode == ConnectionMode.Tun;
+        double targetX = isTun ? 0.0 : 108.0;
+
+        if (ModeSegmentSlider != null)
+            ModeSegmentSlider.Background = isTun ? tunGrad : accentGrad;
+        if (ModeSegmentSliderTransform != null)
         {
-            ModeTunPill.Background = accentGrad;
+            if (_suppressAnimations)
+            {
+                ModeSegmentSliderTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                ModeSegmentSliderTransform.X = targetX;
+            }
+            else
+            {
+                ModeSegmentSliderTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(targetX, TimeSpan.FromMilliseconds(260))
+                {
+                    EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.22 }
+                });
+            }
+        }
+
+        if (isTun)
+        {
+            ModeTunPill.Background = Brushes.Transparent;
             ModeTunText.Foreground = Brushes.White;
             ModeProxyPill.Background = Brushes.Transparent;
             ModeProxyText.Foreground = secText;
             if (TunAppsQuickHomePill != null)
+            {
                 TunAppsQuickHomePill.Visibility = Visibility.Visible;
+                if (!_suppressAnimations && TunAppsPillScale != null)
+                {
+                    TunAppsPillScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.84, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 } });
+                    TunAppsPillScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.84, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 } });
+                }
+            }
         }
         else
         {
-            ModeProxyPill.Background = accentGrad;
+            ModeProxyPill.Background = Brushes.Transparent;
             ModeProxyText.Foreground = Brushes.White;
             ModeTunPill.Background = Brushes.Transparent;
             ModeTunText.Foreground = secText;
@@ -3998,17 +4149,40 @@ public partial class MainWindow : Window
 
     private void UpdateFirewallUi()
     {
-        if (_settings.KillSwitchEnabled)
+        bool on = _settings.KillSwitchEnabled;
+        if (FirewallHomePill != null)
         {
-            FirewallSwitchBg.Background = BrushHex("#22C55E");
-            FirewallSwitchKnob.Fill = Brushes.White;
-            FirewallSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+            FirewallHomePill.SetResourceReference(Border.BorderBrushProperty, on ? "ThemeEmeraldBorder" : "ThemeBorder");
+            FirewallHomePill.SetResourceReference(Border.BackgroundProperty, on ? "ThemeEmeraldBg" : "ThemeBgInput");
         }
-        else
+        if (FirewallSwitchBg != null)
+            FirewallSwitchBg.Background = BrushHex(on ? "#2410B981" : "#223354");
+        if (FirewallSwitchKnob != null)
+            FirewallSwitchKnob.Fill = on ? BrushHex("#10B981") : BrushHex("#CBD5E1");
+        if (FirewallKnobTranslate != null)
         {
-            FirewallSwitchBg.Background = BrushHex("#223354");
-            FirewallSwitchKnob.Fill = BrushHex("#CBD5E1");
-            FirewallSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+            double targetX = on ? 16.0 : 0.0;
+            if (_suppressAnimations)
+            {
+                FirewallKnobTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+                FirewallKnobTranslate.X = targetX;
+            }
+            else
+            {
+                FirewallKnobTranslate.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(targetX, TimeSpan.FromMilliseconds(220))
+                {
+                    EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.25 }
+                });
+            }
+        }
+        if (FirewallLaserRing != null)
+            FirewallLaserRing.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        if (FirewallLaserRotate != null)
+        {
+            if (on && !_suppressAnimations)
+                FirewallLaserRotate.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(3.6)) { RepeatBehavior = RepeatBehavior.Forever });
+            else
+                FirewallLaserRotate.BeginAnimation(RotateTransform.AngleProperty, null);
         }
     }
 
@@ -4022,6 +4196,7 @@ public partial class MainWindow : Window
             ActiveServerMetaText.Text = _settings.SmartAutoBestEnabled
                 ? (_settings.Language == "fa" ? "⚡ انتخاب خودکار پینگ و سرعت" : "⚡ Auto Ping + Speed")
                 : "---";
+            if (HomeActiveMultiplierPill != null) HomeActiveMultiplierPill.Visibility = Visibility.Collapsed;
             ApplyLivePingCapsuleStyle(HomeLivePingPill, HomeLivePingText, ActiveSignalBars, -1);
             UpdateConnectedServerCardUi();
             return;
@@ -4031,6 +4206,20 @@ public partial class MainWindow : Window
         ActiveFlagBadge.CountryCode = _selectedProfile.CountryCode;
         ActiveFlagBadge.TrafficMultiplier = _selectedProfile.TrafficMultiplier;
         ActiveServerNameText.Text = _selectedProfile.Name;
+        if (HomeActiveMultiplierPill != null && HomeActiveMultiplierText != null)
+        {
+            HomeActiveMultiplierPill.Visibility = Visibility.Visible;
+            HomeActiveMultiplierText.Text = _selectedProfile.MultiplierTagText;
+            string pfx = _selectedProfile.MultiplierKind switch
+            {
+                "medium" => "ThemeAmber",
+                "high" => "ThemeCrimson",
+                _ => "ThemeEmerald"
+            };
+            HomeActiveMultiplierPill.SetResourceReference(Border.BackgroundProperty, $"{pfx}Bg");
+            HomeActiveMultiplierPill.SetResourceReference(Border.BorderBrushProperty, $"{pfx}Border");
+            HomeActiveMultiplierText.SetResourceReference(TextBlock.ForegroundProperty, $"{pfx}Text");
+        }
         string activeShield = _isConnected
             ? _coreService.ActiveAntiDpiProfile
             : (_selectedProfile.Protocol.Equals("vless", StringComparison.OrdinalIgnoreCase) ? XrayWinConfigBuilder.ResolveAntiDpiProfile(_settings) : "none");
@@ -4039,6 +4228,8 @@ public partial class MainWindow : Window
             ? $"⚡ AUTO • {_selectedProfile.ProtocolBadge}{shieldTag}"
             : $"🔒 {_selectedProfile.ProtocolBadge}{shieldTag}";
         ApplyLivePingCapsuleStyle(HomeLivePingPill, HomeLivePingText, ActiveSignalBars, displayProfile.LatencyMs);
+        if (IspLivePingText != null)
+            IspLivePingText.Text = displayProfile.LatencyMs > 0 ? UiDigitLocalizer.Digits($"{displayProfile.LatencyMs} ms") : "LIVE";
         UpdateConnectedServerCardUi();
     }
 
@@ -4164,7 +4355,9 @@ public partial class MainWindow : Window
             ? T("InternetProviderUnknown")
             : string.Format(T("InternetProviderConnected"), provider.Name(_settings.Language));
         InternetProviderText.ToolTip = InternetProviderText.Text;
-        InternetProviderLogoTile.Visibility = provider is null ? Visibility.Collapsed : Visibility.Visible;
+        InternetProviderLogoTile.Visibility = Visibility.Visible;
+        if (InternetProviderFallbackVector != null)
+            InternetProviderFallbackVector.Visibility = provider is null ? Visibility.Visible : Visibility.Collapsed;
         if (_providerLogoId != provider?.Id)
         {
             _providerLogoId = provider?.Id;
@@ -4294,7 +4487,9 @@ public partial class MainWindow : Window
         InternetProviderLogoTile.Padding = new Thickness(isCustom ? 0 : 2);
         InternetProviderLogoTile.Background = isCustom
             ? Brushes.Transparent
-            : providerId == "hiweb" ? BrushHex("#181E2F") : Brushes.White;
+            : (_settings.IsLightTheme ? BrushHex("#EEF4FF") : BrushHex("#131E3A"));
+        if (InternetProviderFallbackVector != null)
+            InternetProviderFallbackVector.Visibility = InternetProviderLogo.Source == null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async Task RefreshProviderLogoAsync()
@@ -4458,8 +4653,8 @@ public partial class MainWindow : Window
         if (SearchPlaceholder != null)
             SearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
 
+        _favoritesOnlyTab = false;
         var query = _allProfiles.AsEnumerable();
-        if (_favoritesOnlyTab) query = query.Where(p => p.IsFavorite);
         if (_settings.HideTimeoutServers) query = query.Where(p => p.LatencyMs != 0);
         if (!string.IsNullOrEmpty(q))
         {
@@ -4497,8 +4692,8 @@ public partial class MainWindow : Window
         SpeedTestBtn.Content = on
             ? (isFa ? "👁 نمایش همه" : "👁 Show All")
             : (isFa ? "👁 مخفی‌سازی قطع‌ها" : "👁 Hide Timeout");
-        SpeedTestBtn.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(on ? "#F59E0B" : "#3A3F5C"));
-        SpeedTestBtn.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(on ? "#FBBF24" : "#CBD5E1"));
+        SpeedTestBtn.SetResourceReference(BorderBrushProperty, on ? "ThemeAmberBorder" : "ThemeBorder");
+        SpeedTestBtn.SetResourceReference(ForegroundProperty, on ? "ThemeAmberText" : "ThemeTextPrimary");
     }
 
     private static (ScaleTransform Scale, TranslateTransform Translate) EnsureStageTransform(FrameworkElement el)
@@ -4551,6 +4746,7 @@ public partial class MainWindow : Window
         "LanShare" => 8,
         "InternetStatus" => 9,
         "Logs" => 10,
+        "Shop" => 11,
         _ => 0
     };
 
@@ -4566,6 +4762,7 @@ public partial class MainWindow : Window
         "LanShare" => LanSharePanel,
         "InternetStatus" => InternetStatusPanel,
         "Logs" => LogsPanel,
+        "Shop" => ShopStudioPanel,
         _ => HomeViewGrid
     };
 
@@ -4675,6 +4872,91 @@ public partial class MainWindow : Window
         StyleTopTab(NavTabRadar, NavTabRadarText, tab == "InternetStatus");
         StyleTopTab(NavTabUsage, NavTabUsageText, tab == "Usage");
 
+        // Sync Slim Left Vertical Navigation Rail
+        void StyleRailBtn(Button? b, bool active, string pfx = "ThemeViolet")
+        {
+            if (b == null) return;
+            if (active)
+            {
+                b.SetResourceReference(BackgroundProperty, $"{pfx}Bg");
+                b.SetResourceReference(BorderBrushProperty, $"{pfx}Border");
+                b.SetResourceReference(ForegroundProperty, $"{pfx}Text");
+            }
+            else
+            {
+                b.Background = Brushes.Transparent;
+                b.BorderBrush = Brushes.Transparent;
+                b.SetResourceReference(ForegroundProperty, "ThemeTextMuted");
+            }
+        }
+        StyleRailBtn(RailHomeBtn, tab == "Home");
+        StyleRailBtn(RailServersBtn, tab is "All" or "Fav" or "Servers");
+        StyleRailBtn(RailSpeedBtn, tab == "SpeedTest", "ThemeEmerald");
+        StyleRailBtn(RailRadarBtn, tab == "InternetStatus", "ThemeCyan");
+        StyleRailBtn(RailAiBtn, tab == "AiRadar", "ThemeEmerald");
+        StyleRailBtn(RailUsageBtn, tab == "Usage", "ThemeAmber");
+        StyleRailBtn(RailLanBtn, tab == "LanShare", "ThemeCyan");
+        StyleRailBtn(RailMoreToolsBtn, tab is "SubUsers" or "Subs" or "TunApps" or "Logs");
+        if (RailShopBtn != null)
+        {
+            RailShopBtn.SetResourceReference(BackgroundProperty, "ThemeEmeraldBg");
+            RailShopBtn.SetResourceReference(BorderBrushProperty, "ThemeEmeraldBorder");
+            RailShopBtn.SetResourceReference(ForegroundProperty, "ThemeEmeraldText");
+            RailShopBtn.BorderThickness = new Thickness(tab == "Shop" ? 1.8 : 1.1);
+        }
+
+        // Slide active indicator bar smoothly to active Rail button
+        Button? activeRailBtn = NormalizeTabGroup(tab) switch
+        {
+            "Servers" => RailServersBtn,
+            "SpeedTest" => RailSpeedBtn,
+            "InternetStatus" => RailRadarBtn,
+            "AiRadar" => RailAiBtn,
+            "Usage" => RailUsageBtn,
+            "LanShare" => RailLanBtn,
+            "Shop" => RailShopBtn,
+            "SubUsers" or "Subs" or "TunApps" or "Logs" => RailMoreToolsBtn,
+            _ => RailHomeBtn
+        };
+        if (RailActiveSliderTransform != null && AppLeftNavRail != null && activeRailBtn != null)
+        {
+            double fallbackY = NormalizeTabGroup(tab) switch
+            {
+                "Servers" => 122,
+                "SpeedTest" => 170,
+                "InternetStatus" => 218,
+                "AiRadar" => 266,
+                "Usage" => 314,
+                "LanShare" => 362,
+                "Shop" => 492,
+                "SubUsers" or "Subs" or "TunApps" or "Logs" => 540,
+                _ => 74
+            };
+            double targetY = fallbackY;
+            try
+            {
+                if (activeRailBtn.IsLoaded && AppLeftNavRail.ActualHeight > 0)
+                {
+                    var pt = activeRailBtn.TranslatePoint(new System.Windows.Point(0, activeRailBtn.ActualHeight / 2.0), AppLeftNavRail);
+                    if (pt.Y > 10) targetY = pt.Y - 13.0;
+                }
+            }
+            catch { }
+
+            if (_suppressAnimations)
+            {
+                RailActiveSliderTransform.BeginAnimation(TranslateTransform.YProperty, null);
+                RailActiveSliderTransform.Y = targetY;
+            }
+            else
+            {
+                RailActiveSliderTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(targetY, TimeSpan.FromMilliseconds(260))
+                {
+                    EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.2 }
+                });
+            }
+        }
+
         // Sync Compact Bottom Nav Indicator Bars
         void StyleCompactTab(Border? bar, TextBlock? txt, bool active)
         {
@@ -4706,6 +4988,7 @@ public partial class MainWindow : Window
         ResetStageElement(LanSharePanel);
         ResetStageElement(InternetStatusPanel);
         ResetStageElement(LogsPanel);
+        ResetStageElement(ShopStudioPanel);
 
         HomeViewGrid.Visibility = tab == "Home" ? Visibility.Visible : Visibility.Collapsed;
         LocationsPanel.Visibility = tab is "All" or "Fav" or "Servers" ? Visibility.Visible : Visibility.Collapsed;
@@ -4718,6 +5001,10 @@ public partial class MainWindow : Window
         LanSharePanel.Visibility = tab == "LanShare" ? Visibility.Visible : Visibility.Collapsed;
         InternetStatusPanel.Visibility = tab == "InternetStatus" ? Visibility.Visible : Visibility.Collapsed;
         LogsPanel.Visibility = tab == "Logs" ? Visibility.Visible : Visibility.Collapsed;
+        if (ShopStudioPanel != null)
+            ShopStudioPanel.Visibility = tab == "Shop" ? Visibility.Visible : Visibility.Collapsed;
+        if (tab != "Shop")
+            WorkspaceShopStudio?.StopTimers();
 
         SetTunAppsLivePollingActive(tab == "TunApps");
         if (tab == "LanShare")
@@ -5088,7 +5375,7 @@ public partial class MainWindow : Window
     private void HomeServerDock_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
         if (_isHomeSwipingUp) return;
-        HomeServerSelectorCard.BorderBrush = BrushHex("#5E818CF8");
+        HomeServerSelectorCard.SetResourceReference(Border.BorderBrushProperty, "ThemeBorder");
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         HomeDockScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, new Duration(TimeSpan.FromMilliseconds(180))) { EasingFunction = ease });
         HomeDockScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, new Duration(TimeSpan.FromMilliseconds(180))) { EasingFunction = ease });
@@ -5117,6 +5404,7 @@ public partial class MainWindow : Window
         if (IsDescendantOf(src, HomeLivePingPill) ||
             IsDescendantOf(src, HomeAutoBestBadge) ||
             IsDescendantOf(src, PowerButton) ||
+            IsDescendantOf(src, HomeTopQuickBar) ||
             IsDescendantOf(src, HomeMenuBtn))
         {
             return;
@@ -5169,8 +5457,14 @@ public partial class MainWindow : Window
                 hSc0.BeginAnimation(ScaleTransform.ScaleYProperty, null);
                 hTr0.BeginAnimation(TranslateTransform.YProperty, null);
 
+                SpeedTestPanel.Visibility = Visibility.Collapsed;
                 AiRadarPanel.Visibility = Visibility.Collapsed;
+                UsageAnalyticsPanel.Visibility = Visibility.Collapsed;
+                SubUsersPanel.Visibility = Visibility.Collapsed;
                 SubscriptionsPanel.Visibility = Visibility.Collapsed;
+                TunAppsPanel.Visibility = Visibility.Collapsed;
+                LanSharePanel.Visibility = Visibility.Collapsed;
+                InternetStatusPanel.Visibility = Visibility.Collapsed;
                 LogsPanel.Visibility = Visibility.Collapsed;
                 UpdateConnectedServerCardUi();
                 RefreshServerList();
@@ -5248,7 +5542,7 @@ public partial class MainWindow : Window
         if (HomeViewGrid.IsMouseCaptured)
             HomeViewGrid.ReleaseMouseCapture();
 
-        HomeServerSelectorCard.BorderBrush = BrushHex("#5E818CF8");
+        HomeServerSelectorCard.SetResourceReference(Border.BorderBrushProperty, "ThemeBorder");
         HomeDockScale.ScaleX = 1.0;
         HomeDockScale.ScaleY = 1.0;
         HomeDockTranslate.Y = 0;
@@ -5451,22 +5745,16 @@ public partial class MainWindow : Window
     private void TabSubs_Click(object sender, RoutedEventArgs e) => NavigateToTabAnimated("Subs");
     private void TabLogs_Click(object sender, RoutedEventArgs e) => NavigateToTabAnimated("Logs");
 
-    // ==================== HAMBURGER MENU (☰) KINETIC DRAWER HANDLERS ====================
+    // ==================== HAMBURGER MENU (☰) DEDUPLICATED TOOLS DRAWER HANDLERS ====================
     private FrameworkElement[] GetDrawerCascadeTargets() => new FrameworkElement[]
     {
         DrawerProfileCard,
-        DrawerSecNavText,
-        MenuHomeBtn,
-        MenuServersBtn,
-        MenuAiRadarBtn,
-        MenuUsageAnalyticsBtn,
+        DrawerSecToolsText,
         MenuSubUsersBtn,
         MenuExtSubsBtn,
-        DrawerSecToolsText,
-        MenuSpeedTestBtn,
-        MenuInternetStatusBtn,
+        MenuTunAppsBtn,
+        MenuMiniWidgetBtn,
         MenuLogsBtn,
-        MenuSettingsBtn,
         MenuTutorialBtn,
         DrawerFooterDock
     };
@@ -6029,38 +6317,97 @@ public partial class MainWindow : Window
 
         try
         {
-            for (int i = 0; i < queue.Count; i++)
+            if (queue.Count > 1)
+            {
+                foreach (var p in _allProfiles)
+                    p.IsFastestWinner = false;
+
+                var activeQueue = queue.Where(s => s.LatencyMs != 0).ToList();
+                int totalCount = Math.Max(1, activeQueue.Count);
+                int completedCount = 0;
+                bool isFa = _settings.Language == "fa";
+
+                if (SpeedPageCounterText != null) SpeedPageCounterText.Text = UiDigitLocalizer.Digits($"0 / {totalCount}");
+                if (SpeedPageStatusText != null) SpeedPageStatusText.Text = isFa ? "⚡ تست موازی سرعت سرورها..." : "⚡ Running parallel server speed test...";
+                if (SpeedPageProgressBar != null) SpeedPageProgressBar.Value = 12;
+
+                using var sem = new System.Threading.SemaphoreSlim(3);
+                var parallelTasks = activeQueue.Select(async srv =>
+                {
+                    await sem.WaitAsync(ct);
+                    srv.IsSpeedTesting = true;
+                    try
+                    {
+                        int reusePort = (_isConnected && _connectedProfile?.Id == srv.Id) ? _settings.MixedPort : 0;
+                        var (down, up) = await PingService.RunSpeedTestAsync(
+                            srv,
+                            reusePort,
+                            (phase, dl, ul) =>
+                            {
+                                Dispatcher.BeginInvoke(() =>
+                                {
+                                    srv.DownMBps = Math.Round(dl, 1);
+                                    srv.UpMBps = Math.Round(ul, 1);
+                                });
+                            },
+                            ct,
+                            fastBatchMode: true);
+                        _ = Dispatcher.BeginInvoke(() => AppendLog($"[SPEEDTEST] {srv.Name}: Ping {srv.LatencyText} | ↓ {down:F1} MB/s | ↑ {up:F1} MB/s"));
+                    }
+                    finally
+                    {
+                        srv.IsSpeedTesting = false;
+                        int doneNow = System.Threading.Interlocked.Increment(ref completedCount);
+                        double pct = Math.Clamp((doneNow * 100.0) / totalCount, 10.0, 100.0);
+                        _ = Dispatcher.BeginInvoke(() =>
+                        {
+                            if (SpeedPageCounterText != null)
+                                SpeedPageCounterText.Text = UiDigitLocalizer.Digits($"{doneNow} / {totalCount}");
+                            if (SpeedPageProgressBar != null)
+                                SpeedPageProgressBar.Value = pct;
+                            if (SpeedPageStatusText != null)
+                                SpeedPageStatusText.Text = isFa
+                                    ? UiDigitLocalizer.Digits($"✓ تکمیل: {srv.Name} (↓ {srv.DownMBps:F1} MB/s)")
+                                    : $"✓ Completed: {srv.Name} (↓ {srv.DownMBps:F1} MB/s)";
+                        });
+                        sem.Release();
+                    }
+                });
+
+                await Task.WhenAll(parallelTasks);
+
+                _allProfiles.Sort((a, b) =>
+                {
+                    int cmp = b.DownMBps.CompareTo(a.DownMBps);
+                    if (cmp != 0) return cmp;
+                    int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
+                    return Score(a).CompareTo(Score(b));
+                });
+                var winner = _allProfiles.FirstOrDefault(x => x.DownMBps > 0 || x.UpMBps > 0);
+                if (winner != null) winner.IsFastestWinner = true;
+                RefreshServerList();
+            }
+            else if (queue.Count == 1)
             {
                 ct.ThrowIfCancellationRequested();
-                var srv = queue[i];
+                var srv = queue[0];
                 srv.IsSpeedTesting = true;
-                string prefix = queue.Count > 1 ? $"[{i + 1}/{queue.Count}] " : "";
-                string counterLabel = queue.Count > 1 ? UiDigitLocalizer.Digits($"{i + 1} / {queue.Count}") : UiDigitLocalizer.Digits("1 / 1");
-                double basePct = ((double)i / Math.Max(1, queue.Count)) * 100.0;
-                double slicePct = 100.0 / Math.Max(1, queue.Count);
-
                 try
                 {
-                    if (queue.Count > 1 && srv.LatencyMs == 0)
-                    {
-                        // Skip already-known dead/Timeout servers in batch speed mode
-                        continue;
-                    }
-
                     PopulateSpeedModalTarget(srv);
                     UpdateSpeedGaugeNumbers(0, 0);
                     LiveSpeedGauge.ResetScale();
                     LiveSpeedGauge.Phase = "ping";
                     LiveSpeedGauge.PhaseLabel = "PING & JITTER";
                     LiveSpeedGauge.SpeedMBps = 0;
-                    SpeedQueueBadgeText.Text = queue.Count > 1 ? $"{i + 1}/{queue.Count}" : "TESTING";
+                    SpeedQueueBadgeText.Text = "TESTING";
                     SpeedTestProgressBar.Value = 8;
-                    SpeedStatusText.Text = prefix + T("SpeedPhasePing");
-                    InlineSpeedStatusText.Text = $"{prefix}{srv.Name} — {T("SpeedPhasePing")}";
-                    InlineSpeedProgressBar.Value = (int)basePct;
-                    if (SpeedPageCounterText != null) SpeedPageCounterText.Text = counterLabel;
+                    SpeedStatusText.Text = T("SpeedPhasePing");
+                    InlineSpeedStatusText.Text = $"{srv.Name} — {T("SpeedPhasePing")}";
+                    InlineSpeedProgressBar.Value = 12;
+                    if (SpeedPageCounterText != null) SpeedPageCounterText.Text = UiDigitLocalizer.Digits("1 / 1");
                     if (SpeedPageStatusText != null) SpeedPageStatusText.Text = $"{srv.Name} — {T("SpeedPhasePing")}";
-                    if (SpeedPageProgressBar != null) SpeedPageProgressBar.Value = Math.Max(4, basePct + slicePct * 0.12);
+                    if (SpeedPageProgressBar != null) SpeedPageProgressBar.Value = 14;
 
                     int reusePort = (_isConnected && _connectedProfile?.Id == srv.Id) ? _settings.MixedPort : 0;
 
@@ -6084,41 +6431,41 @@ public partial class MainWindow : Window
                                         ? $"{srv.LatencyMs} ms • J {srv.JitterText}"
                                         : "PING & JITTER";
                                     LiveSpeedGauge.SpeedMBps = 0;
-                                    SpeedStatusText.Text = prefix + T("SpeedPhasePing");
-                                    InlineSpeedStatusText.Text = $"{prefix}{srv.Name}: {srv.LatencyText} (Jitter {srv.JitterText})";
-                                    SpeedTestProgressBar.Value = 16;
+                                    SpeedStatusText.Text = T("SpeedPhasePing");
+                                    InlineSpeedStatusText.Text = $"{srv.Name}: {srv.LatencyText} (Jitter {srv.JitterText})";
+                                    SpeedTestProgressBar.Value = 20;
                                     if (SpeedPageStatusText != null)
                                         SpeedPageStatusText.Text = $"{srv.Name} • ⚡ {srv.LatencyText}";
                                     if (SpeedPageProgressBar != null)
-                                        SpeedPageProgressBar.Value = basePct + slicePct * 0.22;
+                                        SpeedPageProgressBar.Value = 28;
                                 }
                                 else if (phase == "down")
                                 {
                                     LiveSpeedGauge.Phase = "down";
                                     LiveSpeedGauge.PhaseLabel = "↓ DOWNLOAD";
                                     LiveSpeedGauge.SpeedMBps = dl;
-                                    string msg = UiDigitLocalizer.Digits($"{prefix}{srv.Name}: ↓ {dl:F1} MB/s");
-                                    SpeedStatusText.Text = prefix + T("SpeedPhaseDown");
+                                    string msg = UiDigitLocalizer.Digits($"{srv.Name}: ↓ {dl:F1} MB/s");
+                                    SpeedStatusText.Text = T("SpeedPhaseDown");
                                     InlineSpeedStatusText.Text = msg;
-                                    SpeedTestProgressBar.Value = Math.Min(56, 20 + dl * 3.0);
+                                    SpeedTestProgressBar.Value = Math.Min(58, 22 + dl * 3.0);
                                     if (SpeedPageStatusText != null)
                                         SpeedPageStatusText.Text = UiDigitLocalizer.Digits($"{srv.Name} • ↓ {dl:F1} MB/s");
                                     if (SpeedPageProgressBar != null)
-                                        SpeedPageProgressBar.Value = basePct + slicePct * 0.58;
+                                        SpeedPageProgressBar.Value = 62;
                                 }
                                 else if (phase == "up")
                                 {
                                     LiveSpeedGauge.Phase = "up";
                                     LiveSpeedGauge.PhaseLabel = "↑ UPLOAD";
                                     LiveSpeedGauge.SpeedMBps = ul;
-                                    string msg = UiDigitLocalizer.Digits($"{prefix}{srv.Name}: ↓ {dl:F1} ↑ {ul:F1} MB/s");
-                                    SpeedStatusText.Text = prefix + T("SpeedPhaseUp");
+                                    string msg = UiDigitLocalizer.Digits($"{srv.Name}: ↓ {dl:F1} ↑ {ul:F1} MB/s");
+                                    SpeedStatusText.Text = T("SpeedPhaseUp");
                                     InlineSpeedStatusText.Text = msg;
                                     SpeedTestProgressBar.Value = Math.Min(95, 58 + ul * 5.0);
                                     if (SpeedPageStatusText != null)
                                         SpeedPageStatusText.Text = UiDigitLocalizer.Digits($"{srv.Name} • ↓ {dl:F1} • ↑ {ul:F1} MB/s");
                                     if (SpeedPageProgressBar != null)
-                                        SpeedPageProgressBar.Value = basePct + slicePct * 0.88;
+                                        SpeedPageProgressBar.Value = 88;
                                 }
                                 else if (phase == "done")
                                 {
@@ -6126,10 +6473,10 @@ public partial class MainWindow : Window
                                     LiveSpeedGauge.PhaseLabel = "✓ PEAK DL";
                                     LiveSpeedGauge.SpeedMBps = dl;
                                     SpeedQueueBadgeText.Text = "DONE ✓";
-                                    SpeedStatusText.Text = prefix + T("SpeedPhaseDone");
+                                    SpeedStatusText.Text = T("SpeedPhaseDone");
                                     SpeedTestProgressBar.Value = 100;
                                     if (SpeedPageProgressBar != null)
-                                        SpeedPageProgressBar.Value = Math.Min(100, basePct + slicePct);
+                                        SpeedPageProgressBar.Value = 100;
                                     UpdateActiveServerHeroUi();
                                 }
                             });
@@ -6142,18 +6489,6 @@ public partial class MainWindow : Window
                 {
                     srv.IsSpeedTesting = false;
                 }
-            }
-
-            if (queue.Count > 1)
-            {
-                _allProfiles.Sort((a, b) =>
-                {
-                    int cmp = b.DownMBps.CompareTo(a.DownMBps);
-                    if (cmp != 0) return cmp;
-                    int Score(ServerProfile x) => x.LatencyMs > 0 ? x.LatencyMs : int.MaxValue;
-                    return Score(a).CompareTo(Score(b));
-                });
-                RefreshServerList();
             }
 
             InlineSpeedProgressBar.Value = 100;
@@ -6522,6 +6857,36 @@ public partial class MainWindow : Window
         {
             HighlightActiveTab("Servers");
         }
+        else if (viewMode.Equals("dashboard_light", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.IsLightTheme = true;
+            ApplyThemePalette();
+            UpdateHeroConnectionStateUi();
+            UpdateModePillsUi();
+            UpdateFirewallUi();
+        }
+        else if (viewMode.Equals("connecting", StringComparison.OrdinalIgnoreCase))
+        {
+            _isConnected = false;
+            _isConnecting = true;
+            UpdateHeroConnectionStateUi();
+        }
+        else if (viewMode.Equals("shop", StringComparison.OrdinalIgnoreCase) ||
+                 viewMode.Equals("shop_light", StringComparison.OrdinalIgnoreCase))
+        {
+            if (viewMode.Equals("shop_light", StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.IsLightTheme = true;
+                ApplyThemePalette();
+            }
+            HighlightActiveTab("Shop");
+            WorkspaceShopStudio.LoadDemoForRenderShot(step: 1);
+        }
+        else if (viewMode.Equals("shop_checkout", StringComparison.OrdinalIgnoreCase))
+        {
+            HighlightActiveTab("Shop");
+            WorkspaceShopStudio.LoadDemoForRenderShot(step: 2);
+        }
         else if (viewMode.Equals("login", StringComparison.OrdinalIgnoreCase))
         {
             LoginGateOverlay.Visibility = Visibility.Visible;
@@ -6772,6 +7137,43 @@ public partial class MainWindow : Window
             UpdateAccountQuotaUi();
             HighlightActiveTab("Home");
             OpenHamburgerMenu_Click(this, new RoutedEventArgs());
+        }
+        else if (viewMode.Equals("speedpage", StringComparison.OrdinalIgnoreCase))
+        {
+            demo[0].IsFastestWinner = true;
+            demo[2].DownMBps = 9.8; demo[2].UpMBps = 3.7;
+            demo[3].DownMBps = 7.4; demo[3].UpMBps = 2.9;
+            RefreshServerList();
+            HighlightActiveTab("SpeedTest");
+        }
+        else if (viewMode.Equals("radar", StringComparison.OrdinalIgnoreCase))
+        {
+            _routeRadarData = new RouteRadarResponseDto
+            {
+                Ok = true,
+                TotalOnline = 37,
+                TopIspId = "tci",
+                TopIspFa = "مخابرات ایران",
+                TopIspEn = "TCI",
+                TopIspOnline = 14,
+                TopIspSharePct = 38,
+                UserIsp = new RadarIspCardDto
+                {
+                    IspId = "pishgaman",
+                    NameFa = "پیشگامان",
+                    NameEn = "Pishgaman",
+                    OnlineCount = 8,
+                    ActiveLinks = [new RadarActiveLinkDto { CountryCode = "TR", NameFa = "ترکیه", OnlineCount = 5 }, new RadarActiveLinkDto { CountryCode = "DE", NameFa = "آلمان ۱", OnlineCount = 3 }]
+                },
+                OtherIsps =
+                [
+                    new RadarIspCardDto { IspId = "tci", NameFa = "مخابرات ایران", NameEn = "TCI", OnlineCount = 14, ActiveLinks = [new RadarActiveLinkDto { CountryCode = "DE", NameFa = "آلمان ۱", OnlineCount = 9 }] },
+                    new RadarIspCardDto { IspId = "mtn", NameFa = "ایرانسل", NameEn = "Irancell", OnlineCount = 9, ActiveLinks = [new RadarActiveLinkDto { CountryCode = "DE", NameFa = "آلمان ۲", OnlineCount = 6 }] },
+                    new RadarIspCardDto { IspId = "mci", NameFa = "همراه اول", NameEn = "MCI", OnlineCount = 6, ActiveLinks = [new RadarActiveLinkDto { CountryCode = "ES", NameFa = "اسپانیا", OnlineCount = 4 }] }
+                ]
+            };
+            HighlightActiveTab("InternetStatus");
+            RenderInternetStatusContent();
         }
         else if (viewMode.StartsWith("miniwidget", StringComparison.OrdinalIgnoreCase))
         {
@@ -8572,8 +8974,8 @@ public partial class MainWindow : Window
                 {
                     TitleLine = $"★ 💻 {AppSettings.HardwareDeviceModel} ({(fa ? "این دستگاه" : "This Device")})",
                     TotalBadge = UsageAnalyticsService.FormatBytesLocalized(localTotal, lang, true),
-                    AccentHex = "#2ACC8A",
-                    BorderBrushHex = "#552ACC8A",
+                    AccentHex = light ? "#047857" : "#2ACC8A",
+                    BorderBrushHex = light ? "#6EE7B7" : "#552ACC8A",
                     FillRatio = localTotal > 0 ? 1.0 : 0.04,
                     DownShare = localTotal > 0 ? Math.Clamp(localSnap.TotalDown / (double)localTotal, 0.05, 1.0) : 0.85,
                     IsLightMode = light,
@@ -8700,8 +9102,12 @@ public partial class MainWindow : Window
             string curTag = dv.IsCurrentDevice
                 ? (fa ? " ★ این دستگاه" : " ★ This Device")
                 : (dv.IsOnlineNow ? (fa ? " • آنلاین" : " • Online") : "");
-            string accent = dv.IsCurrentDevice ? "#2ACC8A" : (isAnd ? "#FFA640" : "#4895EF");
-            string border = dv.IsCurrentDevice ? "#552ACC8A" : (light ? "#221A1512" : "#24FFFFFF");
+            string accent = dv.IsCurrentDevice
+                ? (light ? "#047857" : "#2ACC8A")
+                : (isAnd ? (light ? "#B45309" : "#FFA640") : (light ? "#0369A1" : "#4895EF"));
+            string border = dv.IsCurrentDevice
+                ? (light ? "#6EE7B7" : "#552ACC8A")
+                : (light ? "#CBD5E1" : "#24FFFFFF");
             long effTotal = dv.IsCurrentDevice ? Math.Max(dv.TotalBytes, thisTotal) : dv.TotalBytes;
             long effDown = dv.IsCurrentDevice ? Math.Max(dv.DownBytes, thisDown) : dv.DownBytes;
             long effUp = dv.IsCurrentDevice ? Math.Max(dv.UpBytes, thisUp) : dv.UpBytes;
@@ -10587,12 +10993,12 @@ public partial class MainWindow : Window
         return fa ? UiDigitLocalizer.Digits($"{h} ساعت پیش") : $"{h}h ago";
     }
 
-    private static (string BgHex, string BorderHex, string FgHex) GetRadarLevelColors(string? level) => level switch
+    private static (string BgHex, string BorderHex, string FgHex) GetRadarLevelColors(string? level, bool light = false) => level switch
     {
-        "good" => ("#1A10B981", "#4410B981", "#34D399"),
-        "warn" => ("#1AF59E0B", "#44F59E0B", "#FBBF24"),
-        "bad" => ("#1AEF4444", "#44EF4444", "#F87171"),
-        _ => ("#1A38BDF8", "#4438BDF8", "#38BDF8")
+        "good" => light ? ("#ECFDF5", "#6EE7B7", "#047857") : ("#1A10B981", "#4410B981", "#34D399"),
+        "warn" => light ? ("#FFFBEB", "#FCD34D", "#B45309") : ("#1AF59E0B", "#44F59E0B", "#FBBF24"),
+        "bad" => light ? ("#FFF1F2", "#FDA4AF", "#BE123C") : ("#1AEF4444", "#44EF4444", "#F87171"),
+        _ => light ? ("#F0F9FF", "#7DD3FC", "#0369A1") : ("#1A38BDF8", "#4438BDF8", "#38BDF8")
     };
 
     private static bool HasActiveWindowsIpv6Address()
@@ -10838,7 +11244,7 @@ public partial class MainWindow : Window
                 "err" => "bad",
                 _ => "info"
             };
-            var (bg, bd, fg) = GetRadarLevelColors(lvl);
+            var (bg, bd, fg) = GetRadarLevelColors(lvl, _settings.IsLightTheme);
             var banner = new Border
             {
                 Background = BrushHex(bg),
@@ -11009,10 +11415,18 @@ public partial class MainWindow : Window
         Grid.SetColumn(heroHeadline, 1);
         heroTop.Children.Add(heroHeadline);
 
+        bool lightMode = _settings.IsLightTheme;
+        var emBg = (System.Windows.Media.Brush)FindResource("ThemeEmeraldBg");
+        var emBd = (System.Windows.Media.Brush)FindResource("ThemeEmeraldBorder");
+        var emFg = (System.Windows.Media.Brush)FindResource("ThemeEmeraldText");
+        var viBg = (System.Windows.Media.Brush)FindResource("ThemeVioletBg");
+        var viBd = (System.Windows.Media.Brush)FindResource("ThemeVioletBorder");
+        var viFg = (System.Windows.Media.Brush)FindResource("ThemeVioletText");
+
         var totalPill = new Border
         {
-            Background = BrushHex("#1F10B981"),
-            BorderBrush = BrushHex("#5510B981"),
+            Background = emBg,
+            BorderBrush = emBd,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(99),
             Padding = new Thickness(9, 3, 9, 3),
@@ -11024,7 +11438,7 @@ public partial class MainWindow : Window
             Text = fa
                 ? UiDigitLocalizer.Digits($"● کل آنلاین: {data.TotalOnline}")
                 : $"● Total Live: {data.TotalOnline}",
-            Foreground = BrushHex("#34D399"),
+            Foreground = emFg,
             FontSize = 10.6,
             FontWeight = FontWeights.Bold
         };
@@ -11032,14 +11446,14 @@ public partial class MainWindow : Window
         heroTop.Children.Add(totalPill);
         heroStack.Children.Add(heroTop);
 
-        // Top ISP Leader Highlight Banner
+        // Top ISP Leader Highlight Banner (proportional width bar)
         if (data.TotalOnline > 0 && !string.IsNullOrWhiteSpace(data.TopIspFa))
         {
             string topName = fa ? data.TopIspFa : data.TopIspEn;
             var leaderBox = new Border
             {
-                Background = BrushHex("#1A818CF8"),
-                BorderBrush = BrushHex("#4D818CF8"),
+                Background = viBg,
+                BorderBrush = viBd,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(10, 8, 10, 8),
@@ -11051,27 +11465,27 @@ public partial class MainWindow : Window
                 Text = fa
                     ? UiDigitLocalizer.Digits($"🏆 بیشترین اتصال الان روی «{topName}» است ({data.TopIspOnline} متصل • {data.TopIspSharePct:F0}%)")
                     : $"🏆 Most active ISP right now: {topName} ({data.TopIspOnline} online • {data.TopIspSharePct:F0}%)",
-                Foreground = BrushHex("#C4B5FD"),
+                Foreground = viFg,
                 FontSize = 11.6,
                 FontWeight = FontWeights.Bold,
                 TextWrapping = TextWrapping.Wrap
             });
+            double leaderPct = Math.Clamp(data.TopIspSharePct, 4.0, 100.0);
             var barTrack = new Border
             {
-                Height = 5,
+                Height = 6,
                 CornerRadius = new CornerRadius(3),
-                Background = BrushHex("#28FFFFFF"),
-                Margin = new Thickness(0, 6, 0, 0)
+                Background = BrushHex(lightMode ? "#CBD5E1" : "#28FFFFFF"),
+                Margin = new Thickness(0, 6, 0, 0),
+                ClipToBounds = true
             };
-            var barFill = new Border
-            {
-                Height = 5,
-                CornerRadius = new CornerRadius(3),
-                Background = accentGrad,
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
-                Width = Math.Max(14, Math.Min(320, 320.0 * (data.TopIspSharePct / 100.0)))
-            };
-            barTrack.Child = barFill;
+            var barGrid = new Grid { FlowDirection = System.Windows.FlowDirection.LeftToRight };
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(leaderPct, GridUnitType.Star) });
+            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.1, 100.0 - leaderPct), GridUnitType.Star) });
+            var barFill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = accentGrad };
+            Grid.SetColumn(barFill, 0);
+            barGrid.Children.Add(barFill);
+            barTrack.Child = barGrid;
             lStack.Children.Add(barTrack);
             leaderBox.Child = lStack;
             heroStack.Children.Add(leaderBox);
@@ -11090,8 +11504,8 @@ public partial class MainWindow : Window
         heroCard.Child = heroStack;
         InternetStatusHost.Children.Add(heroCard);
 
-        // Helper to render one ISP live connections card
-        void AddIspCard(RadarIspCardDto isp, bool isUserCurrent)
+        // Helper to build one compact ISP live connections Bento card
+        Border BuildIspBentoCard(RadarIspCardDto isp, bool isUserCurrent)
         {
             var links = isp.ActiveLinks
                 .OrderByDescending(l => l.OnlineCount)
@@ -11172,8 +11586,8 @@ public partial class MainWindow : Window
 
             var cntPill = new Border
             {
-                Background = isp.OnlineCount > 0 ? BrushHex("#1F10B981") : elevBg,
-                BorderBrush = isp.OnlineCount > 0 ? BrushHex("#5510B981") : borderBr,
+                Background = isp.OnlineCount > 0 ? emBg : elevBg,
+                BorderBrush = isp.OnlineCount > 0 ? emBd : borderBr,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(99),
                 Padding = new Thickness(9, 3, 9, 3),
@@ -11184,7 +11598,7 @@ public partial class MainWindow : Window
                 Text = fa
                     ? UiDigitLocalizer.Digits($"● {isp.OnlineCount} متصل")
                     : $"● {isp.OnlineCount} online",
-                Foreground = isp.OnlineCount > 0 ? BrushHex("#34D399") : txtMuted,
+                Foreground = isp.OnlineCount > 0 ? emFg : txtMuted,
                 FontSize = 10.8,
                 FontWeight = FontWeights.Bold
             };
@@ -11231,8 +11645,8 @@ public partial class MainWindow : Window
 
                     var rankPill = new Border
                     {
-                        Background = isTopLink ? BrushHex("#2AF59E0B") : BrushHex("#1F818CF8"),
-                        BorderBrush = isTopLink ? BrushHex("#66F59E0B") : BrushHex("#44818CF8"),
+                        Background = isTopLink ? (System.Windows.Media.Brush)FindResource("ThemeAmberBg") : viBg,
+                        BorderBrush = isTopLink ? (System.Windows.Media.Brush)FindResource("ThemeAmberBorder") : viBd,
                         BorderThickness = new Thickness(1),
                         CornerRadius = new CornerRadius(7),
                         Padding = new Thickness(6, 1.5, 6, 1.5),
@@ -11242,7 +11656,7 @@ public partial class MainWindow : Window
                     rankPill.Child = new TextBlock
                     {
                         Text = UiDigitLocalizer.Digits($"#{idx + 1}"),
-                        Foreground = isTopLink ? BrushHex("#FBBF24") : BrushHex("#A5B4FC"),
+                        Foreground = isTopLink ? (System.Windows.Media.Brush)FindResource("ThemeAmberText") : viFg,
                         FontSize = 10.2,
                         FontWeight = FontWeights.ExtraBold
                     };
@@ -11278,8 +11692,8 @@ public partial class MainWindow : Window
 
                     var linkCntPill = new Border
                     {
-                        Background = BrushHex("#1F10B981"),
-                        BorderBrush = BrushHex("#4D10B981"),
+                        Background = emBg,
+                        BorderBrush = emBd,
                         BorderThickness = new Thickness(1),
                         CornerRadius = new CornerRadius(99),
                         Padding = new Thickness(8, 2, 8, 2),
@@ -11291,7 +11705,7 @@ public partial class MainWindow : Window
                         Text = fa
                             ? UiDigitLocalizer.Digits($"{link.OnlineCount} متصل")
                             : $"{link.OnlineCount} online",
-                        Foreground = BrushHex("#34D399"),
+                        Foreground = emFg,
                         FontSize = 10.4,
                         FontWeight = FontWeights.Bold
                     };
@@ -11322,23 +11736,28 @@ public partial class MainWindow : Window
 
                     lOuter.Children.Add(lg);
 
-                    // Visual priority share bar for this link
-                    double ratio = (double)link.OnlineCount / maxLinkOnline;
+                    // Proportional visual priority share bar for this link
+                    double ratioPct = Math.Clamp(((double)link.OnlineCount / maxLinkOnline) * 100.0, 5.0, 100.0);
                     var linkTrack = new Border
                     {
-                        Height = 3.5,
+                        Height = 4,
                         CornerRadius = new CornerRadius(2),
-                        Background = BrushHex("#1EFFFFFF"),
-                        Margin = new Thickness(0, 6, 0, 0)
+                        Background = BrushHex(lightMode ? "#E2E8F0" : "#1EFFFFFF"),
+                        Margin = new Thickness(0, 6, 0, 0),
+                        ClipToBounds = true
                     };
-                    linkTrack.Child = new Border
+                    var ltGrid = new Grid { FlowDirection = System.Windows.FlowDirection.LeftToRight };
+                    ltGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratioPct, GridUnitType.Star) });
+                    ltGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.1, 100.0 - ratioPct), GridUnitType.Star) });
+                    var ltFill = new Border
                     {
-                        Height = 3.5,
+                        Height = 4,
                         CornerRadius = new CornerRadius(2),
-                        Background = isTopLink ? BrushHex("#F59E0B") : BrushHex("#10B981"),
-                        HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
-                        Width = Math.Max(18, 280.0 * ratio)
+                        Background = isTopLink ? BrushHex(lightMode ? "#D97706" : "#F59E0B") : BrushHex(lightMode ? "#059669" : "#10B981")
                     };
+                    Grid.SetColumn(ltFill, 0);
+                    ltGrid.Children.Add(ltFill);
+                    linkTrack.Child = ltGrid;
                     lOuter.Children.Add(linkTrack);
 
                     lRow.Child = lOuter;
@@ -11347,25 +11766,48 @@ public partial class MainWindow : Window
             }
 
             card.Child = st;
-            InternetStatusHost.Children.Add(card);
+            card.Margin = new Thickness(0);
+            return card;
         }
 
+        // Render all ISP cards in a crisp 2-Column Bento Grid
+        var bentoItems = new List<Border>();
         if (currentCardDto != null)
-            AddIspCard(currentCardDto, isUserCurrent: true);
+            bentoItems.Add(BuildIspBentoCard(currentCardDto, isUserCurrent: true));
+        foreach (var other in data.OtherIsps.Where(x => x.OnlineCount > 0 || x.ActiveLinks.Any(l => l.OnlineCount > 0)))
+            bentoItems.Add(BuildIspBentoCard(other, isUserCurrent: false));
 
-        var activeOthers = data.OtherIsps.Where(x => x.OnlineCount > 0 || x.ActiveLinks.Any(l => l.OnlineCount > 0)).ToList();
-        if (activeOthers.Count > 0)
+        if (bentoItems.Count > 0)
         {
             InternetStatusHost.Children.Add(new TextBlock
             {
-                Text = fa ? "اتصال‌های زنده بقیه اپراتورها" : "Live Connections on Other ISPs",
+                Text = fa ? "وضعیت زنده اپراتورها و پیشنهاد سرور" : "Live ISP Bento Breakdown",
                 Foreground = txtSec,
                 FontSize = 12.2,
                 FontWeight = FontWeights.ExtraBold,
-                Margin = new Thickness(2, 6, 2, 8)
+                Margin = new Thickness(2, 2, 2, 8)
             });
-            foreach (var other in activeOthers)
-                AddIspCard(other, isUserCurrent: false);
+
+            var bentoGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            bentoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bentoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            bentoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            int rows = (bentoItems.Count + 1) / 2;
+            for (int r = 0; r < rows; r++)
+                bentoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            for (int idx = 0; idx < bentoItems.Count; idx++)
+            {
+                int r = idx / 2;
+                int c = (idx % 2 == 0) ? 0 : 2;
+                var cardEl = bentoItems[idx];
+                cardEl.Margin = new Thickness(0, 0, 0, 12);
+                Grid.SetRow(cardEl, r);
+                Grid.SetColumn(cardEl, c);
+                bentoGrid.Children.Add(cardEl);
+            }
+            InternetStatusHost.Children.Add(bentoGrid);
         }
 
         InternetStatusHost.Children.Add(new TextBlock
@@ -11397,49 +11839,147 @@ public partial class MainWindow : Window
         catch { }
     }
 
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        if (root == null) return null;
+        int n = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            var nested = FindVisualChild<T>(child);
+            if (nested != null) return nested;
+        }
+        return null;
+    }
+
     private void UpdateResponsiveLayout(double width)
     {
         if (HomeHeroCol == null || HomeSideServerCol == null || HomeSpacerCol == null) return;
-        bool compact = width <= 850.0;
+        bool compact = width <= 720.0;
         _isCompactLayout = compact;
 
-        if (compact)
+        HomeHeroCol.Width = new GridLength(1, GridUnitType.Star);
+        HomeSpacerCol.Width = new GridLength(0);
+        HomeSideServerCol.Width = new GridLength(0);
+        if (HomeSideServerPanel != null) HomeSideServerPanel.Visibility = Visibility.Collapsed;
+        if (DesktopNavTabs != null) DesktopNavTabs.Visibility = Visibility.Collapsed;
+        if (CompactBottomNavBar != null) CompactBottomNavBar.Visibility = Visibility.Collapsed;
+        if (CompactShortcutRow != null) CompactShortcutRow.Visibility = Visibility.Collapsed;
+        if (TimerText != null) TimerText.FontSize = compact ? 24 : 30;
+        if (ServersListBox != null && FindVisualChild<System.Windows.Controls.Primitives.UniformGrid>(ServersListBox) is { } ug)
+            ug.Columns = compact ? 1 : 2;
+        ApplyHeroWaveArtForCurrentState();
+    }
+
+    private void RailNav_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string tab || string.IsNullOrWhiteSpace(tab))
+            return;
+        _favoritesOnlyTab = false;
+        if (tab is "Servers" or "SpeedTest")
+            RefreshServerList();
+        if (tab == "Usage")
+            RefreshUsageAnalyticsUi();
+        if (tab == "AiRadar")
         {
-            HomeHeroCol.Width = new GridLength(1, GridUnitType.Star);
-            HomeSpacerCol.Width = new GridLength(0);
-            HomeSideServerCol.Width = new GridLength(0);
-            if (HomeSideServerPanel != null) HomeSideServerPanel.Visibility = Visibility.Collapsed;
-            if (DesktopNavTabs != null) DesktopNavTabs.Visibility = Visibility.Collapsed;
-            if (CompactBottomNavBar != null) CompactBottomNavBar.Visibility = Visibility.Visible;
-            if (CompactShortcutRow != null) CompactShortcutRow.Visibility = Visibility.Visible;
-            if (HomeHeroPanelBorder != null)
-            {
-                HomeHeroPanelBorder.Background = Brushes.Transparent;
-                HomeHeroPanelBorder.BorderThickness = new Thickness(0);
-                HomeHeroPanelBorder.Padding = new Thickness(4, 6, 4, 6);
-            }
-            if (TimerText != null) TimerText.FontSize = 34;
-            ApplyHeroWaveArtForCurrentState();
+            OpenAiRadarForProfile(_connectedProfile ?? _selectedProfile ?? _allProfiles.FirstOrDefault(), autoStart: false, returnTab: "Home");
+            return;
         }
-        else
+        NavigateToTabAnimated(tab);
+    }
+
+    private void RailShop_Click(object sender, RoutedEventArgs e)
+    {
+        OpenWorkspaceShopStudio("renew");
+    }
+
+    private void HomeQuickShop_Click(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        OpenWorkspaceShopStudio("renew");
+    }
+
+    private void OpenWorkspaceShopStudio(string mode)
+    {
+        WorkspaceShopStudio.Configure(
+            mode: mode,
+            sessionToken: _vault.SessionToken,
+            accountUsername: AccountUserText?.Text ?? "کاربر",
+            onRenewSuccess: () =>
+            {
+                ShowToast("🎉 اشتراک شما با موفقیت تمدید و همگام‌سازی شد!");
+                _ = RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
+            },
+            onNewAccountSuccess: null,
+            onCloseRequested: () => NavigateToTabAnimated("Home"));
+        NavigateToTabAnimated("Shop");
+        _ = WorkspaceShopStudio.OpenAndLoadAsync();
+    }
+
+    private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        if (ShieldModalOverlay?.Visibility == Visibility.Visible) { CloseShieldModal_Click(sender, e); e.Handled = true; return; }
+        if (WarpModalOverlay?.Visibility == Visibility.Visible) { CloseWarpModal_Click(sender, e); e.Handled = true; return; }
+        if (ProfileModalOverlay?.Visibility == Visibility.Visible) { CloseProfileModal_Click(sender, e); e.Handled = true; return; }
+        if (SettingsOverlay?.Visibility == Visibility.Visible) { CloseSettings_Click(sender, e); e.Handled = true; return; }
+        if (HamburgerMenuOverlay?.Visibility == Visibility.Visible) { CloseHamburgerDrawerAnimated(); e.Handled = true; return; }
+        if (_activeTabName == "Shop")
         {
-            double ratio = width > 1070.0 ? 1.56 : 1.38;
-            HomeHeroCol.Width = new GridLength(ratio, GridUnitType.Star);
-            HomeSpacerCol.Width = new GridLength(16);
-            HomeSideServerCol.Width = new GridLength(1, GridUnitType.Star);
-            if (HomeSideServerPanel != null) HomeSideServerPanel.Visibility = Visibility.Visible;
-            if (DesktopNavTabs != null) DesktopNavTabs.Visibility = Visibility.Visible;
-            if (CompactBottomNavBar != null) CompactBottomNavBar.Visibility = Visibility.Collapsed;
-            if (CompactShortcutRow != null) CompactShortcutRow.Visibility = Visibility.Collapsed;
-            if (HomeHeroPanelBorder != null)
-            {
-                HomeHeroPanelBorder.SetResourceReference(Border.BackgroundProperty, "ThemeBgCard");
-                HomeHeroPanelBorder.BorderThickness = new Thickness(1);
-                HomeHeroPanelBorder.Padding = new Thickness(20, 16, 20, 16);
-            }
-            if (TimerText != null) TimerText.FontSize = width > 1070.0 ? 42 : 36;
-            ApplyHeroWaveArtForCurrentState();
+            WorkspaceShopStudio?.StopTimers();
+            NavigateToTabAnimated("Home");
+            e.Handled = true;
         }
+    }
+
+    private void RailProfile_Click(object sender, RoutedEventArgs e)
+    {
+        OpenProfileModal_Click(sender, null!);
+    }
+
+    private void SpeedPageRowCard_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep != null && !ReferenceEquals(dep, sender))
+        {
+            if (dep is ButtonBase) return;
+            dep = VisualTreeHelper.GetParent(dep);
+        }
+        if ((sender as FrameworkElement)?.DataContext is not ServerProfile target) return;
+        if (_settings.SmartAutoBestEnabled)
+        {
+            _settings.SmartAutoBestEnabled = false;
+            UpdateSmartAutoBestUi();
+        }
+        _selectedProfile = target;
+        _settings.SelectedServerId = target.Id;
+        _storage.SaveSettings(_settings);
+        ServersListBox.SelectedItem = target;
+        SpeedTestListBox.SelectedItem = target;
+        UpdateActiveServerHeroUi();
+        UpdateHeroConnectionStateUi();
+        ShowToast(_settings.Language == "fa" ? $"✓ سرور {target.Name} انتخاب شد" : $"✓ Selected {target.Name}");
+    }
+
+    private async void SpeedPageRowConnect_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not ServerProfile target) return;
+        if (_settings.SmartAutoBestEnabled)
+        {
+            _settings.SmartAutoBestEnabled = false;
+            UpdateSmartAutoBestUi();
+        }
+        _selectedProfile = target;
+        _settings.SelectedServerId = target.Id;
+        _storage.SaveSettings(_settings);
+        ServersListBox.SelectedItem = target;
+        SpeedTestListBox.SelectedItem = target;
+        UpdateActiveServerHeroUi();
+        UpdateHeroConnectionStateUi();
+        ShowToast(_settings.Language == "fa" ? $"🚀 اتصال به {target.Name}..." : $"🚀 Connecting to {target.Name}...");
+        await ConnectAsync(target, allowInterruptConnecting: true);
     }
 
     private void ToggleMaximizeWindow_Click(object sender, RoutedEventArgs e)
@@ -11614,6 +12154,34 @@ public partial class MainWindow : Window
         var fg = norm == "off" ? (System.Windows.Media.Brush)FindResource("ThemeTextMuted") : BrushHex("#4FE4BD");
         if (SideShieldValueText != null) { SideShieldValueText.Text = label; SideShieldValueText.Foreground = fg; }
         if (CompactShieldValueText != null) { CompactShieldValueText.Text = label; CompactShieldValueText.Foreground = fg; }
+        if (ShieldQuickHomePill != null)
+            ShieldQuickHomePill.SetResourceReference(Border.BorderBrushProperty, norm == "off" ? "ThemeBorder" : "ThemeCyanBorder");
+        if (DpiEqBarsPanel != null)
+            DpiEqBarsPanel.Visibility = norm == "off" ? Visibility.Collapsed : Visibility.Visible;
+
+        var eqBars = new[] { DpiEqBar1, DpiEqBar2, DpiEqBar3, DpiEqBar4 };
+        for (int i = 0; i < eqBars.Length; i++)
+        {
+            var bar = eqBars[i];
+            if (bar == null) continue;
+            if (norm == "off" || _suppressAnimations)
+            {
+                bar.BeginAnimation(FrameworkElement.HeightProperty, null);
+                bar.Height = 6.0 + (i % 3) * 2.5;
+                bar.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ThemeCyanText");
+            }
+            else
+            {
+                bar.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ThemeCyanText");
+                bar.BeginAnimation(FrameworkElement.HeightProperty, new DoubleAnimation(3.5, 13.0, TimeSpan.FromMilliseconds(560 + i * 110))
+                {
+                    BeginTime = TimeSpan.FromMilliseconds(i * 95),
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                });
+            }
+        }
 
         void StyleCard(Border? b, bool active)
         {
@@ -11639,6 +12207,23 @@ public partial class MainWindow : Window
         var fg = _settings.WarpMode == WarpRoutingMode.Off ? (System.Windows.Media.Brush)FindResource("ThemeTextMuted") : BrushHex("#AE94FF");
         if (SideWarpValueText != null) { SideWarpValueText.Text = label; SideWarpValueText.Foreground = fg; }
         if (CompactWarpValueText != null) { CompactWarpValueText.Text = label; CompactWarpValueText.Foreground = fg; }
+        if (WarpQuickHomePill != null)
+            WarpQuickHomePill.SetResourceReference(Border.BorderBrushProperty, _settings.WarpMode == WarpRoutingMode.Off ? "ThemeBorder" : "ThemeVioletBorder");
+        bool warpActive = _settings.WarpMode != WarpRoutingMode.Off && !_suppressAnimations;
+        if (WarpOrbit1Rotate != null)
+        {
+            if (warpActive)
+                WarpOrbit1Rotate.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(25, 385, TimeSpan.FromSeconds(3.2)) { RepeatBehavior = RepeatBehavior.Forever });
+            else
+                WarpOrbit1Rotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        }
+        if (WarpOrbit2Rotate != null)
+        {
+            if (warpActive)
+                WarpOrbit2Rotate.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(-25, -385, TimeSpan.FromSeconds(2.4)) { RepeatBehavior = RepeatBehavior.Forever });
+            else
+                WarpOrbit2Rotate.BeginAnimation(RotateTransform.AngleProperty, null);
+        }
 
         void StyleCard(Border? b, bool active)
         {
@@ -11692,6 +12277,40 @@ public partial class MainWindow : Window
     {
         if (ProfileModalOverlay != null) ProfileModalOverlay.Visibility = Visibility.Collapsed;
     }
+    private void ProfileOpenShop_Click(object sender, RoutedEventArgs e)
+    {
+        CloseProfileModal_Click(sender, e);
+        OpenWorkspaceShopStudio("renew");
+    }
+
+    private void LoginOpenShop_Click(object sender, RoutedEventArgs e)
+    {
+        OpenInAppShopWindow("new_account");
+    }
+
+    private void OpenInAppShopWindow(string mode)
+    {
+        var win = new ShopWindow(
+            mode: mode,
+            sessionToken: _vault.SessionToken,
+            onRenewSuccess: () =>
+            {
+                ShowToast("🎉 اشتراک شما با موفقیت تمدید و همگام‌سازی شد!");
+                _ = RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
+            },
+            onNewAccountSuccess: (username, password) =>
+            {
+                SetLoginTabUi("signin", 1);
+                LoginUsernameBox.Text = username;
+                LoginPasswordBox.Password = password;
+                LoginSubmit_Click(this, new RoutedEventArgs());
+            })
+        {
+            Owner = this
+        };
+        win.ShowDialog();
+    }
+
     private void ProfileCopySub_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); CopySubUrlFromSettings_Click(sender, e); }
     private void CopyDeviceCode_Click(object sender, MouseButtonEventArgs e)
     {
