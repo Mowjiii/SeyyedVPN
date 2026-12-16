@@ -490,7 +490,7 @@ jobs:
     name: Build macOS (.app & .dmg)
     needs: prepare-version
     if: ${{ needs.prepare-version.outputs.build_macos == 'true' }}
-    runs-on: macos-latest
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
@@ -634,10 +634,20 @@ jobs:
           name: macos-binaries
           path: dist-macos/*.dmg
 
+      - name: Attach macOS DMG to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare-version.outputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
+          name: ${{ needs.prepare-version.outputs.release_title }}
+          prerelease: ${{ needs.prepare-version.outputs.is_prerelease == 'true' }}
+          files: dist-macos/*.dmg
+
   publish-release-and-ota:
     name: Publish GitHub Release & Push Direct OTA Update
-    needs: [prepare-version, build-windows, build-android, build-macos]
-    if: ${{ always() && needs.prepare-version.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    needs: [prepare-version, build-windows, build-android]
+    if: ${{ always() && needs.prepare-version.result == 'success' && (needs.prepare-version.outputs.build_windows == 'true' || needs.prepare-version.outputs.build_android == 'true') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download Built Artifacts
