@@ -402,7 +402,12 @@ object AetherBridgeHelper {
         return args
     }
 
-    fun startAetherSession(context: Context, rawUri: String, dialPort: Int = 10820): Process {
+    fun startAetherSession(
+        context: Context,
+        rawUri: String,
+        dialPort: Int = 10820,
+        shouldAbort: () -> Boolean = { false }
+    ): Process {
         val nativeDir = File(context.applicationInfo.nativeLibraryDir)
         val aetherBin = File(nativeDir, "libaether.so")
         if (!aetherBin.exists()) {
@@ -476,52 +481,89 @@ object AetherBridgeHelper {
 
         val psiphonReadySeen = AtomicBoolean(!cfg.usesPsiphon || cfg.psiphon == "off")
         val lastErr = AtomicReference("")
+        val wakeLock = Object()
 
         Thread({
             try {
                 proc.inputStream.bufferedReader().forEachLine { raw ->
                     val clean = raw.replace(Regex("\\x1b\\[[0-9;]*m"), "").trim()
                     if (clean.isNotEmpty()) {
+                        var shouldNotify = false
                         if (clean.contains("psiphon is ready", ignoreCase = true)) {
                             psiphonReadySeen.set(true)
+                            shouldNotify = true
+                        } else if (psiphonReadySeen.get() && clean.contains("socks5 server listening", ignoreCase = true)) {
+                            shouldNotify = true
                         }
                         if (clean.startsWith("Error:", ignoreCase = true) || clean.contains("ERROR")) {
                             lastErr.set(clean)
+                        }
+                        if (shouldNotify) {
+                            synchronized(wakeLock) { wakeLock.notifyAll() }
                         }
                         VpnStateBus.appendLog("[AETHER] $clean")
                     }
                 }
             } catch (_: Exception) {
+            } finally {
+                synchronized(wakeLock) { wakeLock.notifyAll() }
             }
         }, "aether-log-pump").apply { isDaemon = true; start() }
 
-        val deadline = SystemClock.elapsedRealtime() + if (cfg.usesPsiphon) 36_000L else 22_000L
-        var ready = false
-        while (proc.isAlive && SystemClock.elapsedRealtime() < deadline) {
-            if (psiphonReadySeen.get() && probesSocks5Ready(dialPort)) {
-                ready = true
-                break
+        try {
+            val deadline = SystemClock.elapsedRealtime() + if (cfg.usesPsiphon) 34_000L else 20_000L
+            var ready = false
+            while (proc.isAlive && SystemClock.elapsedRealtime() < deadline) {
+                if (shouldAbort()) {
+                    throw kotlinx.coroutines.CancellationException("Aether connection cancelled")
+                }
+                if (psiphonReadySeen.get() && probesSocks5Ready(dialPort)) {
+                    ready = true
+                    break
+                }
+                synchronized(wakeLock) {
+                    try {
+                        wakeLock.wait(95L)
+                    } catch (_: InterruptedException) {
+                        throw kotlinx.coroutines.CancellationException("Aether connection interrupted")
+                    }
+                }
             }
-            Thread.sleep(220)
-        }
 
-        if (!proc.isAlive) {
-            val detail = lastErr.get().ifBlank { "exit code ${try { proc.exitValue() } catch (_: Exception) { -1 }}" }
-            throw IllegalStateException("Aether core exited ($detail)")
+            if (shouldAbort()) {
+                throw kotlinx.coroutines.CancellationException("Aether connection cancelled")
+            }
+
+            if (!proc.isAlive) {
+                val detail = lastErr.get().ifBlank { "exit code ${try { proc.exitValue() } catch (_: Exception) { -1 }}" }
+                throw IllegalStateException("Aether core exited ($detail)")
+            }
+            if (ready) {
+                VpnStateBus.appendLog("[AETHER] Tunnel ready on 127.0.0.1:$dialPort")
+            } else {
+                VpnStateBus.appendLog("[AETHER] Tunnel warming up on 127.0.0.1:$dialPort...")
+            }
+            return proc
+        } catch (t: Throwable) {
+            stopAetherSession(context, proc)
+            throw t
         }
-        if (ready) {
-            VpnStateBus.appendLog("[AETHER] Tunnel ready on 127.0.0.1:$dialPort")
-        } else {
-            VpnStateBus.appendLog("[AETHER] Tunnel warming up on 127.0.0.1:$dialPort...")
-        }
-        return proc
     }
 
     fun stopAetherSession(context: Context, proc: Process?) {
-        try {
-            proc?.destroy()
-            proc?.destroyForcibly()
-        } catch (_: Exception) {
+        if (proc != null) {
+            try {
+                if (proc.isAlive) {
+                    proc.destroy()
+                    proc.waitFor(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                }
+                if (proc.isAlive) {
+                    proc.destroyForcibly()
+                    proc.waitFor(220, java.util.concurrent.TimeUnit.MILLISECONDS)
+                }
+            } catch (_: Exception) {
+                try { proc.destroyForcibly() } catch (_: Exception) {}
+            }
         }
         reapStaleHelpers(context)
     }
@@ -531,18 +573,39 @@ object AetherBridgeHelper {
             val targets = setOf("libaether.so", "libpsiphon-tunnel-core.so", "liblyrebird.so")
             val procRoot = File("/proc")
             val myPid = android.os.Process.myPid()
-            procRoot.listFiles()?.forEach { dir ->
-                val pid = dir.name.toIntOrNull() ?: return@forEach
-                if (pid == myPid) return@forEach
-                try {
-                    val cmdBytes = File(dir, "cmdline").readBytes()
-                    if (cmdBytes.isEmpty()) return@forEach
-                    val firstArg = String(cmdBytes, Charsets.UTF_8).substringBefore('\u0000')
-                    if (targets.any { firstArg.endsWith(it) } && firstArg.contains(context.packageName)) {
-                        android.os.Process.killProcess(pid)
+
+            fun findHelperPids(): List<Int> {
+                val found = mutableListOf<Int>()
+                procRoot.listFiles()?.forEach { dir ->
+                    val pid = dir.name.toIntOrNull() ?: return@forEach
+                    if (pid == myPid) return@forEach
+                    try {
+                        val cmdBytes = File(dir, "cmdline").readBytes()
+                        if (cmdBytes.isEmpty()) return@forEach
+                        val firstArg = String(cmdBytes, Charsets.UTF_8).substringBefore('\u0000')
+                        if (targets.any { firstArg.endsWith(it) } && firstArg.contains(context.packageName)) {
+                            found.add(pid)
+                        }
+                    } catch (_: Exception) {
                     }
-                } catch (_: Exception) {
                 }
+                return found
+            }
+
+            val initialPids = findHelperPids()
+            if (initialPids.isEmpty()) return
+            for (pid in initialPids) {
+                try { android.os.Process.killProcess(pid) } catch (_: Exception) {}
+            }
+            // Wait briefly for kernel to release psiphon.boltdb flock before next session starts
+            val waitUntil = SystemClock.elapsedRealtime() + 260L
+            while (SystemClock.elapsedRealtime() < waitUntil) {
+                val rem = findHelperPids()
+                if (rem.isEmpty()) break
+                for (pid in rem) {
+                    try { android.os.Process.killProcess(pid) } catch (_: Exception) {}
+                }
+                Thread.sleep(35L)
             }
         } catch (_: Exception) {
         }

@@ -7,12 +7,34 @@ namespace WindRay;
 
 public partial class App : Application
 {
-    private const string MutexName = "Global\\SeyyedVPN_SingleInstance_Mutex_v2";
-    private const string WakeEventName = "Global\\SeyyedVPN_WakeUp_Event_v2";
+    private const string MutexName = "Local\\SeyyedVPN_SingleInstance_Mutex_v3";
+    private const string WakeEventName = "Local\\SeyyedVPN_WakeUp_Event_v3";
 
     private Mutex? _singleInstanceMutex;
+    private bool _ownsSingleInstanceMutex;
     private EventWaitHandle? _wakeEvent;
     public static string[] LaunchArgs { get; private set; } = [];
+
+    public void ReleaseSingleInstanceMutex()
+    {
+        try
+        {
+            _wakeEvent?.Dispose();
+            _wakeEvent = null;
+        }
+        catch { }
+        try
+        {
+            if (_ownsSingleInstanceMutex && _singleInstanceMutex != null)
+            {
+                _singleInstanceMutex.ReleaseMutex();
+                _ownsSingleInstanceMutex = false;
+            }
+            _singleInstanceMutex?.Dispose();
+            _singleInstanceMutex = null;
+        }
+        catch { }
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -68,7 +90,18 @@ public partial class App : Application
             catch { }
         }
 
-        _singleInstanceMutex = new Mutex(true, MutexName, out bool createdNew);
+        bool createdNew = true;
+        try
+        {
+            _singleInstanceMutex = new Mutex(true, MutexName, out createdNew);
+            _ownsSingleInstanceMutex = createdNew;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            createdNew = false;
+            _ownsSingleInstanceMutex = false;
+        }
+
         if (!createdNew && !allowReplace)
         {
             // Signal existing instance to pop up
@@ -85,7 +118,7 @@ public partial class App : Application
 
         AppDomain.CurrentDomain.UnhandledException += (_, _) =>
         {
-            SystemProxyManager.DisableSystemProxy();
+            SystemProxyManager.DisableSystemProxy(synchronous: true);
             KillSwitchManager.DisableFirewallLockSync();
         };
 
@@ -122,13 +155,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        try
-        {
-            _wakeEvent?.Dispose();
-            _singleInstanceMutex?.ReleaseMutex();
-            _singleInstanceMutex?.Dispose();
-        }
-        catch { }
+        ReleaseSingleInstanceMutex();
         base.OnExit(e);
     }
 }

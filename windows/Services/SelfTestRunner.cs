@@ -56,12 +56,13 @@ public static class SelfTestRunner
                 $"ss://{ssUserB64}@45.12.34.56:8388#Turkey%20Istanbul%20SS",
                 "hy2://Hy2AuthToken@us.example.com:443,20000-30000?sni=us.example.com&obfs=salamander&obfs-password=obfs123&insecure=0#%F0%9F%87%BA%F0%9F%87%B8%20USA%20Hysteria2",
                 "tuic://550e8400-e29b-41d4-a716-446655440000:TuicSecret@jp.example.com:443?congestion_control=bbr&alpn=h3&sni=jp.example.com#Tokyo%20TUIC",
-                "vless://550e8400-e29b-41d4-a716-446655440000@de-pq.example.com:8080?encryption=mlkem768x25519plus.native.0rtt.C5-yxedV8CbdOU9WnN9CCwHwqBE_MNpaGx1jbJWuSB8&security=none&type=tcp&headerType=http&host=cloudflare.com&path=%2F#Germany%20PQ%20Bridge"
+                "vless://550e8400-e29b-41d4-a716-446655440000@de-pq.example.com:8080?encryption=mlkem768x25519plus.native.0rtt.C5-yxedV8CbdOU9WnN9CCwHwqBE_MNpaGx1jbJWuSB8&security=none&type=tcp&headerType=http&host=cloudflare.com&path=%2F#Germany%20PQ%20Bridge",
+                "aether://162.159.198.1:8443?protocol=masque&scan=balanced&ip=both&transport=h3&psiphon=chain&psiphon_mode=direct&region=ES#Spain%20Aether"
             ]);
 
             var (profiles, _) = V2RayLinkParser.ParseInput(sampleBatch);
-            sb.AppendLine($"Parsed profiles: {profiles.Count}/7");
-            if (profiles.Count != 7)
+            sb.AppendLine($"Parsed profiles: {profiles.Count}/8");
+            if (profiles.Count != 8)
             {
                 File.WriteAllText(logPath, sb.ToString());
                 return 2;
@@ -86,31 +87,36 @@ public static class SelfTestRunner
 
                 if (XrayWinConfigBuilder.IsXrayProtocol(p) && File.Exists(xrayExe))
                 {
-                    string xCfg = XrayWinConfigBuilder.BuildSingleBridgeConfig(
-                        p,
-                        19080,
-                        socksWithUdp: true,
-                        outboundInterfaceName: physNic,
-                        preResolvedServerIp: "1.2.3.4");
-                    string tmpX = Path.Combine(Path.GetTempPath(), $"windray_xtest_{Guid.NewGuid():N}.json");
-                    File.WriteAllText(tmpX, xCfg, utf8NoBom);
-                    using var xProc = Process.Start(new ProcessStartInfo
+                    foreach (var antiDpi in new[] { "none", "oob", "fragA" })
                     {
-                        FileName = xrayExe,
-                        Arguments = $"run -test -c \"{tmpX}\"",
-                        CreateNoWindow = true,
-                        UseShellExecute = false,
-                        RedirectStandardError = true,
-                        RedirectStandardOutput = true
-                    })!;
-                    string xErr = xProc.StandardError.ReadToEnd() + xProc.StandardOutput.ReadToEnd();
-                    xProc.WaitForExit();
-                    File.Delete(tmpX);
-                    if (xProc.ExitCode != 0)
-                    {
-                        sb.AppendLine($"FAILED xray test for {p.Name}: {xErr}");
-                        File.WriteAllText(logPath, sb.ToString());
-                        return 4;
+                        string xCfg = XrayWinConfigBuilder.BuildSingleBridgeConfig(
+                            p,
+                            19080,
+                            socksWithUdp: true,
+                            outboundInterfaceName: physNic,
+                            preResolvedServerIp: "1.2.3.4",
+                            enableTcpOob: antiDpi != "none",
+                            antiDpiProfile: antiDpi);
+                        string tmpX = Path.Combine(Path.GetTempPath(), $"windray_xtest_{Guid.NewGuid():N}.json");
+                        File.WriteAllText(tmpX, xCfg, utf8NoBom);
+                        using var xProc = Process.Start(new ProcessStartInfo
+                        {
+                            FileName = xrayExe,
+                            Arguments = $"run -test -c \"{tmpX}\"",
+                            CreateNoWindow = true,
+                            UseShellExecute = false,
+                            RedirectStandardError = true,
+                            RedirectStandardOutput = true
+                        })!;
+                        string xErr = xProc.StandardError.ReadToEnd() + xProc.StandardOutput.ReadToEnd();
+                        xProc.WaitForExit();
+                        File.Delete(tmpX);
+                        if (xProc.ExitCode != 0)
+                        {
+                            sb.AppendLine($"FAILED xray test for {p.Name} (antiDpi={antiDpi}): {xErr}");
+                            File.WriteAllText(logPath, sb.ToString());
+                            return 4;
+                        }
                     }
 
                     string xDualWarpCfg = XrayWinConfigBuilder.BuildDualBridgeWithWarpConfig(
@@ -119,7 +125,9 @@ public static class SelfTestRunner
                         warpSocksPort: 19081,
                         sampleWarpAcc,
                         outboundInterfaceName: physNic,
-                        preResolvedServerIp: "1.2.3.4");
+                        preResolvedServerIp: "1.2.3.4",
+                        enableTcpOob: true,
+                        antiDpiProfile: "oob");
                     string tmpXDual = Path.Combine(Path.GetTempPath(), $"windray_xwtest_{Guid.NewGuid():N}.json");
                     File.WriteAllText(tmpXDual, xDualWarpCfg, utf8NoBom);
                     using var xDualProc = Process.Start(new ProcessStartInfo
@@ -153,18 +161,20 @@ public static class SelfTestRunner
                             CustomWarpDomains = "custom.example.org",
                             TunBypassProcesses = mode == ConnectionMode.Tun ? "Spotify.exe,AnyDesk.exe" : ""
                         };
-                        bool useXrayDual = warpMode != WarpRoutingMode.Off && XrayWinConfigBuilder.IsXrayProtocol(p);
-                        int bridgePort = (needsBridge || useXrayDual) ? 19080 : 0;
+                        bool isAether = p.Protocol.Equals("aether", StringComparison.OrdinalIgnoreCase);
+                        bool useXrayDual = !isAether && warpMode != WarpRoutingMode.Off && XrayWinConfigBuilder.IsXrayProtocol(p);
+                        int bridgePort = (isAether || needsBridge || useXrayDual) ? 19080 : 0;
                         int warpSocksPort = useXrayDual ? 19081 : 0;
                         string cfg = SingBoxConfigBuilder.BuildConfigJson(
                             p,
                             settings,
                             bridgePort,
                             mode == ConnectionMode.Tun ? ["1.2.3.4/32", "185.143.234.10/32"] : null,
-                            mode == ConnectionMode.Tun ? "1.2.3.4" : null,
+                            (mode == ConnectionMode.Tun && !isAether) ? "1.2.3.4" : null,
                             mode == ConnectionMode.Tun ? physDns : null,
-                            warpMode == WarpRoutingMode.Off ? null : sampleWarpAcc,
-                            xrayWarpSocksPort: warpSocksPort);
+                            (isAether || warpMode == WarpRoutingMode.Off) ? null : sampleWarpAcc,
+                            xrayWarpSocksPort: warpSocksPort,
+                            physicalInterfaceName: mode == ConnectionMode.Tun ? physNic : null);
                         string tmpCfg = Path.Combine(Path.GetTempPath(), $"windray_test_{Guid.NewGuid():N}.json");
                         File.WriteAllText(tmpCfg, cfg, utf8NoBom);
 
@@ -192,7 +202,7 @@ public static class SelfTestRunner
                 }
             }
 
-            sb.AppendLine("ALL 42 CONFIG CHECKS (7 PROTOCOLS x 2 MODES x 3 WARP MODES) PASSED WITH EXIT CODE 0!");
+            sb.AppendLine("ALL 48 CONFIG CHECKS (8 PROTOCOLS x 2 MODES x 3 WARP MODES) PASSED WITH EXIT CODE 0!");
 
             // Verify v3.5.8 LAN Share (0.0.0.0) + Family Safe & AdBlock Shield sing-box config + ISO/IEC 18004 QR encoder
             {

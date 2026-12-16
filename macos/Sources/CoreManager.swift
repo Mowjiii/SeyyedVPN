@@ -397,11 +397,25 @@ final class CoreManager: @unchecked Sendable {
             if !profile.flow.isEmpty && profile.network == "tcp" { s["flow"] = profile.flow }
             proxyOb["settings"] = s
         case "trojan":
-            proxyOb["settings"] = ["servers": [["address": profile.address, "port": profile.port, "password": profile.uuidOrPassword]]]
+            proxyOb["settings"] = [
+                "address": profile.address,
+                "port": profile.port,
+                "password": profile.uuidOrPassword
+            ]
         case "vmess":
-            proxyOb["settings"] = ["vnext": [["address": profile.address, "port": profile.port, "users": [["id": profile.uuidOrPassword, "security": profile.method.isEmpty ? "auto" : profile.method]]]]]
+            proxyOb["settings"] = [
+                "address": profile.address,
+                "port": profile.port,
+                "id": profile.uuidOrPassword,
+                "security": (profile.method.isEmpty || profile.method == "none") ? "auto" : profile.method
+            ]
         default:
-            proxyOb["settings"] = ["servers": [["address": profile.address, "port": profile.port, "method": profile.method.isEmpty ? "aes-256-gcm" : profile.method, "password": profile.uuidOrPassword]]]
+            proxyOb["settings"] = [
+                "address": profile.address,
+                "port": profile.port,
+                "method": (profile.method.isEmpty || profile.method == "auto") ? "aes-256-gcm" : profile.method,
+                "password": profile.uuidOrPassword
+            ]
         }
 
         var ss: [String: Any] = ["network": profile.network.isEmpty ? "tcp" : profile.network]
@@ -428,7 +442,8 @@ final class CoreManager: @unchecked Sendable {
             ]
         } else if profile.network == "ws" {
             var ws: [String: Any] = ["path": profile.path.isEmpty ? "/" : profile.path]
-            if !profile.hostHeader.isEmpty { ws["headers"] = ["Host": profile.hostHeader] }
+            let host = profile.hostHeader.isEmpty ? profile.sni : profile.hostHeader
+            if !host.isEmpty { ws["host"] = host }
             ss["wsSettings"] = ws
         } else if profile.network == "grpc" {
             ss["grpcSettings"] = ["serviceName": profile.path]

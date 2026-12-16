@@ -163,6 +163,7 @@ class SeyyedVpnService : VpnService() {
     private var statsJob: Job? = null
     private val heartbeatBusy = AtomicBoolean(false)
     private val smartBusy = AtomicBoolean(false)
+    private val connectIntentSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
     @Volatile
     private var userDisconnectedExplicitly = false
@@ -219,14 +220,30 @@ class SeyyedVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_CONNECT
         if (action == ACTION_DISCONNECT) {
+            val mySeq = connectIntentSeq.incrementAndGet()
             userDisconnectedExplicitly = true
             smartWatchdogJob?.cancel()
             smartWatchdogJob = null
             tunnelLaunchJob?.cancel()
             tunnelLaunchJob = null
+
+            // 0ms instant UI response + unblock any in-flight bridge wait immediately
+            VpnStateBus.update {
+                it.copy(
+                    state = TunnelState.DISCONNECTED,
+                    connectingHint = "",
+                    lastError = "",
+                    downBps = 0L,
+                    upBps = 0L
+                )
+            }
+            try { sudokuProcess?.destroyForcibly() } catch (_: Exception) {}
+
             serviceScope.launch {
                 tunnelMutex.withLock {
-                    disconnectTunnel()
+                    if (connectIntentSeq.get() == mySeq || userDisconnectedExplicitly) {
+                        disconnectTunnel()
+                    }
                 }
             }
             return START_NOT_STICKY
@@ -249,6 +266,7 @@ class SeyyedVpnService : VpnService() {
             return START_STICKY
         }
 
+        val mySeq = connectIntentSeq.incrementAndGet()
         smartWatchdogJob?.cancel()
         smartWatchdogJob = null
         userDisconnectedExplicitly = false
@@ -256,14 +274,19 @@ class SeyyedVpnService : VpnService() {
         startForegroundCompat(buildNotification("Seyyed • Connecting...", "Establishing encrypted tunnel"))
 
         tunnelLaunchJob?.cancel()
+        // Immediately unblock any previous in-flight Aether/SSH/Sudoku bridge startup holding tunnelMutex
+        try { sudokuProcess?.destroyForcibly() } catch (_: Exception) {}
+
         tunnelLaunchJob = serviceScope.launch {
             when (requestedId) {
-                SERVER_ID_SMART_AUTO -> startSmartBestScanAndConnect()
-                SERVER_ID_BEST_PING -> startBestPingScanAndConnect()
-                SERVER_ID_BEST_SPEED -> startBestSpeedScanAndConnect()
+                SERVER_ID_SMART_AUTO -> startSmartBestScanAndConnect(mySeq)
+                SERVER_ID_BEST_PING -> startBestPingScanAndConnect(mySeq)
+                SERVER_ID_BEST_SPEED -> startBestSpeedScanAndConnect(mySeq)
                 else -> {
                     tunnelMutex.withLock {
-                        startTunnelInternal(requestedId)
+                        if (!userDisconnectedExplicitly && connectIntentSeq.get() == mySeq) {
+                            startTunnelInternal(requestedId, expectedSeq = mySeq)
+                        }
                     }
                 }
             }
@@ -271,7 +294,7 @@ class SeyyedVpnService : VpnService() {
         return START_STICKY
     }
 
-    private suspend fun startBestPingScanAndConnect() {
+    private suspend fun startBestPingScanAndConnect(expectedSeq: Long) {
         val storage = StorageManager(this)
         val settings = storage.loadSettings()
         val vault = storage.loadVault()
@@ -301,7 +324,7 @@ class SeyyedVpnService : VpnService() {
         } catch (_: Exception) {
             emptyMap()
         }
-        if (userDisconnectedExplicitly) return
+        if (userDisconnectedExplicitly || connectIntentSeq.get() != expectedSeq) return
 
         for (p in profiles) {
             pingMap[p.id]?.let { p.latencyMs = it }
@@ -330,11 +353,13 @@ class SeyyedVpnService : VpnService() {
         storage.saveSettings(settings)
         VpnStateBus.appendLog("[WIDGET] Best Ping -> '${best.name}' (${best.latencyMs}ms)")
         tunnelMutex.withLock {
-            startTunnelInternal(best.id)
+            if (!userDisconnectedExplicitly && connectIntentSeq.get() == expectedSeq) {
+                startTunnelInternal(best.id, expectedSeq = expectedSeq)
+            }
         }
     }
 
-    private suspend fun startBestSpeedScanAndConnect() {
+    private suspend fun startBestSpeedScanAndConnect(expectedSeq: Long) {
         val storage = StorageManager(this)
         val settings = storage.loadSettings()
         val vault = storage.loadVault()
@@ -375,7 +400,7 @@ class SeyyedVpnService : VpnService() {
         } catch (_: Exception) {
             null
         }
-        if (userDisconnectedExplicitly) return
+        if (userDisconnectedExplicitly || connectIntentSeq.get() != expectedSeq) return
 
         try { storage.saveVault(vault) } catch (_: Exception) {}
 
@@ -399,11 +424,13 @@ class SeyyedVpnService : VpnService() {
         storage.saveSettings(settings)
         VpnStateBus.appendLog("[WIDGET] Best Speed -> '${chosen.name}' (${chosen.latencyMs}ms)")
         tunnelMutex.withLock {
-            startTunnelInternal(chosen.id)
+            if (!userDisconnectedExplicitly && connectIntentSeq.get() == expectedSeq) {
+                startTunnelInternal(chosen.id, expectedSeq = expectedSeq)
+            }
         }
     }
 
-    private suspend fun startSmartBestScanAndConnect() {
+    private suspend fun startSmartBestScanAndConnect(expectedSeq: Long) {
         val storage = StorageManager(this)
         val settings = storage.loadSettings()
         val vault = storage.loadVault()
@@ -446,7 +473,7 @@ class SeyyedVpnService : VpnService() {
             null
         }
 
-        if (userDisconnectedExplicitly) return
+        if (userDisconnectedExplicitly || connectIntentSeq.get() != expectedSeq) return
 
         if (best == null) {
             VpnStateBus.appendLog("[AUTO-BEST] No reachable link right now; watchdog will retry automatically...")
@@ -476,13 +503,19 @@ class SeyyedVpnService : VpnService() {
         storage.saveSettings(settings)
         VpnStateBus.appendLog("[AUTO-BEST] Selected optimal link '${best.name}' (${best.latencyMs}ms • ↓${String.format(java.util.Locale.US, "%.1f", best.downMBps)} MB/s)")
         tunnelMutex.withLock {
-            startTunnelInternal(best.id)
+            if (!userDisconnectedExplicitly && connectIntentSeq.get() == expectedSeq) {
+                startTunnelInternal(best.id, expectedSeq = expectedSeq)
+            }
         }
     }
 
-    private suspend fun startTunnelInternal(requestedId: String, recovering: Boolean = false) {
-        currentCoroutineContext().ensureActive()
-        if (userDisconnectedExplicitly) return
+    private suspend fun startTunnelInternal(requestedId: String, recovering: Boolean = false, expectedSeq: Long = -1L) {
+        val jobCtx = currentCoroutineContext()
+        jobCtx.ensureActive()
+        fun isStaleOrCancelled(): Boolean =
+            userDisconnectedExplicitly || !jobCtx.isActive || (expectedSeq >= 0L && connectIntentSeq.get() != expectedSeq)
+
+        if (isStaleOrCancelled()) return
         try {
             if (!recovering) {
                 XrayConfigBuilder.overrideAntiDpiProfile = null
@@ -529,7 +562,10 @@ class SeyyedVpnService : VpnService() {
 
             // Pre-resolve server hostname BEFORE establishing VpnService TUN so carrier DNS / Circular Xray DNS
             // NEVER deadlocks or returns a poisoned ISP/Shecan/Electro IP!
-            val preResolvedIp = ResilientDnsHttps.resolveServerBootstrapIp(profile.address)
+            val isNativeBridge = profile.protocol.equals("aether", ignoreCase = true) ||
+                profile.protocol.equals("sudoku", ignoreCase = true)
+            val preResolvedIp = if (isNativeBridge) null else ResilientDnsHttps.resolveServerBootstrapIp(profile.address)
+            if (isStaleOrCancelled()) throw CancellationException("Connect superseded")
 
             fun establishTunFd(): ParcelFileDescriptor {
                 val b = Builder()
@@ -612,8 +648,13 @@ class SeyyedVpnService : VpnService() {
                     sudokuProcess = com.seyyedvpn.client.core.AetherBridgeHelper.startAetherSession(
                         context = this@SeyyedVpnService,
                         rawUri = effectiveAetherUri,
-                        dialPort = 10820
+                        dialPort = 10820,
+                        shouldAbort = ::isStaleOrCancelled
                     )
+                }
+                if (isStaleOrCancelled()) {
+                    stopCoreAndInterfaceOnly()
+                    throw CancellationException("Connect superseded")
                 }
                 val fd = establishTunFd()
                 vpnInterface = fd
@@ -667,15 +708,19 @@ class SeyyedVpnService : VpnService() {
                 pfd = pair.first
                 controller = pair.second
 
-                val verifyHint = if (settings.language == "fa") "بررسی ارتباط تونل..." else "Verifying tunnel..."
-                VpnStateBus.update { it.copy(connectingHint = verifyHint) }
-                val probeTimeout = if (isAetherProfile) 9500 else 3800
-                val alive = WarpManager.probeWarpTunnel(10809, probeTimeout) || measureActiveDelayMs() > 0L
-                if (!alive) {
-                    throw IllegalStateException(
-                        if (settings.language == "fa") "✕ خطا در اتصال به «${profile.name}»"
-                        else "✕ Failed to connect to '${profile.name}'"
-                    )
+                // Only block on synchronous HTTP 204 verification during Smart Auto-Best or Watchdog recovery;
+                // manual connects enter CONNECTED immediately (matching v2rayNG & Windows) while UI verifies ping/IP asynchronously!
+                if (recovering || settings.smartAutoBest) {
+                    val verifyHint = if (settings.language == "fa") "بررسی ارتباط تونل..." else "Verifying tunnel..."
+                    VpnStateBus.update { it.copy(connectingHint = verifyHint) }
+                    val probeTimeout = if (isAetherProfile) 7500 else 3800
+                    val alive = WarpManager.probeWarpTunnel(10809, probeTimeout) || measureActiveDelayMs() > 0L
+                    if (!alive) {
+                        throw IllegalStateException(
+                            if (settings.language == "fa") "✕ خطا در اتصال به «${profile.name}»"
+                            else "✕ Failed to connect to '${profile.name}'"
+                        )
+                    }
                 }
             } else {
                 val hadCachedKey = (vault.warpAccount?.isValid == true)
@@ -850,7 +895,10 @@ class SeyyedVpnService : VpnService() {
                 }
             }
 
-            currentCoroutineContext().ensureActive()
+            if (isStaleOrCancelled()) {
+                stopCoreAndInterfaceOnly()
+                return
+            }
             val now = System.currentTimeMillis()
             lastSmartSwitchAtMs = now
             lastTrafficActiveAtMs = now
@@ -931,8 +979,13 @@ class SeyyedVpnService : VpnService() {
                 ensureSmartWatchdogRunning()
             }
         } catch (ce: CancellationException) {
+            stopCoreAndInterfaceOnly()
             throw ce
         } catch (e: Exception) {
+            if (isStaleOrCancelled()) {
+                stopCoreAndInterfaceOnly()
+                return
+            }
             val s = StorageManager(this).loadSettings()
             val rawMsg = e.message ?: e.javaClass.simpleName
             val uiErr = if (rawMsg.startsWith("✕")) rawMsg else {
@@ -1078,16 +1131,18 @@ class SeyyedVpnService : VpnService() {
         smartWatchdogJob = serviceScope.launch {
             var healthTicks = 0
             var failures = 0
+            var consecutiveProbeFails = 0
             while (isActive && !userDisconnectedExplicitly) {
-                val waitMs = if (failures == 0) 8000L else minOf(30000L, 1000L shl minOf(failures, 5))
+                val waitMs = if (failures == 0) 10000L else minOf(30000L, 1000L shl minOf(failures, 5))
                 val changed = withTimeoutOrNull(waitMs) { networkEvents.receive() } != null
                 if (changed) {
-                    delay(300)
+                    delay(450)
                     networkEvents.tryReceive()
                 }
                 if (!isActive || userDisconnectedExplicitly) break
                 if (smartBusy.get() || tunnelLaunchJob?.isActive == true) continue
-                val s = StorageManager(this@SeyyedVpnService).loadSettings()
+                val st = StorageManager(this@SeyyedVpnService)
+                val s = st.loadSettings()
                 val snap = VpnStateBus.snapshot.value
                 if (snap.state == TunnelState.CONNECTING && failures == 0) continue
                 if (snap.state == TunnelState.DISCONNECTED && !s.smartAutoBest) break
@@ -1100,19 +1155,47 @@ class SeyyedVpnService : VpnService() {
                     if (s.smartAutoBest) performSmartFailoverInService(snap.activeServerId)
                     continue
                 }
-                val running = runCatching { ctrl?.isRunning == true }.getOrDefault(false)
-                val recent = System.currentTimeMillis() - lastTrafficActiveAtMs <= 4000L
-                if (!running || ((!recent || changed) && measureActiveDelayMs() <= 0L)) {
+                val id = snap.activeServerId
+                val v = st.loadVault()
+                val activeProf = (v.accountProfiles + v.externalProfiles).firstOrNull { it.id == id }
+                val activeProto = activeProf?.protocol?.lowercase().orEmpty()
+                val isNativeSelfHealingBridge = activeProto in setOf("aether", "ssh", "sudoku")
+                val bridgeAlive = !isNativeSelfHealingBridge || (sudokuProcess?.isAlive == true)
+
+                val running = runCatching { ctrl?.isRunning == true }.getOrDefault(false) && bridgeAlive
+
+                // In Manual Mode, never tear down a running self-healing bridge (Aether/SSH/Sudoku) on idle 204 timeouts!
+                if (running && !s.smartAutoBest && isNativeSelfHealingBridge) {
+                    consecutiveProbeFails = 0
+                    continue
+                }
+
+                val recent = System.currentTimeMillis() - lastTrafficActiveAtMs <= 8000L
+                val probeDead = running && (!recent || changed) && measureActiveDelayMs() <= 0L
+                if (probeDead) {
+                    consecutiveProbeFails++
+                } else if (running) {
+                    consecutiveProbeFails = 0
+                }
+
+                val requiredFails = if (changed) 2 else 3
+                if (!running || consecutiveProbeFails >= requiredFails) {
                     if (running) {
                         delay(1200)
-                        if (!hasUplink() || System.currentTimeMillis() - lastTrafficActiveAtMs < 1200L ||
-                            measureActiveDelayMs() > 0L) continue
+                        if (!hasUplink() || System.currentTimeMillis() - lastTrafficActiveAtMs < 1500L ||
+                            measureActiveDelayMs() > 0L) {
+                            consecutiveProbeFails = 0
+                            continue
+                        }
                     }
                     if (!isActive || userDisconnectedExplicitly || ctrl !== coreController) continue
-                    val id = snap.activeServerId
                     if (id.isBlank()) continue
+                    consecutiveProbeFails = 0
+                    val isVless = activeProto == "vless"
                     val primary = XrayConfigBuilder.resolveAntiDpiProfile(s)
-                    val modes = when (primary) {
+                    val modes = if (!isVless) {
+                        listOf("none")
+                    } else when (primary) {
                         "oob" -> listOf("oob", "fragA", "none")
                         "fragA" -> listOf("fragA", "oob", "none")
                         else -> listOf("none", "oob", "fragA")

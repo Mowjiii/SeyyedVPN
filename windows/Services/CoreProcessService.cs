@@ -193,12 +193,7 @@ public partial class CoreProcessService : IDisposable
         LastStartFellBackFromWarp = false;
         ActiveWarpEndpoint = "";
 
-        await StopAsync();
-
-        if (settings.Mode == ConnectionMode.Tun || IsTunAdapterActive())
-        {
-            CleanupOrphanedCoreProcesses();
-        }
+        await StopAsync(sweepOrphans: settings.Mode == ConnectionMode.Tun || IsTunAdapterActive() || profile.Protocol.Equals("aether", StringComparison.OrdinalIgnoreCase));
 
         if (!CoreExists())
         {
@@ -391,7 +386,8 @@ public partial class CoreProcessService : IDisposable
         int overrideWarpPort,
         CancellationToken ct)
     {
-        await StopAsync();
+        if (_process != null || _xrayProcess != null || _sshWsBridge != null)
+            await StopAsync();
 
         int xrayBridgePort = 0;
         int xrayWarpPort = 0;
@@ -436,7 +432,7 @@ public partial class CoreProcessService : IDisposable
             if (aetherParsed.UsesPsiphon && !File.Exists(PsiphonExePath))
                 return (false, "هسته سایفون (psiphon-tunnel-core.exe) برای اتصال Aether یافت نشد.");
 
-            CleanupOrphanedCoreProcesses();
+            await Task.Run(CleanupOrphanedAetherHelpers, ct);
 
             xrayBridgePort = FindFreeLocalPort(16220, exclude: settings.MixedPort);
             if (xrayBridgePort == settings.ClashApiPort)
@@ -446,6 +442,39 @@ public partial class CoreProcessService : IDisposable
 
             string? psiphonEntries = aetherParsed.UsesPsiphon ? StorageService.ResolveAndEnsurePsiphonEntries() : null;
             aetherCliArgs = AetherBridgeHelper.BuildCliArguments(aetherParsed, xrayBridgePort, auxPort1, auxPort2, psiphonEntries);
+
+            if (settings.Mode == ConnectionMode.Tun)
+            {
+                tunExcludeCidrs = tunExcludeCidrs != null ? new List<string>(tunExcludeCidrs) : [];
+                static void AddExcludeCidr(List<string> list, string? rawHostOrEndpoint)
+                {
+                    if (string.IsNullOrWhiteSpace(rawHostOrEndpoint)) return;
+                    string h = rawHostOrEndpoint.Trim();
+                    if (h.StartsWith('['))
+                    {
+                        int close = h.IndexOf(']');
+                        if (close > 1) h = h[1..close];
+                    }
+                    else if (h.Count(c => c == ':') == 1)
+                    {
+                        h = h[..h.LastIndexOf(':')];
+                    }
+                    if (IPAddress.TryParse(h, out var ip) && !IPAddress.IsLoopback(ip))
+                    {
+                        string cidr = ip.AddressFamily == AddressFamily.InterNetwork ? $"{ip}/32" : $"{ip}/128";
+                        if (!list.Contains(cidr, StringComparer.OrdinalIgnoreCase))
+                            list.Add(cidr);
+                    }
+                }
+
+                // Exclude dedicated Cloudflare consumer MASQUE edge ranges so Aether's live QUIC socket never bounces into WindRayTUN
+                if (!tunExcludeCidrs.Contains("162.159.198.0/24", StringComparer.OrdinalIgnoreCase))
+                    tunExcludeCidrs.Add("162.159.198.0/24");
+                if (!tunExcludeCidrs.Contains("162.159.199.0/24", StringComparer.OrdinalIgnoreCase))
+                    tunExcludeCidrs.Add("162.159.199.0/24");
+                AddExcludeCidr(tunExcludeCidrs, aetherParsed.EndpointHost);
+                AddExcludeCidr(tunExcludeCidrs, aetherParsed.OuterHop);
+            }
         }
         else if (useSudokuBridge)
         {
@@ -466,6 +495,11 @@ public partial class CoreProcessService : IDisposable
             if (xrayWarpPort == settings.ClashApiPort || xrayWarpPort == xrayBridgePort)
                 xrayWarpPort = FindFreeLocalPort(16350, exclude: xrayBridgePort);
 
+            string antiDpi = ResolveEffectiveAntiDpi(settings, profile);
+            ActiveAntiDpiProfile = antiDpi;
+            if (antiDpi != "none")
+                EmitLog($"[ANTI-DPI] Smart Shield '{antiDpi}' enabled.");
+
             string xrayJson = XrayWinConfigBuilder.BuildDualBridgeWithWarpConfig(
                 profile,
                 xrayBridgePort,
@@ -474,7 +508,9 @@ public partial class CoreProcessService : IDisposable
                 outboundInterfaceName: settings.Mode == ConnectionMode.Tun ? physNic : null,
                 preResolvedServerIp: preResolvedIp,
                 overrideWarpHost: overrideWarpHost,
-                overrideWarpPort: overrideWarpPort);
+                overrideWarpPort: overrideWarpPort,
+                enableTcpOob: antiDpi != "none",
+                antiDpiProfile: antiDpi);
             ephemeralXrayCfg = Path.Combine(Path.GetTempPath(), $"~svpn_xr_{Guid.NewGuid():N}.json");
             await File.WriteAllTextAsync(ephemeralXrayCfg, xrayJson, Utf8NoBom, ct);
         }
@@ -511,12 +547,13 @@ public partial class CoreProcessService : IDisposable
             useAetherBridge ? null : warpAccount,
             overrideWarpHost,
             overrideWarpPort,
-            xrayWarpSocksPort: xrayWarpPort);
+            xrayWarpSocksPort: xrayWarpPort,
+            physicalInterfaceName: settings.Mode == ConnectionMode.Tun ? physNic : null);
         string ephemeralCfg = Path.Combine(Path.GetTempPath(), $"~svpn_{Guid.NewGuid():N}.tmp");
         await File.WriteAllTextAsync(ephemeralCfg, configJson, Utf8NoBom, ct);
 
         // Validate config before running
-        var (checkOk, checkOutput) = await ValidateConfigAsync(ephemeralCfg);
+        var (checkOk, checkOutput) = await ValidateConfigAsync(ephemeralCfg, ct);
         if (!checkOk)
         {
             SecureWipeFile(ephemeralCfg);
@@ -528,180 +565,242 @@ public partial class CoreProcessService : IDisposable
         var stopBox = new System.Runtime.CompilerServices.StrongBox<bool>(false);
         _activeStopBox = stopBox;
 
-        if (xrayBridgePort > 0 && useAetherBridge && aetherParsed != null && aetherCliArgs != null)
-        {
-            string baseDataDir = StorageService.ResolveWritableDataDirectory();
-            var aPsi = AetherBridgeHelper.CreateStartInfo(
-                AetherExePath,
-                PsiphonExePath,
-                LyrebirdExePath,
-                baseDataDir,
-                aetherCliArgs);
-
-            bool psiphonReadyWordSeen = !aetherParsed.UsesPsiphon || aetherParsed.Psiphon == "off";
-            string lastAetherErr = "";
-            var aProc = new Process { StartInfo = aPsi };
-            void HandleAetherLine(string? raw)
-            {
-                if (string.IsNullOrWhiteSpace(raw)) return;
-                string clean = System.Text.RegularExpressions.Regex.Replace(raw, @"\x1b\[[0-9;]*m", "").Trim();
-                if (clean.Length == 0) return;
-                if (clean.Contains("psiphon is ready", StringComparison.OrdinalIgnoreCase))
-                    psiphonReadyWordSeen = true;
-                if (clean.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) || clean.Contains("ERROR", StringComparison.Ordinal))
-                    lastAetherErr = clean;
-                EmitLog("[AETHER] " + clean);
-            }
-            aProc.OutputDataReceived += (_, e) => HandleAetherLine(e.Data);
-            aProc.ErrorDataReceived += (_, e) => HandleAetherLine(e.Data);
-
-            if (!aProc.Start())
-            {
-                SecureWipeFile(ephemeralCfg);
-                return (false, "اجرای هسته Aether ناموفق بود.");
-            }
-            try { aProc.StandardInput.Close(); } catch { }
-            AssignToJob(aProc.Handle);
-            aProc.BeginOutputReadLine();
-            aProc.BeginErrorReadLine();
-            _xrayProcess = aProc;
-
-            EmitLog($"[AETHER] Connecting {aetherParsed.Protocol.ToUpperInvariant()} ({aetherParsed.Transport.ToUpperInvariant()})" +
-                    (aetherParsed.Psiphon != "off" ? $" + Psiphon ({(aetherParsed.Region.Length == 2 ? aetherParsed.Region : "AUTO")})" : "") +
-                    $" on 127.0.0.1:{xrayBridgePort}...");
-
-            long deadlineMs = aetherParsed.UsesPsiphon ? 38000 : 24000;
-            var waitStart = Environment.TickCount64;
-            bool bridgeReady = false;
-            while (!aProc.HasExited && Environment.TickCount64 - waitStart < deadlineMs)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (psiphonReadyWordSeen && await AetherBridgeHelper.ProbesSocks5ReadyAsync(xrayBridgePort, ct))
-                {
-                    bridgeReady = true;
-                    break;
-                }
-                await Task.Delay(220, ct);
-            }
-            if (aProc.HasExited)
-            {
-                SecureWipeFile(ephemeralCfg);
-                string detail = string.IsNullOrWhiteSpace(lastAetherErr) ? $"code {aProc.ExitCode}" : lastAetherErr;
-                return (false, $"هسته Aether متوقف شد ({detail}).");
-            }
-            if (!bridgeReady)
-            {
-                EmitLog($"[AETHER] Warning: tunnel still warming up after {deadlineMs / 1000}s; continuing...");
-            }
-            else
-            {
-                EmitLog($"[AETHER] Tunnel ready on 127.0.0.1:{xrayBridgePort}");
-            }
-        }
-        else if (xrayBridgePort > 0 && !string.IsNullOrEmpty(sudokuBridgeLink))
-        {
-            var sPsi = new ProcessStartInfo
-            {
-                FileName = SudokuExePath,
-                Arguments = $"-link \"{sudokuBridgeLink}\"",
-                WorkingDirectory = Path.GetDirectoryName(SudokuExePath) ?? CoreDir,
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            var sProc = new Process { StartInfo = sPsi };
-            sProc.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[SUDOKU] " + e.Data); };
-            sProc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[SUDOKU] " + e.Data); };
-            if (!sProc.Start())
-            {
-                SecureWipeFile(ephemeralCfg);
-                return (false, "Failed to start Sudoku core.");
-            }
-            AssignToJob(sProc.Handle);
-            sProc.BeginOutputReadLine();
-            sProc.BeginErrorReadLine();
-            _xrayProcess = sProc;
-            var waitStart = Environment.TickCount64;
-            bool bridgeReady = false;
-            while (!sProc.HasExited && Environment.TickCount64 - waitStart < 3500)
-            {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    using var tcp = new TcpClient();
-                    await tcp.ConnectAsync(IPAddress.Loopback, xrayBridgePort, ct).AsTask().WaitAsync(TimeSpan.FromMilliseconds(220), ct);
-                    bridgeReady = true;
-                    break;
-                }
-                catch
-                {
-                    await Task.Delay(90, ct);
-                }
-            }
-            if (sProc.HasExited)
-            {
-                SecureWipeFile(ephemeralCfg);
-                return (false, $"Sudoku core exited early (code {sProc.ExitCode}).");
-            }
-            if (!bridgeReady)
-            {
-                EmitLog($"[SUDOKU] Warning: local bridge port {xrayBridgePort} not ready after 3.5s");
-            }
-        }
-        else if (xrayBridgePort > 0 && !string.IsNullOrEmpty(ephemeralXrayCfg))
-        {
-            var xPsi = new ProcessStartInfo
-            {
-                FileName = XrayExePath,
-                Arguments = $"run -c \"{ephemeralXrayCfg}\"",
-                WorkingDirectory = Path.GetDirectoryName(XrayExePath) ?? CoreDir,
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            var xProc = new Process { StartInfo = xPsi };
-            xProc.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[XRAY] " + e.Data); };
-            xProc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[XRAY] " + e.Data); };
-            if (!xProc.Start())
-            {
-                SecureWipeFile(ephemeralXrayCfg);
-                SecureWipeFile(ephemeralCfg);
-                return (false, "Failed to start Xray core.");
-            }
-            AssignToJob(xProc.Handle);
-            xProc.BeginOutputReadLine();
-            xProc.BeginErrorReadLine();
-            _xrayProcess = xProc;
-            await Task.Delay(260, ct);
-            SecureWipeFile(ephemeralXrayCfg);
-            if (xProc.HasExited)
-            {
-                SecureWipeFile(ephemeralCfg);
-                return (false, $"Xray core exited early (code {xProc.ExitCode}).");
-            }
-        }
-
-        var psi = new ProcessStartInfo
-        {
-            FileName = SingBoxExePath,
-            Arguments = $"run -c \"{ephemeralCfg}\"",
-            WorkingDirectory = CoreDir,
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
-        };
-
         try
         {
+            ct.ThrowIfCancellationRequested();
+
+            if (xrayBridgePort > 0 && useAetherBridge && aetherParsed != null && aetherCliArgs != null)
+            {
+                string baseDataDir = StorageService.ResolveWritableDataDirectory();
+                var aPsi = AetherBridgeHelper.CreateStartInfo(
+                    AetherExePath,
+                    PsiphonExePath,
+                    LyrebirdExePath,
+                    baseDataDir,
+                    aetherCliArgs);
+
+                bool psiphonReadyWordSeen = !aetherParsed.UsesPsiphon || aetherParsed.Psiphon == "off";
+                var aetherSignalTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                string lastAetherErr = "";
+                bool addedDynamicAetherExclude = false;
+                object excludeLock = new();
+                var aProc = new Process { StartInfo = aPsi };
+                void HandleAetherLine(string? raw)
+                {
+                    if (string.IsNullOrWhiteSpace(raw)) return;
+                    string clean = System.Text.RegularExpressions.Regex.Replace(raw, @"\x1b\[[0-9;]*m", "").Trim();
+                    if (clean.Length == 0) return;
+
+                    if (settings.Mode == ConnectionMode.Tun && tunExcludeCidrs != null &&
+                        (clean.Contains("using cloudflare edge ", StringComparison.OrdinalIgnoreCase) ||
+                         clean.Contains("using forced peer ", StringComparison.OrdinalIgnoreCase) ||
+                         clean.Contains("selected peer ", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        var v6Match = Regex.Match(clean, @"\[([0-9a-fA-F:]+)\]:\d+");
+                        var v4Match = Regex.Match(clean, @"\b((?:25[0-5]|2[0-4]\d|[01]?\d\d?)(?:\.(?:25[0-5]|2[0-4]\d|[01]?\d\d?)){3}):\d+\b");
+                        string ipStr = v6Match.Success ? v6Match.Groups[1].Value : (v4Match.Success ? v4Match.Groups[1].Value : "");
+                        if (IPAddress.TryParse(ipStr, out var edgeIp) && !IPAddress.IsLoopback(edgeIp))
+                        {
+                            string cidr = edgeIp.AddressFamily == AddressFamily.InterNetwork ? $"{edgeIp}/32" : $"{edgeIp}/128";
+                            lock (excludeLock)
+                            {
+                                if (!tunExcludeCidrs.Contains(cidr, StringComparer.OrdinalIgnoreCase))
+                                {
+                                    tunExcludeCidrs.Add(cidr);
+                                    addedDynamicAetherExclude = true;
+                                }
+                            }
+                        }
+                    }
+
+                    if (clean.Contains("psiphon is ready", StringComparison.OrdinalIgnoreCase))
+                    {
+                        psiphonReadyWordSeen = true;
+                        aetherSignalTcs.TrySetResult(true);
+                    }
+                    else if (psiphonReadyWordSeen && clean.Contains("socks5 server listening", StringComparison.OrdinalIgnoreCase))
+                    {
+                        aetherSignalTcs.TrySetResult(true);
+                    }
+                    if (clean.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) || clean.Contains("ERROR", StringComparison.Ordinal))
+                        lastAetherErr = clean;
+                    EmitLog("[AETHER] " + clean);
+                }
+                aProc.OutputDataReceived += (_, e) => HandleAetherLine(e.Data);
+                aProc.ErrorDataReceived += (_, e) => HandleAetherLine(e.Data);
+
+                if (!aProc.Start())
+                {
+                    SecureWipeFile(ephemeralCfg);
+                    return (false, "اجرای هسته Aether ناموفق بود.");
+                }
+                try { aProc.StandardInput.Close(); } catch { }
+                AssignToJob(aProc.Handle);
+                aProc.BeginOutputReadLine();
+                aProc.BeginErrorReadLine();
+                _xrayProcess = aProc;
+
+                EmitLog($"[AETHER] Connecting {aetherParsed.Protocol.ToUpperInvariant()} ({aetherParsed.Transport.ToUpperInvariant()})" +
+                        (aetherParsed.Psiphon != "off" ? $" + Psiphon ({(aetherParsed.Region.Length == 2 ? aetherParsed.Region : "AUTO")})" : "") +
+                        $" on 127.0.0.1:{xrayBridgePort}...");
+
+                long deadlineMs = aetherParsed.UsesPsiphon ? 32000 : 20000;
+                var waitStart = Environment.TickCount64;
+                bool bridgeReady = false;
+                while (!aProc.HasExited && Environment.TickCount64 - waitStart < deadlineMs)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (psiphonReadyWordSeen && await AetherBridgeHelper.ProbesSocks5ReadyAsync(xrayBridgePort, ct))
+                    {
+                        bridgeReady = true;
+                        break;
+                    }
+                    await Task.WhenAny(aetherSignalTcs.Task, Task.Delay(140, ct));
+                    if (aetherSignalTcs.Task.IsCompleted)
+                        aetherSignalTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+                if (aProc.HasExited)
+                {
+                    SecureWipeFile(ephemeralCfg);
+                    await StopAsync(sweepOrphans: true);
+                    string detail = string.IsNullOrWhiteSpace(lastAetherErr) ? $"code {aProc.ExitCode}" : lastAetherErr;
+                    return (false, $"هسته Aether متوقف شد ({detail}).");
+                }
+                if (!bridgeReady)
+                {
+                    EmitLog($"[AETHER] Warning: tunnel still warming up after {deadlineMs / 1000}s; continuing...");
+                }
+                else
+                {
+                    EmitLog($"[AETHER] Tunnel ready on 127.0.0.1:{xrayBridgePort}");
+                }
+
+                if (addedDynamicAetherExclude)
+                {
+                    List<string> updatedExcludes;
+                    lock (excludeLock) { updatedExcludes = new List<string>(tunExcludeCidrs!); }
+                    string updatedJson = SingBoxConfigBuilder.BuildConfigJson(
+                        effectiveProfile,
+                        settings,
+                        xrayBridgePort,
+                        updatedExcludes,
+                        null,
+                        physDns,
+                        null,
+                        overrideWarpHost,
+                        overrideWarpPort,
+                        xrayWarpSocksPort: xrayWarpPort,
+                        physicalInterfaceName: settings.Mode == ConnectionMode.Tun ? physNic : null);
+                    await File.WriteAllTextAsync(ephemeralCfg, updatedJson, Utf8NoBom, ct);
+                }
+            }
+            else if (xrayBridgePort > 0 && !string.IsNullOrEmpty(sudokuBridgeLink))
+            {
+                var sPsi = new ProcessStartInfo
+                {
+                    FileName = SudokuExePath,
+                    Arguments = $"-link \"{sudokuBridgeLink}\"",
+                    WorkingDirectory = Path.GetDirectoryName(SudokuExePath) ?? CoreDir,
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                var sProc = new Process { StartInfo = sPsi };
+                sProc.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[SUDOKU] " + e.Data); };
+                sProc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[SUDOKU] " + e.Data); };
+                if (!sProc.Start())
+                {
+                    SecureWipeFile(ephemeralCfg);
+                    return (false, "Failed to start Sudoku core.");
+                }
+                AssignToJob(sProc.Handle);
+                sProc.BeginOutputReadLine();
+                sProc.BeginErrorReadLine();
+                _xrayProcess = sProc;
+                var waitStart = Environment.TickCount64;
+                bool bridgeReady = false;
+                while (!sProc.HasExited && Environment.TickCount64 - waitStart < 3500)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        using var tcp = new TcpClient();
+                        await tcp.ConnectAsync(IPAddress.Loopback, xrayBridgePort, ct).AsTask().WaitAsync(TimeSpan.FromMilliseconds(220), ct);
+                        bridgeReady = true;
+                        break;
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch
+                    {
+                        await Task.Delay(90, ct);
+                    }
+                }
+                if (sProc.HasExited)
+                {
+                    SecureWipeFile(ephemeralCfg);
+                    await StopAsync();
+                    return (false, $"Sudoku core exited early (code {sProc.ExitCode}).");
+                }
+                if (!bridgeReady)
+                {
+                    EmitLog($"[SUDOKU] Warning: local bridge port {xrayBridgePort} not ready after 3.5s");
+                }
+            }
+            else if (xrayBridgePort > 0 && !string.IsNullOrEmpty(ephemeralXrayCfg))
+            {
+                var xPsi = new ProcessStartInfo
+                {
+                    FileName = XrayExePath,
+                    Arguments = $"run -c \"{ephemeralXrayCfg}\"",
+                    WorkingDirectory = Path.GetDirectoryName(XrayExePath) ?? CoreDir,
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                var xProc = new Process { StartInfo = xPsi };
+                xProc.OutputDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[XRAY] " + e.Data); };
+                xProc.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) EmitLog("[XRAY] " + e.Data); };
+                if (!xProc.Start())
+                {
+                    SecureWipeFile(ephemeralXrayCfg);
+                    SecureWipeFile(ephemeralCfg);
+                    return (false, "Failed to start Xray core.");
+                }
+                AssignToJob(xProc.Handle);
+                xProc.BeginOutputReadLine();
+                xProc.BeginErrorReadLine();
+                _xrayProcess = xProc;
+                await Task.Delay(240, ct);
+                SecureWipeFile(ephemeralXrayCfg);
+                if (xProc.HasExited)
+                {
+                    SecureWipeFile(ephemeralCfg);
+                    await StopAsync();
+                    return (false, $"Xray core exited early (code {xProc.ExitCode}).");
+                }
+            }
+
+            ct.ThrowIfCancellationRequested();
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = SingBoxExePath,
+                Arguments = $"run -c \"{ephemeralCfg}\"",
+                WorkingDirectory = CoreDir,
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+
             var readyTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             string lastErrorMsg = "";
             object errLock = new();
@@ -728,8 +827,6 @@ public partial class CoreProcessService : IDisposable
             proc.Exited += (_, _) =>
             {
                 readyTcs.TrySetResult(false);
-                // Per-process stopBox prevents delayed ThreadPool Exited callbacks from an older hot-switched
-                // process from ever triggering an unexpected disconnect on the newly connected session!
                 if (stopBox.Value || !ReferenceEquals(_process, proc))
                     return;
 
@@ -741,7 +838,7 @@ public partial class CoreProcessService : IDisposable
             if (!proc.Start())
             {
                 SecureWipeFile(ephemeralCfg);
-                await StopAsync();
+                await StopAsync(sweepOrphans: useAetherBridge);
                 return (false, "Failed to start sing-box process.");
             }
 
@@ -767,7 +864,7 @@ public partial class CoreProcessService : IDisposable
             {
                 int exitCode = 1;
                 try { exitCode = proc.ExitCode; } catch { }
-                await StopAsync();
+                await StopAsync(sweepOrphans: useAetherBridge);
                 string detail;
                 lock (errLock) { detail = lastErrorMsg; }
                 return (false, string.IsNullOrWhiteSpace(detail)
@@ -775,15 +872,23 @@ public partial class CoreProcessService : IDisposable
                     : detail);
             }
 
-            FlushWindowsDnsCacheSilent();
+            _ = Task.Run(FlushWindowsDnsCacheSilent);
             LanShareQrService.SyncFirewallRuleIfElevated(settings.LanShareEnabled, settings.MixedPort);
             StartTrafficMonitor(settings.ClashApiPort);
             return (true, "");
         }
+        catch (OperationCanceledException)
+        {
+            SecureWipeFile(ephemeralCfg);
+            if (!string.IsNullOrEmpty(ephemeralXrayCfg)) SecureWipeFile(ephemeralXrayCfg);
+            await StopAsync(sweepOrphans: useAetherBridge);
+            throw;
+        }
         catch (Exception ex)
         {
             SecureWipeFile(ephemeralCfg);
-            await StopAsync();
+            if (!string.IsNullOrEmpty(ephemeralXrayCfg)) SecureWipeFile(ephemeralXrayCfg);
+            await StopAsync(sweepOrphans: useAetherBridge);
             return (false, ex.Message);
         }
     }
@@ -887,7 +992,17 @@ public partial class CoreProcessService : IDisposable
         return false;
     }
 
+    private void CleanupOrphanedAetherHelpers()
+    {
+        KillAppOwnedProcessesByNames(["aether", "psiphon-tunnel-core", "lyrebird"]);
+    }
+
     private void CleanupOrphanedCoreProcesses()
+    {
+        KillAppOwnedProcessesByNames(["sing-box", "xray", "aether", "psiphon-tunnel-core", "lyrebird", "sudoku"]);
+    }
+
+    private void KillAppOwnedProcessesByNames(string[] names)
     {
         string sbFull = Path.GetFullPath(SingBoxExePath);
         string xrFull = Path.GetFullPath(XrayExePath);
@@ -896,7 +1011,7 @@ public partial class CoreProcessService : IDisposable
             "SeyyedVPN",
             "core");
 
-        foreach (string pName in new[] { "sing-box", "xray", "aether", "psiphon-tunnel-core", "lyrebird", "sudoku" })
+        foreach (string pName in names)
         {
             try
             {
@@ -912,7 +1027,7 @@ public partial class CoreProcessService : IDisposable
                              exe.StartsWith(appDataCore, StringComparison.OrdinalIgnoreCase)))
                         {
                             p.Kill(entireProcessTree: true);
-                            p.WaitForExit(1500);
+                            p.WaitForExit(900);
                         }
                     }
                     catch { }
@@ -923,64 +1038,91 @@ public partial class CoreProcessService : IDisposable
         }
     }
 
-    public async Task StopAsync()
+    public async Task StopAsync(bool sweepOrphans = false)
     {
         if (_activeStopBox != null)
             _activeStopBox.Value = true;
 
-        if (_trafficCts != null)
+        var tCts = _trafficCts;
+        _trafficCts = null;
+        if (tCts != null)
         {
-            await _trafficCts.CancelAsync();
-            _trafficCts.Dispose();
-            _trafficCts = null;
+            try { await tCts.CancelAsync(); } catch { }
+            tCts.Dispose();
         }
 
         var proc = _process;
         _process = null;
-        bool hadRunningCore = false;
-        if (proc != null)
-        {
-            try
-            {
-                if (!proc.HasExited)
-                {
-                    hadRunningCore = true;
-                    proc.Kill(entireProcessTree: true);
-                    await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
-                }
-            }
-            catch { }
-            finally { proc.Dispose(); }
-        }
-
         var xProc = _xrayProcess;
         _xrayProcess = null;
-        if (xProc != null)
-        {
-            try
-            {
-                if (!xProc.HasExited)
-                {
-                    xProc.Kill(entireProcessTree: true);
-                    await xProc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
-                }
-            }
-            catch { }
-            finally { xProc.Dispose(); }
-        }
-
         var wsBridge = _sshWsBridge;
         _sshWsBridge = null;
-        try { wsBridge?.Dispose(); } catch { }
 
-        if (hadRunningCore)
+        bool hadAny = proc != null || xProc != null || wsBridge != null || sweepOrphans;
+        if (!hadAny)
+            return;
+
+        await Task.Run(async () =>
         {
-            // Give Windows Wintun kernel driver a brief moment to release WindRayTUN before hot-restarting
-            for (int i = 0; i < 10 && IsTunAdapterActive(); i++)
+            try { wsBridge?.Dispose(); } catch { }
+
+            bool hadRunningCore = false;
+            bool wasAether = false;
+
+            if (proc != null)
             {
-                await Task.Delay(45);
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        hadRunningCore = true;
+                        proc.Kill(entireProcessTree: true);
+                        await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMilliseconds(1500));
+                    }
+                }
+                catch { }
+                finally { proc.Dispose(); }
             }
-        }
+
+            if (xProc != null)
+            {
+                try
+                {
+                    try
+                    {
+                        wasAether = xProc.StartInfo?.FileName?.EndsWith("aether.exe", StringComparison.OrdinalIgnoreCase) == true;
+                    }
+                    catch { }
+
+                    if (!xProc.HasExited)
+                    {
+                        xProc.Kill(entireProcessTree: true);
+                        await xProc.WaitForExitAsync().WaitAsync(TimeSpan.FromMilliseconds(1500));
+                    }
+                }
+                catch { }
+                finally { xProc.Dispose(); }
+            }
+
+            if (sweepOrphans)
+            {
+                CleanupOrphanedCoreProcesses();
+            }
+            else if (wasAether)
+            {
+                // Ensure psiphon-tunnel-core.exe releases its BoltDB file lock immediately
+                CleanupOrphanedAetherHelpers();
+            }
+
+            if (hadRunningCore)
+            {
+                // Give Windows Wintun kernel driver a brief moment to release WindRayTUN before hot-restarting
+                for (int i = 0; i < 12 && IsTunAdapterActive(); i++)
+                {
+                    await Task.Delay(45);
+                }
+            }
+        });
     }
 
     public void StopSync()
@@ -1012,7 +1154,7 @@ public partial class CoreProcessService : IDisposable
         try { wsBridge?.Dispose(); } catch { }
     }
 
-    private async Task<(bool Ok, string Output)> ValidateConfigAsync(string cfgPath)
+    private async Task<(bool Ok, string Output)> ValidateConfigAsync(string cfgPath, CancellationToken ct = default)
     {
         try
         {
@@ -1030,12 +1172,19 @@ public partial class CoreProcessService : IDisposable
             };
             using var proc = Process.Start(psi);
             if (proc == null) return (false, "Could not run config check.");
-            string stdErr = await proc.StandardError.ReadToEndAsync();
-            string stdOut = await proc.StandardOutput.ReadToEndAsync();
-            await proc.WaitForExitAsync();
+            using var reg = ct.Register(() => { try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { } });
+            var stdErrTask = proc.StandardError.ReadToEndAsync(ct);
+            var stdOutTask = proc.StandardOutput.ReadToEndAsync(ct);
+            await proc.WaitForExitAsync(ct);
+            string stdErr = await stdErrTask;
+            string stdOut = await stdOutTask;
 
             string combined = RedactAddresses(CleanAnsi($"{stdOut} {stdErr}".Trim()));
             return (proc.ExitCode == 0, combined);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {

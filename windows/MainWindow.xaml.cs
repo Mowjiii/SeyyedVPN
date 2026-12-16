@@ -345,11 +345,22 @@ public partial class MainWindow : Window
 
         if (shouldAutoConnect)
         {
-            await RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
-            if (_settings.SmartAutoBestEnabled)
-                await ConnectSmartAutoBestAsync();
-            else if (_selectedProfile != null)
-                await ConnectAsync(_selectedProfile);
+            if (_allProfiles.Count == 0)
+            {
+                await RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
+                _selectedProfile ??= _allProfiles.FirstOrDefault(p => p.Id == _settings.SelectedServerId)
+                                     ?? _allProfiles.FirstOrDefault();
+            }
+
+            if (!_isConnecting && !_isConnected && !_userManuallyDisconnected)
+            {
+                if (_settings.SmartAutoBestEnabled)
+                    await ConnectSmartAutoBestAsync();
+                else if (_selectedProfile != null)
+                    await ConnectAsync(_selectedProfile, allowInterruptConnecting: true);
+            }
+
+            _ = RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
         }
         else
         {
@@ -2863,15 +2874,21 @@ public partial class MainWindow : Window
     }
 
     private bool _powerClickBusy;
+    private long _connectIntentSeq;
 
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
     {
-        // Always allow instant cancellation if currently connecting (never block cancel!)
-        if (_isConnecting)
+        // Always allow instant cancellation / disconnect without ever blocking on _powerClickBusy!
+        if (_isConnecting || _isConnected)
         {
-            _userManuallyDisconnected = true;
-            StopSmartAutoWatchdog();
-            try { _connectCts?.Cancel(); } catch { }
+            if (_isConnected && !_isConnecting &&
+                _selectedProfile != null && _connectedProfile != null && _selectedProfile.Id != _connectedProfile.Id)
+            {
+                var nextTarget = _selectedProfile;
+                await ConnectAsync(nextTarget, allowInterruptConnecting: true);
+                return;
+            }
+
             await DisconnectAsync(userInitiated: true);
             return;
         }
@@ -2880,48 +2897,26 @@ public partial class MainWindow : Window
         _powerClickBusy = true;
         try
         {
-
-            if (_isConnected)
+            _userManuallyDisconnected = false;
+            if (_allProfiles.Count == 0)
             {
-                // If user picked a DIFFERENT country in Server List and returned to Home Screen, switch connection seamlessly!
-                if (_selectedProfile != null && _connectedProfile != null && _selectedProfile.Id != _connectedProfile.Id)
-                {
-                    var nextTarget = _selectedProfile;
-                    await DisconnectAsync(userInitiated: false);
-                    await ConnectAsync(nextTarget);
-                    return;
-                }
-                _userManuallyDisconnected = true;
-                StopSmartAutoWatchdog();
-                await DisconnectAsync(userInitiated: true);
+                ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
+                return;
             }
-            else
+
+            if (_settings.SmartAutoBestEnabled)
             {
-                _userManuallyDisconnected = false;
-                if (_allProfiles.Count == 0)
-                {
-                    ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
-                    return;
-                }
-
-                if (_settings.SmartAutoBestEnabled)
-                {
-                    await ConnectSmartAutoBestAsync();
-                    return;
-                }
-
-                _selectedProfile ??= _visibleProfiles.FirstOrDefault() ?? _allProfiles.FirstOrDefault();
-                if (_selectedProfile == null)
-                {
-                    ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
-                    return;
-                }
-                await ConnectAsync(_selectedProfile);
+                _ = ConnectSmartAutoBestAsync();
+                return;
             }
-        }
-        catch (OperationCanceledException)
-        {
-            // Expected on rapid cancel/reconnect
+
+            _selectedProfile ??= _visibleProfiles.FirstOrDefault() ?? _allProfiles.FirstOrDefault();
+            if (_selectedProfile == null)
+            {
+                ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
+                return;
+            }
+            _ = ConnectAsync(_selectedProfile, allowInterruptConnecting: true);
         }
         catch (Exception ex)
         {
@@ -2946,15 +2941,36 @@ public partial class MainWindow : Window
             return;
         }
 
-        _connectCts?.Cancel();
+        long mySeq = Interlocked.Increment(ref _connectIntentSeq);
+        _userManuallyDisconnected = false;
+        try { _connectCts?.Cancel(); } catch { }
+
+        // Instant visual responsiveness before waiting on previous session teardown
+        _selectedProfile = profile;
+        _connectedProfile = profile;
+        _settings.SelectedServerId = profile.Id;
+        foreach (var p in _allProfiles)
+            p.IsActive = (p.Id == profile.Id);
+        _hasConnectionError = false;
+        _connectionErrorText = "";
+        _isConnecting = true;
+        _isConnected = false;
+        TimerText.Text = "00:00:00";
+        UpdateHeroConnectionStateUi();
+        UpdateActiveServerHeroUi();
+        UpdateTrayStatus();
+
         await _connectGate.WaitAsync();
         try
         {
+            if (mySeq != Interlocked.Read(ref _connectIntentSeq) || _userManuallyDisconnected)
+                return;
+
             _connectCts = new CancellationTokenSource();
             var ct = _connectCts.Token;
 
             // If already connected and switching into WARP mode, register WARP key BEFORE tearing down the active tunnel!
-            if (_isConnected && _settings.WarpMode != WarpRoutingMode.Off && _vault.WarpAccount is not { IsValid: true })
+            if (_coreService.IsRunning && _settings.WarpMode != WarpRoutingMode.Off && _vault.WarpAccount is not { IsValid: true })
             {
                 try
                 {
@@ -2963,27 +2979,15 @@ public partial class MainWindow : Window
                 catch { }
             }
 
-            if (_isConnected || _coreService.IsRunning)
+            if (_coreService.IsRunning)
             {
-                await DisconnectAsync(userInitiated: false);
+                await DisconnectCoreInternalAsync(userInitiated: false);
             }
 
-            _selectedProfile = profile;
-            _connectedProfile = profile;
-            _settings.SelectedServerId = profile.Id;
+            if (mySeq != Interlocked.Read(ref _connectIntentSeq) || _userManuallyDisconnected)
+                return;
+
             _storage.SaveSettings(_settings);
-
-            foreach (var p in _allProfiles)
-                p.IsActive = (p.Id == profile.Id);
-
-            _hasConnectionError = false;
-            _connectionErrorText = "";
-            _isConnecting = true;
-            _isConnected = false;
-            TimerText.Text = "00:00:00";
-            UpdateHeroConnectionStateUi();
-            UpdateActiveServerHeroUi();
-            UpdateTrayStatus();
 
             AppendLog($"[SEYYED] Connecting to '{profile.Name}' ({profile.ProtocolBadge} • {_settings.Mode})...");
 
@@ -3140,6 +3144,39 @@ public partial class MainWindow : Window
 
             _ = VerifyActiveTunnelBackgroundAsync(profile);
         }
+        catch (OperationCanceledException)
+        {
+            await _coreService.StopAsync();
+            if (mySeq == Interlocked.Read(ref _connectIntentSeq))
+            {
+                _isConnecting = false;
+                _isConnected = false;
+                _connectedProfile = null;
+                foreach (var p in _allProfiles) p.IsActive = false;
+                UpdateHeroConnectionStateUi();
+                UpdateActiveServerHeroUi();
+                UpdateTrayStatus();
+            }
+        }
+        catch (Exception ex)
+        {
+            await _coreService.StopAsync();
+            if (mySeq == Interlocked.Read(ref _connectIntentSeq))
+            {
+                _isConnecting = false;
+                _isConnected = false;
+                _connectedProfile = null;
+                foreach (var p in _allProfiles) p.IsActive = false;
+                _hasConnectionError = true;
+                _connectionErrorText = _settings.Language == "fa"
+                    ? $"✕ خطا در اتصال به «{profile.Name}»"
+                    : $"✕ Failed to connect to '{profile.Name}'";
+                AppendLog($"[ERROR] {ex.Message}");
+                UpdateHeroConnectionStateUi();
+                UpdateActiveServerHeroUi();
+                UpdateTrayStatus();
+            }
+        }
         finally
         {
             _connectGate.Release();
@@ -3169,6 +3206,7 @@ public partial class MainWindow : Window
 
     private async Task DisconnectAsync(bool userInitiated)
     {
+        long mySeq = Interlocked.Increment(ref _connectIntentSeq);
         if (userInitiated)
         {
             _userManuallyDisconnected = true;
@@ -3176,17 +3214,46 @@ public partial class MainWindow : Window
             _connectionErrorText = "";
             StopSmartAutoWatchdog();
         }
+        try { _connectCts?.Cancel(); } catch { }
+
+        // 0ms Instant UI response on Disconnect click
         _uiClockTimer.Stop();
         _isConnecting = false;
         _isConnected = false;
         _connectedProfile = null;
+        foreach (var p in _allProfiles) p.IsActive = false;
+        DownSpeedText.Text = "0.0 KB/s";
+        UpSpeedText.Text = "0.0 KB/s";
+        TimerText.Text = "00:00:00";
+        UpdateHeroConnectionStateUi();
+        UpdateActiveServerHeroUi();
+        UpdateTrayStatus();
+
+        await _connectGate.WaitAsync();
+        try
+        {
+            if (mySeq != Interlocked.Read(ref _connectIntentSeq) && !userInitiated)
+                return;
+            await DisconnectCoreInternalAsync(userInitiated);
+        }
+        finally
+        {
+            _connectGate.Release();
+        }
+    }
+
+    private async Task DisconnectCoreInternalAsync(bool userInitiated)
+    {
         _usageService.FlushNow();
 
         UpdateRadarContextHeaders();
         _ = _apiClient.ClearActiveRadarLinkAsync(_vault.SessionToken, _settings.DeviceId);
 
-        SystemProxyManager.DisableSystemProxy();
-        _settings.SystemProxyWasDirty = false;
+        if (_settings.SystemProxyWasDirty || _settings.Mode == ConnectionMode.SystemProxy)
+        {
+            SystemProxyManager.DisableSystemProxy();
+            _settings.SystemProxyWasDirty = false;
+        }
 
         await _coreService.StopAsync();
 
@@ -3198,15 +3265,10 @@ public partial class MainWindow : Window
         }
 
         _storage.SaveSettings(_settings);
-        _ = RefreshInternetProviderAsync();
-        foreach (var p in _allProfiles) p.IsActive = false;
-
-        DownSpeedText.Text = "0.0 KB/s";
-        UpSpeedText.Text = "0.0 KB/s";
-        TimerText.Text = "00:00:00";
-
-        UpdateHeroConnectionStateUi();
-        UpdateTrayStatus();
+        if (userInitiated)
+        {
+            _ = RefreshInternetProviderAsync();
+        }
     }
 
     private void OnCoreProcessExited(bool wasUnexpected, int exitCode)
@@ -3260,8 +3322,9 @@ public partial class MainWindow : Window
         _settings.AlwaysElevateForTun = false;
         _storage.SaveSettings(_settings);
         UpdateModePillsUi();
-        if (_isConnected && _selectedProfile != null)
-            await ConnectAsync(_selectedProfile);
+        var target = _connectedProfile ?? _selectedProfile;
+        if ((_isConnected || _isConnecting) && target != null)
+            await ConnectAsync(target, allowInterruptConnecting: true);
     }
 
     private async void SelectTunMode_Click(object sender, MouseButtonEventArgs e)
@@ -3269,14 +3332,15 @@ public partial class MainWindow : Window
         if (_settings.Mode == ConnectionMode.Tun) return;
         if (!AdminHelper.IsAdministrator())
         {
-            PromptElevationForFeature(ConnectionMode.Tun, _settings.KillSwitchEnabled, reconnectAfter: _isConnected);
+            PromptElevationForFeature(ConnectionMode.Tun, _settings.KillSwitchEnabled, reconnectAfter: _isConnected || _isConnecting);
             return;
         }
         _settings.Mode = ConnectionMode.Tun;
         _storage.SaveSettings(_settings);
         UpdateModePillsUi();
-        if (_isConnected && _selectedProfile != null)
-            await ConnectAsync(_selectedProfile);
+        var target = _connectedProfile ?? _selectedProfile;
+        if ((_isConnected || _isConnecting) && target != null)
+            await ConnectAsync(target, allowInterruptConnecting: true);
     }
 
     private async void BypassIranToggle_Click(object sender, MouseButtonEventArgs e)
@@ -3404,7 +3468,7 @@ public partial class MainWindow : Window
         AdminElevationOverlay.Visibility = Visibility.Collapsed;
     }
 
-    private void ConfirmAdminElevation_Click(object sender, RoutedEventArgs e)
+    private async void ConfirmAdminElevation_Click(object sender, RoutedEventArgs e)
     {
         AdminElevationOverlay.Visibility = Visibility.Collapsed;
 
@@ -3412,13 +3476,15 @@ public partial class MainWindow : Window
         var prevK = _settings.KillSwitchEnabled;
         var prevAlways = _settings.AlwaysElevateForTun;
 
-        // Release ports and system proxy BEFORE launching the elevated instance so they never collide
-        bool wasActive = _isConnected || _pendingElevationReconnect;
+        // Release ports, BoltDB locks, and system proxy cleanly BEFORE launching the elevated instance
+        bool wasActive = _isConnected || _isConnecting || _pendingElevationReconnect;
+        Interlocked.Increment(ref _connectIntentSeq);
+        try { _connectCts?.Cancel(); } catch { }
         _uiClockTimer.Stop();
         _isConnected = false;
         _isConnecting = false;
-        SystemProxyManager.DisableSystemProxy();
-        _coreService.StopSync();
+        SystemProxyManager.DisableSystemProxy(synchronous: true);
+        await _coreService.StopAsync(sweepOrphans: true);
 
         _settings.Mode = _pendingElevationMode;
         _settings.KillSwitchEnabled = _pendingElevationKillSwitch;
@@ -3426,6 +3492,8 @@ public partial class MainWindow : Window
             _settings.AlwaysElevateForTun = _pendingAlwaysTun;
         _settings.SystemProxyWasDirty = false;
         _storage.SaveSettings(_settings);
+
+        (System.Windows.Application.Current as App)?.ReleaseSingleInstanceMutex();
 
         string args = "--elevated --skipintro" + (wasActive ? " --autoconnect" : "");
         if (AdminHelper.RestartAsAdmin(args))
@@ -7620,7 +7688,7 @@ public partial class MainWindow : Window
                 }
 
                 // Case B: Connected -> Live Tunnel Drop Detection (Works in BOTH Manual Mode AND Smart Auto-Best Mode!)
-                bool hadRecentInbound = (DateTime.UtcNow - _lastInboundTrafficUtc).TotalSeconds <= 4.0;
+                bool hadRecentInbound = (DateTime.UtcNow - _lastInboundTrafficUtc).TotalSeconds <= 8.0;
                 int activeDelay = hadRecentInbound
                     ? Math.Max(1, _connectedProfile?.LatencyMs ?? 120)
                     : await PingService.MeasureTunnelDelayViaProxyAsync(_settings.MixedPort, ct);
@@ -7642,10 +7710,29 @@ public partial class MainWindow : Window
                 }
                 else
                 {
-                    // Confirm once after 1.8s to avoid false positives on a single transient packet drop
-                    await Task.Delay(1800, ct);
-                    bool inboundArrived = (DateTime.UtcNow - _lastInboundTrafficUtc).TotalSeconds <= 2.0;
+                    // Confirm with 2 additional probes (preventing transient packet drops or downloads from killing a healthy tunnel!)
+                    await Task.Delay(2200, ct);
+                    bool inboundArrived = (DateTime.UtcNow - _lastInboundTrafficUtc).TotalSeconds <= 3.0;
                     int retryDelay = inboundArrived ? 100 : await PingService.MeasureTunnelDelayViaProxyAsync(_settings.MixedPort, ct);
+                    if (retryDelay <= 0 && _coreService.IsRunning)
+                    {
+                        await Task.Delay(2500, ct);
+                        inboundArrived = (DateTime.UtcNow - _lastInboundTrafficUtc).TotalSeconds <= 3.0;
+                        retryDelay = inboundArrived ? 100 : await PingService.MeasureTunnelDelayViaProxyAsync(_settings.MixedPort, ct);
+                    }
+
+                    // Aether (--quick-reconnect), SSH, and Sudoku manage transport keepalive natively;
+                    // never tear down a running Aether/Psiphon process on a transient HTTP 204 timeout in Manual Mode!
+                    var curConnected = _connectedProfile;
+                    bool isNativeSelfHealingBridge = curConnected != null &&
+                        (curConnected.Protocol.Equals("aether", StringComparison.OrdinalIgnoreCase) ||
+                         curConnected.Protocol.Equals("ssh", StringComparison.OrdinalIgnoreCase) ||
+                         curConnected.Protocol.Equals("sudoku", StringComparison.OrdinalIgnoreCase));
+                    if (retryDelay <= 0 && !_settings.SmartAutoBestEnabled && isNativeSelfHealingBridge && _coreService.IsRunning)
+                    {
+                        continue;
+                    }
+
                     if (retryDelay <= 0 || !_coreService.IsRunning)
                     {
                         var failed = _connectedProfile;
@@ -7666,42 +7753,38 @@ public partial class MainWindow : Window
                                 UpdateTrayStatus();
                                 AppendLog($"[HEALTH] Active tunnel '{fName}' stopped passing traffic.");
                                 await Task.Delay(950);
-                                await TriggerSmartFailoverAsync(failed);
+                                if (!_userManuallyDisconnected)
+                                    await TriggerSmartFailoverAsync(failed);
                             }
                             else if (failed != null)
                             {
-                                // Auto-reconnect with Smart 3-Step Anti-DPI Fallback: Primary (OOB/fragA) -> Alternate (fragA/OOB) -> Direct (none)!
-                                await DisconnectAsync(userInitiated: false);
-                                string primaryDpi = XrayWinConfigBuilder.ResolveAntiDpiProfile(_settings);
-                                string[] fallbackChain = primaryDpi switch
-                                {
-                                    "oob" => ["oob", "fragA", "none"],
-                                    "fragA" => ["fragA", "oob", "none"],
-                                    _ => ["none", "oob", "fragA"]
-                                };
-                                AppendLog($"[HEALTH] Active tunnel '{fName}' dropped; starting 3-step Anti-DPI fallback ({string.Join(" -> ", fallbackChain)})...");
+                                bool isVless = failed.Protocol.Equals("vless", StringComparison.OrdinalIgnoreCase);
+                                string primaryDpi = isVless ? XrayWinConfigBuilder.ResolveAntiDpiProfile(_settings) : "none";
+                                string[] fallbackChain = isVless
+                                    ? primaryDpi switch
+                                    {
+                                        "oob" => ["oob", "fragA", "none"],
+                                        "fragA" => ["fragA", "oob", "none"],
+                                        _ => ["none", "oob", "fragA"]
+                                    }
+                                    : ["none"];
+                                AppendLog($"[HEALTH] Active tunnel '{fName}' dropped; attempting recovery ({string.Join(" -> ", fallbackChain)})...");
                                 bool reconnected = false;
                                 try
                                 {
-                                    for (int attempt = 1; attempt <= 3; attempt++)
+                                    for (int attempt = 1; attempt <= fallbackChain.Length; attempt++)
                                     {
                                         if (_userManuallyDisconnected) break;
                                         string stepDpi = fallbackChain[attempt - 1];
                                         CoreProcessService.OverrideAntiDpiProfile = stepDpi;
-                                        _isConnecting = true;
-                                        _hasConnectionError = false;
-                                        UpdateHeroConnectionStateUi();
-                                        StatusText.Text = isFa
-                                            ? $"تلاش مجدد ({attempt}/3) • {(stepDpi == "none" ? "مستقیم" : "سپر " + stepDpi)}..."
-                                            : $"Reconnecting ({attempt}/3) • {stepDpi}...";
-                                        await Task.Delay(2000);
+                                        await Task.Delay(1500);
                                         if (_userManuallyDisconnected) break;
 
                                         await ConnectAsync(failed, allowInterruptConnecting: true);
                                         if (_isConnected)
                                         {
                                             reconnected = true;
-                                            AppendLog($"[HEALTH] Auto-reconnected to '{fName}' on attempt {attempt}/3 (mode: {stepDpi}).");
+                                            AppendLog($"[HEALTH] Auto-reconnected to '{fName}' (mode: {stepDpi}).");
                                             break;
                                         }
                                     }
@@ -10166,7 +10249,7 @@ public partial class MainWindow : Window
         {
             var target = _connectedProfile ?? _selectedProfile;
             if (target != null)
-                await ConnectAsync(target);
+                await ConnectAsync(target, allowInterruptConnecting: true);
         }
     }
 
@@ -10234,7 +10317,7 @@ public partial class MainWindow : Window
             ShowToast(isFa ? "در حال بروزرسانی مسیریابی برنامه‌ها در TUN..." : "Updating TUN process routing...");
             var target = _connectedProfile ?? _selectedProfile;
             if (target != null)
-                await ConnectAsync(target);
+                await ConnectAsync(target, allowInterruptConnecting: true);
         }
     }
 
@@ -10243,7 +10326,7 @@ public partial class MainWindow : Window
         if (_settings.Mode == ConnectionMode.Tun) return;
         if (!AdminHelper.IsAdministrator())
         {
-            PromptElevationForFeature(ConnectionMode.Tun, _settings.KillSwitchEnabled, reconnectAfter: _isConnected);
+            PromptElevationForFeature(ConnectionMode.Tun, _settings.KillSwitchEnabled, reconnectAfter: _isConnected || _isConnecting);
             return;
         }
 
@@ -10254,8 +10337,8 @@ public partial class MainWindow : Window
         if (TunAppsApplyBanner != null)
             TunAppsApplyBanner.Visibility = Visibility.Collapsed;
 
-        if (_isConnected && (_connectedProfile ?? _selectedProfile) is { } target)
-            await ConnectAsync(target);
+        if ((_isConnected || _isConnecting) && (_connectedProfile ?? _selectedProfile) is { } target)
+            await ConnectAsync(target, allowInterruptConnecting: true);
     }
 
     #endregion

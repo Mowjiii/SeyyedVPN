@@ -788,38 +788,38 @@ object XrayConfigBuilder {
             }
 
             "vmess" -> {
-                val sec = if (p.method.isBlank()) "auto" else p.method
-                val user = JSONObject()
-                    .put("id", p.uuidOrPassword)
-                    .put("alterId", p.alterId)
-                    .put("security", sec)
-                    .put("level", 8)
-                val vnext = JSONObject()
+                val sec = if (p.method.isBlank() || p.method.equals("none", ignoreCase = true)) "auto" else p.method
+                // patterniha/Xray-core v26.12.15: Flat VMess settings (settings.vnext removed)
+                val flat = JSONObject()
                     .put("address", p.address)
                     .put("port", p.port)
-                    .put("users", JSONArray().put(user))
-                ob.put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
+                    .put("id", p.uuidOrPassword)
+                    .put("security", sec)
+                    .put("level", 8)
+                ob.put("settings", flat)
                 ob.put("streamSettings", buildStreamSettings(p))
             }
 
             "trojan" -> {
-                val srv = JSONObject()
+                // patterniha/Xray-core v26.12.15: Flat Trojan settings (settings.servers removed)
+                val flat = JSONObject()
                     .put("address", p.address)
                     .put("port", p.port)
                     .put("password", p.uuidOrPassword)
                     .put("level", 8)
-                ob.put("settings", JSONObject().put("servers", JSONArray().put(srv)))
+                ob.put("settings", flat)
                 ob.put("streamSettings", buildStreamSettings(p))
             }
 
             "shadowsocks" -> {
-                val srv = JSONObject()
+                // patterniha/Xray-core v26.12.15: Flat Shadowsocks settings (settings.servers removed)
+                val flat = JSONObject()
                     .put("address", p.address)
                     .put("port", p.port)
-                    .put("method", p.method.ifBlank { "aes-256-gcm" })
+                    .put("method", if (p.method.isBlank() || p.method.equals("auto", ignoreCase = true)) "aes-256-gcm" else p.method)
                     .put("password", p.uuidOrPassword)
                     .put("level", 8)
-                ob.put("settings", JSONObject().put("servers", JSONArray().put(srv)))
+                ob.put("settings", flat)
                 ob.put("streamSettings", JSONObject().put("network", "tcp"))
             }
         }
@@ -883,7 +883,6 @@ object XrayConfigBuilder {
                 val host = p.hostHeader.ifBlank { p.sni }
                 if (host.isNotBlank()) {
                     ws.put("host", host)
-                    ws.put("headers", JSONObject().put("Host", host))
                 }
                 ss.put("wsSettings", ws)
             }

@@ -972,8 +972,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 431
-    const val CURRENT_VERSION_NAME = "4.3.1"
+    const val CURRENT_VERSION_CODE = 432
+    const val CURRENT_VERSION_NAME = "4.3.2"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -2658,6 +2658,22 @@ object NetworkTester {
 
             try {
                 if (!useActiveHttpProxy) {
+                    if (profile.protocol.equals("aether", ignoreCase = true) ||
+                        profile.protocol.equals("ssh", ignoreCase = true) ||
+                        profile.protocol.equals("sudoku", ignoreCase = true)
+                    ) {
+                        val tcpMs = try {
+                            val t0 = SystemClock.elapsedRealtime()
+                            val targetHost = profile.address.trim().ifBlank { "162.159.198.1" }
+                            val targetPort = if (profile.protocol.equals("aether", true) && profile.port !in listOf(80, 443, 2053, 2083, 2087, 2096, 8443)) 443 else profile.port
+                            Socket().use { it.connect(InetSocketAddress(targetHost, targetPort), 2200) }
+                            maxOf(1, (SystemClock.elapsedRealtime() - t0).toInt())
+                        } catch (_: Exception) {
+                            0
+                        }
+                        profile.latencyMs = tcpMs
+                        return@withContext (0.0 to 0.0)
+                    }
                     val tempHttp = allocateFreePort()
                     proxyPort = tempHttp
                     val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(
@@ -3051,6 +3067,21 @@ object NetworkTester {
 
             try {
                 if (!useActiveHttpProxy) {
+                    if (profile.protocol.equals("aether", ignoreCase = true) ||
+                        profile.protocol.equals("ssh", ignoreCase = true) ||
+                        profile.protocol.equals("sudoku", ignoreCase = true)
+                    ) {
+                        val tcpMs = try {
+                            val t0 = SystemClock.elapsedRealtime()
+                            val targetHost = profile.address.trim().ifBlank { "162.159.198.1" }
+                            val targetPort = if (profile.protocol.equals("aether", true) && profile.port !in listOf(80, 443, 2053, 2083, 2087, 2096, 8443)) 443 else profile.port
+                            Socket().use { it.connect(InetSocketAddress(targetHost, targetPort), 2200) }
+                            maxOf(1, (SystemClock.elapsedRealtime() - t0).toInt())
+                        } catch (_: Exception) {
+                            0
+                        }
+                        return@withContext (tcpMs to if (tcpMs > 0) 1.0 else 0.0)
+                    }
                     val tempHttp = allocateFreePort()
                     proxyPort = tempHttp
                     val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(profile = profile, httpPort = tempHttp)

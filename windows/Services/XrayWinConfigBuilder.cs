@@ -418,7 +418,7 @@ public static class XrayWinConfigBuilder
             };
         }
 
-        var outboundsArr = new JsonArray { proxyOb };
+        var outboundsArr = new JsonArray { warpOb, proxyOb };
         if (dialerTag == "tcp-fragment-tls")
             outboundsArr.Add(BuildTcpFragAOutbound(outboundInterfaceName));
         else if (dialerTag == "tcp-oob")
@@ -537,7 +537,7 @@ public static class XrayWinConfigBuilder
             ["log"] = new JsonObject { ["loglevel"] = "warning" },
             ["dns"] = dnsObj,
             ["inbounds"] = inbounds,
-            ["outbounds"] = new JsonArray { warpOb, proxyOb, directOb },
+            ["outbounds"] = outboundsArr,
             ["routing"] = new JsonObject
             {
                 ["domainStrategy"] = "AsIs",
@@ -667,23 +667,13 @@ public static class XrayWinConfigBuilder
             case "vmess":
             {
                 string sec = string.IsNullOrWhiteSpace(p.Method) || p.Method == "none" ? "auto" : p.Method;
-                var user = new JsonObject
-                {
-                    ["id"] = p.UuidOrPassword,
-                    ["alterId"] = p.AlterId,
-                    ["security"] = sec
-                };
+                // patterniha/Xray-core v26.12.15: Flat VMess settings (settings.vnext removed)
                 ob["settings"] = new JsonObject
                 {
-                    ["vnext"] = new JsonArray
-                    {
-                        new JsonObject
-                        {
-                            ["address"] = p.Address,
-                            ["port"] = p.Port,
-                            ["users"] = new JsonArray { user }
-                        }
-                    }
+                    ["address"] = p.Address,
+                    ["port"] = p.Port,
+                    ["id"] = p.UuidOrPassword,
+                    ["security"] = sec
                 };
                 ob["streamSettings"] = BuildStreamSettings(p);
                 break;
@@ -691,17 +681,12 @@ public static class XrayWinConfigBuilder
 
             case "trojan":
             {
+                // patterniha/Xray-core v26.12.15: Flat Trojan settings (settings.servers removed)
                 ob["settings"] = new JsonObject
                 {
-                    ["servers"] = new JsonArray
-                    {
-                        new JsonObject
-                        {
-                            ["address"] = p.Address,
-                            ["port"] = p.Port,
-                            ["password"] = p.UuidOrPassword
-                        }
-                    }
+                    ["address"] = p.Address,
+                    ["port"] = p.Port,
+                    ["password"] = p.UuidOrPassword
                 };
                 ob["streamSettings"] = BuildStreamSettings(p);
                 break;
@@ -709,18 +694,13 @@ public static class XrayWinConfigBuilder
 
             case "shadowsocks":
             {
+                // patterniha/Xray-core v26.12.15: Flat Shadowsocks settings (settings.servers removed)
                 ob["settings"] = new JsonObject
                 {
-                    ["servers"] = new JsonArray
-                    {
-                        new JsonObject
-                        {
-                            ["address"] = p.Address,
-                            ["port"] = p.Port,
-                            ["method"] = string.IsNullOrWhiteSpace(p.Method) || p.Method == "auto" ? "aes-256-gcm" : p.Method,
-                            ["password"] = p.UuidOrPassword
-                        }
-                    }
+                    ["address"] = p.Address,
+                    ["port"] = p.Port,
+                    ["method"] = string.IsNullOrWhiteSpace(p.Method) || p.Method == "auto" ? "aes-256-gcm" : p.Method,
+                    ["password"] = p.UuidOrPassword
                 };
                 ob["streamSettings"] = new JsonObject { ["network"] = "tcp" };
                 break;
@@ -729,8 +709,8 @@ public static class XrayWinConfigBuilder
 
         if (ob["streamSettings"] is JsonObject ssObj)
         {
-            var sockopt = new JsonObject();
-            if (!string.IsNullOrWhiteSpace(outboundInterfaceName))
+            var sockopt = ssObj["sockopt"] as JsonObject ?? new JsonObject();
+            if (!string.IsNullOrWhiteSpace(outboundInterfaceName) && sockopt["dialerProxy"] == null)
                 sockopt["interface"] = outboundInterfaceName;
             if (useResolvedIpStrategy)
                 sockopt["domainStrategy"] = "UseIP";
@@ -801,7 +781,6 @@ public static class XrayWinConfigBuilder
                 if (!string.IsNullOrWhiteSpace(host))
                 {
                     ws["host"] = host;
-                    ws["headers"] = new JsonObject { ["Host"] = host };
                 }
                 ss["wsSettings"] = ws;
                 break;

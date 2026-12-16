@@ -130,7 +130,8 @@ public static class SingBoxConfigBuilder
         WarpAccountInfo? warpAccount = null,
         string? overrideWarpEndpointHost = null,
         int overrideWarpEndpointPort = 0,
-        int xrayWarpSocksPort = 0)
+        int xrayWarpSocksPort = 0,
+        string? physicalInterfaceName = null)
     {
         string cleanProfileAddr = (profile.Address ?? "").Trim().Trim('[', ']');
         bool isDomainProfileAddr = xrayBridgeSocksPort <= 0
@@ -214,14 +215,15 @@ public static class SingBoxConfigBuilder
                 ["version"] = "5"
             });
         }
-        outboundsArr.Add(new JsonObject
+        var directOutbound = new JsonObject
         {
             ["type"] = "direct",
             ["tag"] = "direct",
             ["domain_resolver"] = settings.BypassIran ? "dns-iran" : "dns-direct"
-        });
+        };
+        outboundsArr.Add(directOutbound);
         root["outbounds"] = outboundsArr;
-        root["route"] = BuildRoute(settings, enableWarp, useXrayWarpBridge);
+        root["route"] = BuildRoute(settings, enableWarp, useXrayWarpBridge, physicalInterfaceName);
         root["experimental"] = new JsonObject
         {
             ["clash_api"] = new JsonObject
@@ -846,7 +848,11 @@ public static class SingBoxConfigBuilder
         };
     }
 
-    private static JsonObject BuildRoute(AppSettings settings, bool enableWarp = false, bool useXrayWarpBridge = false)
+    private static JsonObject BuildRoute(
+        AppSettings settings,
+        bool enableWarp = false,
+        bool useXrayWarpBridge = false,
+        string? physicalInterfaceName = null)
     {
         var rules = new JsonArray
         {
@@ -873,12 +879,6 @@ public static class SingBoxConfigBuilder
 
         if (settings.Mode == ConnectionMode.Tun)
         {
-            rules.Add(new JsonObject
-            {
-                ["process_name"] = new JsonArray("xray.exe", "sudoku.exe", "aether.exe", "psiphon-tunnel-core.exe", "lyrebird.exe"),
-                ["server"] = "dns-direct"
-            });
-
             var bypassedProcs = TunProcessMonitorService.ParseBypassSet(settings.TunBypassProcesses);
             if (bypassedProcs.Count > 0)
             {
