@@ -6039,13 +6039,20 @@ def _allocate_unique_usdt(db: sqlite3.Connection, base_usdt: float, now_ts: int)
             (now_ts,),
         ).fetchall()
     }
-    base_clean = max(0.5, round(float(base_usdt), 2))
+    base_clean = max(0.05, round(float(base_usdt), 2))
+    # Prefer +0.001 .. +0.009 first so e.g. 0.17 USDT becomes 0.171 .. 0.179 USDT (keeps exact 2-decimal price!)
+    milli_candidates = list(range(1, 10))
+    secrets.SystemRandom().shuffle(milli_candidates)
+    for m in milli_candidates:
+        cand = round(base_clean + (m / 1000.0), 3)
+        if cand not in active:
+            return cand
     for _ in range(120):
-        micro = (secrets.randbelow(89) + 11) / 1000.0  # +0.011 .. +0.099 USDT
+        micro = (secrets.randbelow(89) + 10) / 1000.0
         cand = round(base_clean + micro, 3)
         if cand not in active:
             return cand
-    return round(base_clean + 0.017, 3)
+    return round(base_clean + 0.007, 3)
 
 
 def parse_iran_bank_sms(body_raw: str) -> tuple[bool, list[int]]:
