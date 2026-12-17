@@ -23,7 +23,7 @@
   - Uncropped `3:2` vector/high-DPI country flags with automatic clean country naming.
   - Chronograph HUD connection timer, procedural cyber-globe backdrop, and bidirectional spring **Slide-to-Disconnect**.
 - **Next-Gen Protocol Support (`Xray 26` + `sing-box`)**:
-  - Full support for **VLESS Post-Quantum Native Encryption (`mlkem768x25519plus`)**, **Reality (`pbk`, `sid`, `pqv` / `mldsa65Verify`)**, **TCP HTTP-Header Obfuscation (`headerType=http`)**, **XHTTP / SplitHTTP**, **WebSocket**, **gRPC**, **VMess**, **Trojan**, **Shadowsocks**, **Hysteria2**, and **TUIC**.
+  - Full support for **Aether (`MASQUE` + `Psiphon` Chain)**, **VLESS Post-Quantum Native Encryption (`mlkem768x25519plus`)**, **Reality (`pbk`, `sid`, `pqv` / `mldsa65Verify`)**, **TCP HTTP-Header Obfuscation (`headerType=http`)**, **XHTTP / SplitHTTP**, **WebSocket**, **gRPC**, **VMess**, **Trojan**, **Shadowsocks**, **Hysteria2**, and **TUIC**.
 - **True 4-Metric Tunnel Speedtest Studio**:
   - Interactive 180° semicircular speedometer gauge measuring **1) Real HTTP 204 Ping**, **2) Keep-Alive Jitter**, **3) Cloudflare Anycast Edge Download**, and **4) Server-Acknowledged Upload**.
   - One-tap **Connect Best Ping** & **Connect Best Speed**.
@@ -79,9 +79,19 @@ Whenever code is pushed to `main` (or triggered via **Actions → Build, Release
 ## 🇮🇷 راهنمای فارسی
 
 پروژه متن‌باز **SeyyedVPN** شامل نسخه کامل **ویندوز (`.NET 8 WPF`)** و **اندروید (`Kotlin`)** با هسته ترکیبی **Xray 26** و **sing-box** است:
-- پشتیبانی کامل از کانفیگ‌های کوانتومی جدید `VLESS (mlkem768x25519plus)`، `Reality (pqv)`، `TCP-HTTP`، `XHTTP`، `WS`، `gRPC`، `VMess`، `Trojan`، `Shadowsocks`، `Hysteria2` و `TUIC`.
+- پشتیبانی کامل از پروتکل **Aether (`MASQUE / Psiphon`)** و کانفیگ‌های کوانتومی جدید `VLESS (mlkem768x25519plus)`، `Reality (pqv)`، `TCP-HTTP`، `XHTTP`، `WS`، `gRPC`، `VMess`، `Trojan`، `Shadowsocks`، `Hysteria2` و `TUIC`.
 - سرعت‌سنج واقعی ۴ مرحله‌ای (**پینگ، جیتر، دانلود و آپلود**) به همراه اتصال هوشمند به **بهترین پینگ** و **بهترین سرعت**.
 - **سیستم بیلد و ارسال مستقیم آپدیت درون‌برنامه‌ای (OTA):** با هر بار Push شدن تغییرات جدید روی شاخه `main` (یا اجرای اسکریپت `scripts/publish-update.ps1`)، نسخه‌های جدید ویندوز و اندروید به‌صورت خودکار ساخته شده، در بخش **GitHub Releases** منتشر می‌شوند و هم‌زمان به‌طور مستقیم روی سرور آپدیت ثبت می‌گردند تا اعلان آپدیت بلافاصله روی اپلیکیشن کاربران اندروید و ویندوز نمایش داده شود.
+
+---
+
+## 🙏 Special Thanks & Credits | تشکر و قدردانی ویژه
+
+We extend our sincere gratitude to **[patterniha](https://github.com/patterniha)** and the **[PattN](https://github.com/patterniha/PattN)** project for pioneering the **Aether (`MASQUE` / `Psiphon`)** protocol integration and custom **Xray-core** advancements that inspired and powered key connectivity capabilities in **SeyyedVPN**.
+
+تشکر و قدردانی ویژه از **[patterniha](https://github.com/patterniha)** و پروژه ارزشمند **[PattN](https://github.com/patterniha/PattN)** بابت توسعه و متن‌باز کردن هسته پیشرفته **Aether (`MASQUE / Psiphon`)** و بهبودهای اختصاصی **Xray-core** که نقش مهمی در پایداری اتصال در این پروژه داشته‌اند. ❤️
+
+- 🔗 **PattN Repository:** [https://github.com/patterniha/PattN](https://github.com/patterniha/PattN)
 
 ---
 
