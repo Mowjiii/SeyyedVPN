@@ -11,7 +11,9 @@ import base64
 import secrets
 import hashlib
 import sqlite3
+import threading
 import urllib.parse
+import urllib.request
 import struct
 import tempfile
 import zlib
@@ -5852,20 +5854,98 @@ def _normalize_digits_and_fa(text: str) -> str:
     return text.translate(trans)
 
 
-def _get_shop_cfg(db: sqlite3.Connection) -> dict:
+_NOBITEX_RATE_LOCK = threading.Lock()
+_NOBITEX_RATE_CACHE = {"rate_toman": 0, "updated_at": 0, "source": "cached"}
+
+
+def _fetch_nobitex_usdt_toman() -> Optional[int]:
+    """Fetches live USDT/IRT price from Nobitex (Rials -> divided by 10 for Tomans)."""
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; SeyyedVPN-Shop/1.0)", "Accept": "application/json"}
+    endpoints = (
+        ("https://apiv2.nobitex.ir/v3/orderbook/USDTIRT", "orderbook"),
+        ("https://apiv2.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls", "stats"),
+    )
+    for url, kind in endpoints:
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=4.5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if data.get("status") != "ok":
+                continue
+            raw_rial = None
+            if kind == "orderbook":
+                raw_rial = data.get("lastTradePrice")
+                if not raw_rial and data.get("bids"):
+                    raw_rial = data["bids"][0][0]
+            else:
+                st = (data.get("stats") or {}).get("usdt-rls") or {}
+                raw_rial = st.get("latest") or st.get("bestBuy") or st.get("bestSell")
+            if raw_rial:
+                toman = int(round(float(raw_rial) / 10.0))
+                if 20_000 <= toman <= 5_000_000:
+                    return toman
+        except Exception:
+            continue
+    return None
+
+
+def _resolve_live_usdt_rate(db: sqlite3.Connection, stored_fallback: int, force_refresh: bool = False) -> tuple[int, str, int]:
+    now_ts = int(time.time())
+    with _NOBITEX_RATE_LOCK:
+        cached_rate = int(_NOBITEX_RATE_CACHE.get("rate_toman") or 0)
+        cached_ts = int(_NOBITEX_RATE_CACHE.get("updated_at") or 0)
+        if not force_refresh and cached_rate >= 20_000 and (now_ts - cached_ts) < 180:
+            return cached_rate, str(_NOBITEX_RATE_CACHE.get("source") or "nobitex"), cached_ts
+
+    live_toman = _fetch_nobitex_usdt_toman()
+    if live_toman and live_toman >= 20_000:
+        with _NOBITEX_RATE_LOCK:
+            _NOBITEX_RATE_CACHE["rate_toman"] = live_toman
+            _NOBITEX_RATE_CACHE["updated_at"] = now_ts
+            _NOBITEX_RATE_CACHE["source"] = "nobitex"
+        try:
+            _set_shop_cfg_kv(db, "usdt_rate_toman", str(live_toman))
+            _set_shop_cfg_kv(db, "usdt_rate_updated_at", str(now_ts))
+            db.commit()
+        except Exception:
+            pass
+        return live_toman, "nobitex", now_ts
+
+    fb = max(20_000, int(stored_fallback or 290_000))
+    with _NOBITEX_RATE_LOCK:
+        if int(_NOBITEX_RATE_CACHE.get("rate_toman") or 0) >= 20_000:
+            return int(_NOBITEX_RATE_CACHE["rate_toman"]), "cached", int(_NOBITEX_RATE_CACHE.get("updated_at") or now_ts)
+        _NOBITEX_RATE_CACHE["rate_toman"] = fb
+        _NOBITEX_RATE_CACHE["updated_at"] = now_ts
+        _NOBITEX_RATE_CACHE["source"] = "cached"
+    return fb, "cached", now_ts
+
+
+def _compute_auto_usdt(price_toman: float, usdt_rate_toman: int) -> float:
+    rate = max(20_000, int(usdt_rate_toman or 290_000))
+    return round(max(0.1, float(price_toman) / float(rate)), 2)
+
+
+def _get_shop_cfg(db: sqlite3.Connection, force_nobitex: bool = False) -> dict:
     rows = {r["k"]: r["v"] for r in db.execute("SELECT k, v FROM shop_settings").fetchall()}
     sms_sec = rows.get("sms_bridge_secret", "").strip()
     if not sms_sec:
         sms_sec = secrets.token_hex(16)
         db.execute("INSERT OR REPLACE INTO shop_settings (k, v) VALUES ('sms_bridge_secret', ?)", (sms_sec,))
         db.commit()
+    stored_rate = max(20000, int(float(rows.get("usdt_rate_toman", "290000") or "290000")))
+    live_rate, rate_src, rate_ts = _resolve_live_usdt_rate(db, stored_rate, force_refresh=force_nobitex)
+    if not rate_ts:
+        rate_ts = int(rows.get("usdt_rate_updated_at", "0") or "0")
     return {
         "shop_enabled": rows.get("shop_enabled", "1") != "0",
         "card_number": rows.get("card_number", "").strip(),
         "card_holder": rows.get("card_holder", "").strip(),
         "bank_name": rows.get("bank_name", "").strip(),
         "bep20_wallet": rows.get("bep20_wallet", "").strip(),
-        "usdt_rate_toman": max(10000, int(float(rows.get("usdt_rate_toman", "85000") or "85000"))),
+        "usdt_rate_toman": live_rate,
+        "usdt_rate_source": rate_src,
+        "usdt_rate_updated_at": rate_ts,
         "sms_bridge_secret": sms_sec,
         "sms_allowed_senders": rows.get("sms_allowed_senders", "Bank Mellat,MELLAT,ملت,SADERAT,BLU,SEPAH,TEJARAT,PASARGAD,SAMAN,RESALAT,AYANDEH,983000,982000").strip(),
         "pg_default_group_ids": rows.get("pg_default_group_ids", "1,4").strip(),
@@ -5883,9 +5963,9 @@ def _ensure_default_shop_plans(db: sqlite3.Connection):
     if cnt == 0:
         now_ts = int(time.time())
         defaults = [
-            ("یک‌ماهه ۵۰ گیگ", "1 Month • 50 GB", "اقتصادی", "مناسب استفاده روزمره، وب‌گردی و شبکه‌های اجتماعی", 50.0, 30, 3, 145000, 1.8, 0, 1, 10, now_ts),
-            ("یک‌ماهه ۱۰۰ گیگ", "1 Month • 100 GB", "پرفروش‌ترین 🔥", "سرعت نامحدود، مناسب استریم، یوتیوب و کار روزانه", 100.0, 30, 3, 245000, 3.0, 1, 1, 20, now_ts),
-            ("سه‌ماهه ۲۵۰ گیگ", "3 Months • 250 GB", "به‌صرفه ✦", "۳ ماه اتصال پایدار بدون دغدغه تمدید ماهانه", 250.0, 90, 4, 590000, 7.2, 0, 1, 30, now_ts),
+            ("یک‌ماهه ۵۰ گیگ", "1 Month • 50 GB", "اقتصادی", "مناسب استفاده روزمره، وب‌گردی و شبکه‌های اجتماعی", 50.0, 30, 3, 145000, 0.0, 0, 1, 10, now_ts),
+            ("یک‌ماهه ۱۰۰ گیگ", "1 Month • 100 GB", "پرفروش‌ترین 🔥", "سرعت نامحدود، مناسب استریم، یوتیوب و کار روزانه", 100.0, 30, 3, 245000, 0.0, 1, 1, 20, now_ts),
+            ("سه‌ماهه ۲۵۰ گیگ", "3 Months • 250 GB", "به‌صرفه ✦", "۳ ماه اتصال پایدار بدون دغدغه تمدید ماهانه", 250.0, 90, 4, 590000, 0.0, 0, 1, 30, now_ts),
         ]
         db.executemany(
             """INSERT INTO shop_plans
@@ -5895,6 +5975,11 @@ def _ensure_default_shop_plans(db: sqlite3.Connection):
             defaults,
         )
         db.commit()
+    else:
+        # Ensure all plans calculate USDT dynamically from live Nobitex rate (clears any accidental Toman-in-USDT entries like 280000)
+        cur = db.execute("UPDATE shop_plans SET price_usdt = 0.0 WHERE price_usdt != 0.0")
+        if cur.rowcount:
+            db.commit()
 
 
 def _parse_group_ids(raw: str) -> list[int]:
@@ -6410,8 +6495,7 @@ def client_shop_catalog():
     plans = []
     for r in rows:
         d = dict(r)
-        if float(d.get("price_usdt") or 0) <= 0:
-            d["price_usdt"] = round(max(0.5, float(d["price_toman"]) / float(rate)), 2)
+        d["price_usdt"] = _compute_auto_usdt(d["price_toman"], rate)
         plans.append(d)
     return {
         "ok": True,
@@ -6419,6 +6503,7 @@ def client_shop_catalog():
         "card_enabled": bool(cfg["card_number"]),
         "bep20_enabled": bool(re.fullmatch(r"0x[a-fA-F0-9]{40}", cfg["bep20_wallet"])),
         "usdt_rate_toman": rate,
+        "usdt_rate_source": cfg.get("usdt_rate_source", "nobitex"),
         "plans": plans,
     }
 
@@ -6434,9 +6519,7 @@ def client_validate_coupon(req: ShopCouponCheckReq):
         if not ok:
             raise HTTPException(status_code=400, detail=err)
         final_toman = max(1000, int(plan["price_toman"]) - disc_toman)
-        base_usdt = float(plan["price_usdt"] or 0.0) or round(float(plan["price_toman"]) / float(cfg["usdt_rate_toman"]), 2)
-        ratio = final_toman / max(1.0, float(plan["price_toman"]))
-        final_usdt = round(max(0.5, base_usdt * ratio), 2)
+        final_usdt = _compute_auto_usdt(final_toman, cfg["usdt_rate_toman"])
     return {
         "ok": True,
         "coupon_code": code,
@@ -6509,8 +6592,7 @@ def client_create_shop_order(
 
         orig_toman = int(plan["price_toman"])
         after_disc_toman = max(1000, orig_toman - disc_toman)
-        base_usdt = float(plan["price_usdt"] or 0.0) or round(float(orig_toman) / float(cfg["usdt_rate_toman"]), 2)
-        after_disc_usdt = round(max(0.5, base_usdt * (after_disc_toman / max(1.0, float(orig_toman)))), 2)
+        after_disc_usdt = _compute_auto_usdt(after_disc_toman, cfg["usdt_rate_toman"])
 
         # Expire old pending orders first
         db.execute("UPDATE shop_orders SET status = 'expired' WHERE status = 'pending' AND expires_at < ?", (now_ts,))
@@ -6869,7 +6951,12 @@ def admin_shop_overview(authorization: Optional[str] = Header(default=None)):
         db.execute("UPDATE shop_orders SET status = 'expired' WHERE status = 'pending' AND expires_at > 0 AND expires_at < ?", (now_ts,))
         db.commit()
         cfg = _get_shop_cfg(db)
-        plans = [dict(r) for r in db.execute("SELECT * FROM shop_plans ORDER BY sort_order ASC, id ASC").fetchall()]
+        rate = cfg["usdt_rate_toman"]
+        plans = []
+        for r in db.execute("SELECT * FROM shop_plans ORDER BY sort_order ASC, id ASC").fetchall():
+            d = dict(r)
+            d["computed_usdt"] = _compute_auto_usdt(d["price_toman"], rate)
+            plans.append(d)
         coupons = [dict(r) for r in db.execute("SELECT * FROM shop_coupons ORDER BY id DESC").fetchall()]
         orders = [
             dict(r)
@@ -6893,14 +6980,26 @@ def admin_save_shop_settings(req: AdminShopSettingsReq, authorization: Optional[
         _set_shop_cfg_kv(db, "card_holder", req.card_holder.strip()[:80])
         _set_shop_cfg_kv(db, "bank_name", req.bank_name.strip()[:60])
         _set_shop_cfg_kv(db, "bep20_wallet", req.bep20_wallet.strip()[:80])
-        _set_shop_cfg_kv(db, "usdt_rate_toman", str(max(10000, int(req.usdt_rate_toman or 85000))))
         _set_shop_cfg_kv(db, "sms_allowed_senders", req.sms_allowed_senders.strip()[:500])
         _set_shop_cfg_kv(db, "pg_default_group_ids", req.pg_default_group_ids.strip()[:80] or "1,4")
         _set_shop_cfg_kv(db, "order_expire_minutes", str(max(10, min(120, int(req.order_expire_minutes or 30)))))
         _set_shop_cfg_kv(db, "default_max_devices", str(max(1, min(20, int(req.default_max_devices or 3)))))
         db.commit()
-        cfg = _get_shop_cfg(db)
+        cfg = _get_shop_cfg(db, force_nobitex=True)
     return {"ok": True, "settings": cfg}
+
+
+@app.post("/api/admin/shop/refresh-nobitex")
+def admin_refresh_nobitex_rate(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        cfg = _get_shop_cfg(db, force_nobitex=True)
+    return {
+        "ok": True,
+        "usdt_rate_toman": cfg["usdt_rate_toman"],
+        "usdt_rate_source": cfg.get("usdt_rate_source", "nobitex"),
+        "usdt_rate_updated_at": cfg.get("usdt_rate_updated_at", 0),
+    }
 
 
 @app.post("/api/admin/shop/plans")
@@ -6909,19 +7008,22 @@ def admin_save_shop_plan(req: AdminShopPlanReq, authorization: Optional[str] = H
     now_ts = int(time.time())
     with get_db() as db:
         if req.id > 0:
+            ex = db.execute("SELECT sort_order, is_enabled FROM shop_plans WHERE id=?", (int(req.id),)).fetchone()
+            keep_sort = int(req.sort_order) if req.sort_order != 10 else int(ex["sort_order"] if ex else 10)
+            keep_en = 1 if req.is_enabled else 0
             db.execute(
                 """UPDATE shop_plans
                    SET name_fa=?, name_en=?, badge_text=?, description_fa=?, data_gb=?,
-                       duration_days=?, max_devices=?, price_toman=?, price_usdt=?,
+                       duration_days=?, max_devices=?, price_toman=?, price_usdt=0.0,
                        is_featured=?, is_enabled=?, sort_order=?
                    WHERE id=?""",
                 (
                     req.name_fa.strip()[:80], req.name_en.strip()[:80], req.badge_text.strip()[:40],
                     req.description_fa.strip()[:200], max(0.0, float(req.data_gb)),
                     max(1, int(req.duration_days)), max(1, int(req.max_devices)),
-                    max(1000, int(req.price_toman)), max(0.0, float(req.price_usdt)),
-                    1 if req.is_featured else 0, 1 if req.is_enabled else 0,
-                    int(req.sort_order), int(req.id),
+                    max(1000, int(req.price_toman)),
+                    1 if req.is_featured else 0, keep_en,
+                    keep_sort, int(req.id),
                 ),
             )
         else:
@@ -6929,12 +7031,12 @@ def admin_save_shop_plan(req: AdminShopPlanReq, authorization: Optional[str] = H
                 """INSERT INTO shop_plans
                    (name_fa, name_en, badge_text, description_fa, data_gb, duration_days, max_devices,
                     price_toman, price_usdt, is_featured, is_enabled, sort_order, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0.0, ?, ?, ?, ?)""",
                 (
                     req.name_fa.strip()[:80], req.name_en.strip()[:80], req.badge_text.strip()[:40],
                     req.description_fa.strip()[:200], max(0.0, float(req.data_gb)),
                     max(1, int(req.duration_days)), max(1, int(req.max_devices)),
-                    max(1000, int(req.price_toman)), max(0.0, float(req.price_usdt)),
+                    max(1000, int(req.price_toman)),
                     1 if req.is_featured else 0, 1 if req.is_enabled else 0,
                     int(req.sort_order), now_ts,
                 ),

@@ -2834,9 +2834,18 @@
 
           <!-- ==================== SUB-PANE 2: PLANS & COUPONS ==================== -->
           <div id="shPanePlans" class="sh-pane hidden">
-            <div class="sub-panel" style="margin-top:0;margin-bottom:18px;padding:18px;border-radius:18px;border-color:rgba(var(--p-rgb), 0.35);">
-              <div style="font-weight:900;font-size:14.5px;margin-bottom:12px;">➕ افزودن پلن جدید به فروشگاه</div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;align-items:end;">
+            <div id="shPlanFormPanel" class="sub-panel" style="margin-top:0;margin-bottom:18px;padding:18px;border-radius:18px;border-color:rgba(var(--p-rgb), 0.35);transition:border-color .2s,box-shadow .2s;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+                <div id="shPlanFormTitle" style="font-weight:900;font-size:14.5px;">➕ افزودن پلن جدید به فروشگاه</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span id="shNobitexBadge" style="display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:99px;font-size:11.5px;font-weight:800;background:rgba(16,185,129,0.13);color:#34D399;border:1px solid rgba(16,185,129,0.35);">
+                    <span class="sh-dot sh-dot-green"></span>
+                    <span>نرخ لحظه‌ای تتر نوبیتکس: <b id="shNobitexRateTxt">---</b> تومان</span>
+                  </span>
+                  <button type="button" class="btn btn-ghost btn-xs" onclick="refreshNobitexRate()" title="استعلام مجدد قیمت لحظه‌ای از نوبیتکس">↻ بروزرسانی نرخ</button>
+                </div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;align-items:end;">
                 <div class="field-group" style="margin:0;">
                   <label>نام پلن (فارسی)</label>
                   <input id="plNameFa" placeholder="مثلاً ۱ ماهه ۱۰۰ گیگ" />
@@ -2854,14 +2863,20 @@
                   <input id="plDays" type="number" step="1" class="ltr" value="30" />
                 </div>
                 <div class="field-group" style="margin:0;">
-                  <label>قیمت (تومان)</label>
-                  <input id="plToman" type="number" step="1000" class="ltr" value="150000" />
+                  <label>تعداد دستگاه</label>
+                  <input id="plDevices" type="number" min="1" max="20" step="1" class="ltr" value="3" />
                 </div>
                 <div class="field-group" style="margin:0;">
-                  <label>تتر (0 = محاسبه خودکار)</label>
-                  <input id="plUsdt" type="number" step="0.1" class="ltr" value="0" />
+                  <label style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                    <span>قیمت (تومان)</span>
+                    <span id="plAutoUsdtPreview" class="ltr" style="font-size:10.5px;color:var(--c-p-l);font-weight:800;">≈ --- USDT</span>
+                  </label>
+                  <input id="plToman" type="number" step="1000" class="ltr" value="150000" oninput="updatePlanUsdtPreview()" />
                 </div>
-                <button type="button" class="btn btn-sm" style="height:40px;" onclick="addShopPlan()">✨ ساخت پلن</button>
+                <div style="display:flex;gap:6px;">
+                  <button id="plSubmitBtn" type="button" class="btn btn-sm" style="height:40px;flex:1;" onclick="saveShopPlan()">✨ ساخت پلن</button>
+                  <button id="plCancelEditBtn" type="button" class="btn btn-ghost btn-sm hidden" style="height:40px;padding:0 12px;" onclick="cancelEditShopPlan()">✕ انصراف</button>
+                </div>
               </div>
               <div id="shopPlansList" class="sh-plans-grid"></div>
             </div>
@@ -2945,8 +2960,11 @@
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                   <div class="field-group" style="margin:0;">
-                    <label>نرخ تتر (تومان)</label>
-                    <input id="shUsdtRate" type="number" class="ltr" value="85000" />
+                    <label>نرخ لحظه‌ای تتر (خودکار از نوبیتکس)</label>
+                    <div style="display:flex;gap:6px;">
+                      <input id="shUsdtRate" type="text" class="ltr" readonly style="font-weight:900;color:#34D399;" value="---" />
+                      <button type="button" class="btn btn-ghost btn-sm" onclick="refreshNobitexRate()" title="بروزرسانی از نوبیتکس">↻</button>
+                    </div>
                   </div>
                   <div class="field-group" style="margin:0;">
                     <label>گروه‌های پیش‌فرض PasarGuard</label>
@@ -5380,17 +5398,139 @@
     } catch {}
   }
 
+  let _shopPlansCache = [];
+  let _editingShopPlanId = 0;
+  let _liveUsdtRateToman = 290000;
+
+  function updatePlanUsdtPreview() {
+    const el = document.getElementById('plAutoUsdtPreview');
+    if (!el) return;
+    const toman = parseFloat(document.getElementById('plToman')?.value || '0') || 0;
+    if (toman <= 0 || _liveUsdtRateToman <= 0) {
+      el.textContent = '≈ 0.00 USDT';
+      return;
+    }
+    const usdt = Math.max(0.1, toman / _liveUsdtRateToman);
+    el.textContent = `≈ ${usdt.toFixed(2)} USDT`;
+  }
+
+  async function refreshNobitexRate() {
+    try {
+      const res = await api('/api/admin/shop/refresh-nobitex', { method: 'POST' });
+      if (res && res.usdt_rate_toman) {
+        _liveUsdtRateToman = Number(res.usdt_rate_toman);
+        showToast(`✅ نرخ زنده نوبیتکس بروزرسانی شد: ${toFaNum(_liveUsdtRateToman.toLocaleString())} تومان`);
+        await loadShopAdminOverview(true);
+      }
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  function startEditShopPlan(planId) {
+    const p = _shopPlansCache.find(x => Number(x.id) === Number(planId));
+    if (!p) return;
+    _editingShopPlanId = Number(p.id);
+    document.getElementById('plNameFa').value = p.name_fa || '';
+    document.getElementById('plBadge').value = p.badge_text || '';
+    document.getElementById('plGb').value = p.data_gb ?? 50;
+    document.getElementById('plDays').value = p.duration_days ?? 30;
+    const devInput = document.getElementById('plDevices');
+    if (devInput) devInput.value = p.max_devices || 3;
+    document.getElementById('plToman').value = p.price_toman ?? 150000;
+    updatePlanUsdtPreview();
+
+    const titleEl = document.getElementById('shPlanFormTitle');
+    if (titleEl) titleEl.innerHTML = `✏️ در حال ویرایش پلن: <span style="color:#FCD34D;">${escHtml(p.name_fa)}</span>`;
+    const btnEl = document.getElementById('plSubmitBtn');
+    if (btnEl) btnEl.textContent = '💾 ذخیره ویرایش';
+    const cancelEl = document.getElementById('plCancelEditBtn');
+    if (cancelEl) cancelEl.classList.remove('hidden');
+    const panelEl = document.getElementById('shPlanFormPanel');
+    if (panelEl) {
+      panelEl.style.borderColor = 'rgba(251,191,36,0.65)';
+      panelEl.style.boxShadow = '0 0 0 1px rgba(251,191,36,0.22)';
+      panelEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    renderShopPlansCards();
+    document.getElementById('plNameFa')?.focus();
+  }
+
+  function cancelEditShopPlan() {
+    _editingShopPlanId = 0;
+    document.getElementById('plNameFa').value = '';
+    document.getElementById('plBadge').value = '';
+    document.getElementById('plGb').value = '50';
+    document.getElementById('plDays').value = '30';
+    const devInput = document.getElementById('plDevices');
+    if (devInput) devInput.value = '3';
+    document.getElementById('plToman').value = '150000';
+    updatePlanUsdtPreview();
+
+    const titleEl = document.getElementById('shPlanFormTitle');
+    if (titleEl) titleEl.textContent = '➕ افزودن پلن جدید به فروشگاه';
+    const btnEl = document.getElementById('plSubmitBtn');
+    if (btnEl) btnEl.textContent = '✨ ساخت پلن';
+    const cancelEl = document.getElementById('plCancelEditBtn');
+    if (cancelEl) cancelEl.classList.add('hidden');
+    const panelEl = document.getElementById('shPlanFormPanel');
+    if (panelEl) {
+      panelEl.style.borderColor = 'rgba(var(--p-rgb), 0.35)';
+      panelEl.style.boxShadow = '';
+    }
+    renderShopPlansCards();
+  }
+
+  function renderShopPlansCards() {
+    const pHost = document.getElementById('shopPlansList');
+    if (!pHost) return;
+    pHost.innerHTML = _shopPlansCache.length ? _shopPlansCache.map(p => {
+      const isEditing = Number(p.id) === Number(_editingShopPlanId);
+      const calcUsdt = p.computed_usdt > 0
+        ? Number(p.computed_usdt)
+        : Math.max(0.1, Number(p.price_toman || 0) / Math.max(20000, _liveUsdtRateToman));
+      const editStyle = isEditing ? 'border-color:rgba(251,191,36,0.75);box-shadow:0 0 18px rgba(251,191,36,0.16);' : '';
+      return `
+        <div class="sh-plan-card ${p.is_featured || p.badge_text ? 'featured' : ''}" style="${editStyle}">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;">
+            <div style="font-weight:900;font-size:15px;color:#fff;">${escHtml(p.name_fa)}</div>
+            ${p.badge_text ? `<span style="padding:3px 9px;border-radius:99px;font-size:10.5px;font-weight:800;background:rgba(245,158,11,0.2);color:#FCD34D;border:1px solid rgba(251,191,36,0.45);white-space:nowrap;">${escHtml(p.badge_text)}</span>` : ''}
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
+            <span class="sh-spec-pill">📦 ${p.data_gb > 0 ? toFaNum(p.data_gb) + ' گیگ' : 'نامحدود ∞'}</span>
+            <span class="sh-spec-pill">⏳ ${toFaNum(p.duration_days)} روز</span>
+            <span class="sh-spec-pill">📱 ${toFaNum(p.max_devices || 3)} دستگاه</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:8px;border-top:1px solid rgba(148,163,184,0.14);padding-top:10px;">
+            <div>
+              <div style="font-size:17px;font-weight:900;color:var(--c-s-l);">${toFaNum(Number(p.price_toman).toLocaleString())} <span style="font-size:11px;font-weight:700;">تومان</span></div>
+              <div class="ltr" style="font-size:11.5px;color:var(--c-p-l);margin-top:2px;font-weight:700;">≈ ${calcUsdt.toFixed(2)} USDT</div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <button type="button" class="btn btn-ghost btn-xs" style="color:#FCD34D;border-color:rgba(251,191,36,0.38);" onclick="startEditShopPlan(${p.id})">✏️ ویرایش</button>
+              <button type="button" class="btn btn-ghost btn-xs" style="color:#FB7185;border-color:rgba(251,113,133,0.35);" onclick="deleteShopPlan(${p.id})">🗑 حذف</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('') : '<div style="font-size:12px;color:var(--text-muted);padding:12px;">پلنی ثبت نشده است.</div>';
+  }
+
   async function loadShopAdminOverview(silent = false) {
     try {
       const res = await api('/api/admin/shop/overview');
       const s = res.settings || {};
+      if (s.usdt_rate_toman) _liveUsdtRateToman = Number(s.usdt_rate_toman);
       const shEn = document.getElementById('shEnabled');
       if (shEn) shEn.checked = Boolean(s.shop_enabled);
       if (document.getElementById('shCardNum')) document.getElementById('shCardNum').value = s.card_number || '';
       if (document.getElementById('shCardHolder')) document.getElementById('shCardHolder').value = s.card_holder || '';
       if (document.getElementById('shBankName')) document.getElementById('shBankName').value = s.bank_name || '';
       if (document.getElementById('shBep20Wallet')) document.getElementById('shBep20Wallet').value = s.bep20_wallet || '';
-      if (document.getElementById('shUsdtRate')) document.getElementById('shUsdtRate').value = s.usdt_rate_toman || 85000;
+      if (document.getElementById('shUsdtRate')) document.getElementById('shUsdtRate').value = `${Number(_liveUsdtRateToman).toLocaleString()} تومان`;
+      const nbTxt = document.getElementById('shNobitexRateTxt');
+      if (nbTxt) nbTxt.textContent = toFaNum(Number(_liveUsdtRateToman).toLocaleString());
+      updatePlanUsdtPreview();
       if (document.getElementById('shPgGroups')) document.getElementById('shPgGroups').value = s.pg_default_group_ids || '1,4';
       if (document.getElementById('shSmsSenders')) document.getElementById('shSmsSenders').value = s.sms_allowed_senders || '';
       if (document.getElementById('shSmsSecret')) document.getElementById('shSmsSecret').value = s.sms_bridge_secret || '';
@@ -5405,30 +5545,8 @@
         liveTxt.textContent = s.shop_enabled ? 'سیستم تایید خودکار فعال است' : 'فروشگاه موقتاً غیرفعال است';
       }
 
-      const plans = res.plans || [];
-      const pHost = document.getElementById('shopPlansList');
-      if (pHost) {
-        pHost.innerHTML = plans.length ? plans.map(p => `
-          <div class="sh-plan-card ${p.is_featured || p.badge_text ? 'featured' : ''}">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;">
-              <div style="font-weight:900;font-size:15px;color:#fff;">${escHtml(p.name_fa)}</div>
-              ${p.badge_text ? `<span style="padding:3px 9px;border-radius:99px;font-size:10.5px;font-weight:800;background:rgba(245,158,11,0.2);color:#FCD34D;border:1px solid rgba(251,191,36,0.45);white-space:nowrap;">${escHtml(p.badge_text)}</span>` : ''}
-            </div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
-              <span class="sh-spec-pill">📦 ${p.data_gb > 0 ? toFaNum(p.data_gb) + ' گیگ' : 'نامحدود ∞'}</span>
-              <span class="sh-spec-pill">⏳ ${toFaNum(p.duration_days)} روز</span>
-              <span class="sh-spec-pill">📱 ${toFaNum(p.max_devices || 3)} دستگاه</span>
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:flex-end;border-top:1px solid rgba(148,163,184,0.14);padding-top:10px;">
-              <div>
-                <div style="font-size:17px;font-weight:900;color:var(--c-s-l);">${toFaNum(Number(p.price_toman).toLocaleString())} <span style="font-size:11px;font-weight:700;">تومان</span></div>
-                <div style="font-size:11px;color:var(--c-p-l);margin-top:2px;">${p.price_usdt > 0 ? Number(p.price_usdt).toFixed(2) + ' USDT' : 'تتر خودکار بر اساس نرخ'}</div>
-              </div>
-              <button type="button" class="btn btn-ghost btn-xs" style="color:#FB7185;border-color:rgba(251,113,133,0.35);" onclick="deleteShopPlan(${p.id})">🗑 حذف</button>
-            </div>
-          </div>
-        `).join('') : '<div style="font-size:12px;color:var(--text-muted);padding:12px;">پلنی ثبت نشده است.</div>';
-      }
+      _shopPlansCache = res.plans || [];
+      renderShopPlansCards();
 
       const coupons = res.coupons || [];
       const cHost = document.getElementById('shopCouponsList');
@@ -5511,7 +5629,7 @@
           card_holder: document.getElementById('shCardHolder').value.trim(),
           bank_name: document.getElementById('shBankName').value.trim(),
           bep20_wallet: document.getElementById('shBep20Wallet').value.trim(),
-          usdt_rate_toman: parseInt(document.getElementById('shUsdtRate').value || '85000', 10) || 85000,
+          usdt_rate_toman: _liveUsdtRateToman || 290000,
           pg_default_group_ids: document.getElementById('shPgGroups').value.trim() || '1,4',
           sms_allowed_senders: document.getElementById('shSmsSenders').value.trim()
         })
@@ -5521,33 +5639,45 @@
     } catch (e) { showToast(e.message, 'err'); }
   }
 
-  async function addShopPlan() {
+  async function saveShopPlan() {
     const name_fa = document.getElementById('plNameFa').value.trim();
     if (!name_fa) return showToast('نام پلن الزامی است', 'err');
+    const isEdit = _editingShopPlanId > 0;
+    const prevPlan = isEdit ? _shopPlansCache.find(x => Number(x.id) === Number(_editingShopPlanId)) : null;
+    const badge_text = document.getElementById('plBadge').value.trim();
     try {
       await api('/api/admin/shop/plans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          id: isEdit ? _editingShopPlanId : 0,
           name_fa,
-          badge_text: document.getElementById('plBadge').value.trim(),
-          data_gb: parseFloat(document.getElementById('plGb').value || '50') || 0,
-          duration_days: parseInt(document.getElementById('plDays').value || '30', 10) || 30,
-          price_toman: parseInt(document.getElementById('plToman').value || '150000', 10) || 150000,
-          price_usdt: parseFloat(document.getElementById('plUsdt').value || '0') || 0,
-          is_featured: Boolean(document.getElementById('plBadge').value.trim())
+          name_en: prevPlan?.name_en || '',
+          description_fa: prevPlan?.description_fa || '',
+          badge_text,
+          data_gb: Math.max(0, parseFloat(document.getElementById('plGb').value || '0') || 0),
+          duration_days: Math.max(1, parseInt(document.getElementById('plDays').value || '30', 10) || 30),
+          max_devices: Math.max(1, parseInt(document.getElementById('plDevices')?.value || '3', 10) || 3),
+          price_toman: Math.max(1000, parseInt(document.getElementById('plToman').value || '150000', 10) || 150000),
+          price_usdt: 0,
+          is_featured: Boolean(badge_text),
+          is_enabled: prevPlan ? Boolean(prevPlan.is_enabled) : true,
+          sort_order: prevPlan ? Number(prevPlan.sort_order || 10) : 10
         })
       });
-      document.getElementById('plNameFa').value = '';
-      document.getElementById('plBadge').value = '';
-      showToast('✅ پلن اضافه شد.');
+      cancelEditShopPlan();
+      showToast(isEdit ? '✅ تغییرات پلن ذخیره شد.' : '✅ پلن جدید اضافه شد.');
       loadShopAdminOverview();
     } catch (e) { showToast(e.message, 'err'); }
   }
 
   async function deleteShopPlan(id) {
     if (!confirm('این پلن حذف شود؟')) return;
-    try { await api(`/api/admin/shop/plans/${id}`, { method: 'DELETE' }); loadShopAdminOverview(); }
+    try {
+      if (Number(_editingShopPlanId) === Number(id)) cancelEditShopPlan();
+      await api(`/api/admin/shop/plans/${id}`, { method: 'DELETE' });
+      loadShopAdminOverview();
+    }
     catch (e) { showToast(e.message, 'err'); }
   }
 
