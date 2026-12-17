@@ -5211,7 +5211,7 @@
       };
       const amtHtml = o.payment_method === 'bep20'
         ? `<span class="ltr" style="font-weight:800;color:var(--c-t);">${Number(o.exact_usdt).toFixed(3)} USDT</span><div style="font-size:10.5px;color:var(--text-muted);">BEP20</div>`
-        : `<span style="font-weight:800;color:var(--text-primary);">${toFaNum(Number(o.exact_toman).toLocaleString())} تومان</span>${o.receipt_file ? `<div style="font-size:10.5px;color:var(--c-t);">📎 رسید آپلود شده</div>` : ''}`;
+        : `<span style="font-weight:800;color:var(--text-primary);"><span class="ltr" style="display:inline-block;">${toFaNum((Number(o.exact_toman) * 10).toLocaleString())}</span> ریال</span><div style="font-size:10.5px;color:var(--text-muted);">${toFaNum(Number(o.exact_toman).toLocaleString())} تومان</div>${o.receipt_file ? `<div style="font-size:10.5px;color:var(--c-t);">📎 رسید آپلود شده</div>` : ''}`;
       const uname = o.order_type === 'new_account' ? (o.desired_username || '—') : (o.linked_username || ('#' + o.account_id));
       const kindPill = o.order_type === 'new_account'
         ? `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(var(--p-rgb), 0.18);color:var(--c-p-l);border:1px solid rgba(var(--p-rgb), 0.32);">جدید</span>`

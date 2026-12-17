@@ -1356,75 +1356,74 @@ public sealed class ShopStudioView : Grid
             card3d.Child = cOverlay;
             destSp.Children.Add(card3d);
 
-            // Unique Amount Spotlight with Glowing 3 Unique Digits
+            // Unique Amount Spotlight in Rials (strictly LTR number + RTL unit so digits never reverse, ready for Iranian bank apps)
             int exactT = ord.GetProperty("exact_toman").GetInt32();
-            int prefixThousands = exactT / 1000;
-            int tail3 = exactT % 1000;
+            long exactRial = (long)exactT * 10L;
+            string exactRialFormatted = UiDigitLocalizer.Digits(exactRial.ToString("#,0", CultureInfo.InvariantCulture));
             var uniqBox = new Border
             {
                 CornerRadius = new CornerRadius(13),
                 Padding = new Thickness(13, 10, 13, 10),
                 BorderThickness = new Thickness(1.2),
-                BorderBrush = BrushHex("#88F59E0B"),
-                Background = BrushHex("#1AF59E0B")
+                BorderBrush = BrushHex("#99F59E0B"),
+                Background = BrushHex("#1FF59E0B")
             };
             var ug = new Grid();
             ug.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             ug.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var uLeft = new StackPanel();
-            var uCap = new TextBlock { Text = "دقیقاً این مبلغ یکتا را واریز کنید تا فوری تایید شود:", FontSize = 11 };
+            var uCap = new TextBlock { Text = "دقیقاً این مبلغ یکتا (به ریال) را واریز کنید تا فوری تایید شود:", FontSize = 11 };
             uCap.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextMuted");
             uLeft.Children.Add(uCap);
 
-            var amtLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            var prefixTxt = new TextBlock
+            var amtLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var rialBadge = new Border
             {
-                Text = $"{UiDigitLocalizer.Digits(prefixThousands.ToString("#,0", CultureInfo.InvariantCulture))},",
-                FontSize = 19,
-                FontWeight = FontWeights.ExtraBold,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            prefixTxt.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextPrimary");
-            amtLine.Children.Add(prefixTxt);
-
-            var tailBadge = new Border
-            {
-                CornerRadius = new CornerRadius(7),
+                CornerRadius = new CornerRadius(8),
                 Background = GradBrush("#F59E0B", "#FBBF24", 0),
-                Padding = new Thickness(7, 1, 7, 1),
-                Margin = new Thickness(2, 0, 5, 0),
+                Padding = new Thickness(10, 2, 10, 2),
+                Margin = new Thickness(0, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
+                FlowDirection = System.Windows.FlowDirection.LeftToRight,
                 Child = new TextBlock
                 {
-                    Text = UiDigitLocalizer.Digits($"{tail3:D3}"),
+                    Text = exactRialFormatted,
+                    FlowDirection = System.Windows.FlowDirection.LeftToRight,
                     Foreground = BrushHex("#0B0F1F"),
-                    FontSize = 19,
+                    FontSize = 19.5,
                     FontWeight = FontWeights.Black
                 }
             };
             if (!_isRenderShotMode)
             {
-                tailBadge.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.72, TimeSpan.FromMilliseconds(950))
+                rialBadge.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, 0.78, TimeSpan.FromMilliseconds(950))
                 {
                     AutoReverse = true,
                     RepeatBehavior = RepeatBehavior.Forever
                 });
             }
-            amtLine.Children.Add(tailBadge);
+            amtLine.Children.Add(rialBadge);
 
-            var curTxt = new TextBlock { Text = "تومان", FontSize = 13.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+            var curTxt = new TextBlock
+            {
+                Text = "ریال",
+                FontSize = 14,
+                FontWeight = FontWeights.ExtraBold,
+                Margin = new Thickness(7, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
             curTxt.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextPrimary");
             amtLine.Children.Add(curTxt);
             uLeft.Children.Add(amtLine);
             SetColumn(uLeft, 0);
             ug.Children.Add(uLeft);
 
-            var cpUniq = MakeActionButton("📋 کپی مبلغ", BrushHex("#2AF59E0B"), BrushHex("#FBBF24"), () =>
+            var cpUniq = MakeActionButton("📋 کپی مبلغ", GradBrush("#F59E0B", "#D97706", 0), Brushes.White, () =>
             {
-                System.Windows.Clipboard.SetText(exactT.ToString(CultureInfo.InvariantCulture));
-                ShowInlineFeedback("مبلغ یکتا کپی شد");
-            }, BrushHex("#77F59E0B"), 11, new Thickness(11, 7, 11, 7), 9);
+                System.Windows.Clipboard.SetText(exactRial.ToString(CultureInfo.InvariantCulture));
+                ShowInlineFeedback("مبلغ دقیق (به ریال) کپی شد");
+            }, BrushHex("#CCF59E0B"), 11.5, new Thickness(12, 7, 12, 7), 9);
             cpUniq.VerticalAlignment = VerticalAlignment.Center;
             SetColumn(cpUniq, 1);
             ug.Children.Add(cpUniq);

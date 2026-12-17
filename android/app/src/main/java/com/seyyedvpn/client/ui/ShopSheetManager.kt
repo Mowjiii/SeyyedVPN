@@ -100,6 +100,7 @@ class ShopSheetManager(
     private fun dp(v: Float): Int = (v * activity.resources.displayMetrics.density).toInt()
     private fun d(s: String): String = UiDigitLocalizer.digits(s)
     private fun fmtNum(n: Int): String = d(NumberFormat.getInstance(Locale.US).format(n))
+    private fun fmtLong(n: Long): String = d(NumberFormat.getInstance(Locale.US).format(n))
 
     private fun formatCardGroups(raw: String): String {
         val digits = raw.filter { it.isDigit() }
@@ -884,18 +885,34 @@ class ShopSheetManager(
             amtCard.addView(cpBtn)
         } else {
             val exactToman = ord.optInt("exact_toman", 0)
-            val bigAmt = lbl("${fmtNum(exactToman)} تومان", 26f, "#4FE4BD", true).apply { setPadding(0, dp(6f), 0, dp(4f)) }
-            startPulseAnim(bigAmt, 0.82f, 1f, 1600L)
-            amtCard.addView(bigAmt)
-            amtCard.addView(lbl("حتماً دقیقاً همین عدد را (تا تک‌تومان آخر) واریز کنید تا سیستم هوشمند فوراً تشخیص دهد!", 11f, "#E2E8F0").apply {
+            val exactRial = exactToman.toLong() * 10L
+            val rialFmt = fmtLong(exactRial)
+            val amtRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                setPadding(0, dp(6f), 0, dp(4f))
+            }
+            val numTv = lbl(rialFmt, 26f, "#4FE4BD", true).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                textDirection = View.TEXT_DIRECTION_LTR
+            }
+            val unitTv = lbl("ریال", 16f, "#4FE4BD", true).apply {
+                setPadding(0, 0, dp(6f), 0)
+            }
+            amtRow.addView(numTv)
+            amtRow.addView(unitTv)
+            startPulseAnim(amtRow, 0.82f, 1f, 1600L)
+            amtCard.addView(amtRow)
+            amtCard.addView(lbl("حتماً دقیقاً همین مبلغ یکتا (به ریال) را واریز کنید تا سیستم هوشمند فوراً تشخیص دهد!", 11f, "#E2E8F0").apply {
                 gravity = Gravity.CENTER
             })
-            val cpBtn = lbl("📋 کپی مبلغ دقیق (${d(exactToman.toString())})", 12.5f, "#FFFFFF", true).apply {
+            val cpBtn = lbl("📋 کپی مبلغ دقیق (\u2066$rialFmt\u2069 ریال)", 12.5f, "#FFFFFF", true).apply {
                 background = gradBox("#059669", "#0D9488", 12f)
                 setPadding(dp(18f), dp(8f), dp(18f), dp(8f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) }
             }
-            cpBtn.setOnClickListener { copyText(exactToman.toString(), "مبلغ دقیق کپی شد 📋", cpBtn) }
+            cpBtn.setOnClickListener { copyText(exactRial.toString(), "مبلغ دقیق (به ریال) کپی شد 📋", cpBtn) }
             attachSpringPress(cpBtn)
             amtCard.addView(cpBtn)
         }
