@@ -1082,6 +1082,17 @@ class PowerRingButtonView(context: Context) : View(context) {
     private var phase = 0f
     private var isTouchDown = false
     private var animator: ValueAnimator? = null
+    private var burstProgress = -1f
+    private var burstTurningOn = true
+    private var burstAnimator: ValueAnimator? = null
+
+    private val burstRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dpF(1.7f)
+    }
+    private val burstParticlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
 
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val greenFilter = android.graphics.ColorMatrixColorFilter(
@@ -1164,8 +1175,32 @@ class PowerRingButtonView(context: Context) : View(context) {
         animator = null
     }
 
+    fun triggerTouchBurst(turningOn: Boolean) {
+        burstTurningOn = turningOn
+        burstAnimator?.cancel()
+        burstProgress = 0f
+        burstAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 540L
+            interpolator = android.view.animation.DecelerateInterpolator(1.8f)
+            addUpdateListener {
+                burstProgress = it.animatedValue as Float
+                invalidate()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    burstProgress = -1f
+                    invalidate()
+                }
+            })
+            start()
+        }
+        invalidate()
+    }
+
     override fun onDetachedFromWindow() {
         stopAnim()
+        burstAnimator?.cancel()
+        burstAnimator = null
         super.onDetachedFromWindow()
     }
 
@@ -1211,7 +1246,15 @@ class PowerRingButtonView(context: Context) : View(context) {
         val cx = w / 2f
         val cy = h / 2f
         val baseSize = min(w, h)
-        val scale = if (isTouchDown) 0.965f else 1.0f
+        val bounceMul = if (burstProgress in 0f..0.48f) {
+            val bt = burstProgress / 0.48f
+            when {
+                bt < 0.35f -> 1.0f - (bt / 0.35f) * 0.065f
+                bt < 0.72f -> 0.935f + ((bt - 0.35f) / 0.37f) * 0.10f
+                else -> 1.035f - ((bt - 0.72f) / 0.28f) * 0.035f
+            }
+        } else 1.0f
+        val scale = (if (isTouchDown) 0.962f else 1.0f) * bounceMul
         val drawHalf = (baseSize * 0.5f) * scale
         val orbR = (baseSize * 0.20f) * scale
         val breath = (0.5 + 0.5 * sin(phase * 2.0 * PI)).toFloat()
@@ -1292,6 +1335,35 @@ class PowerRingButtonView(context: Context) : View(context) {
                 canvas.drawCircle(cx, cy, orbR * 1.08f, errorRingPaint)
             }
             TunnelState.DISCONNECTED -> Unit
+        }
+
+        // Minimal tactile halo ring + 14 micro-particles radiating around the circular button on touch
+        if (burstProgress in 0f..1f) {
+            val t = burstProgress
+            val fade = (1f - t).coerceIn(0f, 1f)
+            val baseOrbR = baseSize * 0.20f
+            val cPrimary = if (burstTurningOn) Color.rgb(79, 228, 189) else Color.rgb(167, 139, 250)
+            val cSecondary = if (burstTurningOn) Color.rgb(251, 191, 36) else Color.rgb(251, 113, 133)
+
+            burstRingPaint.color = cPrimary
+            burstRingPaint.alpha = (fade * fade * 225f).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, baseOrbR * (1.04f + t * 0.58f), burstRingPaint)
+
+            val count = 14
+            for (i in 0 until count) {
+                val jitter = ((i % 3) - 1) * 0.07f
+                val angle = (i * (2.0 * PI / count)).toFloat() + jitter
+                val startR = baseOrbR * 1.05f
+                val travel = context.dpF(if (i % 2 == 0) 34f else 24f) * t
+                val r = startR + travel
+                val px = cx + kotlin.math.cos(angle) * r
+                val py = cy + kotlin.math.sin(angle) * r
+                val pRad = context.dpF(if (i % 2 == 0) 2.25f else 1.6f) * (1.0f - t * 0.68f).coerceAtLeast(0.22f)
+
+                burstParticlePaint.color = if (i % 3 == 0) cSecondary else cPrimary
+                burstParticlePaint.alpha = (fade * 240f).toInt().coerceIn(0, 255)
+                canvas.drawCircle(px, py, pRad, burstParticlePaint)
+            }
         }
     }
 }

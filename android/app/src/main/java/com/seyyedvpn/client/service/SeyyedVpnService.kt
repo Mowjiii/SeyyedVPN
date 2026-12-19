@@ -273,6 +273,15 @@ class SeyyedVpnService : VpnService() {
         val requestedId = intent?.getStringExtra(EXTRA_SERVER_ID).orEmpty()
         startForegroundCompat(buildNotification("Seyyed • Connecting...", "Establishing encrypted tunnel"))
 
+        // 0ms instant connecting visual state BEFORE waiting on tunnelMutex or previous core teardown!
+        VpnStateBus.update {
+            it.copy(
+                state = TunnelState.CONNECTING,
+                lastError = "",
+                connectingHint = if (StorageManager(this).loadSettings().language == "fa") "در حال آماده‌سازی هسته..." else "Starting core..."
+            )
+        }
+
         tunnelLaunchJob?.cancel()
         // Immediately unblock any previous in-flight Aether/SSH/Sudoku bridge startup holding tunnelMutex
         try { sudokuProcess?.destroyForcibly() } catch (_: Exception) {}
@@ -527,6 +536,30 @@ class SeyyedVpnService : VpnService() {
             val settings = storage.loadSettings()
             if (settings.bypassIran) ensureIranGeoAssetsExtracted(this)
             val vault = storage.loadVault()
+            val acc = vault.account
+            if (acc != null) {
+                val st = acc.status.trim().lowercase(java.util.Locale.US)
+                val nowUnix = System.currentTimeMillis() / 1000L
+                val isTimeExp = acc.expireUnix > 0L && acc.expireUnix <= nowUnix
+                val isVolExp = acc.totalBytes > 0L && acc.usedBytes >= acc.totalBytes
+                if (st in listOf("expired", "limited", "disabled") || isTimeExp || isVolExp) {
+                    val exhMsg = if (settings.language == "fa") {
+                        "سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید."
+                    } else {
+                        "Your service has ended. Please renew your package to reconnect."
+                    }
+                    VpnStateBus.update {
+                        it.copy(
+                            state = TunnelState.DISCONNECTED,
+                            connectingHint = "",
+                            quotaExhaustedReason = exhMsg
+                        )
+                    }
+                    stopForegroundCompat()
+                    stopSelf()
+                    return
+                }
+            }
             val enforceAd = vault.account?.adblockEnabled == true
             val enforceFam = vault.account?.familySafeEnabled == true
             if (settings.enforceAdBlock != enforceAd || settings.enforceFamilySafe != enforceFam) {
@@ -987,9 +1020,30 @@ class SeyyedVpnService : VpnService() {
                 return
             }
             val s = StorageManager(this).loadSettings()
+            val isFa = s.language == "fa"
             val rawMsg = e.message ?: e.javaClass.simpleName
-            val uiErr = if (rawMsg.startsWith("✕")) rawMsg else {
-                if (s.language == "fa") "✕ خطا در اتصال سرور" else "✕ Server Connection Failed"
+            val lowMsg = rawMsg.lowercase(java.util.Locale.US)
+            val uiErr = when {
+                rawMsg.startsWith("✕") -> rawMsg
+                lowMsg.contains("establish() returned null") || lowMsg.contains("permission was not granted") -> {
+                    if (isFa) "✕ اختلال با فیلترشکن دیگر (Always-On) یا عدم مجوز ساخت تونل VPN"
+                    else "✕ Conflict with another Always-On VPN or missing VPN permission"
+                }
+                lowMsg.contains("address already in use") || lowMsg.contains("eaddrinuse") || lowMsg.contains("bind") -> {
+                    if (isFa) "✕ تداخل پورت شبکه با هسته فیلترشکن دیگر؛ لطفاً اپ VPN دیگر را ببندید"
+                    else "✕ Port conflict with another VPN core; close other VPN apps"
+                }
+                lowMsg.contains("binary") && lowMsg.contains("not found") -> {
+                    if (isFa) "✕ فایل هسته اتصال روی این معماری پردازنده یافت نشد"
+                    else "✕ Core binary missing for this CPU architecture"
+                }
+                lowMsg.contains("unreachable") || lowMsg.contains("در دسترس نیست") || lowMsg.contains("timeout") || lowMsg.contains("timed out") -> {
+                    if (isFa) "✕ سرور در مهلت مقرر پاسخ نداد؛ سرور دیگری را انتخاب کنید"
+                    else "✕ Server did not respond in time; try another server"
+                }
+                else -> {
+                    if (isFa) "✕ خطا در راه‌اندازی هسته یا اتصال سرور" else "✕ Core Startup or Connection Failed"
+                }
             }
             VpnStateBus.appendLog("[ERROR] Tunnel start failed: $rawMsg")
             stopCoreAndInterfaceOnly()
@@ -1090,7 +1144,22 @@ class SeyyedVpnService : VpnService() {
                             if (v.sessionToken.isNotBlank()) {
                                 val devId = v.boundDeviceId.ifBlank { s.deviceId }
                                 val hb = BackendApi.checkHeartbeat(v.sessionToken, devId)
-                                if (hb.shouldKick) {
+                                if (hb.quotaExhausted) {
+                                    val reason = if (s.language == "fa") {
+                                        hb.reasonFa.ifBlank { "سرویس شما به پایان رسیده است؛ جهت تمدید سرویس اقدام کنید." }
+                                    } else {
+                                        hb.reasonEn.ifBlank { "Your service has ended. Please renew your package to reconnect." }
+                                    }
+                                    v.account?.let { acc ->
+                                        if (acc.status.equals("active", ignoreCase = true)) {
+                                            acc.status = "limited"
+                                        }
+                                        storage.saveVault(v)
+                                    }
+                                    VpnStateBus.appendLog("[QUOTA] Service ended; disconnecting tunnel without logging out: $reason")
+                                    VpnStateBus.update { it.copy(quotaExhaustedReason = reason) }
+                                    disconnectTunnel()
+                                } else if (hb.shouldKick) {
                                     val reason = if (s.language == "fa") {
                                         hb.reasonFa.ifBlank { "حساب کاربری شما توسط مدیریت مسدود شد و اتصال قطع گردید." }
                                     } else {

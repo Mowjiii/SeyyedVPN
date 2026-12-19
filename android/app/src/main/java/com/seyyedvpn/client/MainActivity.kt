@@ -1451,6 +1451,35 @@ class MainActivity : Activity() {
             setOnClickListener { onPowerButtonClicked() }
         }
         heroStage.addView(powerButtonView)
+
+        val soundToggleChip = TextView(this).apply {
+            text = if (settings.switchSoundEnabled) "🔊" else "🔇"
+            alpha = if (settings.switchSoundEnabled) 0.88f else 0.45f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER
+            background = makeRoundedBox(if (isLight) "#FFFFFF" else "#1A1E36", borderCol, 16f)
+            layoutParams = FrameLayout.LayoutParams(dp(32f), dp(32f), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(4f)
+                marginEnd = dp(4f)
+            }
+            setOnClickListener {
+                settings.switchSoundEnabled = !settings.switchSoundEnabled
+                storage.saveSettings(settings)
+                text = if (settings.switchSoundEnabled) "🔊" else "🔇"
+                alpha = if (settings.switchSoundEnabled) 0.88f else 0.45f
+                if (settings.switchSoundEnabled) {
+                    playPowerSwitchSound(turningOn = true)
+                }
+                toast(
+                    if (settings.language == "fa") {
+                        if (settings.switchSoundEnabled) "🔊 صدای کلید اتصال فعال شد" else "🔇 صدای کلید اتصال بی‌صدا شد"
+                    } else {
+                        if (settings.switchSoundEnabled) "🔊 Switch sound enabled" else "🔇 Switch sound muted"
+                    }
+                )
+            }
+        }
+        heroStage.addView(soundToggleChip)
         body.addView(heroStage)
 
         // 5. Public IP Row (Tap copies IP; Long-press toggles privacy mask)
@@ -2394,11 +2423,7 @@ class MainActivity : Activity() {
                             else "🚀 Connecting fastest: ${fastest.name}"
                         )
                         navigateToScreenAnimated("Home")
-                        if (latestSnapshot.state == TunnelState.CONNECTED || latestSnapshot.state == TunnelState.CONNECTING) {
-                            launchVpnService(fastest.id)
-                        } else {
-                            onPowerButtonClicked()
-                        }
+                        requestAndStartVpn(fastest)
                     } else {
                         toast(if (isFa) "سرور سالمی برای اتصال پیدا نشد" else "No responsive server found")
                     }
@@ -4231,6 +4256,12 @@ class MainActivity : Activity() {
         try {
             val res = BackendApi.syncSession(vault.sessionToken, settings.deviceId, forceFresh = forceFresh)
             applySyncResult(res)
+            if (!isAccountMetadataExhausted(vault.account).first) {
+                serverReportedQuotaExhausted = false
+                exhaustedDialogDismissedOnce = false
+                activeServiceExhaustedDialog?.dismiss()
+                activeServiceExhaustedDialog = null
+            }
             if (notifyUser) toast(if (settings.language == "fa") "اشتراک همگام‌سازی شد" else "Account synced")
         } catch (_: SessionRevokedException) {
             performLogout()
@@ -5826,6 +5857,14 @@ class MainActivity : Activity() {
                     updateActiveHeroCard()
                     toast(notice)
                 }
+                if (snap.quotaExhaustedReason.isNotBlank()) {
+                    val reason = snap.quotaExhaustedReason
+                    VpnStateBus.update { it.copy(quotaExhaustedReason = "") }
+                    serverReportedQuotaExhausted = true
+                    serverExhaustedReasonText = reason
+                    updateAccountPillUi()
+                    showServiceExhaustedDialog(reason)
+                }
                 if (snap.kickedReason.isNotBlank()) {
                     val reason = snap.kickedReason
                     VpnStateBus.update { it.copy(kickedReason = "") }
@@ -6296,7 +6335,30 @@ class MainActivity : Activity() {
                                 updateAccountPillUi()
                             }
                         }
-                        if (hb.shouldKick && vault.sessionToken.isNotBlank()) {
+                        if (hb.quotaExhausted && vault.sessionToken.isNotBlank()) {
+                            val reason = if (settings.language == "fa") {
+                                hb.reasonFa.ifBlank { "سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید." }
+                            } else {
+                                hb.reasonEn.ifBlank { "Your service has ended. Please renew your package to reconnect." }
+                            }
+                            val wasActive = latestSnapshot.state == TunnelState.CONNECTED || latestSnapshot.state == TunnelState.CONNECTING
+                            serverReportedQuotaExhausted = true
+                            serverExhaustedReasonText = reason
+                            vault.account?.let { acc ->
+                                if (acc.status.equals("active", ignoreCase = true)) {
+                                    acc.status = "limited"
+                                    storage.saveVault(vault)
+                                }
+                            }
+                            updateAccountPillUi()
+                            if (wasActive) {
+                                playPowerSwitchSound(turningOn = false)
+                                stopVpnService()
+                            }
+                            if (activeServiceExhaustedDialog?.isShowing != true && (wasActive || !exhaustedDialogDismissedOnce)) {
+                                showServiceExhaustedDialog(reason)
+                            }
+                        } else if (hb.shouldKick && vault.sessionToken.isNotBlank()) {
                             val reason = if (settings.language == "fa") {
                                 hb.reasonFa.ifBlank { "حساب کاربری شما توسط مدیریت مسدود شد." }
                             } else {
@@ -6316,6 +6378,345 @@ class MainActivity : Activity() {
         }
     }
 
+    private var serverReportedQuotaExhausted = false
+    private var serverExhaustedReasonText = ""
+    private var exhaustedDialogDismissedOnce = false
+    private var activeServiceExhaustedDialog: android.app.Dialog? = null
+    private var optimisticPreLaunchActive = false
+
+    @Volatile
+    private var cachedSwitchOnPcm: ShortArray? = null
+    @Volatile
+    private var cachedSwitchOffPcm: ShortArray? = null
+
+    private fun buildMechanicalSwitchPcm(turningOn: Boolean): ShortArray {
+        val sampleRate = 44100
+        val durationSec = if (turningOn) 0.056 else 0.050
+        val count = (sampleRate * durationSec).toInt()
+        val out = ShortArray(count)
+        var rng = if (turningOn) -0x61C88647 else 0x7F4A7C15
+        for (i in 0 until count) {
+            val t = i.toDouble() / sampleRate
+            rng = rng xor (rng shl 13)
+            rng = rng xor (rng ushr 17)
+            rng = rng xor (rng shl 5)
+            val noise = ((rng and 0xFFFF) / 32767.5) - 1.0
+
+            val sample = if (turningOn) {
+                val env1 = kotlin.math.exp(-t * 420.0)
+                val click1 = (0.55 * noise + 0.45 * kotlin.math.sin(2.0 * Math.PI * 2650.0 * t)) * env1
+                val dt2 = t - 0.011
+                val click2 = if (dt2 >= 0.0) {
+                    val env2 = kotlin.math.exp(-dt2 * 145.0)
+                    val f2 = 1080.0 + 520.0 * kotlin.math.min(1.0, dt2 * 45.0)
+                    (0.72 * kotlin.math.sin(2.0 * Math.PI * f2 * dt2) + 0.28 * kotlin.math.sin(2.0 * Math.PI * (f2 * 1.9) * dt2)) * env2
+                } else 0.0
+                0.56 * click1 + 0.44 * click2
+            } else {
+                val env1 = kotlin.math.exp(-t * 450.0)
+                val click1 = (0.50 * noise + 0.50 * kotlin.math.sin(2.0 * Math.PI * 1950.0 * t)) * env1
+                val dt2 = t - 0.010
+                val click2 = if (dt2 >= 0.0) {
+                    val env2 = kotlin.math.exp(-dt2 * 155.0)
+                    val f2 = kotlin.math.max(460.0, 960.0 - 420.0 * kotlin.math.min(1.0, dt2 * 42.0))
+                    kotlin.math.sin(2.0 * Math.PI * f2 * dt2) * env2
+                } else 0.0
+                0.50 * click1 + 0.42 * click2
+            }
+            val edge = kotlin.math.min(1.0, i / 50.0) * kotlin.math.min(1.0, (count - 1 - i) / 80.0)
+            val pcmVal = (sample * edge * 18500.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            out[i] = pcmVal.toShort()
+        }
+        return out
+    }
+
+    private fun playPowerSwitchSound(turningOn: Boolean) {
+        if (!settings.switchSoundEnabled) return
+        val pcm = if (turningOn) {
+            cachedSwitchOnPcm ?: buildMechanicalSwitchPcm(true).also { cachedSwitchOnPcm = it }
+        } else {
+            cachedSwitchOffPcm ?: buildMechanicalSwitchPcm(false).also { cachedSwitchOffPcm = it }
+        }
+        uiScope.launch(Dispatchers.IO) {
+            try {
+                val attrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val fmt = android.media.AudioFormat.Builder()
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(44100)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+                val track = android.media.AudioTrack(
+                    attrs,
+                    fmt,
+                    pcm.size * 2,
+                    android.media.AudioTrack.MODE_STATIC,
+                    android.media.AudioManager.AUDIO_SESSION_ID_GENERATE
+                )
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                delay(120L)
+                runCatching { track.stop() }
+                runCatching { track.release() }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun isAccountMetadataExhausted(acc: com.seyyedvpn.client.model.AccountQuota?): Pair<Boolean, String> {
+        if (acc == null) return false to ""
+        val isFa = settings.language == "fa"
+        val st = acc.status.trim().lowercase(Locale.US)
+        val nowUnix = System.currentTimeMillis() / 1000L
+        if (st == "disabled") {
+            return true to (if (isFa) "سرویس شما در حال حاضر غیرفعال است؛ جهت تمدید و فعال‌سازی سرویس اقدام کنید."
+            else "Your subscription is currently inactive. Please renew your service.")
+        }
+        if (st == "expired" || (acc.expireUnix > 0L && acc.expireUnix <= nowUnix)) {
+            return true to (if (isFa) "مهلت زمانی سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید."
+            else "Your subscription period has ended. Please renew your service to reconnect.")
+        }
+        if (st == "limited" || (acc.totalBytes > 0L && acc.usedBytes >= acc.totalBytes)) {
+            return true to (if (isFa) "حجم بسته سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید."
+            else "Your subscription data package has ended. Please renew your service to reconnect.")
+        }
+        return false to ""
+    }
+
+    private fun isCurrentAccountExhausted(): Pair<Boolean, String> {
+        if (vault.sessionToken.isBlank()) return false to ""
+        val (metaExh, metaMsg) = isAccountMetadataExhausted(vault.account)
+        if (metaExh) return true to metaMsg
+        if (serverReportedQuotaExhausted) {
+            val fallback = if (settings.language == "fa") {
+                "سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید."
+            } else {
+                "Your service has ended. Please renew your package to reconnect."
+            }
+            return true to serverExhaustedReasonText.ifBlank { fallback }
+        }
+        return false to ""
+    }
+
+    private fun showServiceExhaustedDialog(reason: String) {
+        if (isFinishing || isDestroyed) return
+        activeServiceExhaustedDialog?.dismiss()
+        val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(if (isLight) "#FFFFFF" else "#12172D", "#FB7185", 24f)
+            setPadding(dp(20f), dp(20f), dp(20f), dp(18f))
+        }
+        card.addView(makeLabel("⏳", 34f, "#FB7185", bold = true).apply {
+            gravity = Gravity.CENTER
+            background = makeRoundedBox("#22F43F5E", "#66FB7185", 99f)
+            layoutParams = LinearLayout.LayoutParams(dp(60f), dp(60f)).apply { bottomMargin = dp(12f) }
+        })
+        card.addView(makeLabel(
+            if (isFa) "سرویس شما به پایان رسیده است" else "Your Service Has Ended",
+            16.5f, txtPrimary, bold = true
+        ).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+        })
+        card.addView(makeLabel(
+            reason.ifBlank {
+                if (isFa) "حجم یا مهلت زمانی سرویس شما تمام شده است. بدون خروج از حساب کاربری می‌توانید همین الان سرویس خود را تمدید کنید."
+                else "Your subscription has ended. Renew right here inside your account to reconnect immediately."
+            },
+            12.3f, txtSecondary
+        ).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            setLineSpacing(dpF(3.5f), 1f)
+            setPadding(dp(4f), dp(8f), dp(4f), dp(16f))
+        })
+
+        val wrapper = FrameLayout(this).apply {
+            setPadding(dp(18f), dp(12f), dp(18f), dp(12f))
+            addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val dlg = AlertDialog.Builder(this).setView(wrapper).create()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dlg.setOnCancelListener { exhaustedDialogDismissedOnce = true }
+
+        val renewBtn = TextView(this).apply {
+            text = if (isFa) "💎 تمدید فوری همین سرویس" else "💎 Renew My Service Now"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(14f)
+            setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(9f)
+            }
+            setOnClickListener {
+                dlg.dismiss()
+                openInAppShop("renew")
+            }
+        }
+        card.addView(renewBtn)
+
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val recheckBtn = TextView(this).apply {
+            text = if (isFa) "↻ بررسی مجدد" else "↻ Re-check"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (isLight) "#0284C7" else "#7DD3FC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            background = makeRoundedBox(if (isLight) "#E0F2FE" else "#1C38BDF8", "#5538BDF8", 12f)
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) }
+            setOnClickListener {
+                uiScope.launch {
+                    isEnabled = false
+                    text = if (isFa) "⏳..." else "⏳..."
+                    syncAccountSilent(notifyUser = false, forceFresh = true)
+                    if (!isAccountMetadataExhausted(vault.account).first) {
+                        serverReportedQuotaExhausted = false
+                        exhaustedDialogDismissedOnce = false
+                        dlg.dismiss()
+                        toast(if (isFa) "✅ سرویس شما فعال است؛ اکنون می‌توانید متصل شوید!" else "✅ Service is active!")
+                    } else {
+                        isEnabled = true
+                        text = if (isFa) "↻ بررسی مجدد" else "↻ Re-check"
+                        toast(if (isFa) "سرویس هنوز تمدید نشده است" else "Subscription is still expired")
+                    }
+                }
+            }
+        }
+        val closeBtn = TextView(this).apply {
+            text = if (isFa) "بستن" else "Close"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            background = makeRoundedBox(if (isLight) "#F1F5F9" else "#1B2038", borderCol, 12f)
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                exhaustedDialogDismissedOnce = true
+                dlg.dismiss()
+            }
+        }
+        bottomRow.addView(recheckBtn)
+        bottomRow.addView(closeBtn)
+        card.addView(bottomRow)
+
+        activeServiceExhaustedDialog = dlg
+        dlg.show()
+    }
+
+    private fun showMultiplierConfirmDialog(profile: ServerProfile, onConfirmed: () -> Unit) {
+        if (isFinishing || isDestroyed) return
+        val isFa = settings.language == "fa"
+        val isLight = settings.isLightTheme
+        val mult = kotlin.math.round(profile.trafficMultiplier * 100.0) / 100.0
+        val multRaw = if (mult == kotlin.math.floor(mult)) "${mult.toInt()}" else String.format(Locale.US, "%.2f", mult).trimEnd('0').trimEnd('.')
+        val multLoc = com.seyyedvpn.client.model.UiDigitLocalizer.digits(multRaw)
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(if (isLight) "#FFFFFF" else "#12172D", "#F59E0B", 24f)
+            setPadding(dp(20f), dp(20f), dp(20f), dp(18f))
+        }
+        card.addView(makeLabel("${multRaw}x", 18f, "#FBBF24", bold = true).apply {
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox("#24F59E0B", "#66FBBF24", 99f)
+            layoutParams = LinearLayout.LayoutParams(dp(58f), dp(58f)).apply { bottomMargin = dp(12f) }
+        })
+        card.addView(makeLabel(
+            if (isFa) "توجه: سرور با ضریب مصرف $multLoc برابر (${multRaw}x)" else "High-Multiplier Server (${multRaw}x)",
+            15.8f, txtPrimary, bold = true
+        ).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+        })
+        card.addView(makeLabel(
+            if (isFa) "سرور «${profile.name}» دارای ضریب مصرف $multLoc برابر است؛ یعنی به ازای هر ۱ گیگابایت مصرف، $multLoc گیگابایت از حجم بسته شما محاسبه می‌شود.\nآیا اتصال به این سرویس را تایید می‌کنید؟"
+            else "Server '${profile.name}' has a ${multRaw}x traffic multiplier (every 1 GB counts as ${multRaw} GB from your package).\nDo you confirm connecting?",
+            12.2f, txtSecondary
+        ).apply {
+            gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            setLineSpacing(dpF(3.5f), 1f)
+            setPadding(dp(4f), dp(8f), dp(4f), dp(16f))
+        })
+
+        val wrapper = FrameLayout(this).apply {
+            setPadding(dp(18f), dp(12f), dp(18f), dp(12f))
+            addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val dlg = AlertDialog.Builder(this).setView(wrapper).create()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val okBtn = TextView(this).apply {
+            text = if (isFa) "✅ تایید اتصال" else "✅ Confirm & Connect"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            background = makeAccentGradient(13f)
+            setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f).apply { marginEnd = dp(8f) }
+            setOnClickListener {
+                dlg.dismiss()
+                onConfirmed()
+            }
+        }
+        val cancelBtn = TextView(this).apply {
+            text = if (isFa) "انصراف" else "Cancel"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc(txtSecondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER
+            background = makeRoundedBox(if (isLight) "#F1F5F9" else "#1B2038", borderCol, 13f)
+            setPadding(dp(10f), dp(11f), dp(10f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
+            setOnClickListener { dlg.dismiss() }
+        }
+        btnRow.addView(okBtn)
+        btnRow.addView(cancelBtn)
+        card.addView(btnRow)
+        dlg.show()
+    }
+
+    private fun triggerImmediatePowerVisualStart(target: ServerProfile?) {
+        optimisticPreLaunchActive = true
+        if (::powerButtonView.isInitialized) {
+            powerButtonView.triggerTouchBurst(turningOn = true)
+            powerButtonView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        }
+        playPowerSwitchSound(turningOn = true)
+        val hint = if (settings.language == "fa") "در حال راه‌اندازی هسته..." else "Starting core..."
+        VpnStateBus.update {
+            it.copy(
+                state = TunnelState.CONNECTING,
+                activeServerId = target?.id ?: it.activeServerId,
+                activeServerName = target?.name ?: it.activeServerName,
+                connectingHint = hint,
+                lastError = ""
+            )
+        }
+    }
+
     private fun onPowerButtonClicked() {
         if (latestSnapshot.state == TunnelState.CONNECTED) {
             val sel = selectedProfile
@@ -6323,22 +6724,42 @@ class MainActivity : Activity() {
                 uiScope.launch {
                     ensureFreshParsedProfiles()
                     val refreshed = ServerProfile.findMatching(allProfiles, sel) ?: sel
-                    requestAndStartVpn(refreshed)
+                    requestAndStartVpn(refreshed, fromPowerButton = true)
                 }
                 return
             }
+            optimisticPreLaunchActive = false
+            if (::powerButtonView.isInitialized) {
+                powerButtonView.triggerTouchBurst(turningOn = false)
+                powerButtonView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            }
+            playPowerSwitchSound(turningOn = false)
             stopVpnService()
             return
         }
         if (latestSnapshot.state == TunnelState.CONNECTING) {
+            optimisticPreLaunchActive = false
+            if (::powerButtonView.isInitialized) {
+                powerButtonView.triggerTouchBurst(turningOn = false)
+                powerButtonView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            }
+            playPowerSwitchSound(turningOn = false)
             stopVpnService()
             return
         }
+        val (exhausted, exhMsg) = isCurrentAccountExhausted()
+        if (exhausted) {
+            if (::powerButtonView.isInitialized) powerButtonView.triggerTouchBurst(turningOn = false)
+            showServiceExhaustedDialog(exhMsg)
+            return
+        }
         if (allProfiles.isEmpty()) {
+            if (::powerButtonView.isInitialized) powerButtonView.triggerTouchBurst(turningOn = false)
             toast(if (settings.language == "fa") "ابتدا اشتراک خود را همگام‌سازی کنید" else "Sync account first")
             return
         }
         if (settings.smartAutoBest) {
+            triggerImmediatePowerVisualStart(selectedProfile)
             uiScope.launch {
                 ensureFreshParsedProfiles()
                 requestAndStartSmartAutoVpn()
@@ -6347,16 +6768,50 @@ class MainActivity : Activity() {
         }
         if (selectedProfile == null) selectedProfile = visibleProfiles.firstOrNull() ?: allProfiles.firstOrNull()
         val p = selectedProfile ?: run { toast("Sync account first"); return }
-        uiScope.launch {
-            ensureFreshParsedProfiles()
-            val refreshed = ServerProfile.findMatching(allProfiles, p) ?: p
-            requestAndStartVpn(refreshed)
-        }
+        requestAndStartVpn(p, fromPowerButton = true)
     }
 
-    private fun requestAndStartVpn(profile: ServerProfile, returningFromApn: Boolean = false) {
-        checkApnBeforeConnect(profile.id, listOf(profile), returningFromApn) {
-            startVpnForProfile(profile)
+    private fun requestAndStartVpn(
+        profile: ServerProfile,
+        returningFromApn: Boolean = false,
+        fromPowerButton: Boolean = false,
+        skipMultiplierConfirm: Boolean = false
+    ) {
+        val (exhausted, exhMsg) = isCurrentAccountExhausted()
+        if (exhausted) {
+            if (fromPowerButton && ::powerButtonView.isInitialized) {
+                powerButtonView.triggerTouchBurst(turningOn = false)
+            }
+            showServiceExhaustedDialog(exhMsg)
+            return
+        }
+
+        val alreadyOnSame = (latestSnapshot.state == TunnelState.CONNECTED ||
+            (latestSnapshot.state == TunnelState.CONNECTING && !optimisticPreLaunchActive)) &&
+            latestSnapshot.activeServerId == profile.id
+
+        if (!skipMultiplierConfirm && !returningFromApn && !alreadyOnSame && profile.trafficMultiplier > 1.001) {
+            showMultiplierConfirmDialog(profile) {
+                requestAndStartVpn(
+                    profile = profile,
+                    returningFromApn = false,
+                    fromPowerButton = fromPowerButton,
+                    skipMultiplierConfirm = true
+                )
+            }
+            return
+        }
+
+        if (fromPowerButton) {
+            triggerImmediatePowerVisualStart(profile)
+        }
+
+        uiScope.launch {
+            ensureFreshParsedProfiles()
+            val refreshed = ServerProfile.findMatching(allProfiles, profile) ?: profile
+            checkApnBeforeConnect(refreshed.id, listOf(refreshed), returningFromApn) {
+                startVpnForProfile(refreshed)
+            }
         }
     }
 
@@ -6372,12 +6827,21 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(prepareIntent, REQ_VPN_PERMISSION)
         } else {
+            optimisticPreLaunchActive = false
             launchVpnService(profile.id)
         }
     }
 
     private fun requestAndStartSmartAutoVpn(returningFromApn: Boolean = false) {
+        val (exhausted, exhMsg) = isCurrentAccountExhausted()
+        if (exhausted) {
+            optimisticPreLaunchActive = false
+            VpnStateBus.update { it.copy(state = TunnelState.DISCONNECTED, connectingHint = "") }
+            showServiceExhaustedDialog(exhMsg)
+            return
+        }
         checkApnBeforeConnect(SeyyedVpnService.SERVER_ID_SMART_AUTO, allProfiles.toList(), returningFromApn) {
+            optimisticPreLaunchActive = false
             startSmartAutoVpn()
         }
     }
@@ -6388,7 +6852,9 @@ class MainActivity : Activity() {
         returningFromApn: Boolean,
         connect: () -> Unit
     ) {
-        if (latestSnapshot.state == TunnelState.CONNECTED || latestSnapshot.state == TunnelState.CONNECTING) {
+        val isRealTunnelActive = latestSnapshot.state == TunnelState.CONNECTED ||
+            (latestSnapshot.state == TunnelState.CONNECTING && !optimisticPreLaunchActive)
+        if (isRealTunnelActive) {
             if (!returningFromApn) connect()
             return
         }
@@ -6401,13 +6867,18 @@ class MainActivity : Activity() {
             val needsApn = Ipv6ApnPreflight.needsSetup(
                 internetProviderLookup.connectivity, profiles.map { it.address }
             )
-            if (isFinishing || isDestroyed ||
-                VpnStateBus.snapshot.value.state in listOf(TunnelState.CONNECTING, TunnelState.CONNECTED)
-            ) return@launch
+            val snapState = VpnStateBus.snapshot.value.state
+            val blockedByRunningTunnel = snapState == TunnelState.CONNECTED ||
+                (snapState == TunnelState.CONNECTING && !optimisticPreLaunchActive)
+            if (isFinishing || isDestroyed || blockedByRunningTunnel) return@launch
             if (needsApn && returningFromApn) {
+                optimisticPreLaunchActive = false
+                VpnStateBus.update { it.copy(state = TunnelState.DISCONNECTED, connectingHint = "") }
                 toast(if (settings.language == "fa") "دیتای سیم‌کارت هنوز مسیر IPv6 ندارد. تنظیم APN را بررسی کنید." else
                     "Mobile data still has no IPv6 route. Check the APN setting.")
             } else if (needsApn) {
+                optimisticPreLaunchActive = false
+                VpnStateBus.update { it.copy(state = TunnelState.DISCONNECTED, connectingHint = "") }
                 showApnGuide(serverId)
             } else {
                 connect()
@@ -6675,6 +7146,10 @@ class MainActivity : Activity() {
                 }
             },
             onRenewSuccess = {
+                serverReportedQuotaExhausted = false
+                exhaustedDialogDismissedOnce = false
+                activeServiceExhaustedDialog?.dismiss()
+                activeServiceExhaustedDialog = null
                 toast(if (settings.language == "fa") "🎉 اشتراک شما تمدید و همگام‌سازی شد!" else "🎉 Subscription renewed!")
                 uiScope.launch {
                     syncAccountSilent(notifyUser = false, forceFresh = true)
@@ -6729,12 +7204,29 @@ class MainActivity : Activity() {
             cb?.invoke(if (resultCode == RESULT_OK) data?.data else null)
             return
         }
-        if (requestCode == REQ_VPN_PERMISSION && resultCode == RESULT_OK) {
-            if (pendingSmartAutoLaunch) {
-                pendingSmartAutoLaunch = false
-                launchVpnService(SeyyedVpnService.SERVER_ID_SMART_AUTO)
+        if (requestCode == REQ_VPN_PERMISSION) {
+            optimisticPreLaunchActive = false
+            if (resultCode == RESULT_OK) {
+                if (pendingSmartAutoLaunch) {
+                    pendingSmartAutoLaunch = false
+                    launchVpnService(SeyyedVpnService.SERVER_ID_SMART_AUTO)
+                } else {
+                    selectedProfile?.let { launchVpnService(it.id) }
+                }
             } else {
-                selectedProfile?.let { launchVpnService(it.id) }
+                val denyErr = if (settings.language == "fa") {
+                    "✕ مجوز ساخت تونل VPN تایید نشد (احتمال فعال بودن فیلترشکن دیگر در حالت Always-On)"
+                } else {
+                    "✕ VPN permission denied (check if another Always-On VPN is active)"
+                }
+                VpnStateBus.update {
+                    it.copy(
+                        state = TunnelState.ERROR,
+                        connectingHint = "",
+                        lastError = denyErr,
+                        smartSwitchNotice = denyErr
+                    )
+                }
             }
         }
     }

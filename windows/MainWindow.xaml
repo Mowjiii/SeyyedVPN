@@ -807,7 +807,11 @@
                                                         BorderThickness="2.4"
                                                         HorizontalAlignment="Center"
                                                         VerticalAlignment="Center"
+                                                        RenderTransformOrigin="0.5,0.5"
                                                         IsHitTestVisible="False">
+                                                    <Border.RenderTransform>
+                                                        <ScaleTransform x:Name="HudCoreScale" ScaleX="1" ScaleY="1"/>
+                                                    </Border.RenderTransform>
                                                     <Canvas Width="44" Height="44" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                         <Path x:Name="HudPowerArcPath"
                                                               Data="M 33.8,12.2 A 15,15 0 1 1 10.2,12.2"
@@ -823,6 +827,13 @@
                                                               StrokeEndLineCap="Round"/>
                                                     </Canvas>
                                                 </Border>
+
+                                                <Canvas x:Name="PowerParticleCanvas"
+                                                        Width="264" Height="264"
+                                                        HorizontalAlignment="Center"
+                                                        VerticalAlignment="Center"
+                                                        ClipToBounds="False"
+                                                        IsHitTestVisible="False"/>
 
                                                 <Canvas x:Name="ConnectingSpinner"
                                                         Width="148" Height="148"
@@ -877,6 +888,15 @@
                                                        FontSize="16.5"
                                                        FontWeight="ExtraBold"
                                                        VerticalAlignment="Center"/>
+                                            <Button x:Name="PowerSoundToggleBtn"
+                                                    Content="🔊"
+                                                    ToolTip="صدای کلید اتصال (روشن / خاموش)"
+                                                    Style="{StaticResource IconChromeBtn}"
+                                                    Width="26" Height="26"
+                                                    FontSize="11.5"
+                                                    Margin="8,0,0,0"
+                                                    VerticalAlignment="Center"
+                                                    Click="ToggleSwitchSound_Click"/>
                                         </StackPanel>
 
                                         <Border x:Name="TimerHudPill" Background="Transparent" BorderThickness="0" Padding="4,1" HorizontalAlignment="Center" Margin="0,2,0,0">
@@ -6631,6 +6651,221 @@
                                             Padding="12,11"
                                             FontSize="11.8"
                                             Click="CancelAdminElevation_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- ===================================================================== -->
+                    <!-- CENTERED SERVICE EXHAUSTED / IN-ACCOUNT RENEWAL PROMPT MODAL          -->
+                    <!-- ===================================================================== -->
+                    <Grid x:Name="ServiceExhaustedOverlay"
+                          Background="{DynamicResource ThemeOverlayBg}"
+                          MouseLeftButtonDown="ServiceExhaustedBackdrop_MouseLeftButtonDown"
+                          Visibility="Collapsed">
+                        <Border Width="446"
+                                MaxWidth="466"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="22"
+                                CornerRadius="24"
+                                Background="{DynamicResource ThemeBgCard}"
+                                BorderBrush="#FB7185"
+                                BorderThickness="1.5"
+                                Padding="22,18,22,20"
+                                RenderTransformOrigin="0.5,0.5"
+                                MouseLeftButtonDown="ModalCardConsume_MouseLeftButtonDown">
+                            <Border.Effect>
+                                <DropShadowEffect Color="#F43F5E" BlurRadius="34" ShadowDepth="0" Opacity="0.32"/>
+                            </Border.Effect>
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="ServiceExhaustedCardScale" ScaleX="1" ScaleY="1"/>
+                            </Border.RenderTransform>
+                            <StackPanel>
+                                <Grid FlowDirection="LeftToRight">
+                                    <Border Background="#22F43F5E"
+                                            BorderBrush="#66FB7185"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="10,4"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center">
+                                        <TextBlock x:Name="ServiceExhaustedBadgeText"
+                                                   Text="SUBSCRIPTION ENDED"
+                                                   Foreground="#FDA4AF"
+                                                   FontSize="10.2"
+                                                   FontWeight="ExtraBold"/>
+                                    </Border>
+                                    <Button Content="✕"
+                                            Style="{StaticResource IconChromeBtn}"
+                                            Width="30" Height="30"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Click="CloseServiceExhaustedModal_Click"/>
+                                </Grid>
+
+                                <Border Width="62" Height="62"
+                                        CornerRadius="31"
+                                        HorizontalAlignment="Center"
+                                        Margin="0,10,0,12"
+                                        Background="#22F43F5E"
+                                        BorderBrush="#66FB7185"
+                                        BorderThickness="1.4">
+                                    <TextBlock Text="⏳" FontSize="26" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+
+                                <TextBlock x:Name="ServiceExhaustedTitleText"
+                                           Text="سرویس شما به پایان رسیده است"
+                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                           FontSize="16.2"
+                                           FontWeight="ExtraBold"
+                                           TextAlignment="Center"
+                                           HorizontalAlignment="Center"/>
+
+                                <TextBlock x:Name="ServiceExhaustedDescText"
+                                           Text="حجم یا مهلت زمانی اشتراک فعلی شما تمام شده است. بدون خروج از حساب کاربری می‌توانید همین الان سرویس خود را تمدید کنید تا بلافاصله فعال شود."
+                                           Foreground="{DynamicResource ThemeTextSecondary}"
+                                           FontSize="12"
+                                           LineHeight="19"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap"
+                                           Margin="4,8,4,16"/>
+
+                                <Button x:Name="ServiceExhaustedRenewBtn"
+                                        Content="💎 تمدید فوری همین سرویس"
+                                        Style="{StaticResource GoldPrimaryButton}"
+                                        Padding="14,11"
+                                        FontSize="13"
+                                        Margin="0,0,0,8"
+                                        Click="ServiceExhaustedGoRenew_Click"/>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="ServiceExhaustedRecheckBtn"
+                                            Grid.Column="0"
+                                            Content="↻ بررسی مجدد وضعیت"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Padding="10,9"
+                                            FontSize="11.5"
+                                            Click="ServiceExhaustedRecheck_Click"/>
+                                    <Button x:Name="ServiceExhaustedCloseBtn"
+                                            Grid.Column="2"
+                                            Content="بستن"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Padding="10,9"
+                                            FontSize="11.5"
+                                            Click="CloseServiceExhaustedModal_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- ===================================================================== -->
+                    <!-- HIGH-MULTIPLIER (>1X) TRAFFIC CONFIRMATION MODAL                      -->
+                    <!-- ===================================================================== -->
+                    <Grid x:Name="MultiplierWarningOverlay"
+                          Background="{DynamicResource ThemeOverlayBg}"
+                          MouseLeftButtonDown="MultiplierWarningBackdrop_MouseLeftButtonDown"
+                          Visibility="Collapsed">
+                        <Border Width="442"
+                                MaxWidth="462"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="22"
+                                CornerRadius="24"
+                                Background="{DynamicResource ThemeBgCard}"
+                                BorderBrush="#F59E0B"
+                                BorderThickness="1.5"
+                                Padding="22,18,22,20"
+                                RenderTransformOrigin="0.5,0.5"
+                                MouseLeftButtonDown="ModalCardConsume_MouseLeftButtonDown">
+                            <Border.Effect>
+                                <DropShadowEffect Color="#F59E0B" BlurRadius="32" ShadowDepth="0" Opacity="0.30"/>
+                            </Border.Effect>
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="MultiplierWarningCardScale" ScaleX="1" ScaleY="1"/>
+                            </Border.RenderTransform>
+                            <StackPanel>
+                                <Grid FlowDirection="LeftToRight">
+                                    <Border Background="#24F59E0B"
+                                            BorderBrush="#66FBBF24"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="10,4"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center">
+                                        <TextBlock x:Name="MultiplierModalBadgeText"
+                                                   Text="TRAFFIC MULTIPLIER • 2.0X"
+                                                   Foreground="#FDE68A"
+                                                   FontSize="10.4"
+                                                   FontWeight="ExtraBold"/>
+                                    </Border>
+                                    <Button Content="✕"
+                                            Style="{StaticResource IconChromeBtn}"
+                                            Width="30" Height="30"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Click="CancelMultiplierConnect_Click"/>
+                                </Grid>
+
+                                <Border Width="62" Height="62"
+                                        CornerRadius="31"
+                                        HorizontalAlignment="Center"
+                                        Margin="0,10,0,12"
+                                        Background="#24F59E0B"
+                                        BorderBrush="#66FBBF24"
+                                        BorderThickness="1.4">
+                                    <TextBlock x:Name="MultiplierModalChipText"
+                                               Text="2x"
+                                               FlowDirection="LeftToRight"
+                                               Foreground="#FBBF24"
+                                               FontSize="20"
+                                               FontWeight="ExtraBold"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+
+                                <TextBlock x:Name="MultiplierModalTitleText"
+                                           Text="توجه: سرور با ضریب مصرف ویژه"
+                                           Foreground="{DynamicResource ThemeTextPrimary}"
+                                           FontSize="15.8"
+                                           FontWeight="ExtraBold"
+                                           TextAlignment="Center"
+                                           HorizontalAlignment="Center"/>
+
+                                <TextBlock x:Name="MultiplierModalDescText"
+                                           Text="این سرویس دارای ضریب مصرف ۲ برابر است؛ به ازای هر ۱ گیگابایت مصرف، ۲ گیگابایت از حجم بسته شما محاسبه می‌شود."
+                                           Foreground="{DynamicResource ThemeTextSecondary}"
+                                           FontSize="12"
+                                           LineHeight="19"
+                                           TextAlignment="Center"
+                                           TextWrapping="Wrap"
+                                           Margin="4,8,4,16"/>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.45*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="0.95*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="MultiplierModalConfirmBtn"
+                                            Grid.Column="0"
+                                            Content="✅ تایید اتصال"
+                                            Style="{StaticResource GoldPrimaryButton}"
+                                            Padding="14,11"
+                                            FontSize="12.5"
+                                            Click="ConfirmMultiplierConnect_Click"/>
+                                    <Button x:Name="MultiplierModalCancelBtn"
+                                            Grid.Column="2"
+                                            Content="انصراف"
+                                            Style="{StaticResource FlatActionButton}"
+                                            Padding="12,11"
+                                            FontSize="11.8"
+                                            Click="CancelMultiplierConnect_Click"/>
                                 </Grid>
                             </StackPanel>
                         </Border>

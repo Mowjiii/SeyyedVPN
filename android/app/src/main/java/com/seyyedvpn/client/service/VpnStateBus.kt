@@ -25,6 +25,7 @@ data class VpnUiSnapshot(
     val sparkline: List<Long> = List(36) { 0L },
     val lastError: String = "",
     val kickedReason: String = "",
+    val quotaExhaustedReason: String = "",
     val warpFallbackNotice: String = "",
     val smartSwitchNotice: String = "",
     val connectingHint: String = ""

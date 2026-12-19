@@ -1852,16 +1852,25 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
     pg_raw_used = safe_int(pg_user.get("used_traffic"))
     pg_raw_total = safe_int(pg_user.get("data_limit"))
     pg_expire = parse_pg_expire_unix(pg_user.get("expire"))
+    eff_pg_status = str(pg_user.get("status") or "active").strip().lower()
+    if eff_pg_status in ("active", "on_hold", ""):
+        if time_expired:
+            eff_pg_status = "expired"
+        elif quota_exhausted:
+            eff_pg_status = "limited"
 
     with get_db() as db:
         fresh_acc = db.execute("SELECT * FROM accounts WHERE id = ?", (account["id"],)).fetchone() or account
         if is_sub:
+            sub_u = max(0, int(fresh_acc["sub_used_bytes"] or 0))
+            sub_q = max(0, int(fresh_acc["sub_quota_bytes"] or 0))
+            sub_st = "limited" if (eff_pg_status == "active" and sub_q > 0 and sub_u >= sub_q) else eff_pg_status
             acc_payload = {
                 "app_username": fresh_acc["app_username"] or "subuser",
                 "pg_username": root_acc["pg_username"],
-                "status": str(pg_user.get("status") or "active"),
-                "used_bytes": max(0, int(fresh_acc["sub_used_bytes"] or 0)),
-                "total_bytes": max(0, int(fresh_acc["sub_quota_bytes"] or 0)),
+                "status": sub_st,
+                "used_bytes": sub_u,
+                "total_bytes": sub_q,
                 "expire_unix": pg_expire,
                 "max_devices": 1,
                 "is_sub_user": True,
@@ -1870,8 +1879,8 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 "active_sub_users_count": 0,
                 "allocated_to_subs_bytes": 0,
                 "deleted_subs_used_bytes": 0,
-                "raw_plan_total_bytes": max(0, int(fresh_acc["sub_quota_bytes"] or 0)),
-                "raw_plan_used_bytes": max(0, int(fresh_acc["sub_used_bytes"] or 0)),
+                "raw_plan_total_bytes": sub_q,
+                "raw_plan_used_bytes": sub_u,
                 "adblock_enabled": bool(fresh_acc["adblock_enabled"]),
                 "family_safe_enabled": bool(fresh_acc["family_safe_enabled"]),
                 "sub_url": "",
@@ -1881,7 +1890,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
             acc_payload = {
                 "app_username": fresh_acc["app_username"] or fresh_acc["pg_username"],
                 "pg_username": fresh_acc["pg_username"],
-                "status": str(pg_user.get("status") or "active"),
+                "status": eff_pg_status,
                 "used_bytes": q_info["owner_personal_used"],
                 "total_bytes": q_info["owner_effective_total"],
                 "expire_unix": pg_expire,
@@ -2623,14 +2632,17 @@ async def client_heartbeat(
             sq = int(fresh_sub["sub_quota_bytes"] or 0) if fresh_sub else 0
             su = int(fresh_sub["sub_used_bytes"] or 0) if fresh_sub else 0
             if sq > 0 and su >= sq:
-                db.execute("DELETE FROM devices WHERE id = ?", (dev["id"],))
                 db.commit()
                 if root_to_sync > 0:
                     asyncio.create_task(sync_pending_ssh_to_pasarguard(root_to_sync, min_chunk_bytes=1))
                 return JSONResponse(status_code=403, content={
-                    "ok": False, "kick": True, "svpn_kick": True,
-                    "reason_fa": "حجم اختصاصی حساب شما به پایان رسید و اتصال قطع گردید.",
-                    "reason_en": "Your allocated data quota has been reached."
+                    "ok": False,
+                    "quota_exhausted": True,
+                    "exhaust_kind": "limited",
+                    "kick": True,
+                    "svpn_kick": True,
+                    "reason_fa": "حجم اختصاصی سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، اشتراک خود را تمدید کنید.",
+                    "reason_en": "Your allocated data quota has ended. Please renew your subscription to reconnect."
                 })
         db.commit()
 
@@ -2683,17 +2695,30 @@ async def client_heartbeat(
             pass
 
     if pg_status in ("disabled", "expired", "limited"):
+        fa_map = {
+            "expired": "مهلت زمانی سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید.",
+            "limited": "حجم بسته سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید.",
+            "disabled": "سرویس شما غیرفعال شده است؛ جهت فعال‌سازی و تمدید سرویس اقدام کنید.",
+        }
         return JSONResponse(status_code=403, content={
-            "ok": False, "kick": True, "svpn_kick": True,
-            "reason_fa": f"اشتراک شما در پنل ({pg_status}) شده است و اتصال قطع گردید.",
-            "reason_en": f"Your subscription status is {pg_status}."
+            "ok": False,
+            "quota_exhausted": True,
+            "exhaust_kind": pg_status,
+            "kick": True,
+            "svpn_kick": True,
+            "reason_fa": fa_map.get(pg_status, "سرویس شما به پایان رسیده است؛ جهت تمدید سرویس اقدام کنید."),
+            "reason_en": f"Your subscription has ended ({pg_status}). Please renew your service to reconnect."
         })
 
     if pg_exp_unix > 0 and pg_exp_unix <= now_int:
         return JSONResponse(status_code=403, content={
-            "ok": False, "kick": True, "svpn_kick": True,
-            "reason_fa": "مهلت زمانی اشتراک شما به پایان رسید و اتصال قطع گردید.",
-            "reason_en": "Your subscription has expired."
+            "ok": False,
+            "quota_exhausted": True,
+            "exhaust_kind": "expired",
+            "kick": True,
+            "svpn_kick": True,
+            "reason_fa": "مهلت زمانی سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید.",
+            "reason_en": "Your subscription has expired. Please renew your service to reconnect."
         })
 
     if pg_lim > 0 and (pg_used + root_ext_used) >= pg_lim:
@@ -2703,9 +2728,13 @@ async def client_heartbeat(
         asyncio.create_task(_exhaust_in_pg())
         _pg_status_cache.pop(pg_u, None)
         return JSONResponse(status_code=403, content={
-            "ok": False, "kick": True, "svpn_kick": True,
-            "reason_fa": "حجم اشتراک شما به پایان رسید و اتصال قطع گردید.",
-            "reason_en": "Your subscription data limit has been reached."
+            "ok": False,
+            "quota_exhausted": True,
+            "exhaust_kind": "limited",
+            "kick": True,
+            "svpn_kick": True,
+            "reason_fa": "حجم بسته سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید.",
+            "reason_en": "Your subscription data limit has been reached. Please renew your service to reconnect."
         })
 
     return {"ok": True, "kick": False, "servers_rev": get_servers_rev()}

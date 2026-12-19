@@ -67,7 +67,7 @@ object UiDigitLocalizer {
 data class AccountQuota(
     val appUsername: String = "",
     val pgUsername: String = "",
-    val status: String = "active",
+    var status: String = "active",
     var usedBytes: Long = 0L,
     var totalBytes: Long = 0L,
     val expireUnix: Long = 0L,
@@ -500,5 +500,6 @@ data class AppSettings(
     var lanShareEnabled: Boolean = false,
     var enforceAdBlock: Boolean = false,
     var enforceFamilySafe: Boolean = false,
-    var radarOptIn: Boolean = true
+    var radarOptIn: Boolean = true,
+    var switchSoundEnabled: Boolean = true
 )

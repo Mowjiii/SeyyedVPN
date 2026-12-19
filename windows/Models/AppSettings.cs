@@ -138,6 +138,7 @@ public class AppSettings
     public string TunStack { get; set; } = "mixed";
     public int TunMtu { get; set; } = 1400;
     public bool MinimizeToTrayOnClose { get; set; } = true;
+    public bool SwitchSoundEnabled { get; set; } = true;
     public bool AutoConnectOnStartup { get; set; } = false;
     public string SelectedServerId { get; set; } = "";
     public bool SmartAutoBestEnabled { get; set; } = false;

@@ -790,11 +790,43 @@ public class BackendApiClient
         return -1;
     }
 
+    public static bool IsQuotaExhaustedJson(string body, out string reasonFa, out string reasonEn)
+    {
+        reasonFa = "";
+        reasonEn = "";
+        if (string.IsNullOrWhiteSpace(body)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (!root.TryGetProperty("quota_exhausted", out var qe) || qe.ValueKind != JsonValueKind.True)
+                return false;
+
+            if (root.TryGetProperty("reason_fa", out var f) && f.ValueKind == JsonValueKind.String)
+                reasonFa = f.GetString() ?? "";
+            if (root.TryGetProperty("reason_en", out var e) && e.ValueKind == JsonValueKind.String)
+                reasonEn = e.GetString() ?? "";
+
+            if (string.IsNullOrWhiteSpace(reasonFa))
+                reasonFa = "سرویس شما به پایان رسیده است؛ جهت تمدید سرویس اقدام کنید.";
+            if (string.IsNullOrWhiteSpace(reasonEn))
+                reasonEn = "Your service has ended. Please renew your package to continue.";
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static bool IsExplicitServerKickJson(string body, out string reasonFa, out string reasonEn)
     {
         reasonFa = "";
         reasonEn = "";
         if (string.IsNullOrWhiteSpace(body)) return false;
+        if (IsQuotaExhaustedJson(body, out _, out _))
+            return false;
         try
         {
             using var doc = JsonDocument.Parse(body);
@@ -1027,7 +1059,7 @@ public class BackendApiClient
         }
     }
 
-    public async Task<(bool ShouldKick, string ReasonFa, string ReasonEn, long ServersRev, bool ReachedServer)> CheckHeartbeatAsync(
+    public async Task<(bool ShouldKick, bool QuotaExhausted, string ReasonFa, string ReasonEn, long ServersRev, bool ReachedServer)> CheckHeartbeatAsync(
         string sessionToken,
         string deviceId,
         long downDelta = 0,
@@ -1049,9 +1081,11 @@ public class BackendApiClient
                 if (resp.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
                 {
                     string body = await resp.Content.ReadAsStringAsync(cts.Token);
+                    if (IsQuotaExhaustedJson(body, out string qFa, out string qEn))
+                        return (false, true, qFa, qEn, 0, true);
                     if (IsExplicitServerKickJson(body, out string rFa, out string rEn))
-                        return (true, rFa, rEn, 0, true);
-                    return (false, "", "", 0, false);
+                        return (true, false, rFa, rEn, 0, true);
+                    return (false, false, "", "", 0, false);
                 }
                 if (resp.IsSuccessStatusCode)
                 {
@@ -1064,7 +1098,7 @@ public class BackendApiClient
                             rev = parsedRev;
                     }
                     catch { }
-                    return (false, "", "", rev, true);
+                    return (false, false, "", "", rev, true);
                 }
             }
             catch
@@ -1072,7 +1106,7 @@ public class BackendApiClient
                 // Try fallback client
             }
         }
-        return (false, "", "", 0, false);
+        return (false, false, "", "", 0, false);
     }
 
     public async Task<string> DownloadUpdateBinaryAsync(

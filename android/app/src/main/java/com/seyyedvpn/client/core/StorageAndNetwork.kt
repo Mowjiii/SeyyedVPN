@@ -151,7 +151,8 @@ class StorageManager(private val context: Context) {
                 lanShareEnabled = o.optBoolean("lanShareEnabled", false),
                 enforceAdBlock = o.optBoolean("enforceAdBlock", false),
                 enforceFamilySafe = o.optBoolean("enforceFamilySafe", false),
-                radarOptIn = o.optBoolean("radarOptIn", true)
+                radarOptIn = o.optBoolean("radarOptIn", true),
+                switchSoundEnabled = o.optBoolean("switchSoundEnabled", true)
             )
             if (rawDevId.isBlank()) saveSettings(loaded)
             loaded
@@ -183,6 +184,7 @@ class StorageManager(private val context: Context) {
                 .put("lanShareEnabled", s.lanShareEnabled)
                 .put("enforceAdBlock", s.enforceAdBlock)
                 .put("enforceFamilySafe", s.enforceFamilySafe)
+                .put("switchSoundEnabled", s.switchSoundEnabled)
                 .put("radarOptIn", s.radarOptIn)
             writeBytesAtomic(settingsFile, o.toString().toByteArray(Charsets.UTF_8))
         } catch (_: Exception) {
@@ -536,6 +538,7 @@ data class SyncPayloadResult(
 
 data class HeartbeatResult(
     val shouldKick: Boolean,
+    val quotaExhausted: Boolean = false,
     val reasonFa: String = "",
     val reasonEn: String = "",
     val serversRev: Long = 0L,
@@ -1177,8 +1180,28 @@ object BackendApi {
         conn.setRequestProperty("X-Traffic-Batch", b.batchId)
     }
 
+    fun parseQuotaExhaustedJson(body: String): Triple<Boolean, String, String> {
+        if (body.isBlank()) return Triple(false, "", "")
+        return try {
+            val o = JSONObject(body)
+            if (!o.optBoolean("quota_exhausted", false)) {
+                return Triple(false, "", "")
+            }
+            val rFa = o.optString("reason_fa").ifBlank {
+                "سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید."
+            }
+            val rEn = o.optString("reason_en").ifBlank {
+                "Your service has ended. Please renew your package to reconnect."
+            }
+            Triple(true, rFa, rEn)
+        } catch (_: Exception) {
+            Triple(false, "", "")
+        }
+    }
+
     fun parseExplicitServerKickJson(body: String): Triple<Boolean, String, String> {
         if (body.isBlank()) return Triple(false, "", "")
+        if (parseQuotaExhaustedJson(body).first) return Triple(false, "", "")
         return try {
             val o = JSONObject(body)
             val explicitSvpnKick = o.optBoolean("svpn_kick", false)
@@ -1220,6 +1243,16 @@ object BackendApi {
                 val code = conn.responseCode
                 if (code == 401 || code == 403) {
                     val body = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    val (isExhausted, qFa, qEn) = parseQuotaExhaustedJson(body)
+                    if (isExhausted) {
+                        return@withContext HeartbeatResult(
+                            shouldKick = false,
+                            quotaExhausted = true,
+                            reasonFa = qFa,
+                            reasonEn = qEn,
+                            flushedBytes = batch.down + batch.up
+                        )
+                    }
                     val (isKick, rFa, rEn) = parseExplicitServerKickJson(body)
                     return@withContext if (isKick) {
                         HeartbeatResult(shouldKick = true, reasonFa = rFa, reasonEn = rEn, flushedBytes = batch.down + batch.up)

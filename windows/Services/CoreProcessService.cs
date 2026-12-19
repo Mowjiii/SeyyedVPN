@@ -193,7 +193,7 @@ public partial class CoreProcessService : IDisposable
         LastStartFellBackFromWarp = false;
         ActiveWarpEndpoint = "";
 
-        await StopAsync(sweepOrphans: settings.Mode == ConnectionMode.Tun || IsTunAdapterActive() || profile.Protocol.Equals("aether", StringComparison.OrdinalIgnoreCase));
+        await StopAsync(sweepOrphans: true);
 
         if (!CoreExists())
         {
@@ -1413,6 +1413,44 @@ public partial class CoreProcessService : IDisposable
         public UIntPtr JobMemoryLimit;
         public UIntPtr PeakProcessMemoryUsed;
         public UIntPtr PeakJobMemoryUsed;
+    }
+
+    public static string ClassifyCoreFailureMessage(string rawError, string profileName, bool isFa, ConnectionMode mode)
+    {
+        string err = (rawError ?? "").Trim();
+        string low = err.ToLowerInvariant();
+
+        if (low.Contains("access is denied") || low.Contains("virus") || low.Contains("win32exception") || low.Contains("رد شد") || low.Contains("یافت نشد"))
+        {
+            return isFa
+                ? "✕ اجرای هسته اتصال مسدود شد؛ لطفاً آنتی‌ویروس / ویندوز دیفندر یا تداخل برنامه دیگر را بررسی کنید."
+                : "✕ Core execution was blocked by Antivirus / Windows Defender or missing binary.";
+        }
+        if (low.Contains("wintun") || low.Contains("tun") || low.Contains("adapter") || low.Contains("interface") || low.Contains("route"))
+        {
+            return isFa
+                ? "✕ اختلال در کارت شبکه مجازی TUN (احتمال فعال بودن فیلترشکن یا هسته دیگر)؛ اپ VPN دیگر را ببندید یا حالت پروکسی سیستم را انتخاب کنید."
+                : "✕ TUN adapter conflict with another VPN client; close other VPNs or switch to System Proxy mode.";
+        }
+        if (low.Contains("bind") || low.Contains("only one usage") || low.Contains("address already in use") || low.Contains("port"))
+        {
+            return isFa
+                ? "✕ تداخل پورت شبکه با یک هسته یا فیلترشکن دیگر؛ لطفاً فیلترشکن‌های باز دیگر را ببندید."
+                : "✕ Local port conflict with another running VPN core; please close other VPN clients.";
+        }
+        if (low.Contains("timeout") || low.Contains("timed out") || low.Contains("مهلت") || low.Contains("پاسخ نداد"))
+        {
+            return isFa
+                ? $"✕ سرور «{profileName}» در مهلت مقرر پاسخ نداد؛ سرور دیگری را امتحان کنید."
+                : $"✕ Server '{profileName}' timed out during handshake; try another server.";
+        }
+        if (!string.IsNullOrWhiteSpace(err) && err.Length <= 110 && isFa && err.Any(c => c >= 0x0600 && c <= 0x06FF))
+        {
+            return err.StartsWith("✕") ? err : $"✕ {err}";
+        }
+        return isFa
+            ? $"✕ خطا در راه‌اندازی هسته یا اتصال به «{profileName}»"
+            : $"✕ Core startup or connection failed for '{profileName}'";
     }
 
     #endregion

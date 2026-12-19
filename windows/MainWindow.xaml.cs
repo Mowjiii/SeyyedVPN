@@ -606,6 +606,7 @@ public partial class MainWindow : Window
         if (RailShopBtn != null) RailShopBtn.ToolTip = isFa ? "خرید و تمدید اشتراک" : "Shop & Renew";
         if (LoginRenewOldBtn != null) LoginRenewOldBtn.Content = isFa ? "🔄 تمدید بسته قبلی" : "🔄 Renew Package";
         if (LoginBuyNewBtn != null) LoginBuyNewBtn.Content = isFa ? "💎 خرید اشتراک جدید" : "💎 Buy New Plan";
+        UpdateSwitchSoundToggleUi();
         if (RailMoreToolsBtn != null) RailMoreToolsBtn.ToolTip = isFa ? "سایر ابزارها (زیرمجموعه، TUN، لاگ، راهنما)" : "More Tools (Sub-Users, TUN Apps, Logs)";
         if (RailSettingsBtn != null) RailSettingsBtn.ToolTip = isFa ? "تنظیمات" : "Settings";
         if (RailProfileBtn != null) RailProfileBtn.ToolTip = isFa ? "حساب کاربری" : "Account Profile";
@@ -1327,6 +1328,14 @@ public partial class MainWindow : Window
         RebuildCombinedProfiles();
         ApplyIspHealthBadgesToProfiles();
         _ = FetchIspHealthForCurrentProviderAsync();
+        if (!IsAccountMetadataExhausted(_vault.Account, out _, out _))
+        {
+            _serverReportedQuotaExhausted = false;
+            _serverExhaustedReasonFa = "";
+            _serverExhaustedReasonEn = "";
+            if (ServiceExhaustedOverlay != null)
+                ServiceExhaustedOverlay.Visibility = Visibility.Collapsed;
+        }
         UpdateAccountQuotaUi();
         UpdateActiveServerHeroUi();
         RefreshServerList();
@@ -1504,7 +1513,7 @@ public partial class MainWindow : Window
         var (dDelta, uDelta, sDelta, batchId) = TakePendingCloudTrafficDelta();
         try
         {
-            var (shouldKick, reasonFa, reasonEn, serversRev, reachedServer) =
+            var (shouldKick, quotaExhausted, reasonFa, reasonEn, serversRev, reachedServer) =
                 await _apiClient.CheckHeartbeatAsync(_vault.SessionToken, _settings.DeviceId, dDelta, uDelta, sDelta, batchId);
 
             if (!reachedServer)
@@ -1519,6 +1528,45 @@ public partial class MainWindow : Window
                 long billedLocal = (long)Math.Round((dDelta + uDelta) * Math.Max(0.0, mult));
                 _vault.Account.UsedBytes += billedLocal;
                 UpdateAccountQuotaUi();
+            }
+
+            if (quotaExhausted && !string.IsNullOrWhiteSpace(_vault.SessionToken))
+            {
+                bool wasTunnelActive = _isConnected || _isConnecting;
+                _serverReportedQuotaExhausted = true;
+                _serverExhaustedReasonFa = string.IsNullOrWhiteSpace(reasonFa)
+                    ? "سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید."
+                    : reasonFa;
+                _serverExhaustedReasonEn = string.IsNullOrWhiteSpace(reasonEn)
+                    ? "Your service has ended. Please renew your package to reconnect."
+                    : reasonEn;
+
+                if (_vault.Account != null && string.Equals(_vault.Account.Status, "active", StringComparison.OrdinalIgnoreCase))
+                {
+                    _vault.Account.Status = "limited";
+                    _storage.SaveVault(_vault);
+                }
+                UpdateAccountQuotaUi();
+
+                if (wasTunnelActive)
+                {
+                    AppendLog($"[QUOTA] Service ended while connected; disconnecting tunnel without logging out: {_serverExhaustedReasonFa}");
+                    PlayPowerSwitchSound(turningOn: false);
+                    await DisconnectAsync(userInitiated: false);
+                    RestoreFromTray();
+                }
+
+                if (_activeTabName != "Shop" && ServiceExhaustedOverlay.Visibility != Visibility.Visible && (wasTunnelActive || !_exhaustedModalDismissedOnce))
+                {
+                    ShowServiceExhaustedModal(_settings.Language == "fa" ? _serverExhaustedReasonFa : _serverExhaustedReasonEn);
+                }
+
+                if (wasTunnelActive)
+                {
+                    string balloonMsg = _settings.Language == "fa" ? _serverExhaustedReasonFa : _serverExhaustedReasonEn;
+                    _trayIcon?.ShowBalloonTip(4000, "Seyyed", balloonMsg, System.Windows.Forms.ToolTipIcon.Warning);
+                }
+                return;
             }
 
             if (shouldKick && !string.IsNullOrWhiteSpace(_vault.SessionToken))
@@ -2884,6 +2932,429 @@ public partial class MainWindow : Window
 
     private bool _powerClickBusy;
     private long _connectIntentSeq;
+    private bool _serverReportedQuotaExhausted;
+    private string _serverExhaustedReasonFa = "";
+    private string _serverExhaustedReasonEn = "";
+    private bool _exhaustedModalDismissedOnce;
+    private TaskCompletionSource<bool>? _multiplierConfirmTcs;
+    private static byte[]? _cachedSwitchOnWav;
+    private static byte[]? _cachedSwitchOffWav;
+
+    private static byte[] BuildMechanicalSwitchWav(bool turningOn)
+    {
+        const int sampleRate = 44100;
+        double durationSec = turningOn ? 0.056 : 0.050;
+        int sampleCount = (int)(sampleRate * durationSec);
+        using var ms = new System.IO.MemoryStream(44 + sampleCount * 2);
+        using var bw = new System.IO.BinaryWriter(ms, System.Text.Encoding.ASCII, leaveOpen: true);
+
+        int dataBytes = sampleCount * 2;
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+        bw.Write(36 + dataBytes);
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("WAVE"));
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("fmt "));
+        bw.Write(16);
+        bw.Write((short)1); // PCM
+        bw.Write((short)1); // Mono
+        bw.Write(sampleRate);
+        bw.Write(sampleRate * 2);
+        bw.Write((short)2);
+        bw.Write((short)16);
+        bw.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+        bw.Write(dataBytes);
+
+        uint rng = turningOn ? 0x9E3779B9u : 0x7F4A7C15u;
+        for (int i = 0; i < sampleCount; i++)
+        {
+            double t = (double)i / sampleRate;
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            double noise = ((rng & 0xFFFF) / 32767.5) - 1.0;
+
+            double sample = 0.0;
+            if (turningOn)
+            {
+                // Primary crisp electrical contact snap (0..7ms) + upward harmonic latch click (11..42ms)
+                double env1 = Math.Exp(-t * 420.0);
+                double click1 = (0.55 * noise + 0.45 * Math.Sin(2.0 * Math.PI * 2650.0 * t)) * env1;
+
+                double dt2 = t - 0.011;
+                double click2 = 0.0;
+                if (dt2 >= 0)
+                {
+                    double env2 = Math.Exp(-dt2 * 145.0);
+                    double f2 = 1080.0 + 520.0 * Math.Min(1.0, dt2 * 45.0);
+                    click2 = (0.72 * Math.Sin(2.0 * Math.PI * f2 * dt2) + 0.28 * Math.Sin(2.0 * Math.PI * (f2 * 1.9) * dt2)) * env2;
+                }
+                sample = 0.56 * click1 + 0.44 * click2;
+            }
+            else
+            {
+                // Release contact snap (0..6ms) + softer downward release click (10..40ms)
+                double env1 = Math.Exp(-t * 450.0);
+                double click1 = (0.50 * noise + 0.50 * Math.Sin(2.0 * Math.PI * 1950.0 * t)) * env1;
+
+                double dt2 = t - 0.010;
+                double click2 = 0.0;
+                if (dt2 >= 0)
+                {
+                    double env2 = Math.Exp(-dt2 * 155.0);
+                    double f2 = Math.Max(460.0, 960.0 - 420.0 * Math.Min(1.0, dt2 * 42.0));
+                    click2 = Math.Sin(2.0 * Math.PI * f2 * dt2) * env2;
+                }
+                sample = 0.50 * click1 + 0.42 * click2;
+            }
+
+            // Smooth 1.2ms fade-in/out to prevent speaker DC pop
+            double edge = Math.Min(1.0, i / 50.0) * Math.Min(1.0, (sampleCount - 1 - i) / 80.0);
+            short pcm = (short)Math.Clamp((int)Math.Round(sample * edge * 18500.0), short.MinValue, short.MaxValue);
+            bw.Write(pcm);
+        }
+        bw.Flush();
+        return ms.ToArray();
+    }
+
+    private void PlayPowerSwitchSound(bool turningOn)
+    {
+        if (!_settings.SwitchSoundEnabled || _suppressAnimations)
+            return;
+        try
+        {
+            byte[] wav = turningOn
+                ? (_cachedSwitchOnWav ??= BuildMechanicalSwitchWav(true))
+                : (_cachedSwitchOffWav ??= BuildMechanicalSwitchWav(false));
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    using var stream = new System.IO.MemoryStream(wav, writable: false);
+                    using var player = new System.Media.SoundPlayer(stream);
+                    player.PlaySync();
+                }
+                catch { }
+            });
+        }
+        catch { }
+    }
+
+    private void UpdateSwitchSoundToggleUi()
+    {
+        if (PowerSoundToggleBtn == null) return;
+        bool isFa = _settings.Language == "fa";
+        bool on = _settings.SwitchSoundEnabled;
+        PowerSoundToggleBtn.Content = on ? "🔊" : "🔇";
+        PowerSoundToggleBtn.Opacity = on ? 0.88 : 0.48;
+        PowerSoundToggleBtn.ToolTip = isFa
+            ? (on ? "صدای کلید اتصال فعال است (کلیک = بی‌صدا)" : "صدای کلید اتصال بی‌صدا است (کلیک = فعال‌سازی)")
+            : (on ? "Switch sound ON (click to mute)" : "Switch sound muted (click to enable)");
+    }
+
+    private void ToggleSwitchSound_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.SwitchSoundEnabled = !_settings.SwitchSoundEnabled;
+        _storage.SaveSettings(_settings);
+        UpdateSwitchSoundToggleUi();
+        if (_settings.SwitchSoundEnabled)
+            PlayPowerSwitchSound(turningOn: true);
+    }
+
+    private void TriggerPowerTouchBurst(bool turningOn)
+    {
+        if (_suppressAnimations) return;
+        try
+        {
+            // 1. Tactile micro-press spring bounce on core circle
+            if (HudCoreScale != null)
+            {
+                var bounceAnim = new DoubleAnimationUsingKeyFrames
+                {
+                    Duration = TimeSpan.FromMilliseconds(280)
+                };
+                bounceAnim.KeyFrames.Add(new EasingDoubleKeyFrame(0.925, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(65))));
+                bounceAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.035, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(175)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+                bounceAnim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(280)), new SineEase { EasingMode = EasingMode.EaseInOut }));
+                HudCoreScale.BeginAnimation(ScaleTransform.ScaleXProperty, bounceAnim);
+                HudCoreScale.BeginAnimation(ScaleTransform.ScaleYProperty, bounceAnim);
+            }
+
+            if (PowerParticleCanvas == null) return;
+            PowerParticleCanvas.Children.Clear();
+
+            const double cx = 132.0;
+            const double cy = 132.0;
+            const double baseR = 67.0;
+
+            string primaryHex = turningOn ? "#4FE4BD" : "#A78BFA";
+            string secondaryHex = turningOn ? "#FBBF24" : "#FB7185";
+            var ringBrush = BrushHex(primaryHex);
+
+            // 2. Minimal ultra-thin expanding halo shockwave around the circle
+            var ringScale = new ScaleTransform(1.0, 1.0);
+            var waveRing = new System.Windows.Shapes.Ellipse
+            {
+                Width = baseR * 2,
+                Height = baseR * 2,
+                Stroke = ringBrush,
+                StrokeThickness = 1.7,
+                Opacity = 0.88,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = ringScale,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(waveRing, cx - baseR);
+            Canvas.SetTop(waveRing, cy - baseR);
+            PowerParticleCanvas.Children.Add(waveRing);
+
+            var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+            ringScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 1.56, TimeSpan.FromMilliseconds(500)) { EasingFunction = easeOut });
+            ringScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 1.56, TimeSpan.FromMilliseconds(500)) { EasingFunction = easeOut });
+            waveRing.BeginAnimation(OpacityProperty, new DoubleAnimation(0.88, 0.0, TimeSpan.FromMilliseconds(500)) { EasingFunction = easeOut });
+
+            // 3. 14 minimal glowing micro-particles radiating softly from the ring circumference
+            const int count = 14;
+            for (int i = 0; i < count; i++)
+            {
+                double jitter = ((i % 3) - 1) * 0.07;
+                double angle = (i * (2.0 * Math.PI / count)) + jitter;
+                double cos = Math.Cos(angle);
+                double sin = Math.Sin(angle);
+
+                double dotSize = (i % 2 == 0) ? 4.2 : 2.9;
+                double startR = baseR + 2.0;
+                double travel = (i % 2 == 0) ? 38.0 : 27.0;
+
+                double sx = cx + cos * startR - (dotSize / 2.0);
+                double sy = cy + sin * startR - (dotSize / 2.0);
+                double dx = cos * travel;
+                double dy = sin * travel;
+
+                var pTrans = new TranslateTransform(0, 0);
+                var pScale = new ScaleTransform(1.0, 1.0);
+                var tg = new TransformGroup();
+                tg.Children.Add(pScale);
+                tg.Children.Add(pTrans);
+
+                var dot = new System.Windows.Shapes.Ellipse
+                {
+                    Width = dotSize,
+                    Height = dotSize,
+                    Fill = BrushHex(i % 3 == 0 ? secondaryHex : primaryHex),
+                    Opacity = 0.95,
+                    RenderTransformOrigin = new Point(0.5, 0.5),
+                    RenderTransform = tg,
+                    IsHitTestVisible = false
+                };
+                Canvas.SetLeft(dot, sx);
+                Canvas.SetTop(dot, sy);
+                PowerParticleCanvas.Children.Add(dot);
+
+                var dur = TimeSpan.FromMilliseconds(460 + (i % 3) * 45);
+                pTrans.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, dx, dur) { EasingFunction = easeOut });
+                pTrans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, dy, dur) { EasingFunction = easeOut });
+                pScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.25, dur) { EasingFunction = easeOut });
+                pScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.25, dur) { EasingFunction = easeOut });
+                var fadeAnim = new DoubleAnimation(0.95, 0.0, dur) { EasingFunction = easeOut };
+                if (i == count - 1)
+                {
+                    fadeAnim.Completed += (_, _) =>
+                    {
+                        try { PowerParticleCanvas.Children.Clear(); } catch { }
+                    };
+                }
+                dot.BeginAnimation(OpacityProperty, fadeAnim);
+            }
+        }
+        catch { }
+    }
+
+    private static bool IsAccountMetadataExhausted(AccountQuotaInfo? acc, out string reasonFa, out string reasonEn)
+    {
+        reasonFa = "";
+        reasonEn = "";
+        if (acc == null) return false;
+
+        string st = (acc.Status ?? "active").Trim().ToLowerInvariant();
+        long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (st == "disabled")
+        {
+            reasonFa = "سرویس شما در حال حاضر غیرفعال است؛ جهت تمدید و فعال‌سازی سرویس اقدام کنید.";
+            reasonEn = "Your subscription is currently inactive. Please renew your service to continue.";
+            return true;
+        }
+        if (st == "expired" || (acc.ExpireUnix > 0 && acc.ExpireUnix <= nowUnix))
+        {
+            reasonFa = "مهلت زمانی سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید.";
+            reasonEn = "Your subscription period has ended. Please renew your service to reconnect.";
+            return true;
+        }
+        if (st == "limited" || (acc.TotalBytes > 0 && acc.UsedBytes >= acc.TotalBytes))
+        {
+            reasonFa = "حجم بسته سرویس شما به پایان رسیده است؛ جهت ادامه استفاده، سرویس خود را تمدید کنید.";
+            reasonEn = "Your subscription data package has ended. Please renew your service to reconnect.";
+            return true;
+        }
+        return false;
+    }
+
+    private bool IsCurrentAccountExhausted(out string message)
+    {
+        bool isFa = _settings.Language == "fa";
+        if (string.IsNullOrWhiteSpace(_vault.SessionToken))
+        {
+            message = "";
+            return false;
+        }
+        if (IsAccountMetadataExhausted(_vault.Account, out string mFa, out string mEn))
+        {
+            message = isFa ? mFa : mEn;
+            return true;
+        }
+        if (_serverReportedQuotaExhausted)
+        {
+            message = isFa
+                ? (string.IsNullOrWhiteSpace(_serverExhaustedReasonFa) ? "سرویس شما به پایان رسیده است؛ جهت تمدید سرویس اقدام کنید." : _serverExhaustedReasonFa)
+                : (string.IsNullOrWhiteSpace(_serverExhaustedReasonEn) ? "Your subscription has ended. Please renew your service." : _serverExhaustedReasonEn);
+            return true;
+        }
+        message = "";
+        return false;
+    }
+
+    private void ShowServiceExhaustedModal(string? customReason = null)
+    {
+        if (ServiceExhaustedOverlay == null) return;
+        bool isFa = _settings.Language == "fa";
+        ServiceExhaustedBadgeText.Text = isFa ? "SUBSCRIPTION ENDED" : "SUBSCRIPTION ENDED";
+        ServiceExhaustedTitleText.Text = isFa ? "سرویس شما به پایان رسیده است" : "Your Service Has Ended";
+        ServiceExhaustedDescText.Text = !string.IsNullOrWhiteSpace(customReason)
+            ? customReason
+            : (isFa
+                ? "حجم یا مهلت زمانی سرویس شما به پایان رسیده است. جهت ادامه استفاده، همین الان بدون خروج از حساب کاربری سرویس خود را تمدید کنید."
+                : "Your data quota or subscription period has ended. Renew right here inside your account to activate immediately.");
+        ServiceExhaustedRenewBtn.Content = isFa ? "💎 تمدید فوری همین سرویس" : "💎 Renew My Service Now";
+        ServiceExhaustedRecheckBtn.Content = isFa ? "↻ بررسی مجدد وضعیت" : "↻ Re-check Status";
+        ServiceExhaustedCloseBtn.Content = isFa ? "بستن" : "Close";
+
+        ServiceExhaustedOverlay.Opacity = 0;
+        ServiceExhaustedCardScale.ScaleX = 0.92;
+        ServiceExhaustedCardScale.ScaleY = 0.92;
+        ServiceExhaustedOverlay.Visibility = Visibility.Visible;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ServiceExhaustedOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+        ServiceExhaustedCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+        ServiceExhaustedCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+    }
+
+    private void ModalCardConsume_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private void ServiceExhaustedBackdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _exhaustedModalDismissedOnce = true;
+        ServiceExhaustedOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void CloseServiceExhaustedModal_Click(object sender, RoutedEventArgs e)
+    {
+        _exhaustedModalDismissedOnce = true;
+        ServiceExhaustedOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private void ServiceExhaustedGoRenew_Click(object sender, RoutedEventArgs e)
+    {
+        ServiceExhaustedOverlay.Visibility = Visibility.Collapsed;
+        OpenWorkspaceShopStudio("renew");
+    }
+
+    private async void ServiceExhaustedRecheck_Click(object sender, RoutedEventArgs e)
+    {
+        bool isFa = _settings.Language == "fa";
+        ServiceExhaustedRecheckBtn.IsEnabled = false;
+        ServiceExhaustedRecheckBtn.Content = isFa ? "⏳ در حال بررسی..." : "⏳ Checking...";
+        try
+        {
+            await RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
+            if (!IsAccountMetadataExhausted(_vault.Account, out _, out _))
+            {
+                _serverReportedQuotaExhausted = false;
+                _exhaustedModalDismissedOnce = false;
+                ServiceExhaustedOverlay.Visibility = Visibility.Collapsed;
+                ShowToast(isFa ? "✅ سرویس شما فعال است؛ اکنون می‌توانید متصل شوید!" : "✅ Your subscription is active; you can connect now!");
+            }
+            else
+            {
+                ShowToast(isFa ? "سرویس هنوز تمدید نشده است؛ از بخش تمدید اقدام کنید." : "Subscription is still expired; please renew.");
+            }
+        }
+        catch { }
+        finally
+        {
+            ServiceExhaustedRecheckBtn.IsEnabled = true;
+            ServiceExhaustedRecheckBtn.Content = isFa ? "↻ بررسی مجدد وضعیت" : "↻ Re-check Status";
+        }
+    }
+
+    private Task<bool> PromptMultiplierConfirmAsync(ServerProfile profile)
+    {
+        _multiplierConfirmTcs?.TrySetResult(false);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _multiplierConfirmTcs = tcs;
+
+        bool isFa = _settings.Language == "fa";
+        double mult = Math.Round(profile.TrafficMultiplier, 2);
+        string multRaw = mult == Math.Floor(mult)
+            ? ((int)mult).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : mult.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        string multLoc = UiDigitLocalizer.Digits(multRaw);
+
+        MultiplierModalBadgeText.Text = $"TRAFFIC MULTIPLIER • {multRaw}X";
+        MultiplierModalChipText.Text = $"{multRaw}x";
+        MultiplierModalTitleText.Text = isFa
+            ? $"توجه: سرور با ضریب مصرف {multLoc} برابر ({multRaw}x)"
+            : $"High-Multiplier Server ({multRaw}x)";
+        MultiplierModalDescText.Text = isFa
+            ? $"سرور «{profile.Name}» دارای ضریب مصرف {multLoc} برابر است؛ یعنی به ازای هر ۱ گیگابایت ترافیک، {multLoc} گیگابایت از حجم بسته شما محاسبه می‌شود.\nآیا اتصال به این سرویس را تایید می‌کنید؟"
+            : $"Server '{profile.Name}' has a {multRaw}x traffic multiplier (every 1 GB used counts as {multRaw} GB from your quota).\nDo you confirm connecting to this server?";
+        MultiplierModalConfirmBtn.Content = isFa ? "✅ تایید اتصال" : "✅ Confirm & Connect";
+        MultiplierModalCancelBtn.Content = isFa ? "انصراف" : "Cancel";
+
+        MultiplierWarningOverlay.Opacity = 0;
+        MultiplierWarningCardScale.ScaleX = 0.92;
+        MultiplierWarningCardScale.ScaleY = 0.92;
+        MultiplierWarningOverlay.Visibility = Visibility.Visible;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        MultiplierWarningOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(175)) { EasingFunction = ease });
+        MultiplierWarningCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
+        MultiplierWarningCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.92, 1.0, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
+
+        return tcs.Task;
+    }
+
+    private void ConfirmMultiplierConnect_Click(object sender, RoutedEventArgs e)
+    {
+        MultiplierWarningOverlay.Visibility = Visibility.Collapsed;
+        _multiplierConfirmTcs?.TrySetResult(true);
+        _multiplierConfirmTcs = null;
+    }
+
+    private void CancelMultiplierConnect_Click(object sender, RoutedEventArgs e)
+    {
+        MultiplierWarningOverlay.Visibility = Visibility.Collapsed;
+        _multiplierConfirmTcs?.TrySetResult(false);
+        _multiplierConfirmTcs = null;
+    }
+
+    private void MultiplierWarningBackdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        MultiplierWarningOverlay.Visibility = Visibility.Collapsed;
+        _multiplierConfirmTcs?.TrySetResult(false);
+        _multiplierConfirmTcs = null;
+    }
 
     private async void PowerButton_Click(object sender, RoutedEventArgs e)
     {
@@ -2894,10 +3365,12 @@ public partial class MainWindow : Window
                 _selectedProfile != null && _connectedProfile != null && _selectedProfile.Id != _connectedProfile.Id)
             {
                 var nextTarget = _selectedProfile;
-                await ConnectAsync(nextTarget, allowInterruptConnecting: true);
+                await ConnectAsync(nextTarget, allowInterruptConnecting: true, fromPowerButton: true);
                 return;
             }
 
+            TriggerPowerTouchBurst(turningOn: false);
+            PlayPowerSwitchSound(turningOn: false);
             await DisconnectAsync(userInitiated: true);
             return;
         }
@@ -2906,15 +3379,25 @@ public partial class MainWindow : Window
         _powerClickBusy = true;
         try
         {
+            if (IsCurrentAccountExhausted(out string exhMsg))
+            {
+                TriggerPowerTouchBurst(turningOn: false);
+                ShowServiceExhaustedModal(exhMsg);
+                return;
+            }
+
             _userManuallyDisconnected = false;
             if (_allProfiles.Count == 0)
             {
+                TriggerPowerTouchBurst(turningOn: false);
                 ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
                 return;
             }
 
             if (_settings.SmartAutoBestEnabled)
             {
+                TriggerPowerTouchBurst(turningOn: true);
+                PlayPowerSwitchSound(turningOn: true);
                 _ = ConnectSmartAutoBestAsync();
                 return;
             }
@@ -2922,10 +3405,11 @@ public partial class MainWindow : Window
             _selectedProfile ??= _visibleProfiles.FirstOrDefault() ?? _allProfiles.FirstOrDefault();
             if (_selectedProfile == null)
             {
+                TriggerPowerTouchBurst(turningOn: false);
                 ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
                 return;
             }
-            _ = ConnectAsync(_selectedProfile, allowInterruptConnecting: true);
+            _ = ConnectAsync(_selectedProfile, allowInterruptConnecting: true, fromPowerButton: true);
         }
         catch (Exception ex)
         {
@@ -2940,9 +3424,30 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task ConnectAsync(ServerProfile profile, bool allowInterruptConnecting = false)
+    private async Task ConnectAsync(
+        ServerProfile profile,
+        bool allowInterruptConnecting = false,
+        bool isBackgroundFailover = false,
+        bool fromPowerButton = false)
     {
         if (_isConnecting && !allowInterruptConnecting) return;
+
+        // 1. Block connection if user's subscription has ended — stay logged in & guide straight to renewal!
+        if (IsCurrentAccountExhausted(out string exhaustedReason))
+        {
+            if (!isBackgroundFailover)
+                ShowServiceExhaustedModal(exhaustedReason);
+            return;
+        }
+
+        // 2. Prompt confirmation whenever connecting to a > 1.0x traffic multiplier server
+        bool alreadyOnSameServer = (_isConnected || _isConnecting) && _connectedProfile?.Id == profile.Id;
+        if (!isBackgroundFailover && !alreadyOnSameServer && profile.TrafficMultiplier > 1.001)
+        {
+            bool confirmed = await PromptMultiplierConfirmAsync(profile);
+            if (!confirmed)
+                return;
+        }
 
         if (_settings.Mode == ConnectionMode.Tun && !AdminHelper.IsAdministrator())
         {
@@ -2950,11 +3455,17 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (fromPowerButton)
+        {
+            TriggerPowerTouchBurst(turningOn: true);
+            PlayPowerSwitchSound(turningOn: true);
+        }
+
         long mySeq = Interlocked.Increment(ref _connectIntentSeq);
         _userManuallyDisconnected = false;
         try { _connectCts?.Cancel(); } catch { }
 
-        // Instant visual responsiveness before waiting on previous session teardown
+        // Frame-0 Instant visual responsiveness BEFORE waiting on _connectGate or core teardown!
         _selectedProfile = profile;
         _connectedProfile = profile;
         _settings.SelectedServerId = profile.Id;
@@ -2968,6 +3479,7 @@ public partial class MainWindow : Window
         UpdateHeroConnectionStateUi();
         UpdateActiveServerHeroUi();
         UpdateTrayStatus();
+        try { Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render); } catch { }
 
         await _connectGate.WaitAsync();
         try
@@ -3022,12 +3534,25 @@ public partial class MainWindow : Window
                 }
             }
 
-            var (ok, err) = await _coreService.StartAsync(
-                profile,
-                _settings,
-                statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
-                ct,
-                warpAcc);
+            using var startWatchdogCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            startWatchdogCts.CancelAfter(TimeSpan.FromSeconds(35));
+            bool timedOutByWatchdog = false;
+            (bool ok, string err) = (false, "");
+            try
+            {
+                (ok, err) = await _coreService.StartAsync(
+                    profile,
+                    _settings,
+                    statusMsg => Dispatcher.BeginInvoke(() => { if (_isConnecting) StatusText.Text = statusMsg; }),
+                    startWatchdogCts.Token,
+                    warpAcc);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                timedOutByWatchdog = true;
+                ok = false;
+                err = "timeout";
+            }
 
             // One-time self-heal if a cached WARP device key in vault was revoked upstream
             if (ok && !ct.IsCancellationRequested && _coreService.LastStartFellBackFromWarp && hadCachedWarpKey && !_didForceRefreshWarpKeySession)
@@ -3092,12 +3617,14 @@ public partial class MainWindow : Window
                 _isConnected = false;
                 _connectedProfile = null;
                 foreach (var p in _allProfiles) p.IsActive = false;
-                if (!ct.IsCancellationRequested)
+                if (!ct.IsCancellationRequested || timedOutByWatchdog)
                 {
                     _hasConnectionError = true;
-                    _connectionErrorText = _settings.Language == "fa"
-                        ? $"✕ خطا در اتصال به «{profile.Name}»"
-                        : $"✕ Failed to connect to '{profile.Name}'";
+                    _connectionErrorText = CoreProcessService.ClassifyCoreFailureMessage(
+                        err,
+                        profile.Name,
+                        _settings.Language == "fa",
+                        _settings.Mode);
                     _ = ReportRadarOutcomeAsync(profile, success: false, latencyMs: 0, connectedNow: false);
                     ShowToast(_connectionErrorText);
                     AppendLog($"[ERROR] {err}");
@@ -7590,6 +8117,12 @@ public partial class MainWindow : Window
 
     private async Task ConnectSmartAutoBestAsync(string? excludeServerId = null)
     {
+        if (IsCurrentAccountExhausted(out string exhMsg))
+        {
+            ShowServiceExhaustedModal(exhMsg);
+            return;
+        }
+
         if (_allProfiles.Count == 0)
         {
             ShowToast(_settings.Language == "fa" ? "ابتدا اشتراک خود را همگام‌سازی کنید" : "Sync your account first");
@@ -7789,7 +8322,7 @@ public partial class MainWindow : Window
                                         await Task.Delay(1500);
                                         if (_userManuallyDisconnected) break;
 
-                                        await ConnectAsync(failed, allowInterruptConnecting: true);
+                                        await ConnectAsync(failed, allowInterruptConnecting: true, isBackgroundFailover: true);
                                         if (_isConnected)
                                         {
                                             reconnected = true;
@@ -7880,7 +8413,7 @@ public partial class MainWindow : Window
             if (replacement != null)
             {
                 AppendLog($"[AUTO-BEST] Auto-failover -> '{replacement.Name}' ({replacement.LatencyMs}ms • ↓{replacement.DownMBps:F1} MB/s)");
-                await ConnectAsync(replacement, allowInterruptConnecting: true);
+                await ConnectAsync(replacement, allowInterruptConnecting: true, isBackgroundFailover: true);
                 ShowToast(isFa
                     ? $"✓ اتصال خودکار جایگزین برقرار شد: {replacement.Name}"
                     : $"✓ Auto-switched to {replacement.Name}");
@@ -7964,7 +8497,7 @@ public partial class MainWindow : Window
                 {
                     if (!_isConnected || !_settings.SmartAutoBestEnabled || _userManuallyDisconnected)
                         return;
-                    await ConnectAsync(topChallenger, allowInterruptConnecting: true);
+                    await ConnectAsync(topChallenger, allowInterruptConnecting: true, isBackgroundFailover: true);
                     ShowToast(isFa
                         ? $"🚀 سوییچ هوشمند به لینک سریع‌تر: {topChallenger.Name} (↓{chalDl:F1} MB/s • {chalRtt}ms)"
                         : $"🚀 Auto-switched to faster link: {topChallenger.Name} (↓{chalDl:F1} MB/s • {chalRtt}ms)");
@@ -9027,7 +9560,7 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(_vault.SessionToken)) return;
         var (d, u, s, bid) = TakePendingCloudTrafficDelta();
         if (d <= 0 && u <= 0 && s <= 0) return;
-        var (_, _, _, _, reached) = await _apiClient.CheckHeartbeatAsync(_vault.SessionToken, _settings.DeviceId, d, u, s, bid);
+        var (_, _, _, _, _, reached) = await _apiClient.CheckHeartbeatAsync(_vault.SessionToken, _settings.DeviceId, d, u, s, bid);
         if (!reached)
             RestorePendingCloudTrafficDelta(d, u, s);
     }
@@ -12028,6 +12561,10 @@ public partial class MainWindow : Window
             accountUsername: AccountUserText?.Text ?? "کاربر",
             onRenewSuccess: () =>
             {
+                _serverReportedQuotaExhausted = false;
+                _exhaustedModalDismissedOnce = false;
+                if (ServiceExhaustedOverlay != null)
+                    ServiceExhaustedOverlay.Visibility = Visibility.Collapsed;
                 ShowToast("🎉 اشتراک شما با موفقیت تمدید و همگام‌سازی شد!");
                 _ = RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
             },
@@ -12425,6 +12962,10 @@ public partial class MainWindow : Window
             sessionToken: _vault.SessionToken,
             onRenewSuccess: () =>
             {
+                _serverReportedQuotaExhausted = false;
+                _exhaustedModalDismissedOnce = false;
+                if (ServiceExhaustedOverlay != null)
+                    ServiceExhaustedOverlay.Visibility = Visibility.Collapsed;
                 ShowToast("🎉 اشتراک شما با موفقیت تمدید و همگام‌سازی شد!");
                 _ = RefreshAllSubscriptionsOnOpenAsync(forceImmediate: true);
             },
