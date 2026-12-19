@@ -16,11 +16,17 @@ public sealed class ShopWindow : Window
 {
     private readonly ShopStudioView _studio;
 
-    public ShopWindow(string mode, string sessionToken, Action onRenewSuccess, Action<string, string> onNewAccountSuccess)
+    public ShopWindow(
+        string mode,
+        string sessionToken,
+        Action onRenewSuccess,
+        Action<string, string> onNewAccountSuccess,
+        string initialIdentifier = "",
+        Action<string, string, bool>? onPreLoginRenewSuccess = null)
     {
         Title = "فروشگاه اشتراک Seyyed";
         Width = 980;
-        Height = 690;
+        Height = 720;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -33,7 +39,7 @@ public sealed class ShopWindow : Window
         _studio.Configure(
             mode: mode,
             sessionToken: sessionToken,
-            accountUsername: "کاربر جدید",
+            accountUsername: "کاربر",
             onRenewSuccess: () =>
             {
                 onRenewSuccess();
@@ -44,7 +50,16 @@ public sealed class ShopWindow : Window
                 Close();
                 onNewAccountSuccess(u, p);
             },
-            onCloseRequested: Close);
+            onCloseRequested: Close,
+            initialLookupIdentifier: initialIdentifier,
+            onPreLoginRenewSuccess: (u, rawIdent, hasCreds) =>
+            {
+                Close();
+                if (onPreLoginRenewSuccess != null)
+                    onPreLoginRenewSuccess(u, rawIdent, hasCreds);
+                else
+                    onRenewSuccess();
+            });
 
         var rootGrid = new Grid();
         rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(16) });

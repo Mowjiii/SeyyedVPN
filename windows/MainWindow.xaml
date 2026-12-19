@@ -5523,14 +5523,35 @@
                                                     Padding="14,11"
                                                     Click="LoginSubmit_Click"/>
 
-                                            <Button Content="💎 خرید اشتراک جدید (تحویل آنی و خودکار)"
-                                                    Style="{StaticResource FlatActionButton}"
-                                                    Foreground="{DynamicResource ThemeEmeraldText}"
-                                                    BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                                    Background="{DynamicResource ThemeEmeraldBg}"
-                                                    Padding="14,9"
-                                                    Margin="0,9,0,0"
-                                                    Click="LoginOpenShop_Click"/>
+                                            <Grid Margin="0,9,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="8"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="LoginRenewOldBtn"
+                                                        Grid.Column="0"
+                                                        Content="🔄 تمدید بسته قبلی"
+                                                        ToolTip="تمدید اشتراک تمام‌شده با نام کاربری یا لینک ساب"
+                                                        Style="{StaticResource FlatActionButton}"
+                                                        Foreground="{DynamicResource ThemeCyanText}"
+                                                        BorderBrush="{DynamicResource ThemeCyanBorder}"
+                                                        Background="{DynamicResource ThemeCyanBg}"
+                                                        Padding="10,9"
+                                                        FontSize="12"
+                                                        Click="LoginOpenRenew_Click"/>
+                                                <Button x:Name="LoginBuyNewBtn"
+                                                        Grid.Column="2"
+                                                        Content="💎 خرید اشتراک جدید"
+                                                        ToolTip="ساخت و تحویل آنی اشتراک جدید"
+                                                        Style="{StaticResource FlatActionButton}"
+                                                        Foreground="{DynamicResource ThemeEmeraldText}"
+                                                        BorderBrush="{DynamicResource ThemeEmeraldBorder}"
+                                                        Background="{DynamicResource ThemeEmeraldBg}"
+                                                        Padding="10,9"
+                                                        FontSize="12"
+                                                        Click="LoginOpenShop_Click"/>
+                                            </Grid>
 
                                             <TextBlock x:Name="LoginErrorText"
                                                        Foreground="#FB7185"

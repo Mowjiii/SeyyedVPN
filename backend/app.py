@@ -6842,11 +6842,17 @@ async def fulfill_shop_order(order_id: int, verified_by: str, tx_ref: str = "") 
                 sub_url = (root_acc["sub_url"] or "").strip()
                 root_id = int(root_acc["id"])
 
+            try:
+                await sync_pending_ssh_to_pasarguard(root_id, min_chunk_bytes=1)
+            except Exception:
+                pass
+
             await pg.extend_shop_user(
                 pg_username=pg_uname,
                 data_gb=float(order_dict["data_gb"]),
                 duration_days=int(order_dict["duration_days"]),
             )
+            _pg_status_cache.pop(pg_uname, None)
             try:
                 await asyncio.wait_for(_fetch_live_pg_and_cache(root_id, pg_uname, sub_url), timeout=8.0)
             except Exception:
@@ -7075,6 +7081,10 @@ class ShopCouponCheckReq(BaseModel):
     coupon_code: str = ""
 
 
+class ShopLookupAccountReq(BaseModel):
+    identifier: str
+
+
 class ShopCreateOrderReq(BaseModel):
     plan_id: int
     payment_method: str = "card"  # card | bep20
@@ -7082,6 +7092,8 @@ class ShopCreateOrderReq(BaseModel):
     coupon_code: str = ""
     desired_username: str = ""
     desired_password: str = ""
+    renew_target_token: str = ""
+    renew_identifier: str = ""
 
 
 class ShopVerifyTxReq(BaseModel):
@@ -7183,6 +7195,203 @@ def client_validate_coupon(req: ShopCouponCheckReq):
     }
 
 
+def make_renew_target_token(account_id: int, ttl_sec: int = 7200) -> str:
+    exp = int(time.time()) + max(300, int(ttl_sec))
+    msg = f"shop_renew:{int(account_id)}:{exp}".encode("utf-8")
+    sig = hmac.new(JWT_SECRET.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:32]
+    return f"{int(account_id)}.{exp}.{sig}"
+
+
+def verify_renew_target_token(token: str) -> Optional[int]:
+    t = (token or "").strip()
+    if not t:
+        return None
+    parts = t.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        aid = int(parts[0])
+        exp = int(parts[1])
+        sig = parts[2]
+    except Exception:
+        return None
+    if aid <= 0 or exp < int(time.time()):
+        return None
+    msg = f"shop_renew:{aid}:{exp}".encode("utf-8")
+    expected = hmac.new(JWT_SECRET.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:32]
+    if not hmac.compare_digest(sig, expected):
+        return None
+    return aid
+
+
+async def _resolve_account_for_shop_renewal(raw_identifier: str) -> dict:
+    """
+    Identifies an existing Seyyed or PasarGuard subscription for pre-login renewal.
+    Accepts: app_username, pg_username, full PasarGuard subscription link (any domain /sub/<slug>),
+    /sub/<slug> path, bare PasarGuard v3 sub token (djM...), or SVPN-XXXX-XXXX access code.
+    Works seamlessly even when the subscription is expired or out of data.
+    """
+    ident = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069]", "", (raw_identifier or "")).strip()
+    if len(ident) < 2:
+        raise HTTPException(status_code=400, detail="لطفاً نام کاربری یا لینک اشتراک خود را وارد کنید")
+
+    now_ts = int(time.time())
+    acc_row = None
+
+    # 1) Check dedicated SVPN-XXXX-XXXX access code
+    m_svpn = re.search(r"(SVPN-[A-Z0-9]{4,12}(?:-[A-Z0-9]{4,12})?)", ident, re.IGNORECASE)
+    if m_svpn:
+        svpn_code = m_svpn.group(1).upper()
+        with get_db() as db:
+            acc_row = db.execute("SELECT * FROM accounts WHERE UPPER(access_code) = ?", (svpn_code,)).fetchone()
+        if not acc_row:
+            raise HTTPException(status_code=404, detail="کد اختصاصی واردشده معتبر نیست")
+
+    # 2) Check Subscription URL / /sub/<slug> / bare PasarGuard djM... token
+    elif (
+        ident.lower().startswith(("http://", "https://"))
+        or "/sub/" in ident
+        or re.fullmatch(r"djM[a-zA-Z0-9_-]{8,}\.[a-zA-Z0-9_-]{12,}", ident)
+    ):
+        if "/sub/" in ident:
+            slug = ident.split("/sub/", 1)[1].split("?")[0].split("#")[0].strip().strip("/")
+        elif re.fullmatch(r"djM[a-zA-Z0-9_-]{8,}\.[a-zA-Z0-9_-]{12,}", ident):
+            slug = ident
+        else:
+            raise HTTPException(status_code=400, detail="لینک اشتراک معتبر نیست؛ لینک ساب باید شامل /sub/ باشد")
+
+        if not slug or len(slug) < 6:
+            raise HTTPException(status_code=400, detail="لینک اشتراک ناقص است")
+
+        canonical_url = f"{PG_BASE_URL}/sub/{slug}"
+        with get_db() as db:
+            acc_row = db.execute(
+                "SELECT * FROM accounts WHERE LOWER(sub_url) = LOWER(?) OR sub_url LIKE ? ORDER BY parent_account_id IS NOT NULL ASC, id ASC LIMIT 1",
+                (canonical_url, f"%/sub/{slug}%"),
+            ).fetchone()
+
+        if not acc_row:
+            probe_url = ident if ident.lower().startswith(("http://", "https://")) else canonical_url
+            pg_username, resolved_url, _ = await pg.resolve_sub_url(probe_url)
+            with get_db() as db:
+                acc_row = db.execute("SELECT * FROM accounts WHERE LOWER(pg_username) = LOWER(?)", (pg_username,)).fetchone()
+                if acc_row:
+                    if not (acc_row["sub_url"] or "").strip():
+                        db.execute("UPDATE accounts SET sub_url = ? WHERE id = ?", (resolved_url, acc_row["id"]))
+                        db.commit()
+                        acc_row = db.execute("SELECT * FROM accounts WHERE id = ?", (acc_row["id"],)).fetchone()
+                else:
+                    cur = db.execute(
+                        "INSERT INTO accounts (app_username, password_hash, pg_username, sub_url, access_code, created_at) VALUES (NULL, '', ?, ?, ?, ?)",
+                        (pg_username, resolved_url, generate_access_code(), now_ts),
+                    )
+                    db.commit()
+                    acc_row = db.execute("SELECT * FROM accounts WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+
+    # 3) Plain username (app_username or pg_username)
+    else:
+        with get_db() as db:
+            acc_row = db.execute(
+                "SELECT * FROM accounts WHERE LOWER(app_username) = LOWER(?) OR LOWER(pg_username) = LOWER(?) ORDER BY (LOWER(COALESCE(app_username,'')) = LOWER(?)) DESC, id ASC LIMIT 1",
+                (ident, ident, ident),
+            ).fetchone()
+
+        if not acc_row:
+            pg_user = await pg.get_user(ident)
+            if not pg_user and ident != ident.lower():
+                pg_user = await pg.get_user(ident.lower())
+            if not pg_user:
+                raise HTTPException(status_code=404, detail="اکانتی با این نام کاربری یا لینک اشتراک پیدا نشد")
+            real_pg_u = str(pg_user.get("username") or ident).strip()
+            sub_path = str(pg_user.get("subscription_url") or "")
+            sub_full = sub_path if sub_path.startswith("http") else (f"{PG_BASE_URL}{sub_path}" if sub_path else "")
+            with get_db() as db:
+                acc_row = db.execute("SELECT * FROM accounts WHERE LOWER(pg_username) = LOWER(?)", (real_pg_u,)).fetchone()
+                if not acc_row:
+                    cur = db.execute(
+                        "INSERT INTO accounts (app_username, password_hash, pg_username, sub_url, access_code, created_at) VALUES (NULL, '', ?, ?, ?, ?)",
+                        (real_pg_u, sub_full, generate_access_code(), now_ts),
+                    )
+                    db.commit()
+                    acc_row = db.execute("SELECT * FROM accounts WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+
+    if not acc_row:
+        raise HTTPException(status_code=404, detail="اکانت مورد نظر یافت نشد")
+    if acc_row["is_blocked"]:
+        raise HTTPException(status_code=403, detail="این حساب کاربری توسط مدیریت مسدود شده است")
+
+    root_acc = acc_row
+    if acc_row["parent_account_id"]:
+        with get_db() as db:
+            parent_row = db.execute("SELECT * FROM accounts WHERE id = ?", (acc_row["parent_account_id"],)).fetchone()
+        if not parent_row or parent_row["is_blocked"]:
+            raise HTTPException(status_code=403, detail="اشتراک اصلی این حساب مسدود یا غیرفعال است")
+        root_acc = parent_row
+
+    pg_uname = (root_acc["pg_username"] or "").strip()
+    pg_info = None
+    try:
+        pg_info = await pg.get_user(pg_uname)
+    except Exception:
+        pg_info = None
+
+    if not pg_info:
+        try:
+            pg_info = json.loads(root_acc["cached_pg_json"] or "{}")
+        except Exception:
+            pg_info = {}
+
+    ext_used = max(0, int(root_acc["ext_used_bytes"] or 0)) if "ext_used_bytes" in root_acc.keys() else 0
+    used_bytes = safe_int((pg_info or {}).get("used_traffic")) + ext_used
+    limit_bytes = safe_int((pg_info or {}).get("data_limit"))
+    exp_unix = parse_pg_expire_unix((pg_info or {}).get("expire"))
+    raw_st = str((pg_info or {}).get("status") or "active").strip().lower()
+
+    if raw_st == "disabled":
+        eff_status = "disabled"
+        status_fa = "غیرفعال"
+    elif raw_st == "expired" or (exp_unix > 0 and exp_unix <= now_ts):
+        eff_status = "expired"
+        status_fa = "منقضی‌شده (اتمام زمان)"
+    elif raw_st == "limited" or (limit_bytes > 0 and used_bytes >= limit_bytes):
+        eff_status = "limited"
+        status_fa = "اتمام حجم بسته"
+    else:
+        eff_status = "active"
+        status_fa = "فعال (قابل تمدید و افزایش حجم)"
+
+    used_gb = round(used_bytes / (1024 ** 3), 2)
+    limit_gb = round(limit_bytes / (1024 ** 3), 2) if limit_bytes > 0 else 0.0
+    rem_gb = round(max(0, limit_bytes - used_bytes) / (1024 ** 3), 2) if limit_bytes > 0 else -1.0
+    rem_days = max(0, int((exp_unix - now_ts + 86399) // 86400)) if exp_unix > 0 else -1
+
+    login_u = (acc_row["app_username"] or root_acc["app_username"] or "").strip()
+    has_creds = bool(login_u and ((acc_row["password_hash"] or "").strip() or (root_acc["password_hash"] or "").strip()))
+    disp_name = login_u or pg_uname
+
+    return {
+        "ok": True,
+        "account_id": int(root_acc["id"]),
+        "renew_target_token": make_renew_target_token(int(root_acc["id"])),
+        "display_username": disp_name,
+        "login_username": login_u,
+        "has_app_credentials": has_creds,
+        "status": eff_status,
+        "status_fa": status_fa,
+        "used_gb": used_gb,
+        "limit_gb": limit_gb,
+        "remaining_gb": rem_gb,
+        "remaining_days": rem_days,
+    }
+
+
+@app.post("/api/v1/shop/lookup-account")
+async def client_shop_lookup_account(req: ShopLookupAccountReq):
+    info = await _resolve_account_for_shop_renewal(req.identifier)
+    info.pop("account_id", None)
+    return info
+
+
 @app.post("/api/v1/shop/orders")
 async def client_create_shop_order(
     req: ShopCreateOrderReq,
@@ -7203,6 +7412,20 @@ async def client_create_shop_order(
     elif x_session_token:
         tok = x_session_token.strip()
 
+    pre_resolved_account_id: Optional[int] = None
+    if otype == "renew":
+        verified_aid = verify_renew_target_token(req.renew_target_token)
+        if verified_aid:
+            pre_resolved_account_id = verified_aid
+        elif tok:
+            with get_db() as db_chk:
+                dev_chk = db_chk.execute("SELECT account_id FROM devices WHERE session_token = ?", (tok,)).fetchone()
+                if dev_chk:
+                    pre_resolved_account_id = int(dev_chk["account_id"])
+        if not pre_resolved_account_id and (req.renew_identifier or "").strip():
+            resolved = await _resolve_account_for_shop_renewal(req.renew_identifier)
+            pre_resolved_account_id = int(resolved["account_id"])
+
     with get_db() as db:
         _ensure_default_shop_plans(db)
         cfg = _get_shop_cfg(db)
@@ -7221,12 +7444,22 @@ async def client_create_shop_order(
         desired_u = ""
         desired_pw_hash = ""
         if otype == "renew":
-            if not tok:
-                raise HTTPException(status_code=401, detail="برای تمدید اشتراک ابتدا وارد حساب شوید")
-            dev = db.execute("SELECT account_id FROM devices WHERE session_token = ?", (tok,)).fetchone()
-            if not dev:
-                raise HTTPException(status_code=401, detail="نشست کاربری نامعتبر است")
-            account_id = int(dev["account_id"])
+            if pre_resolved_account_id:
+                chk_acc = db.execute("SELECT id, is_blocked FROM accounts WHERE id = ?", (pre_resolved_account_id,)).fetchone()
+                if not chk_acc:
+                    raise HTTPException(status_code=404, detail="اکانت انتخاب‌شده برای تمدید یافت نشد")
+                if chk_acc["is_blocked"]:
+                    raise HTTPException(status_code=403, detail="این حساب توسط مدیریت مسدود شده است")
+                account_id = int(chk_acc["id"])
+            else:
+                if not tok:
+                    raise HTTPException(status_code=400, detail="لطفاً ابتدا نام کاربری یا لینک اشتراک خود را برای تمدید شناسایی کنید")
+                dev = db.execute("SELECT account_id FROM devices WHERE session_token = ?", (tok,)).fetchone()
+                if not dev:
+                    if (req.renew_identifier or "").strip():
+                        pass
+                    raise HTTPException(status_code=401, detail="نشست کاربری منقضی شده؛ نام کاربری یا لینک اشتراک خود را وارد و شناسایی کنید")
+                account_id = int(dev["account_id"])
         else:
             desired_u = (req.desired_username or "").strip()
             desired_pw = (req.desired_password or "").strip()
@@ -7313,6 +7546,9 @@ async def client_create_shop_order(
 @app.get("/api/v1/shop/orders/{order_code}")
 def client_get_shop_order(order_code: str):
     now_ts = int(time.time())
+    renewed_login_u = ""
+    renewed_disp_u = ""
+    renewed_has_creds = False
     with get_db() as db:
         row = db.execute("SELECT * FROM shop_orders WHERE upper(order_code) = upper(?)", (order_code.strip(),)).fetchone()
         if not row:
@@ -7323,6 +7559,12 @@ def client_get_shop_order(order_code: str):
             db.commit()
             st = "expired"
         cfg = _get_shop_cfg(db)
+        if row["order_type"] == "renew" and row["account_id"]:
+            ar = db.execute("SELECT app_username, password_hash, pg_username FROM accounts WHERE id = ?", (int(row["account_id"]),)).fetchone()
+            if ar:
+                renewed_login_u = (ar["app_username"] or "").strip()
+                renewed_disp_u = renewed_login_u or (ar["pg_username"] or "").strip()
+                renewed_has_creds = bool(renewed_login_u and (ar["password_hash"] or "").strip())
     return {
         "ok": True,
         "order_code": row["order_code"],
@@ -7334,6 +7576,9 @@ def client_get_shop_order(order_code: str):
         "status": st,
         "verified_by": row["verified_by"],
         "created_username": row["desired_username"] if st == "paid" and row["order_type"] == "new_account" else "",
+        "renewed_username": renewed_login_u,
+        "renewed_display_name": renewed_disp_u,
+        "has_app_credentials": renewed_has_creds,
         "expires_at": int(row["expires_at"]),
         "expires_in_sec": max(0, int(row["expires_at"]) - now_ts),
         "manual_unlock_in_sec": max(0, (int(row["created_at"]) + 300) - now_ts),

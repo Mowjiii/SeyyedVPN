@@ -3968,19 +3968,43 @@ class MainActivity : Activity() {
             setOnClickListener { submitLoginFlow() }
         }
         formCard.addView(loginSubmitBtn)
-        formCard.addView(TextView(this).apply {
-            text = if (settings.language == "fa") "💎 خرید اشتراک جدید (تحویل آنی و خودکار)" else "💎 Buy New Subscription (Instant)"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#4FE4BD"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            gravity = Gravity.CENTER
-            background = makeRoundedBox("#1E10B981", "#5534D399", 14f)
-            setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
+        val loginShopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(10f)
             }
+        }
+        loginShopRow.addView(TextView(this).apply {
+            text = if (settings.language == "fa") "🔄 تمدید بسته قبلی" else "🔄 Renew Package"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#38BDF8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+            gravity = Gravity.CENTER
+            background = makeRoundedBox("#1C0EA5E9", "#5538BDF8", 14f)
+            setPadding(dp(10f), dp(11f), dp(10f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8f)
+            }
+            setOnClickListener {
+                val subTxt = if (::loginSubUrlInput.isInitialized) loginSubUrlInput.text.toString().trim() else ""
+                val usrTxt = if (::loginUserInput.isInitialized) loginUserInput.text.toString().trim() else ""
+                val guess = subTxt.ifBlank { usrTxt.ifBlank { lastKickedIdentifier } }
+                openInAppShop("renew", guess)
+            }
+        })
+        loginShopRow.addView(TextView(this).apply {
+            text = if (settings.language == "fa") "💎 خرید اشتراک جدید" else "💎 Buy New Plan"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#4FE4BD"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+            gravity = Gravity.CENTER
+            background = makeRoundedBox("#1E10B981", "#5534D399", 14f)
+            setPadding(dp(10f), dp(11f), dp(10f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { openInAppShop("new_account") }
         })
+        formCard.addView(loginShopRow)
 
         loginErrorText = makeLabel("", 11.5f, "#FB7185").apply {
             gravity = Gravity.CENTER
@@ -5822,8 +5846,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private var lastKickedIdentifier: String = ""
+
     private fun handleServerKickOnUi(reason: String) {
+        val kickedUser = vault.account?.appUsername.orEmpty().trim()
+        val kickedSub = vault.account?.subUrl.orEmpty().trim()
+        if (kickedUser.isNotBlank() || kickedSub.isNotBlank()) {
+            lastKickedIdentifier = kickedUser.ifBlank { kickedSub }
+        }
         performLogout()
+        if (kickedUser.isNotBlank() && ::loginUserInput.isInitialized && loginUserInput.text.toString().isBlank()) {
+            loginUserInput.setText(kickedUser)
+        }
         loginHintText.text = reason
         loginHintText.visibility = View.VISIBLE
         Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
@@ -6622,7 +6656,7 @@ class MainActivity : Activity() {
     private var pendingReceiptCallback: ((android.net.Uri?) -> Unit)? = null
     private val REQ_SHOP_RECEIPT = 4912
 
-    private fun openInAppShop(mode: String) {
+    private fun openInAppShop(mode: String, initialIdentifier: String = "") {
         com.seyyedvpn.client.ui.ShopSheetManager(
             activity = this,
             apiBaseUrl = "https://api.itcenter.blog",
@@ -6651,8 +6685,38 @@ class MainActivity : Activity() {
                 loginUserInput.setText(username)
                 loginPassInput.setText(password)
                 loginSubmitBtn.performClick()
+            },
+            onPreLoginRenewSuccess = { loginUsername, rawIdentifier, hasAppCredentials ->
+                loginErrorText.visibility = View.GONE
+                if (hasAppCredentials && loginUsername.isNotBlank()) {
+                    setLoginModeUi("signin", 1)
+                    loginUserInput.setText(loginUsername)
+                    if (loginPassInput.text.toString().isNotBlank()) {
+                        loginSubmitBtn.performClick()
+                    } else {
+                        loginHintText.text = if (settings.language == "fa") {
+                            "🎉 بسته اکانت «$loginUsername» با موفقیت تمدید و فعال شد! رمز عبور خود را بزنید تا وارد شوید."
+                        } else {
+                            "🎉 Account '$loginUsername' renewed! Enter your password to sign in."
+                        }
+                        loginHintText.visibility = View.VISIBLE
+                        loginPassInput.requestFocus()
+                    }
+                } else {
+                    setLoginModeUi("signup", 1)
+                    if (rawIdentifier.contains("/sub/", ignoreCase = true) || rawIdentifier.startsWith("http", ignoreCase = true)) {
+                        loginSubUrlInput.setText(rawIdentifier)
+                    }
+                    loginHintText.text = if (settings.language == "fa") {
+                        "🎉 لینک اشتراک شما تمدید و فعال شد! یک نام کاربری و رمز عبور انتخاب کنید تا وارد اپ شوید."
+                    } else {
+                        "🎉 Subscription link renewed! Choose a username and password to sign in."
+                    }
+                    loginHintText.visibility = View.VISIBLE
+                    loginUserInput.requestFocus()
+                }
             }
-        ).open(mode)
+        ).open(mode, initialIdentifier)
     }
 
     @Deprecated("Deprecated in Java")

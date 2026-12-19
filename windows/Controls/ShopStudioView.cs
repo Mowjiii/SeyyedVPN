@@ -48,12 +48,33 @@ public sealed class ShopStudioView : Grid
         public bool IsFeatured { get; set; }
     }
 
+    private sealed class LookupAccountInfo
+    {
+        public string RenewTargetToken { get; set; } = "";
+        public string DisplayUsername { get; set; } = "";
+        public string LoginUsername { get; set; } = "";
+        public bool HasAppCredentials { get; set; }
+        public string Status { get; set; } = "active";
+        public string StatusFa { get; set; } = "";
+        public double UsedGb { get; set; }
+        public double LimitGb { get; set; }
+        public double RemainingGb { get; set; }
+        public int RemainingDays { get; set; }
+    }
+
     private string _mode = "renew";
     private string _sessionToken = "";
     private string _accountUsername = "کاربر";
     private Action? _onRenewSuccess;
     private Action<string, string>? _onNewAccountSuccess;
+    private Action<string, string, bool>? _onPreLoginRenewSuccess;
     private Action? _onCloseRequested;
+
+    private string _preLoginLookupInput = "";
+    private LookupAccountInfo? _lookedUpAccount;
+    private bool _lookupBusy;
+
+    private bool IsLoggedIn => !string.IsNullOrWhiteSpace(_sessionToken);
 
     private readonly StackPanel _rootStack;
     private readonly Border _feedbackBanner;
@@ -136,14 +157,20 @@ public sealed class ShopStudioView : Grid
         string accountUsername,
         Action? onRenewSuccess,
         Action<string, string>? onNewAccountSuccess,
-        Action? onCloseRequested)
+        Action? onCloseRequested,
+        string initialLookupIdentifier = "",
+        Action<string, string, bool>? onPreLoginRenewSuccess = null)
     {
         _mode = string.IsNullOrWhiteSpace(mode) ? "renew" : mode;
         _sessionToken = sessionToken ?? "";
         _accountUsername = string.IsNullOrWhiteSpace(accountUsername) ? "کاربر" : accountUsername;
         _onRenewSuccess = onRenewSuccess;
         _onNewAccountSuccess = onNewAccountSuccess;
+        _onPreLoginRenewSuccess = onPreLoginRenewSuccess;
         _onCloseRequested = onCloseRequested;
+        _preLoginLookupInput = (initialLookupIdentifier ?? "").Trim();
+        _lookedUpAccount = null;
+        _lookupBusy = false;
         _isRenderShotMode = false;
         _feedbackBanner.Visibility = Visibility.Collapsed;
     }
@@ -162,6 +189,10 @@ public sealed class ShopStudioView : Grid
         _receiptB64 = "";
         _manualDrawerOpen = false;
         await LoadCatalogAsync();
+        if (!IsLoggedIn && _mode == "renew" && !string.IsNullOrWhiteSpace(_preLoginLookupInput) && _lookedUpAccount == null)
+        {
+            await LookupAccountAsync(_preLoginLookupInput, renderAfter: true);
+        }
     }
 
     public void LoadDemoForRenderShot(int step = 1)
@@ -415,7 +446,13 @@ public sealed class ShopStudioView : Grid
 
         wrap.Children.Add(headerGrid);
 
-        // Target account banner
+        // Target account banner OR Pre-Login Mode Switcher + Account Lookup Studio
+        if (!IsLoggedIn && step == 1)
+        {
+            wrap.Children.Add(BuildPreLoginModeAndLookupBar());
+            return wrap;
+        }
+
         var targetBanner = new Border
         {
             CornerRadius = new CornerRadius(12),
@@ -425,11 +462,12 @@ public sealed class ShopStudioView : Grid
         targetBanner.SetResourceReference(Border.BackgroundProperty, "ThemeEmeraldBg");
         targetBanner.SetResourceReference(Border.BorderBrushProperty, "ThemeEmeraldBorder");
         var tbGrid = new Grid();
+        string targetDisplayUser = (!IsLoggedIn && _lookedUpAccount != null) ? _lookedUpAccount.DisplayUsername : _accountUsername;
         var tbTxt = new TextBlock
         {
             Text = _mode == "new_account"
                 ? "حساب هدف: ساخت و تحویل فوری اشتراک کاملاً جدید با لینک ساب اختصاصی"
-                : $"حساب هدف: تمدید و افزایش حجم اکانت «{_accountUsername}» (باقی‌مانده فعلی به پلن جدید اضافه می‌شود)",
+                : $"حساب هدف: تمدید و افزایش حجم اکانت «{targetDisplayUser}» (باقی‌مانده فعلی به پلن جدید اضافه می‌شود)",
             FontSize = 11.8,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
@@ -452,6 +490,380 @@ public sealed class ShopStudioView : Grid
         wrap.Children.Add(targetBanner);
 
         return wrap;
+    }
+
+    private UIElement BuildPreLoginModeAndLookupBar()
+    {
+        var panel = new StackPanel();
+
+        // 1) 2-Mode Segmented Switcher: [ 🔄 تمدید بسته / اکانت قبلی ]  [ ✨ خرید اشتراک جدید ]
+        var switchCard = new Border
+        {
+            CornerRadius = new CornerRadius(13),
+            Padding = new Thickness(5),
+            BorderThickness = new Thickness(1.1),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        switchCard.SetResourceReference(Border.BackgroundProperty, "ThemeBgCard");
+        switchCard.SetResourceReference(Border.BorderBrushProperty, "ThemeBorder");
+
+        var swGrid = new Grid();
+        swGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        swGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+        swGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        Border MakeModeTab(string targetMode, string title, string subtitle)
+        {
+            bool active = _mode == targetMode;
+            var tab = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 8, 12, 8),
+                BorderThickness = new Thickness(active ? 1.4 : 0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Background = active
+                    ? (targetMode == "renew" ? GradBrush("#7C3AED", "#0EA5E9", 0) : GradBrush("#10B981", "#0D9488", 0))
+                    : Brushes.Transparent
+            };
+            if (active)
+                tab.BorderBrush = BrushHex("#55FFFFFF");
+
+            var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var t1 = new TextBlock
+            {
+                Text = title,
+                FontSize = 12.4,
+                FontWeight = FontWeights.ExtraBold,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            if (active) t1.Foreground = Brushes.White;
+            else t1.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextPrimary");
+
+            var t2 = new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 10.3,
+                Margin = new Thickness(0, 1.5, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            if (active) t2.Foreground = BrushHex("#E2E8F0");
+            else t2.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextMuted");
+
+            sp.Children.Add(t1);
+            sp.Children.Add(t2);
+            tab.Child = sp;
+
+            tab.MouseLeftButtonUp += (_, _) =>
+            {
+                if (_mode == targetMode) return;
+                _mode = targetMode;
+                _feedbackBanner.Visibility = Visibility.Collapsed;
+                RenderCatalog(animate: false);
+            };
+            return tab;
+        }
+
+        var renewTab = MakeModeTab("renew", "🔄 تمدید بسته / اکانت قبلی", "شناسایی هوشمند با یوزرنیم یا لینک اشتراک (حتی اکانت منقضی‌شده)");
+        var newTab = MakeModeTab("new_account", "✨ خرید اشتراک کاملاً جدید", "ساخت آنی اکانت و لینک اشتراک اختصاصی جدید");
+        SetColumn(renewTab, 0);
+        SetColumn(newTab, 2);
+        swGrid.Children.Add(renewTab);
+        swGrid.Children.Add(newTab);
+        switchCard.Child = swGrid;
+        panel.Children.Add(switchCard);
+
+        if (_mode == "new_account")
+        {
+            var newBanner = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(14, 8, 14, 8),
+                BorderThickness = new Thickness(1)
+            };
+            newBanner.SetResourceReference(Border.BackgroundProperty, "ThemeEmeraldBg");
+            newBanner.SetResourceReference(Border.BorderBrushProperty, "ThemeEmeraldBorder");
+            var nbTxt = new TextBlock
+            {
+                Text = "حساب هدف: ساخت و تحویل فوری اشتراک کاملاً جدید با نام کاربری و رمز دلخواه شما",
+                FontSize = 11.6,
+                FontWeight = FontWeights.SemiBold
+            };
+            nbTxt.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextPrimary");
+            newBanner.Child = nbTxt;
+            panel.Children.Add(newBanner);
+            return panel;
+        }
+
+        // 2) Pre-Login Renewal Account Lookup Card
+        if (_lookedUpAccount == null)
+        {
+            var lookupCard = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(14, 11, 14, 11),
+                BorderThickness = new Thickness(1.3)
+            };
+            lookupCard.SetResourceReference(Border.BackgroundProperty, "ThemeBgCardElevated");
+            lookupCard.SetResourceReference(Border.BorderBrushProperty, "ThemeCyanBorder");
+
+            var lSp = new StackPanel();
+            var headRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 7) };
+            var hTitle = new TextBlock
+            {
+                Text = "🔍 نام کاربری یا لینک اشتراک (ساب) خود را وارد کنید تا اکانت شما شناسایی و تمدید شود:",
+                FontSize = 12,
+                FontWeight = FontWeights.Bold
+            };
+            hTitle.SetResourceReference(TextBlock.ForegroundProperty, "ThemeCyanText");
+            headRow.Children.Add(hTitle);
+            lSp.Children.Add(headRow);
+
+            var inpGrid = new Grid();
+            inpGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            inpGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            inpGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            inpGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            inpGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var identBox = new TextBox
+            {
+                Text = _preLoginLookupInput,
+                FlowDirection = System.Windows.FlowDirection.LeftToRight,
+                Height = 36,
+                Padding = new Thickness(11, 0, 11, 0),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                FontSize = 12.5,
+                BorderThickness = new Thickness(1.1),
+                ToolTip = "نام کاربری (مثلاً ali2026) یا لینک کامل ساب (https://.../sub/...)"
+            };
+            identBox.SetResourceReference(TextBox.BackgroundProperty, "ThemeBgInput");
+            identBox.SetResourceReference(TextBox.ForegroundProperty, "ThemeTextPrimary");
+            identBox.SetResourceReference(TextBox.BorderBrushProperty, "ThemeBorder");
+            identBox.TextChanged += (_, _) => _preLoginLookupInput = identBox.Text.Trim();
+            identBox.KeyDown += async (_, ke) =>
+            {
+                if (ke.Key == Key.Enter)
+                {
+                    ke.Handled = true;
+                    _preLoginLookupInput = identBox.Text.Trim();
+                    await LookupAccountAsync(_preLoginLookupInput, renderAfter: true);
+                }
+            };
+            SetColumn(identBox, 0);
+            inpGrid.Children.Add(identBox);
+
+            var pasteBtn = MakeActionButton(
+                "📋 جای‌گذاری لینک",
+                BrushHex("#1F8B5CF6"),
+                BrushHex("#C4B5FD"),
+                async () =>
+                {
+                    try
+                    {
+                        string clip = (System.Windows.Clipboard.GetText() ?? "").Trim();
+                        if (!string.IsNullOrWhiteSpace(clip))
+                        {
+                            identBox.Text = clip;
+                            _preLoginLookupInput = clip;
+                            await LookupAccountAsync(clip, renderAfter: true);
+                        }
+                    }
+                    catch { }
+                },
+                BrushHex("#558B5CF6"),
+                11.5,
+                new Thickness(12, 7, 12, 7),
+                10);
+            SetColumn(pasteBtn, 2);
+            inpGrid.Children.Add(pasteBtn);
+
+            var lookupBtn = MakeActionButton(
+                _lookupBusy ? "⏳ در حال شناسایی..." : "⚡ شناسایی اکانت",
+                GradBrush("#7C3AED", "#0EA5E9", 0),
+                Brushes.White,
+                async () =>
+                {
+                    _preLoginLookupInput = identBox.Text.Trim();
+                    await LookupAccountAsync(_preLoginLookupInput, renderAfter: true);
+                },
+                null,
+                12,
+                new Thickness(15, 7, 15, 7),
+                10);
+            SetColumn(lookupBtn, 4);
+            inpGrid.Children.Add(lookupBtn);
+
+            lSp.Children.Add(inpGrid);
+
+            var hintTxt = new TextBlock
+            {
+                Text = "💡 پشتیبانی از نام کاربری اپ، نام کاربری پاسارگارد، لینک اشتراک (https://.../sub/...) و کد SVPN حتی پس از اتمام حجم یا تاریخ.",
+                FontSize = 10.6,
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            hintTxt.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextMuted");
+            lSp.Children.Add(hintTxt);
+
+            lookupCard.Child = lSp;
+            panel.Children.Add(lookupCard);
+        }
+        else
+        {
+            var info = _lookedUpAccount;
+            var foundCard = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(14, 10, 14, 10),
+                BorderThickness = new Thickness(1.4)
+            };
+            foundCard.SetResourceReference(Border.BackgroundProperty, "ThemeEmeraldBg");
+            foundCard.SetResourceReference(Border.BorderBrushProperty, "ThemeEmeraldBorder");
+
+            var fGrid = new Grid();
+            fGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var fLeft = new StackPanel();
+            var topLine = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+
+            var okTxt = new TextBlock
+            {
+                Text = $"✅ اکانت شناسایی شد: «{info.DisplayUsername}»",
+                FontSize = 13,
+                FontWeight = FontWeights.ExtraBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            okTxt.SetResourceReference(TextBlock.ForegroundProperty, "ThemeEmeraldText");
+            topLine.Children.Add(okTxt);
+
+            bool isWarn = info.Status is "expired" or "limited" or "disabled";
+            var stBadge = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(8, 2, 8, 2),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            stBadge.SetResourceReference(Border.BackgroundProperty, isWarn ? "ThemeCrimsonBg" : "ThemeCyanBg");
+            stBadge.SetResourceReference(Border.BorderBrushProperty, isWarn ? "ThemeCrimsonBorder" : "ThemeCyanBorder");
+            var stTxt = new TextBlock { Text = info.StatusFa, FontSize = 10.5, FontWeight = FontWeights.Bold };
+            stTxt.SetResourceReference(TextBlock.ForegroundProperty, isWarn ? "ThemeCrimsonText" : "ThemeCyanText");
+            stBadge.Child = stTxt;
+            topLine.Children.Add(stBadge);
+
+            string volSummary = info.LimitGb > 0
+                ? $"📦 مصرف: {UiDigitLocalizer.Digits(info.UsedGb.ToString("0.#", CultureInfo.InvariantCulture))} از {UiDigitLocalizer.Digits(info.LimitGb.ToString("0.#", CultureInfo.InvariantCulture))} گیگ"
+                : "📦 حجم نامحدود";
+            string daySummary = info.RemainingDays >= 0
+                ? $"⏳ باقی‌مانده: {UiDigitLocalizer.Digits(info.RemainingDays.ToString())} روز"
+                : "⏳ بدون محدودیت زمانی";
+
+            var statsTxt = new TextBlock
+            {
+                Text = $"{volSummary}  •  {daySummary}",
+                FontSize = 11.2,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            statsTxt.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextPrimary");
+            topLine.Children.Add(statsTxt);
+
+            fLeft.Children.Add(topLine);
+
+            var subDesc = new TextBlock
+            {
+                Text = "هر بسته‌ای از لیست زیر انتخاب و پرداخت کنید، بلافاصله روی همین لینک و اکانت شارژ و فعال می‌شود.",
+                FontSize = 11,
+                Margin = new Thickness(0, 3, 0, 0)
+            };
+            subDesc.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextSecondary");
+            fLeft.Children.Add(subDesc);
+
+            SetColumn(fLeft, 0);
+            fGrid.Children.Add(fLeft);
+
+            var changeBtn = MakeActionButton(
+                "✎ تغییر اکانت",
+                BrushHex("#1F8B5CF6"),
+                BrushHex("#C4B5FD"),
+                () =>
+                {
+                    _lookedUpAccount = null;
+                    _feedbackBanner.Visibility = Visibility.Collapsed;
+                    RenderCatalog(animate: false);
+                },
+                BrushHex("#558B5CF6"),
+                11.2,
+                new Thickness(11, 6, 11, 6),
+                9);
+            changeBtn.VerticalAlignment = VerticalAlignment.Center;
+            SetColumn(changeBtn, 1);
+            fGrid.Children.Add(changeBtn);
+
+            foundCard.Child = fGrid;
+            panel.Children.Add(foundCard);
+        }
+
+        return panel;
+    }
+
+    private async Task<bool> LookupAccountAsync(string rawInput, bool renderAfter = true)
+    {
+        string ident = (rawInput ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(ident))
+        {
+            ShowInlineFeedback("لطفاً نام کاربری یا لینک اشتراک خود را وارد کنید.", isError: true);
+            return false;
+        }
+        if (_lookupBusy) return false;
+        _lookupBusy = true;
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+            var payload = JsonSerializer.Serialize(new { identifier = ident });
+            var res = await http.PostAsync(
+                $"{BackendApiClient.ApiBaseUrl}/api/v1/shop/lookup-account",
+                new StringContent(payload, Encoding.UTF8, "application/json"));
+            string txt = await res.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(txt);
+            var root = doc.RootElement;
+            if (!res.IsSuccessStatusCode)
+            {
+                _lookedUpAccount = null;
+                string err = root.TryGetProperty("detail", out var d) ? (d.GetString() ?? "اکانت پیدا نشد") : "اکانت پیدا نشد";
+                ShowInlineFeedback(err, isError: true);
+                if (renderAfter) RenderCatalog(animate: false);
+                return false;
+            }
+
+            _lookedUpAccount = new LookupAccountInfo
+            {
+                RenewTargetToken = root.TryGetProperty("renew_target_token", out var rt) ? (rt.GetString() ?? "") : "",
+                DisplayUsername = root.TryGetProperty("display_username", out var du) ? (du.GetString() ?? ident) : ident,
+                LoginUsername = root.TryGetProperty("login_username", out var lu) ? (lu.GetString() ?? "") : "",
+                HasAppCredentials = root.TryGetProperty("has_app_credentials", out var hc) && hc.GetBoolean(),
+                Status = root.TryGetProperty("status", out var st) ? (st.GetString() ?? "active") : "active",
+                StatusFa = root.TryGetProperty("status_fa", out var sfa) ? (sfa.GetString() ?? "شناسایی شد") : "شناسایی شد",
+                UsedGb = root.TryGetProperty("used_gb", out var ug) ? ug.GetDouble() : 0,
+                LimitGb = root.TryGetProperty("limit_gb", out var lg) ? lg.GetDouble() : 0,
+                RemainingGb = root.TryGetProperty("remaining_gb", out var rg) ? rg.GetDouble() : 0,
+                RemainingDays = root.TryGetProperty("remaining_days", out var rd) ? rd.GetInt32() : -1
+            };
+            _accountUsername = _lookedUpAccount.DisplayUsername;
+            _feedbackBanner.Visibility = Visibility.Collapsed;
+            if (renderAfter) RenderCatalog(animate: false);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowInlineFeedback($"خطا در شناسایی اکانت: {ex.Message}", isError: true);
+            return false;
+        }
+        finally
+        {
+            _lookupBusy = false;
+        }
     }
 
     private async Task LoadCatalogAsync()
@@ -810,6 +1222,13 @@ public sealed class ShopStudioView : Grid
 
         AddRow("پلن انتخابی:", selPlan.NameFa);
         AddRow("حجم و مدت:", $"{vol} • {UiDigitLocalizer.Digits(selPlan.DurationDays.ToString())} روز");
+        if (!IsLoggedIn && _mode == "renew")
+        {
+            AddRow(
+                "اکانت هدف تمدید:",
+                _lookedUpAccount != null ? $"✓ {_lookedUpAccount.DisplayUsername}" : "ابتدا بالا شناسایی کنید ↑",
+                _lookedUpAccount != null ? "ThemeEmeraldText" : "ThemeAmberText");
+        }
 
         // Coupon section
         var cpLbl = new TextBlock { Text = "کد تخفیف:", FontSize = 11.2, Margin = new Thickness(0, 6, 0, 5) };
@@ -1000,6 +1419,17 @@ public sealed class ShopStudioView : Grid
     {
         try
         {
+            if (!IsLoggedIn && _mode == "renew" && _lookedUpAccount == null)
+            {
+                if (string.IsNullOrWhiteSpace(_preLoginLookupInput))
+                {
+                    ShowInlineFeedback("لطفاً ابتدا در کادر بالای صفحه، نام کاربری یا لینک اشتراک خود را وارد و شناسایی کنید.", isError: true);
+                    return;
+                }
+                bool found = await LookupAccountAsync(_preLoginLookupInput, renderAfter: false);
+                if (!found || _lookedUpAccount == null) return;
+            }
+
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
             if (!string.IsNullOrWhiteSpace(_sessionToken))
                 http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"Bearer {_sessionToken}");
@@ -1010,7 +1440,9 @@ public sealed class ShopStudioView : Grid
                 order_type = _mode,
                 coupon_code = _appliedCoupon,
                 desired_username = _newUsername,
-                desired_password = _newPassword
+                desired_password = _newPassword,
+                renew_target_token = (!IsLoggedIn && _mode == "renew" && _lookedUpAccount != null) ? _lookedUpAccount.RenewTargetToken : "",
+                renew_identifier = (!IsLoggedIn && _mode == "renew") ? _preLoginLookupInput : ""
             });
             var res = await http.PostAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/shop/orders", new StringContent(payload, Encoding.UTF8, "application/json"));
             string txt = await res.Content.ReadAsStringAsync();
@@ -1721,13 +2153,26 @@ public sealed class ShopStudioView : Grid
         okSub.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextMuted");
         sp.Children.Add(okSub);
 
-        sp.Children.Add(MakeActionButton("بازگشت به صفحه اتصال و استفاده فوری ←", GradBrush("#10B981", "#0EA5E9", 0), Brushes.White, () =>
+        string ctaDoneTxt = (!IsLoggedIn && _mode == "renew")
+            ? "ورود به اکانت تمدیدشده و اتصال فوری ←"
+            : "بازگشت به صفحه اتصال و استفاده فوری ←";
+        sp.Children.Add(MakeActionButton(ctaDoneTxt, GradBrush("#10B981", "#0EA5E9", 0), Brushes.White, () =>
         {
             _onCloseRequested?.Invoke();
             if (_mode == "new_account")
             {
                 string u = ord.TryGetProperty("created_username", out var cu) && !string.IsNullOrWhiteSpace(cu.GetString()) ? cu.GetString()! : _newUsername;
                 _onNewAccountSuccess?.Invoke(u, _newPassword);
+            }
+            else if (!IsLoggedIn && _onPreLoginRenewSuccess != null)
+            {
+                string loginU = ord.TryGetProperty("renewed_username", out var ru) && !string.IsNullOrWhiteSpace(ru.GetString())
+                    ? ru.GetString()!
+                    : (_lookedUpAccount?.LoginUsername ?? _lookedUpAccount?.DisplayUsername ?? "");
+                bool hasCreds = ord.TryGetProperty("has_app_credentials", out var hc)
+                    ? hc.GetBoolean()
+                    : (_lookedUpAccount?.HasAppCredentials ?? !string.IsNullOrWhiteSpace(loginU));
+                _onPreLoginRenewSuccess.Invoke(loginU, _preLoginLookupInput, hasCreds);
             }
             else
             {

@@ -17,7 +17,9 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
@@ -59,6 +61,19 @@ data class ShopPlanItem(
     val isFeatured: Boolean
 )
 
+data class ShopLookedUpAccount(
+    val renewTargetToken: String,
+    val displayUsername: String,
+    val loginUsername: String,
+    val hasAppCredentials: Boolean,
+    val status: String,
+    val statusFa: String,
+    val usedGb: Double,
+    val limitGb: Double,
+    val remainingGb: Double,
+    val remainingDays: Int
+)
+
 class ShopSheetManager(
     private val activity: Activity,
     private val apiBaseUrl: String,
@@ -67,7 +82,8 @@ class ShopSheetManager(
     private val sessionTokenProvider: () -> String,
     private val onPickReceiptImage: ((Uri?) -> Unit) -> Unit,
     private val onRenewSuccess: () -> Unit,
-    private val onNewAccountSuccess: (username: String, password: String) -> Unit
+    private val onNewAccountSuccess: (username: String, password: String) -> Unit,
+    private val onPreLoginRenewSuccess: ((loginUsername: String, rawIdentifier: String, hasAppCredentials: Boolean) -> Unit)? = null
 ) {
     private val io = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
@@ -86,6 +102,12 @@ class ShopSheetManager(
     private var orderType = "renew"
     private var pendingNewUsername = ""
     private var pendingNewPassword = ""
+    private var preLoginLookupInput = ""
+    private var lookedUpAccount: ShopLookedUpAccount? = null
+    private var lookupBusy = false
+
+    private val isLoggedIn: Boolean
+        get() = sessionTokenProvider().isNotBlank()
 
     private var activeOrderCode = ""
     private var activeOrderObj: JSONObject? = null
@@ -237,8 +259,11 @@ class ShopSheetManager(
         }
     }
 
-    fun open(mode: String) {
+    fun open(mode: String, initialIdentifier: String = "") {
         orderType = mode
+        preLoginLookupInput = initialIdentifier.trim()
+        lookedUpAccount = null
+        lookupBusy = false
         appliedCoupon = ""
         discountToman = 0
         activeOrderCode = ""
@@ -263,6 +288,7 @@ class ShopSheetManager(
                 triGradBox("#070815", "#0E0D26", "#06151C", 0f)
             }
             layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            fitsSystemWindows = true
         }
 
         val scroll = ScrollView(activity).apply {
@@ -416,7 +442,12 @@ class ShopSheetManager(
                     selectedPlanId = (plans.firstOrNull { it.isFeatured } ?: plans.first()).id
                 }
                 if (!cardEnabled && bep20Enabled) selectedMethod = "bep20"
-                main.post { renderCatalogUi(animate = true) }
+                main.post {
+                    renderCatalogUi(animate = true)
+                    if (!isLoggedIn && orderType == "renew" && preLoginLookupInput.isNotBlank() && lookedUpAccount == null) {
+                        lookupAccount(preLoginLookupInput)
+                    }
+                }
             } catch (e: Exception) {
                 main.post {
                     contentHost.removeAllViews()
@@ -474,6 +505,202 @@ class ShopSheetManager(
         hero.addView(trustRow)
         contentHost.addView(hero)
         if (animate) animateEntrance(hero, 40L, 18f)
+
+        // Pre-login 2-Mode Switcher + Smart Account Identification Card (Username or Sub URL)
+        if (!isLoggedIn) {
+            val modeSwitchWrap = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = box(cardBg, cardBorder, 15f, 1.2f)
+                setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(12f)
+                }
+            }
+            fun addPreLoginTab(targetMode: String, labelTxt: String, activeC1: String, activeC2: String) {
+                val active = orderType == targetMode
+                val tab = lbl(labelTxt, 12.2f, if (active) "#FFFFFF" else txtPrimary, true).apply {
+                    gravity = Gravity.CENTER
+                    background = if (active) gradBox(activeC1, activeC2, 11f, "#55FFFFFF", 1f) else null
+                    setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        if (orderType != targetMode) {
+                            orderType = targetMode
+                            renderCatalogUi(animate = false)
+                        }
+                    }
+                }
+                attachSpringPress(tab)
+                modeSwitchWrap.addView(tab)
+            }
+            addPreLoginTab("renew", if (isFa) "🔄 تمدید بسته قبلی" else "🔄 Renew Package", "#7C3AED", "#0EA5E9")
+            addPreLoginTab("new_account", if (isFa) "✨ خرید اشتراک جدید" else "✨ Buy New Plan", "#10B981", "#0D9488")
+            contentHost.addView(modeSwitchWrap)
+
+            if (orderType == "renew") {
+                val info = lookedUpAccount
+                if (info == null) {
+                    val lookupCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = box(cardBg, "#38BDF8", 18f, 1.4f)
+                        setPadding(dp(14f), dp(13f), dp(14f), dp(13f))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(14f)
+                        }
+                    }
+                    lookupCard.addView(lbl(
+                        if (isFa) "🔍 شناسایی اکانت یا لینک اشتراک برای تمدید:" else "🔍 Identify Account or Subscription Link:",
+                        13f, if (isLight) "#0284C7" else "#38BDF8", true
+                    ))
+                    lookupCard.addView(lbl(
+                        if (isFa) "نام کاربری یا لینک ساب خود را وارد کنید تا اپ اشتراک شما را (حتی پس از اتمام حجم یا تاریخ) شناسایی کند:"
+                        else "Enter your username or subscription link to identify and renew your account:",
+                        11.2f, txtMuted
+                    ).apply { setPadding(0, dp(4f), 0, dp(9f)) })
+
+                    val lookupEt = styledInput(
+                        if (isFa) "نام کاربری یا لینک ساب (https://.../sub/...)" else "Username or Sub URL (https://.../sub/...)",
+                        preLoginLookupInput,
+                        false,
+                        txtPrimary
+                    ).apply {
+                        layoutDirection = View.LAYOUT_DIRECTION_LTR
+                        textDirection = View.TEXT_DIRECTION_LTR
+                        background = box(if (isLight) "#F1F5F9" else "#090D1C", cardBorder, 12f)
+                        setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(9f)
+                        }
+                        addTextChangedListener(object : TextWatcher {
+                            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                            override fun afterTextChanged(s: Editable?) {
+                                preLoginLookupInput = s?.toString()?.trim().orEmpty()
+                            }
+                        })
+                    }
+                    lookupCard.addView(lookupEt)
+
+                    val btnRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    val pasteBtn = lbl(if (isFa) "📋 جای‌گذاری لینک" else "📋 Paste Link", 12f, if (isLight) "#6D28D9" else "#C4B5FD", true).apply {
+                        gravity = Gravity.CENTER
+                        background = box(if (isLight) "#EDE9FE" else "#1F8B5CF6", "#8B5CF6", 12f)
+                        setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(8f)
+                        }
+                        setOnClickListener {
+                            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(activity)?.toString()?.trim().orEmpty()
+                            if (clip.isNotBlank()) {
+                                lookupEt.setText(clip)
+                                preLoginLookupInput = clip
+                                lookupAccount(clip)
+                            } else {
+                                Toast.makeText(activity, if (isFa) "متنی در کلیپ‌بورد نیست" else "Clipboard is empty", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                    attachSpringPress(pasteBtn)
+
+                    val checkBtn = lbl(
+                        if (lookupBusy) (if (isFa) "⏳ در حال شناسایی..." else "⏳ Identifying...")
+                        else (if (isFa) "⚡ شناسایی اکانت" else "⚡ Identify Account"),
+                        12.8f, "#FFFFFF", true
+                    ).apply {
+                        gravity = Gravity.CENTER
+                        background = gradBox("#7C3AED", "#0EA5E9", 12f)
+                        setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        setOnClickListener {
+                            val ident = lookupEt.text.toString().trim()
+                            preLoginLookupInput = ident
+                            lookupAccount(ident)
+                        }
+                    }
+                    attachSpringPress(checkBtn)
+
+                    btnRow.addView(pasteBtn)
+                    btnRow.addView(checkBtn)
+                    lookupCard.addView(btnRow)
+                    contentHost.addView(lookupCard)
+                } else {
+                    val foundCard = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = triGradBox(
+                            if (isLight) "#ECFDF5" else "#0C352E",
+                            if (isLight) "#E0F2FE" else "#10283E",
+                            if (isLight) "#EEF2FF" else "#191B42",
+                            18f, "#34D399", 1.6f
+                        )
+                        setPadding(dp(14f), dp(13f), dp(14f), dp(13f))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(14f)
+                        }
+                    }
+                    val head = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    head.addView(lbl(
+                        "✅ اکانت شناسایی شد: «${info.displayUsername}»",
+                        13.5f, if (isLight) "#047857" else "#4FE4BD", true
+                    ).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    val changeBtn = lbl(if (isFa) "✎ تغییر" else "✎ Change", 11f, if (isLight) "#6D28D9" else "#C4B5FD", true).apply {
+                        background = box(if (isLight) "#EDE9FE" else "#248B5CF6", "#8B5CF6", 99f)
+                        setPadding(dp(11f), dp(5f), dp(11f), dp(5f))
+                        setOnClickListener {
+                            lookedUpAccount = null
+                            renderCatalogUi(animate = false)
+                        }
+                    }
+                    attachSpringPress(changeBtn)
+                    head.addView(changeBtn)
+                    foundCard.addView(head)
+
+                    val isWarn = info.status in listOf("expired", "limited", "disabled")
+                    val stRow = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(8f), 0, dp(6f))
+                    }
+                    stRow.addView(lbl(
+                        info.statusFa,
+                        10.8f,
+                        if (isWarn) (if (isLight) "#BE123C" else "#FDA4AF") else (if (isLight) "#0369A1" else "#7DD3FC"),
+                        true
+                    ).apply {
+                        background = box(
+                            if (isWarn) (if (isLight) "#FFE4E6" else "#2AF43F5E") else (if (isLight) "#E0F2FE" else "#2238BDF8"),
+                            if (isWarn) "#FB7185" else "#38BDF8",
+                            99f
+                        )
+                        setPadding(dp(9f), dp(3.5f), dp(9f), dp(3.5f))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(8f)
+                        }
+                    })
+                    val volSummary = if (info.limitGb > 0) {
+                        "📦 ${d(String.format(Locale.US, "%.1f", info.usedGb))} / ${d(String.format(Locale.US, "%.0f", info.limitGb))} گیگ"
+                    } else "📦 نامحدود"
+                    val daySummary = if (info.remainingDays >= 0) "⏳ ${d("${info.remainingDays}")} روز" else "⏳ نامحدود"
+                    stRow.addView(lbl("$volSummary  •  $daySummary", 11.2f, txtPrimary, true))
+                    foundCard.addView(stRow)
+
+                    foundCard.addView(lbl(
+                        if (isFa) "هر بسته‌ای از لیست زیر انتخاب و پرداخت کنید، بلافاصله روی همین لینک و اکانت شارژ می‌شود."
+                        else "Select any package below to recharge this exact subscription immediately.",
+                        11f, txtMuted
+                    ))
+                    contentHost.addView(foundCard)
+                }
+            }
+        }
 
         if (plans.isEmpty()) {
             contentHost.addView(lbl("هنوز پلنی در فروشگاه فعال نشده است.", 13f, txtMuted, true))
@@ -731,9 +958,63 @@ class ShopSheetManager(
         }
     }
 
-    private fun createOrder() {
+    private fun parseLookedUpAccount(obj: JSONObject, fallbackIdent: String): ShopLookedUpAccount =
+        ShopLookedUpAccount(
+            renewTargetToken = obj.optString("renew_target_token"),
+            displayUsername = obj.optString("display_username").ifBlank { fallbackIdent },
+            loginUsername = obj.optString("login_username"),
+            hasAppCredentials = obj.optBoolean("has_app_credentials", false),
+            status = obj.optString("status", "active"),
+            statusFa = obj.optString("status_fa", "شناسایی شد"),
+            usedGb = obj.optDouble("used_gb", 0.0),
+            limitGb = obj.optDouble("limit_gb", 0.0),
+            remainingGb = obj.optDouble("remaining_gb", 0.0),
+            remainingDays = obj.optInt("remaining_days", -1)
+        )
+
+    private fun lookupAccount(rawInput: String) {
+        val ident = rawInput.trim()
+        if (ident.isBlank()) {
+            Toast.makeText(activity, if (isFa) "لطفاً نام کاربری یا لینک اشتراک خود را وارد کنید" else "Enter username or subscription link", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (lookupBusy) return
+        lookupBusy = true
+        renderCatalogUi(animate = false)
         io.execute {
             try {
+                val body = JSONObject().put("identifier", ident).toString()
+                val resp = httpPost("$apiBaseUrl/api/v1/shop/lookup-account", body)
+                val parsed = parseLookedUpAccount(JSONObject(resp), ident)
+                main.post {
+                    lookupBusy = false
+                    lookedUpAccount = parsed
+                    Toast.makeText(activity, "✅ اکانت «${parsed.displayUsername}» شناسایی شد", Toast.LENGTH_SHORT).show()
+                    renderCatalogUi(animate = false)
+                }
+            } catch (e: Exception) {
+                main.post {
+                    lookupBusy = false
+                    lookedUpAccount = null
+                    Toast.makeText(activity, e.message ?: "اکانت پیدا نشد", Toast.LENGTH_LONG).show()
+                    renderCatalogUi(animate = false)
+                }
+            }
+        }
+    }
+
+    private fun createOrder() {
+        if (!isLoggedIn && orderType == "renew" && lookedUpAccount == null && preLoginLookupInput.isBlank()) {
+            Toast.makeText(activity, if (isFa) "لطفاً ابتدا در کادر بالای صفحه، نام کاربری یا لینک اشتراک خود را وارد کنید" else "Please enter your username or subscription link above first", Toast.LENGTH_LONG).show()
+            return
+        }
+        io.execute {
+            try {
+                if (!isLoggedIn && orderType == "renew" && lookedUpAccount == null) {
+                    val lkBody = JSONObject().put("identifier", preLoginLookupInput.trim()).toString()
+                    val lkResp = httpPost("$apiBaseUrl/api/v1/shop/lookup-account", lkBody)
+                    lookedUpAccount = parseLookedUpAccount(JSONObject(lkResp), preLoginLookupInput.trim())
+                }
                 val payload = JSONObject()
                     .put("plan_id", selectedPlanId)
                     .put("payment_method", selectedMethod)
@@ -741,6 +1022,8 @@ class ShopSheetManager(
                     .put("coupon_code", appliedCoupon)
                     .put("desired_username", pendingNewUsername)
                     .put("desired_password", pendingNewPassword)
+                    .put("renew_target_token", if (!isLoggedIn && orderType == "renew") (lookedUpAccount?.renewTargetToken ?: "") else "")
+                    .put("renew_identifier", if (!isLoggedIn && orderType == "renew") preLoginLookupInput.trim() else "")
                     .toString()
                 val resp = httpPost("$apiBaseUrl/api/v1/shop/orders", payload, sessionTokenProvider())
                 val obj = JSONObject(resp).getJSONObject("order")
@@ -846,6 +1129,16 @@ class ShopSheetManager(
                     if (orderType == "new_account") {
                         val u = ord.optString("created_username").ifBlank { pendingNewUsername }
                         onNewAccountSuccess(u, pendingNewPassword)
+                    } else if (!isLoggedIn && onPreLoginRenewSuccess != null) {
+                        val loginU = ord.optString("renewed_username").ifBlank {
+                            lookedUpAccount?.loginUsername ?: lookedUpAccount?.displayUsername ?: ""
+                        }
+                        val hasCreds = if (ord.has("has_app_credentials")) {
+                            ord.optBoolean("has_app_credentials", false)
+                        } else {
+                            lookedUpAccount?.hasAppCredentials ?: loginU.isNotBlank()
+                        }
+                        onPreLoginRenewSuccess.invoke(loginU, preLoginLookupInput, hasCreds)
                     } else {
                         onRenewSuccess()
                     }

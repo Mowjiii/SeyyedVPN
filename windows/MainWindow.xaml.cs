@@ -604,6 +604,8 @@ public partial class MainWindow : Window
         if (RailUsageBtn != null) RailUsageBtn.ToolTip = isFa ? "آمار مصرف" : "Usage Analytics";
         if (RailLanBtn != null) RailLanBtn.ToolTip = isFa ? "اشتراک‌گذاری شبکه محلی (LAN)" : "LAN VPN Share";
         if (RailShopBtn != null) RailShopBtn.ToolTip = isFa ? "خرید و تمدید اشتراک" : "Shop & Renew";
+        if (LoginRenewOldBtn != null) LoginRenewOldBtn.Content = isFa ? "🔄 تمدید بسته قبلی" : "🔄 Renew Package";
+        if (LoginBuyNewBtn != null) LoginBuyNewBtn.Content = isFa ? "💎 خرید اشتراک جدید" : "💎 Buy New Plan";
         if (RailMoreToolsBtn != null) RailMoreToolsBtn.ToolTip = isFa ? "سایر ابزارها (زیرمجموعه، TUN، لاگ، راهنما)" : "More Tools (Sub-Users, TUN Apps, Logs)";
         if (RailSettingsBtn != null) RailSettingsBtn.ToolTip = isFa ? "تنظیمات" : "Settings";
         if (RailProfileBtn != null) RailProfileBtn.ToolTip = isFa ? "حساب کاربری" : "Account Profile";
@@ -1521,12 +1523,19 @@ public partial class MainWindow : Window
 
             if (shouldKick && !string.IsNullOrWhiteSpace(_vault.SessionToken))
             {
+                string kickedUser = _vault.Account?.AppUsername ?? "";
+                string kickedSub = _vault.Account?.SubUrl ?? "";
+                _lastKickedIdentifier = !string.IsNullOrWhiteSpace(kickedUser) ? kickedUser : kickedSub;
+
                 string msg = _settings.Language == "fa"
                     ? (string.IsNullOrWhiteSpace(reasonFa) ? "حساب کاربری شما توسط مدیریت مسدود شد و اتصال قطع گردید." : reasonFa)
                     : (string.IsNullOrWhiteSpace(reasonEn) ? "Your account was suspended by admin and VPN disconnected." : reasonEn);
 
                 AppendLog($"[SECURITY] Live session revoked by server: {msg}");
                 await PerformLogoutAsync(notifyServerLogout: false);
+
+                if (string.IsNullOrWhiteSpace(LoginUsernameBox.Text) && !string.IsNullOrWhiteSpace(kickedUser))
+                    LoginUsernameBox.Text = kickedUser;
 
                 LoginErrorText.Text = msg;
                 LoginErrorText.Visibility = Visibility.Visible;
@@ -12394,12 +12403,22 @@ public partial class MainWindow : Window
         OpenWorkspaceShopStudio("renew");
     }
 
+    private string _lastKickedIdentifier = "";
+
+    private void LoginOpenRenew_Click(object sender, RoutedEventArgs e)
+    {
+        string guess = !string.IsNullOrWhiteSpace(LoginSubUrlBox.Text)
+            ? LoginSubUrlBox.Text.Trim()
+            : (!string.IsNullOrWhiteSpace(LoginUsernameBox.Text) ? LoginUsernameBox.Text.Trim() : _lastKickedIdentifier);
+        OpenInAppShopWindow("renew", guess);
+    }
+
     private void LoginOpenShop_Click(object sender, RoutedEventArgs e)
     {
         OpenInAppShopWindow("new_account");
     }
 
-    private void OpenInAppShopWindow(string mode)
+    private void OpenInAppShopWindow(string mode, string initialIdentifier = "")
     {
         var win = new ShopWindow(
             mode: mode,
@@ -12415,6 +12434,38 @@ public partial class MainWindow : Window
                 LoginUsernameBox.Text = username;
                 LoginPasswordBox.Password = password;
                 LoginSubmit_Click(this, new RoutedEventArgs());
+            },
+            initialIdentifier: initialIdentifier,
+            onPreLoginRenewSuccess: (loginUsername, rawIdentifier, hasAppCredentials) =>
+            {
+                LoginErrorText.Visibility = Visibility.Collapsed;
+                if (hasAppCredentials && !string.IsNullOrWhiteSpace(loginUsername))
+                {
+                    SetLoginTabUi("signin", 1);
+                    LoginUsernameBox.Text = loginUsername;
+                    if (!string.IsNullOrWhiteSpace(LoginPasswordBox.Password))
+                    {
+                        LoginSubmit_Click(this, new RoutedEventArgs());
+                    }
+                    else
+                    {
+                        LoginPromptText.Text = $"🎉 بسته اکانت «{loginUsername}» با موفقیت تمدید و فعال شد! رمز عبور خود را وارد کنید تا متصل شوید.";
+                        LoginPromptBanner.Visibility = Visibility.Visible;
+                        LoginPasswordBox.Focus();
+                    }
+                }
+                else
+                {
+                    SetLoginTabUi("signup", 1);
+                    if (!string.IsNullOrWhiteSpace(rawIdentifier) &&
+                        (rawIdentifier.Contains("/sub/", StringComparison.OrdinalIgnoreCase) || rawIdentifier.StartsWith("http", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        LoginSubUrlBox.Text = rawIdentifier;
+                    }
+                    LoginPromptText.Text = "🎉 لینک اشتراک شما با موفقیت تمدید و فعال شد! یک نام کاربری و رمز عبور انتخاب کنید تا وارد اپ شوید.";
+                    LoginPromptBanner.Visibility = Visibility.Visible;
+                    LoginUsernameBox.Focus();
+                }
             })
         {
             Owner = this
