@@ -3,7 +3,80 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script>try{document.documentElement.setAttribute('data-theme', localStorage.getItem('svpn_adm_style') || 'obsidian');}catch(e){}</script>
+    <!-- ==================== MODAL 3: VISUAL COUNTRY & FLAG PICKER ==================== -->
+  <div id="flagPickerModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeFlagPickerModal()">
+    <div class="modal-card" style="max-width:740px;width:95vw;">
+      <div class="modal-head">
+        <h3>🏳 انتخاب تصویری پرچم و کشور</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeFlagPickerModal()">✕ بستن</button>
+      </div>
+      <div class="search-box" style="max-width:100%;margin-bottom:14px;">
+        <span class="search-box-icon">🔍</span>
+        <input id="flagPickerSearch" placeholder="جستجوی نام کشور به فارسی، انگلیسی یا کد دوحرفی (مثلاً آلمان، Germany، DE)..." oninput="renderFlagPickerGrid()">
+      </div>
+      <div id="flagPickerGridHost" class="fp-grid"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: QUICK EDIT GLOBAL / AETHER LINK ==================== -->
+  <div id="glinkEditModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeGlinkEditModal()">
+    <div class="modal-card" style="max-width:560px;width:95vw;">
+      <div class="modal-head">
+        <h3>✏️ ویرایش نام، پرچم و ضریب لینک سراسری</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeGlinkEditModal()">✕ بستن</button>
+      </div>
+      <input id="gleId" type="hidden" value="0">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:10px 12px;border-radius:14px;border:1px solid var(--border);background:var(--bg-input);">
+        <button type="button" class="srv-flag-btn" style="width:58px;height:38px;" onclick="openFlagPickerForInput('gleCc', 'gleFlagPrev')">
+          <img id="gleFlagPrev" src="/static/flags/es.png" alt="Flag" onerror="this.onerror=null;this.src=GLOBE_SVG">
+        </button>
+        <div style="flex:1;">
+          <div style="font-size:12px;font-weight:800;color:var(--text-primary);">پرچم و کد کشور نمایشی</div>
+          <div style="font-size:11px;color:var(--text-muted);">روی پرچم کلیک کنید تا از شبکه تصویری کشورها انتخاب شود.</div>
+        </div>
+        <input id="gleCc" type="text" maxlength="4" style="width:68px;direction:ltr;text-align:center;font-weight:900;" oninput="document.getElementById('gleFlagPrev').src=flagImgUrl(this.value)">
+      </div>
+
+      <div class="form-grid-2" style="margin-bottom:12px;">
+        <div class="field-group">
+          <label for="gleFa">نام نمایشی فارسی</label>
+          <input id="gleFa" type="text" placeholder="مثلاً اسپانیا • Aether سایفون">
+        </div>
+        <div class="field-group">
+          <label for="gleEn">English Name</label>
+          <input id="gleEn" type="text" class="ltr" placeholder="Spain • Aether">
+        </div>
+      </div>
+
+      <div class="form-grid-2" style="margin-bottom:12px;">
+        <div class="field-group">
+          <label for="gleMult">ضریب مصرف ترافیک (۱ = عادی، ۰.۷ = کم‌مصرف، ۰ = رایگان)</label>
+          <input id="gleMult" type="number" step="0.1" min="0" max="20" class="ltr" style="font-weight:800;">
+        </div>
+        <div class="field-group" style="justify-content:center;">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:20px;">
+            <input id="gleEnabled" type="checkbox" checked>
+            <span>فعال و قابل مشاهده برای کاربران</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="field-group" style="margin-bottom:16px;">
+        <label for="gleUri">لینک خام اتصال (URI)</label>
+        <input id="gleUri" type="text" class="mono" style="font-size:11.8px;">
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-danger-soft btn-sm" onclick="resetSingleGlinkTrafficFromModal()">♻ صفر کردن ترافیک این لینک</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-ghost" onclick="closeGlinkEditModal()">انصراف</button>
+          <button type="button" class="btn" onclick="submitGlinkEditModal()">💾 ذخیره تغییرات</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>try{document.documentElement.setAttribute('data-theme', localStorage.getItem('svpn_adm_style') || 'obsidian');}catch(e){}</script>
   <title>SeyyedVPN — پنل مدیریت یکپارچه</title>
   <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css" rel="stylesheet">
   <style>
@@ -470,9 +543,12 @@
     /* ==================== KPI METRIC CARDS (SPARKLINE STUDIO) ==================== */
     .stats-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 13px;
       margin-bottom: 22px;
+    }
+    @media (max-width: 1340px) {
+      .stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
 
     .stat-card {
@@ -1254,6 +1330,404 @@
       color: var(--accent);
     }
 
+    /* ==================== REDESIGNED SERVERS, FLAGS & AETHER BENTO STUDIO ==================== */
+    .srv-studio-kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 13px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 1150px) {
+      .srv-studio-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .srv-studio-kpis { grid-template-columns: 1fr; }
+    }
+
+    .srv-kpi-card {
+      background: linear-gradient(155deg, rgba(var(--sf1-rgb), 0.90), rgba(var(--sf0-rgb), 0.96));
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    body.light .srv-kpi-card {
+      background: #FFFFFF;
+      box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
+    }
+    .srv-kpi-card:hover { transform: translateY(-2px); }
+    .srv-kpi-card.k-cyan { border-color: rgba(34, 211, 238, 0.34); box-shadow: inset 0 1px 0 rgba(34, 211, 238, 0.18); }
+    .srv-kpi-card.k-emerald { border-color: rgba(var(--s-rgb), 0.34); box-shadow: inset 0 1px 0 rgba(var(--s-rgb), 0.18); }
+    .srv-kpi-card.k-violet { border-color: rgba(var(--pl-rgb), 0.34); box-shadow: inset 0 1px 0 rgba(var(--pl-rgb), 0.18); }
+    .srv-kpi-card.k-amber { border-color: rgba(251, 191, 36, 0.34); box-shadow: inset 0 1px 0 rgba(251, 191, 36, 0.18); }
+
+    .srv-kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.8px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+    .srv-kpi-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .srv-kpi-val {
+      font-size: 22px;
+      font-weight: 900;
+      letter-spacing: -0.3px;
+      line-height: 1.2;
+      color: var(--text-primary);
+    }
+    .srv-kpi-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11.2px;
+      color: var(--text-muted);
+    }
+
+    .srv-subnav {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      padding: 6px;
+      border-radius: 16px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    @media (max-width: 920px) {
+      .srv-subnav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .srv-subnav { grid-template-columns: 1fr; }
+    }
+    .srv-subnav-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      padding: 10px 12px;
+      color: var(--text-secondary);
+      font-size: 12.6px;
+      font-weight: 800;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: all 0.18s ease;
+    }
+    .srv-subnav-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .srv-subnav-btn.active {
+      background: var(--accent-grad);
+      color: #FFFFFF;
+      border-color: rgba(255, 255, 255, 0.22);
+      box-shadow: 0 8px 20px rgba(var(--p-rgb), 0.30);
+    }
+    .srv-subnav-cnt {
+      font-size: 10.8px;
+      font-weight: 900;
+      padding: 1px 8px;
+      border-radius: 99px;
+      background: rgba(148, 163, 184, 0.16);
+      color: inherit;
+    }
+    .srv-subnav-btn.active .srv-subnav-cnt {
+      background: rgba(0, 0, 0, 0.28);
+      color: #FFFFFF;
+    }
+
+    .srv-bento-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(315px, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 420px) {
+      .srv-bento-grid { grid-template-columns: 1fr; }
+    }
+
+    .srv-bento-card {
+      background: linear-gradient(160deg, rgba(var(--sf1-rgb), 0.78), rgba(var(--sf0-rgb), 0.92));
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px 15px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 11px;
+      position: relative;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    }
+    body.light .srv-bento-card {
+      background: #FFFFFF;
+      border-color: rgba(15, 23, 42, 0.11);
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+    }
+    .srv-bento-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.26);
+    }
+    .srv-bento-card.is-aether {
+      border-color: rgba(34, 211, 238, 0.28);
+      background:
+        radial-gradient(220px 110px at 95% 0%, rgba(34, 211, 238, 0.09), transparent 70%),
+        linear-gradient(160deg, rgba(var(--sf1-rgb), 0.82), rgba(var(--sf0-rgb), 0.94));
+    }
+    body.light .srv-bento-card.is-aether {
+      background:
+        radial-gradient(220px 110px at 95% 0%, rgba(8, 145, 178, 0.08), transparent 70%),
+        #FFFFFF;
+      border-color: rgba(8, 145, 178, 0.28);
+    }
+    .srv-bento-card.is-disabled {
+      opacity: 0.56;
+    }
+
+    .srv-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .srv-flag-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 1.5px solid rgba(255, 255, 255, 0.22);
+      border-radius: 9px;
+      background: var(--bg-input);
+      cursor: pointer;
+      flex-shrink: 0;
+      overflow: hidden;
+      width: 50px;
+      height: 34px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    body.light .srv-flag-btn {
+      border-color: rgba(15, 23, 42, 0.18);
+      box-shadow: 0 3px 9px rgba(15, 23, 42, 0.10);
+    }
+    .srv-flag-btn:hover {
+      transform: scale(1.06);
+      border-color: var(--c-t);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22);
+    }
+    .srv-flag-btn img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .srv-flag-cc-tag {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      background: rgba(9, 13, 24, 0.82);
+      color: #FFFFFF;
+      font-size: 9px;
+      font-weight: 900;
+      padding: 0 4px;
+      border-top-right-radius: 5px;
+      line-height: 1.35;
+      letter-spacing: 0.4px;
+    }
+
+    .srv-title-col {
+      flex: 1;
+      min-width: 0;
+    }
+    .srv-title-fa {
+      font-size: 14px;
+      font-weight: 900;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      line-height: 1.3;
+    }
+    .srv-title-sub {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 4px;
+    }
+
+    .srv-micro-pill {
+      font-size: 10.2px;
+      font-weight: 800;
+      padding: 1.5px 7px;
+      border-radius: 99px;
+      border: 1px solid var(--border);
+      background: rgba(148, 163, 184, 0.10);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .srv-micro-pill.p-aether {
+      background: rgba(34, 211, 238, 0.15);
+      border-color: rgba(34, 211, 238, 0.36);
+      color: #22d3ee;
+    }
+    body.light .srv-micro-pill.p-aether { color: #0369a1; }
+    .srv-micro-pill.p-online {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: rgba(16, 185, 129, 0.40);
+      color: var(--c-s-l);
+    }
+    body.light .srv-micro-pill.p-online { color: #047857; }
+    .srv-micro-pill.p-mult {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.34);
+      color: var(--warn);
+    }
+
+    .srv-traffic-box {
+      background: rgba(var(--sf0-rgb), 0.62);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    body.light .srv-traffic-box {
+      background: #F8FAFC;
+    }
+    .srv-traffic-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.8px;
+    }
+    .srv-traffic-bar {
+      width: 100%;
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(148, 163, 184, 0.16);
+      overflow: hidden;
+    }
+    .srv-traffic-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #06b6d4, #10b981);
+      transition: width 0.35s ease;
+    }
+    .srv-traffic-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 10.8px;
+      color: var(--text-muted);
+    }
+
+    .srv-card-inputs-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .srv-card-inputs-2 input {
+      height: 35px;
+      padding: 6px 10px;
+      font-size: 12.2px;
+    }
+
+    .srv-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      flex-wrap: wrap;
+    }
+
+    .ae-studio-split {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1040px) {
+      .ae-studio-split { grid-template-columns: 1fr; }
+    }
+
+    .ae-flag-matrix {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      gap: 8px;
+      max-height: 340px;
+      overflow-y: auto;
+      padding: 4px 2px;
+    }
+    .ae-flag-tile, .fp-tile {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 9px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg-input);
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.16s ease;
+    }
+    .ae-flag-tile:hover, .fp-tile:hover {
+      border-color: var(--c-t);
+      transform: translateY(-1px);
+    }
+    .ae-flag-tile.selected, .fp-tile.selected {
+      border-color: #22d3ee;
+      background: rgba(34, 211, 238, 0.14);
+      box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.22);
+    }
+    body.light .ae-flag-tile.selected, body.light .fp-tile.selected {
+      background: rgba(8, 145, 178, 0.11);
+      border-color: #0284c7;
+    }
+    .ae-flag-tile img, .fp-tile img {
+      width: 32px;
+      height: 22px;
+      border-radius: 4px;
+      object-fit: cover;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      flex-shrink: 0;
+    }
+    .fp-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
+      gap: 9px;
+      max-height: 56vh;
+      overflow-y: auto;
+      padding: 4px 2px;
+    }
+
     /* Toggle Switch */
     .switch {
       position: relative;
@@ -1705,6 +2179,17 @@
               <svg id="glSparkPg" class="gl-spark" viewBox="0 0 100 36"></svg>
             </div>
           </div>
+
+          <div class="stat-card stat-cyan" style="border-color:rgba(34,211,238,0.38);" onclick="openServersStudioPane('aether')">
+            <div class="stat-head"><span>⚡ ترافیک کل لینک‌های Aether</span></div>
+            <div class="stat-main-row">
+              <div>
+                <div id="stAetherTraffic" class="stat-val" style="color:#22d3ee;">۰ GB</div>
+                <div id="stAetherSub" class="stat-foot">کسرشده: ۰ GB • ۰ آنلاین</div>
+              </div>
+              <svg id="glSparkAether" class="gl-spark" viewBox="0 0 100 36"></svg>
+            </div>
+          </div>
         </div>
 
         <!-- ==================== TAB 1: ACCOUNTS & SUB-USERS ==================== -->
@@ -1787,309 +2272,456 @@
           </div>
         </section>
 
-        <!-- ==================== TAB 3: SERVER NAMING & FLAGS STUDIO ==================== -->
+        <!-- ==================== TAB 3: REDESIGNED SERVERS, FLAGS & AETHER BENTO STUDIO ==================== -->
         <section id="serversTab" class="panel-card hidden">
-          <div class="section-head">
+          <!-- Studio Top Header -->
+          <div class="section-head" style="margin-bottom:16px;padding-bottom:14px;">
             <div>
-              <h2 class="section-title">🌍 استودیو نام نمایشی، پرچم کشور و چیدمان سرورها</h2>
-              <p class="section-desc">پرچم کشور و نام دلخواه فارسی/انگلیسی هر سرور را تنظیم و ذخیره کنید تا بلافاصله در اپلیکیشن ویندوز و اندروید همه کاربران اعمال شود.</p>
+              <h2 class="section-title" style="font-size:19px;">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="var(--c-t)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                <span>استودیو سرورها، پرچم‌ها و ترافیک Aether</span>
+              </h2>
+              <p class="section-desc">مدیریت شبکه‌ای و چندستونه لینک‌های Aether، مانیتورینگ زنده ترافیک مصرفی، انتخاب تصویری پرچم کشورها و چیدمان کاتالوگ PasarGuard</p>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button id="btnSyncPgSrv" type="button" class="btn btn-ghost btn-sm" onclick="syncServersFromPg(false)">↻ دریافت سرورها از PasarGuard</button>
-              <button id="btnPrunePgSrv" type="button" class="btn btn-danger-soft btn-sm" onclick="syncServersFromPg(true)">🧹 پاک‌سازی لینک‌های اضافی</button>
-              <button id="btnBulkDelSrv" type="button" class="btn btn-danger-soft btn-sm" style="display:none;" onclick="bulkDeleteSelectedServers()">🗑 حذف انتخاب‌شده‌ها (<span id="bulkDelCnt">0</span>)</button>
-              <button type="button" class="btn btn-outline btn-sm" onclick="autoFillNamesFromFlags()">🪄 نام‌گذاری خودکار از پرچم</button>
-              <button id="btnSaveSrv" type="button" class="btn btn-sm" onclick="saveAllServers()">💾 ذخیره و اعمال در اپ‌ها</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0891b2,#6366f1);" onclick="switchSrvPane('builder')">
+                ⚡ ساخت سریع Aether
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="refreshAllServersStudio(true)">
+                ↻ بروزرسانی ترافیک و سرورها
+              </button>
             </div>
           </div>
 
           <div id="srvToast" class="sub-panel hidden" style="margin-top:0;margin-bottom:14px;border-color:var(--ok);color:var(--ok);font-weight:700;padding:11px 14px;"></div>
 
-          <div class="sub-panel" style="margin-top:0;margin-bottom:16px;padding:16px;border:1px solid rgba(34,211,238,0.38);background:linear-gradient(145deg,rgba(15,23,42,0.58),rgba(8,47,73,0.22));">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
-              <div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span style="font-weight:900;font-size:15px;">⚡ استودیو ساخت کانفیگ Aether (WARP MASQUE + Psiphon)</span>
-                  <span style="font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:rgba(34,211,238,0.16);color:#22d3ee;border:1px solid rgba(34,211,238,0.35);">HTTP/3 QUIC • HTTP/2 Fragment • Psiphon Chain</span>
-                </div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">کانفیگ‌های مقاوم بدون سرور (Serverless) روی تونل MASQUE کلودفلر و خروج چندکشوره سایفون بسازید تا مستقیم در لیست سرورهای اپ ویندوز، اندروید و مک همه کاربران قرار بگیرد.</div>
+          <!-- 4 Side-by-Side Bento Telemetry KPIs -->
+          <div class="srv-studio-kpis">
+            <div class="srv-kpi-card k-cyan">
+              <div class="srv-kpi-top">
+                <span>کل ترافیک مصرفی Aether (خام)</span>
+                <span class="srv-kpi-icon" style="background:rgba(34,211,238,0.14);color:#22d3ee;">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                </span>
               </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-outline btn-sm" onclick="applyAetherPreset('masque_psiphon_h3')">🚀 پریست MASQUE H3 + سایفون</button>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="applyAetherPreset('masque_psiphon_h2_frag')">🛡 پریست H2 + Fragment</button>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="applyAetherPreset('masque_pure_turbo')">⚡ MASQUE خالص (اسکن خودکار)</button>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="applyAetherPreset('wg_over_masque')">🌐 WG over MASQUE</button>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="promptImportAetherUri()">📥 وارد کردن لینک aether://</button>
+              <div id="aeKpiTotalRaw" class="srv-kpi-val" style="color:#22d3ee;">۰ GB</div>
+              <div class="srv-kpi-meta">
+                <span id="aeKpiDownUp" class="ltr">⬇ 0 MB • ⬆ 0 MB</span>
+                <span id="aeKpiToday" style="color:var(--c-s-l);font-weight:700;">امروز: ۰ MB</span>
               </div>
             </div>
 
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:9px;margin-bottom:10px;">
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">Endpoint کلودفلر (خالی = اسکن خودکار)</label>
-                <input id="aeEndpoint" type="text" value="162.159.198.1:8443" placeholder="162.159.198.1:8443 یا خالی" style="direction:ltr;text-align:left;" oninput="updateAetherPreview()" />
+            <div class="srv-kpi-card k-emerald">
+              <div class="srv-kpi-top">
+                <span>حجم کسرشده Aether (با ضریب)</span>
+                <span class="srv-kpi-icon" style="background:rgba(var(--s-rgb),0.14);color:var(--c-s-l);">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+                </span>
               </div>
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">پروتکل هسته (Protocol)</label>
-                <select id="aeProtocol" onchange="updateAetherPreview()">
-                  <option value="masque" selected>MASQUE (پیشنهادی)</option>
-                  <option value="wg-over-masque">WireGuard over MASQUE (NAT64)</option>
-                  <option value="mim">Nested MASQUE (دو لایه MIM)</option>
-                  <option value="wg">WireGuard استاندارد</option>
-                  <option value="gool">Nested WireGuard (Gool Classic)</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">ترنسپورت (Transport)</label>
-                <select id="aeTransport" onchange="updateAetherPreview()">
-                  <option value="h3" selected>HTTP/3 (QUIC • پرسرعت)</option>
-                  <option value="h2">HTTP/2 (TLS TCP • ضد بستن UDP)</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">حالت اسکن (Scan Mode)</label>
-                <select id="aeScan" onchange="updateAetherPreview()">
-                  <option value="balanced" selected>Balanced (متعادل)</option>
-                  <option value="turbo">Turbo (فوق‌سریع)</option>
-                  <option value="thorough">Thorough (عمیق)</option>
-                  <option value="verified">Verified (تست دیتا)</option>
-                  <option value="ironclad">Ironclad (سخت‌گیرانه)</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">نسخه آی‌پی (IP Stack)</label>
-                <select id="aeIp" onchange="updateAetherPreview()">
-                  <option value="both" selected>هر دو IPv4 + IPv6 (both)</option>
-                  <option value="v4">فقط IPv4 (v4)</option>
-                  <option value="v6">فقط IPv6 (v6)</option>
-                </select>
+              <div id="aeKpiBilled" class="srv-kpi-val" style="color:var(--c-s-l);">۰ GB</div>
+              <div class="srv-kpi-meta">
+                <span>سینک‌شده با PasarGuard</span>
+                <button type="button" class="btn btn-xs btn-ghost" style="padding:2px 8px;font-size:10.5px;" title="صفر کردن شمارنده کل ترافیک Aether" onclick="resetAetherTraffic(0)">♻ ریست آمار</button>
               </div>
             </div>
 
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:11px;font-size:11px;">
-              <span style="color:var(--text-muted);">رنج‌های آماده کلودفلر:</span>
-              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;direction:ltr;" onclick="setAeEndpoint('162.159.198.1:8443')">162.159.198.1:8443</button>
-              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;direction:ltr;" onclick="setAeEndpoint('162.159.198.2:443')">162.159.198.2:443</button>
-              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;direction:ltr;" onclick="setAeEndpoint('162.159.199.1:8443')">162.159.199.1:8443</button>
-              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;direction:ltr;" onclick="setAeEndpoint('162.159.192.1:2408')">162.159.192.1:2408 (WG)</button>
-              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;" onclick="setAeEndpoint('')">🔍 بدون IP (اسکن خودکار)</button>
-            </div>
-
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:9px;margin-bottom:10px;">
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">زنجیره سایفون (Psiphon)</label>
-                <select id="aePsiphon" onchange="updateAetherPreview()">
-                  <option value="chain" selected>Chain (عبور سایفون از دل WARP)</option>
-                  <option value="off">Off (خاموش • فقط WARP)</option>
-                  <option value="reverse">Reverse (عبور WARP از سایفون)</option>
-                  <option value="only">Only (فقط سایفون مستقیم)</option>
-                </select>
+            <div class="srv-kpi-card k-violet">
+              <div class="srv-kpi-top">
+                <span>نشست‌های آنلاین روی Aether</span>
+                <span class="srv-kpi-icon" style="background:rgba(var(--pl-rgb),0.16);color:var(--c-p-l);">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                </span>
               </div>
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">مدل اتصال سایفون (Psiphon Mode)</label>
-                <select id="aePsiphonMode" onchange="updateAetherPreview()">
-                  <option value="direct" selected>Direct (مستقیم از تونل)</option>
-                  <option value="auto">Auto (خودکار)</option>
-                  <option value="cdn">CDN Fronted</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">کشور خروجی (Region)</label>
-                <select id="aeRegion" onchange="onAeRegionChange()">
-                  <option value="ES" selected>🇪🇸 اسپانیا (ES)</option>
-                  <option value="DE">🇩🇪 آلمان (DE)</option>
-                  <option value="NL">🇳🇱 هلند (NL)</option>
-                  <option value="GB">🇬🇧 انگلیس (GB)</option>
-                  <option value="US">🇺🇸 آمریکا (US)</option>
-                  <option value="FR">🇫🇷 فرانسه (FR)</option>
-                  <option value="FI">🇫🇮 فنلاند (FI)</option>
-                  <option value="AT">🇦🇹 اتریش (AT)</option>
-                  <option value="CH">🇨🇭 سوئیس (CH)</option>
-                  <option value="SE">🇸🇪 سوئد (SE)</option>
-                  <option value="NO">🇳🇴 نروژ (NO)</option>
-                  <option value="IT">🇮🇹 ایتالیا (IT)</option>
-                  <option value="PL">🇵🇱 لهستان (PL)</option>
-                  <option value="CA">🇨🇦 کانادا (CA)</option>
-                  <option value="JP">🇯🇵 ژاپن (JP)</option>
-                  <option value="SG">🇸🇬 سنگاپور (SG)</option>
-                  <option value="BE">🇧🇪 بلژیک (BE)</option>
-                  <option value="DK">🇩🇰 دانمارک (DK)</option>
-                  <option value="IE">🇮🇪 ایرلند (IE)</option>
-                  <option value="CZ">🇨🇿 جمهوری چک (CZ)</option>
-                  <option value="AUTO">🌐 خودکار (سریع‌ترین کشور)</option>
-                </select>
-              </div>
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">نام نمایشی فارسی در اپ</label>
-                <input id="aeNameFa" type="text" placeholder="مثلاً اسپانیا • Aether سایفون" oninput="updateAetherPreview()" />
-              </div>
-              <div>
-                <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">نام انگلیسی + ضریب مصرف</label>
-                <div style="display:flex;gap:6px;">
-                  <input id="aeNameEn" type="text" placeholder="Spain • Aether" style="direction:ltr;flex:1;" oninput="updateAetherPreview()" />
-                  <input id="aeMult" type="number" step="0.1" min="0.1" max="20" value="1" title="ضریب مصرف" style="width:66px;direction:ltr;text-align:center;" />
-                </div>
+              <div id="aeKpiOnline" class="srv-kpi-val" style="color:var(--c-p-l);">۰ آنلاین</div>
+              <div class="srv-kpi-meta">
+                <span id="aeKpiActiveLinks">۰ لینک فعال</span>
+                <span id="aeKpiTopLink" style="color:var(--text-secondary);font-weight:700;">—</span>
               </div>
             </div>
 
-            <details style="margin-bottom:10px;border:1px solid var(--border);border-radius:10px;padding:8px 12px;background:rgba(0,0,0,0.14);">
-              <summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--accent);">⚙ تنظیمات پیشرفته Anti-DPI، SNI، Fragment، ECH و ساخت چندکشوره همزمان</summary>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:9px;margin-top:10px;">
-                <div>
-                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">MASQUE SNI (پیش‌فرض www.chess.com)</label>
-                  <input id="aeSni" type="text" placeholder="www.chess.com یا chatgpt.com" style="direction:ltr;text-align:left;" oninput="updateAetherPreview()" />
+            <div class="srv-kpi-card k-amber">
+              <div class="srv-kpi-top">
+                <span>کاتالوگ کل سرورها و پرچم‌ها</span>
+                <span class="srv-kpi-icon" style="background:rgba(251,191,36,0.14);color:#FBBF24;">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+                </span>
+              </div>
+              <div id="aeKpiCatalogTotal" class="srv-kpi-val" style="color:#FBBF24;">۰ سرور</div>
+              <div class="srv-kpi-meta">
+                <span id="aeKpiCatalogBreak">PasarGuard: ۰ • سراسری: ۰</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4-Way Segmented Workspace Navigation (Eliminates Vertical Stacking!) -->
+          <div class="srv-subnav">
+            <button type="button" class="srv-subnav-btn active" data-srv-pane="aether" onclick="switchSrvPane('aether')">
+              <span>⚡ شبکه Aether و سراسری</span>
+              <span id="srvTabCntAether" class="srv-subnav-cnt">۰</span>
+            </button>
+            <button type="button" class="srv-subnav-btn" data-srv-pane="catalog" onclick="switchSrvPane('catalog')">
+              <span>🌍 پرچم‌ها و PasarGuard</span>
+              <span id="srvTabCntCatalog" class="srv-subnav-cnt">۰</span>
+            </button>
+            <button type="button" class="srv-subnav-btn" data-srv-pane="builder" onclick="switchSrvPane('builder')">
+              <span>🛠 استودیو ساخت Aether</span>
+            </button>
+            <button type="button" class="srv-subnav-btn" data-srv-pane="ssh" onclick="switchSrvPane('ssh')">
+              <span>🔐 سرورهای SSH</span>
+              <span id="srvTabCntSsh" class="srv-subnav-cnt">۰</span>
+            </button>
+          </div>
+
+          <!-- ==================== PANE 1: AETHER & GLOBAL LINKS BENTO GRID ==================== -->
+          <div id="srvPane_aether">
+            <div class="toolbar-row" style="margin-bottom:12px;">
+              <div class="search-box" style="max-width:320px;">
+                <span class="search-box-icon">🔍</span>
+                <input id="glSearchInput" placeholder="جستجوی نام کشور، کد پرچم یا پروتکل..." oninput="renderGlobalLinksGrid()">
+              </div>
+
+              <div class="chip-group">
+                <button type="button" class="flt-chip active" data-gl-flt="all" onclick="setGlobalLinkFilter('all', this)">همه لینک‌ها</button>
+                <button type="button" class="flt-chip" data-gl-flt="aether" onclick="setGlobalLinkFilter('aether', this)">⚡ فقط Aether</button>
+                <button type="button" class="flt-chip" data-gl-flt="online" onclick="setGlobalLinkFilter('online', this)">🟢 آنلاین الان</button>
+                <button type="button" class="flt-chip" data-gl-flt="disabled" onclick="setGlobalLinkFilter('disabled', this)">خاموش‌ها</button>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <select id="glSortSelect" style="width:185px;height:35px;padding:4px 10px;font-size:12px;" onchange="renderGlobalLinksGrid()">
+                  <option value="order">چیدمان نمایش در اپ</option>
+                  <option value="traffic">🔥 بیشترین مصرف ترافیک</option>
+                  <option value="online">🟢 بیشترین کاربر آنلاین</option>
+                  <option value="name">الفبایی (نام فارسی)</option>
+                </select>
+                <button type="button" class="btn btn-outline btn-sm" onclick="toggleQuickAddGlobalBar()">➕ افزودن لینک دستی</button>
+              </div>
+            </div>
+
+            <!-- Collapsible Quick-Add Manual Global Link Drawer -->
+            <div id="quickAddGlobalWrap" class="sub-panel hidden" style="margin-top:0;margin-bottom:14px;padding:14px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                <span style="font-weight:800;font-size:13px;">➕ افزودن مستقیم لینک سراسری (Aether / VLESS / Sudoku / ...)</span>
+                <button type="button" class="btn btn-xs btn-ghost" onclick="toggleQuickAddGlobalBar()">✕ بستن</button>
+              </div>
+              <div class="srv-glink-grid" style="margin-bottom:0;">
+                <input id="gLinkUri" type="text" placeholder="aether://... یا sudoku://... یا vless://..." style="direction:ltr;text-align:left;" />
+                <input id="gLinkFa" type="text" placeholder="نام فارسی (مثلاً سودوکو آمریکا)" />
+                <input id="gLinkEn" type="text" placeholder="English Name" style="direction:ltr;" />
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button type="button" class="srv-flag-btn" style="width:42px;height:29px;" title="انتخاب تصویری پرچم" onclick="openFlagPickerForInput('gLinkCc', 'gLinkFlagPrev')">
+                    <img id="gLinkFlagPrev" src="/static/flags/us.png" alt="US" onerror="this.onerror=null;this.src=GLOBE_SVG">
+                  </button>
+                  <input id="gLinkCc" type="text" placeholder="US" value="US" maxlength="4" style="width:58px;direction:ltr;text-align:center;font-weight:800;" oninput="document.getElementById('gLinkFlagPrev').src=flagImgUrl(this.value)" />
                 </div>
-                <div>
-                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">استتار پکت (Noize)</label>
-                  <select id="aeNoize" onchange="updateAetherPreview()">
-                    <option value="auto" selected>Auto (هوشمند)</option>
-                    <option value="firewall">Firewall</option>
-                    <option value="light">Light</option>
-                    <option value="balanced">Balanced</option>
-                    <option value="gfw">GFW</option>
-                    <option value="aggressive">Aggressive</option>
-                    <option value="off">Off</option>
-                  </select>
+                <input id="gLinkMult" type="number" step="0.1" min="0" max="20" value="0.7" placeholder="ضریب" title="ضریب مصرف (1 = بدون ضریب)" style="direction:ltr;text-align:center;" />
+                <button type="button" class="btn btn-sm" onclick="addGlobalLink()">➕ ثبت برای همه</button>
+              </div>
+            </div>
+
+            <!-- Multi-Column Bento Grid for Aether & Global Links -->
+            <div id="globalLinksList" class="srv-bento-grid">
+              <div style="font-size:12.5px;color:var(--text-muted);padding:20px;">در حال بارگذاری شبکه لینک‌های Aether...</div>
+            </div>
+          </div>
+
+          <!-- ==================== PANE 2: PASARGUARD SERVERS & FLAGS BENTO GRID ==================== -->
+          <div id="srvPane_catalog" class="hidden">
+            <div class="toolbar-row" style="margin-bottom:14px;">
+              <div class="search-box" style="max-width:300px;">
+                <span class="search-box-icon">🔍</span>
+                <input id="pgSrvSearchInput" placeholder="جستجوی نام سرور، کشور یا دامنه..." oninput="renderServersTable()">
+              </div>
+
+              <div class="chip-group">
+                <button type="button" class="flt-chip active" data-pgsrv-flt="all" onclick="setPgSrvFilter('all', this)">همه سرورها</button>
+                <button type="button" class="flt-chip" data-pgsrv-flt="online" onclick="setPgSrvFilter('online', this)">🟢 آنلاین الان</button>
+                <button type="button" class="flt-chip" data-pgsrv-flt="enabled" onclick="setPgSrvFilter('enabled', this)">فعال‌ها</button>
+                <button type="button" class="flt-chip" data-pgsrv-flt="disabled" onclick="setPgSrvFilter('disabled', this)">خاموش‌ها</button>
+              </div>
+
+              <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:5px 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-input);cursor:pointer;margin:0;">
+                  <input id="srvSelectAll" type="checkbox" onchange="toggleSelectAllServers(this.checked)">
+                  <span>انتخاب همه</span>
+                </label>
+                <button id="btnBulkDelSrv" type="button" class="btn btn-danger-soft btn-sm" style="display:none;" onclick="bulkDeleteSelectedServers()">🗑 حذف (<span id="bulkDelCnt">0</span>)</button>
+                <button id="btnSyncPgSrv" type="button" class="btn btn-ghost btn-sm" onclick="syncServersFromPg(false)">↻ دریافت از PasarGuard</button>
+                <button id="btnPrunePgSrv" type="button" class="btn btn-danger-soft btn-sm" onclick="syncServersFromPg(true)">🧹 پاک‌سازی اضافی</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="autoFillNamesFromFlags()">🪄 نام‌گذاری از پرچم</button>
+                <button id="btnSaveSrv" type="button" class="btn btn-sm" onclick="saveAllServers()">💾 ذخیره تغییرات در اپ‌ها</button>
+              </div>
+            </div>
+
+            <!-- Multi-Column Bento Grid for PasarGuard Servers & Flags -->
+            <div id="serversBentoGrid" class="srv-bento-grid">
+              <div style="font-size:12.5px;color:var(--text-muted);padding:20px;">در حال بارگذاری کاتالوگ سرورها و پرچم‌ها...</div>
+            </div>
+            <!-- Hidden tbody fallback preserved for any legacy selector safety -->
+            <table class="hidden"><tbody id="serversTbody"></tbody></table>
+          </div>
+
+          <!-- ==================== PANE 3: 2-COLUMN INTERACTIVE AETHER BUILDER STUDIO ==================== -->
+          <div id="srvPane_builder" class="hidden">
+            <div class="ae-studio-split">
+              <!-- Right Column: Tunnel & Anti-DPI Parameters -->
+              <div class="sub-panel" style="margin-top:0;padding:16px;border-color:rgba(34,211,238,0.34);">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                  <div>
+                    <div style="font-weight:900;font-size:14.5px;color:var(--text-primary);">⚡ تنظیمات هسته تونل Aether (MASQUE + Psiphon)</div>
+                    <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">یکی از پریست‌های آماده را بزنید یا پارامترها را سفارشی کنید.</div>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="promptImportAetherUri()">📥 ایمپورت لینک aether://</button>
                 </div>
-                <div>
-                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">Opener پیش‌پکت QUIC</label>
-                  <select id="aeOpener" onchange="updateAetherPreview()">
-                    <option value="auto" selected>Auto (STUN + QUICv2)</option>
-                    <option value="stun">STUN Call</option>
-                    <option value="quic-v2">QUIC v2</option>
-                    <option value="off">Off</option>
-                  </select>
+
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="applyAetherPreset('masque_psiphon_h3')">🚀 MASQUE H3 + سایفون</button>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="applyAetherPreset('masque_psiphon_h2_frag')">🛡 H2 + Fragment</button>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="applyAetherPreset('masque_pure_turbo')">⚡ MASQUE خالص</button>
+                  <button type="button" class="btn btn-ghost btn-sm" onclick="applyAetherPreset('wg_over_masque')">🌐 WG over MASQUE</button>
                 </div>
-                <div>
-                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">TLS Fingerprint</label>
-                  <select id="aeFingerprint" onchange="updateAetherPreview()">
-                    <option value="chrome" selected>Chrome (پیش‌فرض)</option>
-                    <option value="chrome-120">Chrome 120</option>
-                    <option value="firefox">Firefox</option>
-                    <option value="safari">Safari</option>
-                    <option value="ios">iOS</option>
-                    <option value="android">Android</option>
-                    <option value="go">Go</option>
-                  </select>
-                </div>
-                <div>
-                  <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">Handshake Via / NAT64</label>
-                  <div style="display:flex;gap:5px;">
-                    <input id="aeHandshakeVia" type="text" maxlength="2" placeholder="H-Via (DE)" style="direction:ltr;text-align:center;" oninput="updateAetherPreview()" />
-                    <input id="aeNat64" type="text" placeholder="NAT64 (NL)" style="direction:ltr;text-align:center;" oninput="updateAetherPreview()" />
+
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:10px;">
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">Endpoint کلودفلر</label>
+                    <input id="aeEndpoint" type="text" value="162.159.198.2:8443" placeholder="162.159.198.2:8443 یا خالی" style="direction:ltr;text-align:left;" oninput="updateAetherPreview()" />
+                  </div>
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">پروتکل هسته</label>
+                    <select id="aeProtocol" onchange="updateAetherPreview()">
+                      <option value="masque" selected>MASQUE (پیشنهادی)</option>
+                      <option value="wg-over-masque">WireGuard over MASQUE</option>
+                      <option value="mim">Nested MASQUE (MIM)</option>
+                      <option value="wg">WireGuard استاندارد</option>
+                      <option value="gool">Nested WireGuard (Gool)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">ترنسپورت</label>
+                    <select id="aeTransport" onchange="updateAetherPreview()">
+                      <option value="h3" selected>HTTP/3 (QUIC • پرسرعت)</option>
+                      <option value="h2">HTTP/2 (TLS TCP • ضد بستن UDP)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">حالت اسکن</label>
+                    <select id="aeScan" onchange="updateAetherPreview()">
+                      <option value="balanced" selected>Balanced (متعادل)</option>
+                      <option value="turbo">Turbo (فوق‌سریع)</option>
+                      <option value="thorough">Thorough (عمیق)</option>
+                      <option value="verified">Verified (تست دیتا)</option>
+                      <option value="ironclad">Ironclad (سخت‌گیرانه)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">نسخه آی‌پی</label>
+                    <select id="aeIp" onchange="updateAetherPreview()">
+                      <option value="both" selected>IPv4 + IPv6 (both)</option>
+                      <option value="v4">فقط IPv4</option>
+                      <option value="v6">فقط IPv6</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">زنجیره سایفون</label>
+                    <select id="aePsiphon" onchange="updateAetherPreview()">
+                      <option value="chain" selected>Chain (سایفون از دل WARP)</option>
+                      <option value="off">Off (خاموش • فقط WARP)</option>
+                      <option value="reverse">Reverse (WARP از سایفون)</option>
+                      <option value="only">Only (سایفون مستقیم)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">مدل اتصال سایفون</label>
+                    <select id="aePsiphonMode" onchange="updateAetherPreview()">
+                      <option value="direct" selected>Direct (مستقیم)</option>
+                      <option value="auto">Auto (خودکار)</option>
+                      <option value="cdn">CDN Fronted</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">ضریب مصرف ترافیک</label>
+                    <input id="aeMult" type="number" step="0.1" min="0" max="20" value="0.7" style="direction:ltr;text-align:center;font-weight:800;" />
                   </div>
                 </div>
-                <div style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
-                  <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
-                    <input id="aeFragment" type="checkbox" onchange="updateAetherPreview()" /> فعال‌سازی TLS Fragment (مخصوص H2)
-                  </label>
-                  <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
-                    <input id="aeEch" type="checkbox" onchange="updateAetherPreview()" /> فعال‌سازی Encrypted ClientHello (ECH)
+
+                <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:12px;font-size:11px;">
+                  <span style="color:var(--text-muted);">IPهای آماده کلودفلر:</span>
+                  <button type="button" class="btn btn-ghost btn-xs ltr" onclick="setAeEndpoint('162.159.198.2:8443')">162.159.198.2:8443</button>
+                  <button type="button" class="btn btn-ghost btn-xs ltr" onclick="setAeEndpoint('162.159.198.1:8443')">162.159.198.1:8443</button>
+                  <button type="button" class="btn btn-ghost btn-xs ltr" onclick="setAeEndpoint('162.159.198.2:443')">162.159.198.2:443</button>
+                  <button type="button" class="btn btn-ghost btn-xs ltr" onclick="setAeEndpoint('162.159.199.1:8443')">162.159.199.1:8443</button>
+                  <button type="button" class="btn btn-ghost btn-xs" onclick="setAeEndpoint('')">🔍 اسکن خودکار</button>
+                </div>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">نام نمایشی فارسی (خالی = خودکار از پرچم)</label>
+                    <input id="aeNameFa" type="text" placeholder="مثلاً اسپانیا • Aether سایفون" oninput="updateAetherPreview()" />
+                  </div>
+                  <div>
+                    <label style="font-size:11.2px;color:var(--text-muted);display:block;margin-bottom:4px;">English Name (اختیاری)</label>
+                    <input id="aeNameEn" type="text" placeholder="Spain • Aether" style="direction:ltr;" oninput="updateAetherPreview()" />
+                  </div>
+                </div>
+
+                <details style="border:1px solid var(--border);border-radius:12px;padding:9px 12px;background:rgba(0,0,0,0.14);">
+                  <summary style="cursor:pointer;font-size:12px;font-weight:800;color:var(--accent);">⚙ تنظیمات پیشرفته Anti-DPI، SNI، Fragment و ECH</summary>
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px;margin-top:10px;">
+                    <div>
+                      <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">MASQUE SNI</label>
+                      <input id="aeSni" type="text" placeholder="www.chess.com" style="direction:ltr;text-align:left;" oninput="updateAetherPreview()" />
+                    </div>
+                    <div>
+                      <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">Noize پکت</label>
+                      <select id="aeNoize" onchange="updateAetherPreview()">
+                        <option value="auto" selected>Auto</option>
+                        <option value="firewall">Firewall</option>
+                        <option value="light">Light</option>
+                        <option value="balanced">Balanced</option>
+                        <option value="gfw">GFW</option>
+                        <option value="aggressive">Aggressive</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">Opener پیش‌پکت</label>
+                      <select id="aeOpener" onchange="updateAetherPreview()">
+                        <option value="auto" selected>Auto (STUN+QUICv2)</option>
+                        <option value="stun">STUN Call</option>
+                        <option value="quic-v2">QUIC v2</option>
+                        <option value="off">Off</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">TLS Fingerprint</label>
+                      <select id="aeFingerprint" onchange="updateAetherPreview()">
+                        <option value="chrome" selected>Chrome</option>
+                        <option value="chrome-120">Chrome 120</option>
+                        <option value="firefox">Firefox</option>
+                        <option value="safari">Safari</option>
+                        <option value="ios">iOS</option>
+                        <option value="android">Android</option>
+                        <option value="go">Go</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style="font-size:11px;color:var(--text-muted);display:block;margin-bottom:3px;">H-Via / NAT64</label>
+                      <div style="display:flex;gap:5px;">
+                        <input id="aeHandshakeVia" type="text" maxlength="2" placeholder="DE" style="direction:ltr;text-align:center;" oninput="updateAetherPreview()" />
+                        <input id="aeNat64" type="text" placeholder="NL" style="direction:ltr;text-align:center;" oninput="updateAetherPreview()" />
+                      </div>
+                    </div>
+                    <div style="display:flex;flex-direction:column;justify-content:center;gap:6px;">
+                      <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;margin:0;">
+                        <input id="aeFragment" type="checkbox" onchange="updateAetherPreview()" /> TLS Fragment (H2)
+                      </label>
+                      <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;margin:0;">
+                        <input id="aeEch" type="checkbox" onchange="updateAetherPreview()" /> Encrypted ClientHello
+                      </label>
+                    </div>
+                  </div>
+                </details>
+              </div>
+
+              <!-- Left Column: Visual Country Flag Matrix + Live Output -->
+              <div class="sub-panel" style="margin-top:0;padding:16px;border-color:rgba(var(--pl-rgb),0.34);">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                  <div>
+                    <div style="font-weight:900;font-size:14.2px;color:var(--text-primary);">🏳 انتخاب تصویری پرچم و کشور خروجی</div>
+                    <div style="font-size:11.3px;color:var(--text-muted);">یک کشور یا چند کشور را همزمان انتخاب کنید تا یک‌جا ساخته شوند.</div>
+                  </div>
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800;color:#22d3ee;cursor:pointer;margin:0;">
+                    <input id="aeBatchMultiMode" type="checkbox" onchange="renderAetherFlagMatrix()">
+                    <span>انتخاب چندکشوره</span>
                   </label>
                 </div>
-              </div>
-              <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);font-size:11.5px;">
-                <span style="color:var(--text-muted);margin-left:8px;">ساخت یک‌جای چند کشور سایفون با همین تنظیمات (اختیاری):</span>
-                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="ES"> 🇪🇸 اسپانیا</label>
-                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="DE"> 🇩🇪 آلمان</label>
-                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="NL"> 🇳🇱 هلند</label>
-                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="GB"> 🇬🇧 انگلیس</label>
-                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="US"> 🇺🇸 آمریکا</label>
-                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="FR"> 🇫🇷 فرانسه</label>
-                <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" class="ae-multi-reg" value="FI"> 🇫🇮 فنلاند</label>
-              </div>
-            </details>
 
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <input id="aePreviewUri" type="text" readonly style="flex:1;min-width:260px;direction:ltr;text-align:left;font-family:monospace;font-size:11.8px;background:rgba(0,0,0,0.28);border-color:rgba(34,211,238,0.3);" />
-              <button type="button" class="btn btn-ghost btn-sm" onclick="copyAetherPreviewUri()">📋 کپی لینک</button>
-              <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0891b2,#6366f1);" onclick="publishAetherConfig()">⚡ ساخت و افزودن به اپ کاربران</button>
+                <!-- Hidden select synced for backward-compatibility with existing Aether parser helpers -->
+                <select id="aeRegion" class="hidden" onchange="onAeRegionChange()">
+                  <option value="ES" selected>ES</option><option value="DE">DE</option><option value="NL">NL</option>
+                  <option value="GB">GB</option><option value="US">US</option><option value="FR">FR</option>
+                  <option value="FI">FI</option><option value="AT">AT</option><option value="CH">CH</option>
+                  <option value="SE">SE</option><option value="NO">NO</option><option value="IT">IT</option>
+                  <option value="PL">PL</option><option value="CA">CA</option><option value="JP">JP</option>
+                  <option value="SG">SG</option><option value="BE">BE</option><option value="DK">DK</option>
+                  <option value="IE">IE</option><option value="CZ">CZ</option><option value="AUTO">AUTO</option>
+                </select>
+
+                <div id="aeFlagMatrixHost" class="ae-flag-matrix" style="margin-bottom:14px;"></div>
+
+                <div style="background:var(--bg-input);border:1px solid rgba(34,211,238,0.28);border-radius:14px;padding:12px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                    <span style="font-size:11.5px;font-weight:800;color:var(--text-secondary);">پیش‌نمایش زنده لینک خروجی</span>
+                    <button type="button" class="btn btn-xs btn-ghost" onclick="copyAetherPreviewUri()">📋 کپی لینک</button>
+                  </div>
+                  <input id="aePreviewUri" type="text" readonly style="direction:ltr;text-align:left;font-family:monospace;font-size:11.5px;height:36px;margin-bottom:10px;" />
+                  <button type="button" class="btn" style="width:100%;background:linear-gradient(135deg,#0891b2,#6366f1);font-weight:900;" onclick="publishAetherConfig()">
+                    ⚡ ساخت و انتشار در اپ همه کاربران
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="sub-panel" style="margin-top:0;margin-bottom:16px;padding:14px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <!-- ==================== PANE 4: DEDICATED SSH SERVERS STUDIO ==================== -->
+          <div id="srvPane_ssh" class="hidden">
+            <div class="ae-studio-split">
+              <div class="sub-panel" style="margin-top:0;padding:16px;">
+                <div style="font-weight:900;font-size:14.2px;margin-bottom:4px;">➕ ثبت سرور SSH جدید (Direct / WSS)</div>
+                <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:12px;">مصرف ترافیک سرورهای SSH به‌صورت خودکار با پنل PasarGuard سینک و کسر می‌شود.</div>
+
+                <div style="display:grid;grid-template-columns:1.4fr 0.7fr 1fr;gap:9px;margin-bottom:9px;">
+                  <input id="sshHost" type="text" placeholder="IP یا دامنه (de-ssh.itcenter.blog)" style="direction:ltr;text-align:left;" />
+                  <input id="sshPort" type="number" placeholder="پورت" value="2222" style="direction:ltr;text-align:center;" />
+                  <select id="sshTransport" onchange="onSshFormModeChange()">
+                    <option value="direct">SSH مستقیم</option>
+                    <option value="wss">SSH + WSS TLS</option>
+                    <option value="ws">SSH + WS</option>
+                  </select>
+                </div>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr auto 74px;gap:9px;margin-bottom:9px;align-items:center;">
+                  <input id="sshNameFa" type="text" placeholder="نام فارسی (آلمان SSH)" />
+                  <input id="sshNameEn" type="text" placeholder="Germany SSH" style="direction:ltr;" />
+                  <div style="display:flex;align-items:center;gap:5px;">
+                    <button type="button" class="srv-flag-btn" style="width:42px;height:29px;" onclick="openFlagPickerForInput('sshCc', 'sshFlagPrev')">
+                      <img id="sshFlagPrev" src="/static/flags/de.png" alt="DE" onerror="this.onerror=null;this.src=GLOBE_SVG">
+                    </button>
+                    <input id="sshCc" type="text" value="DE" maxlength="4" style="width:54px;direction:ltr;text-align:center;font-weight:800;" oninput="document.getElementById('sshFlagPrev').src=flagImgUrl(this.value)" />
+                  </div>
+                  <input id="sshMult" type="number" step="0.1" min="0.1" max="20" value="1" title="ضریب مصرف" style="direction:ltr;text-align:center;" />
+                </div>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:10px;">
+                  <select id="sshAuthMode" onchange="onSshFormModeChange()">
+                    <option value="gateway">گیت‌وی Seyyed (شمارش خودکار سرور)</option>
+                    <option value="static">یوزر و رمز ثابت SSH</option>
+                  </select>
+                  <label style="display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;margin:0;padding:0 10px;border:1px solid var(--border);border-radius:11px;background:var(--bg-input);">
+                    <input id="sshDeductPg" type="checkbox" checked /> کسر مستقیم از PasarGuard
+                  </label>
+                </div>
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:10px;">
+                  <input id="sshWsPath" type="text" placeholder="مسیر WS (/ssh-ws)" value="/ssh-ws" style="direction:ltr;text-align:left;display:none;" />
+                  <input id="sshWsHost" type="text" placeholder="SNI / Host (اختیاری)" style="direction:ltr;text-align:left;display:none;" />
+                  <input id="sshStaticUser" type="text" placeholder="یوزر SSH ثابت" style="direction:ltr;text-align:left;display:none;" />
+                  <input id="sshStaticPass" type="password" placeholder="رمز SSH ثابت" style="direction:ltr;text-align:left;display:none;" />
+                </div>
+
+                <button type="button" class="btn" style="width:100%;" onclick="addSshServer()">➕ ثبت و فعال‌سازی سرور SSH</button>
+              </div>
+
               <div>
-                <div style="font-weight:800;font-size:14px;">🌐 لینک‌های سراسری فعال در اپ (Aether / Sudoku / VLESS / ...)</div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">هر لینکی که از استودیو Aether بالا بسازید یا دستی اینجا وارد کنید، به‌صورت خودکار برای همه کاربران فعال در اپ ویندوز، اندروید و مک نمایش داده می‌شود.</div>
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                  <span style="font-weight:800;font-size:13.5px;">🔐 سرورهای SSH ثبت‌شده</span>
+                  <button type="button" class="btn btn-ghost btn-xs" onclick="loadSshServers()">↻ بروزرسانی</button>
+                </div>
+                <div id="sshServersList" class="srv-bento-grid" style="grid-template-columns:1fr;">
+                  <div style="font-size:12px;color:var(--text-muted);">در حال بارگذاری سرورهای SSH...</div>
+                </div>
               </div>
-              <button type="button" class="btn btn-ghost btn-sm" onclick="loadGlobalLinks()">↻ بروزرسانی</button>
             </div>
-            <div class="srv-glink-grid">
-              <input id="gLinkUri" type="text" placeholder="aether://... یا sudoku://... یا vless://..." style="direction:ltr;text-align:left;" />
-              <input id="gLinkFa" type="text" placeholder="نام فارسی (مثلاً سودوکو آمریکا)" />
-              <input id="gLinkEn" type="text" placeholder="English Name (e.g. Sudoku US)" style="direction:ltr;" />
-              <input id="gLinkCc" type="text" placeholder="کد کشور (US)" value="US" maxlength="4" style="direction:ltr;text-align:center;" />
-              <input id="gLinkMult" type="number" step="0.1" min="0.1" max="20" value="1" placeholder="ضریب (1)" title="ضریب مصرف (1 = بدون ضریب)" style="direction:ltr;text-align:center;" />
-              <button type="button" class="btn btn-sm" onclick="addGlobalLink()">➕ افزودن برای همه</button>
-            </div>
-            <div id="globalLinksList" style="display:flex;flex-direction:column;gap:8px;">
-              <div style="font-size:12px;color:var(--text-muted);">در حال بارگذاری لینک‌های سراسری...</div>
-            </div>
-          </div>
-
-          <div class="sub-panel" style="margin-top:0;margin-bottom:16px;padding:14px;border-color:rgba(var(--p-rgb), 0.35);">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-              <div>
-                <div style="font-weight:800;font-size:14px;">🔐 سرورهای SSH اختصاصی (Direct + WebSocket/TLS • کسر حجم خودکار از اشتراک و پاسارگارد)</div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">هر سرور SSH اینجا ثبت کنید به‌صورت خودکار با کلید اختصاصی هر کاربر در ساب کاربران ظاهر می‌شود و مصرفش از حجم اشتراک و پنل پاسارگارد کم می‌شود.</div>
-              </div>
-              <button type="button" class="btn btn-ghost btn-sm" onclick="loadSshServers()">↻ بروزرسانی</button>
-            </div>
-            <div class="srv-ssh-grid-1">
-              <input id="sshHost" type="text" placeholder="IP یا دامنه سرور (مثلاً de-ssh.itcenter.blog)" style="direction:ltr;text-align:left;" />
-              <input id="sshPort" type="number" placeholder="پورت" value="2222" style="direction:ltr;text-align:center;" />
-              <select id="sshTransport" onchange="onSshFormModeChange()">
-                <option value="direct">SSH مستقیم</option>
-                <option value="wss">SSH + WebSocket TLS (WSS)</option>
-                <option value="ws">SSH + WebSocket (WS)</option>
-              </select>
-              <input id="sshNameFa" type="text" placeholder="نام فارسی (مثلاً آلمان SSH)" />
-              <input id="sshNameEn" type="text" placeholder="English Name (e.g. Germany SSH)" style="direction:ltr;" />
-              <input id="sshCc" type="text" placeholder="کشور (DE)" value="DE" maxlength="4" style="direction:ltr;text-align:center;" />
-              <input id="sshMult" type="number" step="0.1" min="0.1" max="20" value="1" placeholder="ضریب" title="ضریب مصرف (1 = بدون ضریب)" style="direction:ltr;text-align:center;" />
-            </div>
-            <div class="srv-ssh-grid-2">
-              <select id="sshAuthMode" onchange="onSshFormModeChange()">
-                <option value="gateway">گیت‌وی Seyyed (بدون یوزر دستی • شمارش سرور)</option>
-                <option value="static">سرور SSH آماده (یوزر و رمز ثابت)</option>
-              </select>
-              <input id="sshWsPath" type="text" placeholder="مسیر WS (/ssh-ws)" value="/ssh-ws" style="direction:ltr;text-align:left;display:none;" />
-              <input id="sshWsHost" type="text" placeholder="SNI / Host (اختیاری)" style="direction:ltr;text-align:left;display:none;" />
-              <input id="sshStaticUser" type="text" placeholder="یوزر SSH ثابت" style="direction:ltr;text-align:left;display:none;" />
-              <input id="sshStaticPass" type="password" placeholder="رمز SSH ثابت" style="direction:ltr;text-align:left;display:none;" />
-              <label style="display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;cursor:pointer;">
-                <input id="sshDeductPg" type="checkbox" checked /> کسر مستقیم از پاسارگارد
-              </label>
-              <button type="button" class="btn btn-sm" onclick="addSshServer()">➕ ثبت سرور SSH</button>
-            </div>
-            <div id="sshServersList" style="display:flex;flex-direction:column;gap:8px;">
-              <div style="font-size:12px;color:var(--text-muted);">در حال بارگذاری سرورهای SSH...</div>
-            </div>
-          </div>
-
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th style="width:36px;text-align:center;"><input id="srvSelectAll" type="checkbox" title="انتخاب همه" onchange="toggleSelectAllServers(this.checked)"></th>
-                  <th style="width:92px;">ترتیب</th>
-                  <th style="min-width:200px;">سرور اصلی در PasarGuard</th>
-                  <th style="min-width:220px;">پرچم و کشور نمایشی</th>
-                  <th style="min-width:170px;">نام نمایشی فارسی</th>
-                  <th style="min-width:165px;">نام نمایشی انگلیسی</th>
-                  <th style="width:108px;text-align:center;">ضریب مصرف</th>
-                  <th style="width:76px;text-align:center;">وضعیت</th>
-                  <th style="width:76px;text-align:center;">حذف</th>
-                </tr>
-              </thead>
-              <tbody id="serversTbody">
-                <tr><td colspan="9" style="text-align:center;padding:28px;color:var(--text-muted);">در حال بارگذاری لیست سرورها...</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div style="display:flex;justify-content:flex-end;margin-top:16px;">
-            <button type="button" class="btn" onclick="saveAllServers()">💾 ذخیره همه تغییرات و بروزرسانی خودکار اپلیکیشن‌ها</button>
           </div>
         </section>
 
@@ -3095,6 +3727,79 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL 3: VISUAL COUNTRY & FLAG PICKER ==================== -->
+  <div id="flagPickerModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeFlagPickerModal()">
+    <div class="modal-card" style="max-width:740px;width:95vw;">
+      <div class="modal-head">
+        <h3>🏳 انتخاب تصویری پرچم و کشور</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeFlagPickerModal()">✕ بستن</button>
+      </div>
+      <div class="search-box" style="max-width:100%;margin-bottom:14px;">
+        <span class="search-box-icon">🔍</span>
+        <input id="flagPickerSearch" placeholder="جستجوی نام کشور به فارسی، انگلیسی یا کد دوحرفی (مثلاً آلمان، Germany، DE)..." oninput="renderFlagPickerGrid()">
+      </div>
+      <div id="flagPickerGridHost" class="fp-grid"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: QUICK EDIT GLOBAL / AETHER LINK ==================== -->
+  <div id="glinkEditModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeGlinkEditModal()">
+    <div class="modal-card" style="max-width:560px;width:95vw;">
+      <div class="modal-head">
+        <h3>✏️ ویرایش نام، پرچم و ضریب لینک سراسری</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeGlinkEditModal()">✕ بستن</button>
+      </div>
+      <input id="gleId" type="hidden" value="0">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:10px 12px;border-radius:14px;border:1px solid var(--border);background:var(--bg-input);">
+        <button type="button" class="srv-flag-btn" style="width:58px;height:38px;" onclick="openFlagPickerForInput('gleCc', 'gleFlagPrev')">
+          <img id="gleFlagPrev" src="/static/flags/es.png" alt="Flag" onerror="this.onerror=null;this.src=GLOBE_SVG">
+        </button>
+        <div style="flex:1;">
+          <div style="font-size:12px;font-weight:800;color:var(--text-primary);">پرچم و کد کشور نمایشی</div>
+          <div style="font-size:11px;color:var(--text-muted);">روی پرچم کلیک کنید تا از شبکه تصویری کشورها انتخاب شود.</div>
+        </div>
+        <input id="gleCc" type="text" maxlength="4" style="width:68px;direction:ltr;text-align:center;font-weight:900;" oninput="document.getElementById('gleFlagPrev').src=flagImgUrl(this.value)">
+      </div>
+
+      <div class="form-grid-2" style="margin-bottom:12px;">
+        <div class="field-group">
+          <label for="gleFa">نام نمایشی فارسی</label>
+          <input id="gleFa" type="text" placeholder="مثلاً اسپانیا • Aether سایفون">
+        </div>
+        <div class="field-group">
+          <label for="gleEn">English Name</label>
+          <input id="gleEn" type="text" class="ltr" placeholder="Spain • Aether">
+        </div>
+      </div>
+
+      <div class="form-grid-2" style="margin-bottom:12px;">
+        <div class="field-group">
+          <label for="gleMult">ضریب مصرف ترافیک (۱ = عادی، ۰.۷ = کم‌مصرف، ۰ = رایگان)</label>
+          <input id="gleMult" type="number" step="0.1" min="0" max="20" class="ltr" style="font-weight:800;">
+        </div>
+        <div class="field-group" style="justify-content:center;">
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:20px;">
+            <input id="gleEnabled" type="checkbox" checked>
+            <span>فعال و قابل مشاهده برای کاربران</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="field-group" style="margin-bottom:16px;">
+        <label for="gleUri">لینک خام اتصال (URI)</label>
+        <input id="gleUri" type="text" class="mono" style="font-size:11.8px;">
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-danger-soft btn-sm" onclick="resetSingleGlinkTrafficFromModal()">♻ صفر کردن ترافیک این لینک</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn btn-ghost" onclick="closeGlinkEditModal()">انصراف</button>
+          <button type="button" class="btn" onclick="submitGlinkEditModal()">💾 ذخیره تغییرات</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
 <script>
 
   function setAdminStyle(name) {
@@ -3217,14 +3922,26 @@
     });
     const activeEl = document.getElementById(id);
     if (activeEl) activeEl.classList.remove('hidden');
-    const isShop = id === 'shopTab';
-    document.getElementById('globalPageHeader')?.classList.toggle('hidden', isShop);
-    document.getElementById('globalStatsGrid')?.classList.toggle('hidden', isShop);
+    const hideGlobalChrome = (id === 'shopTab' || id === 'serversTab');
+    document.getElementById('globalPageHeader')?.classList.toggle('hidden', hideGlobalChrome);
+    document.getElementById('globalStatsGrid')?.classList.toggle('hidden', hideGlobalChrome);
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     const targetBtn = btn || document.querySelector(`.nav-btn[data-tab="${id}"]`);
     if (targetBtn) targetBtn.classList.add('active');
     document.getElementById('activePageHeading').textContent = TAB_TITLES[id] || 'پنل مدیریت SeyyedVPN';
     closeMobileMenu();
+    if (id === 'serversTab') {
+      renderAetherFlagMatrix();
+      updateAetherPreview();
+    }
+  }
+
+  function openServersStudioPane(pane) {
+    showTab('serversTab');
+    switchSrvPane(pane || 'aether');
+    loadServersCatalog();
+    loadGlobalLinks();
+    loadSshServers();
   }
 
   let ispHealthData = null;
@@ -3550,20 +4267,33 @@
       document.getElementById('navCntUsers').textContent = toFaNum(allAccountsCache.length);
       document.getElementById('navCntDevices').textContent = toFaNum(allDevicesCache.length);
       if (d.stats.servers !== undefined) {
-        document.getElementById('navCntServers').textContent = toFaNum(d.stats.servers);
+        const totSrvBadge = (Number(d.stats.servers) || 0) + (Number(d.stats.aether_links) || 0);
+        document.getElementById('navCntServers').textContent = toFaNum(totSrvBadge || d.stats.servers);
       }
       document.getElementById('navCntReleases').textContent = toFaNum((d.releases || []).length);
       document.getElementById('navCntAnn').textContent = toFaNum((d.announcements || []).length);
+
+      const aeObj = d.aether_traffic || {};
+      const aeRawBytes = Number(aeObj.total_raw_bytes ?? d.stats.aether_raw_bytes ?? 0);
+      const aeBilledBytes = Number(aeObj.total_billed_bytes ?? d.stats.aether_billed_bytes ?? 0);
+      const aeOnl = Number(aeObj.online_sessions ?? d.stats.aether_online ?? 0);
+      const stAeEl = document.getElementById('stAetherTraffic');
+      const stAeSubEl = document.getElementById('stAetherSub');
+      if (stAeEl) stAeEl.textContent = toFaNum(fmtBytes(aeRawBytes));
+      if (stAeSubEl) stAeSubEl.textContent = `کسرشده: ${toFaNum(fmtBytes(aeBilledBytes))} • ${toFaNum(aeOnl)} آنلاین`;
 
       const accSeries = [Math.max(1, ownersCount - 2), ownersCount, ownersCount + Math.floor(subsCount / 3), Math.max(2, totAcc - 1), totAcc];
       const devSeries = [Math.max(1, winDev), Math.max(2, andDev), winDev + andDev, Math.max(3, totDev)];
       const onlSeries = [1, Math.max(2, Math.floor(onlineDev * 0.5)), Math.max(3, Math.floor(onlineDev * 0.8)), Math.max(4, onlineDev + 2)];
       const pgNum = Number(pgTot) || 10;
       const pgSeries = [Math.max(2, Math.floor(pgNum * 0.6)), Math.max(3, Math.floor(pgNum * 0.78)), Math.max(4, Math.floor(pgNum * 0.9)), pgNum];
+      const aeGbSeed = Math.max(2, Math.round(aeRawBytes / (1024 * 1024 * 250)));
+      const aeSeries = [Math.max(1, Math.floor(aeGbSeed * 0.45)), Math.max(2, Math.floor(aeGbSeed * 0.68)), Math.max(3, Math.floor(aeGbSeed * 0.86)), aeGbSeed + aeOnl];
       renderSparkline('glSparkAccounts', accSeries, 'var(--c-t)', false);
       renderSparkline('glSparkDevices', devSeries, 'var(--c-p-l)', false);
       renderSparkline('glSparkOnline', onlSeries, 'var(--c-s-l)', true);
       renderSparkline('glSparkPg', pgSeries, 'var(--c-t)', false);
+      renderSparkline('glSparkAether', aeSeries, '#22d3ee', aeOnl > 0);
 
       const winLatest = d.latest_releases?.windows ? `v${d.latest_releases.windows.version_name}` : '—';
       const andLatest = d.latest_releases?.android ? `v${d.latest_releases.android.version_name}` : '—';
@@ -4117,100 +4847,351 @@
     } catch (e) { showToast(e.message, 'err'); }
   }
 
-  // ==================== SERVER NAMING & COUNTRY FLAGS STUDIO ====================
+  // ==================== SERVER NAMING, COUNTRY FLAGS & AETHER BENTO STUDIO ====================
   let countriesCatalog = [];
   let serversCatalog = [];
+  let globalLinksCache = [];
+  let aetherSummaryCache = {};
+  let activeSrvPane = 'aether';
+  let currentGlFilter = 'all';
+  let currentPgSrvFilter = 'all';
+  let selectedPgSrvIds = new Set();
+  let aeSelectedMultiRegions = new Set();
+  let flagPickerCallback = null;
+  let flagPickerActiveCode = 'GL';
+
+  const DEFAULT_COUNTRIES_FALLBACK = [
+    { code: 'DE', fa: 'آلمان', en: 'Germany' }, { code: 'NL', fa: 'هلند', en: 'Netherlands' },
+    { code: 'ES', fa: 'اسپانیا', en: 'Spain' }, { code: 'NO', fa: 'نروژ', en: 'Norway' },
+    { code: 'GB', fa: 'انگلیس', en: 'United Kingdom' }, { code: 'US', fa: 'آمریکا', en: 'United States' },
+    { code: 'FR', fa: 'فرانسه', en: 'France' }, { code: 'IT', fa: 'ایتالیا', en: 'Italy' },
+    { code: 'FI', fa: 'فنلاند', en: 'Finland' }, { code: 'SE', fa: 'سوئد', en: 'Sweden' },
+    { code: 'CH', fa: 'سوئیس', en: 'Switzerland' }, { code: 'AT', fa: 'اتریش', en: 'Austria' },
+    { code: 'IE', fa: 'ایرلند', en: 'Ireland' }, { code: 'BE', fa: 'بلژیک', en: 'Belgium' },
+    { code: 'DK', fa: 'دانمارک', en: 'Denmark' }, { code: 'PL', fa: 'لهستان', en: 'Poland' },
+    { code: 'CZ', fa: 'جمهوری چک', en: 'Czechia' }, { code: 'CA', fa: 'کانادا', en: 'Canada' },
+    { code: 'JP', fa: 'ژاپن', en: 'Japan' }, { code: 'SG', fa: 'سنگاپور', en: 'Singapore' },
+    { code: 'TR', fa: 'ترکیه', en: 'Turkey' }, { code: 'AE', fa: 'امارات', en: 'UAE' },
+    { code: 'IR', fa: 'ایران', en: 'Iran' }, { code: 'RU', fa: 'روسیه', en: 'Russia' },
+    { code: 'AU', fa: 'استرالیا', en: 'Australia' }, { code: 'KR', fa: 'کره جنوبی', en: 'South Korea' },
+    { code: 'HK', fa: 'هنگ‌کنگ', en: 'Hong Kong' }, { code: 'IN', fa: 'هند', en: 'India' },
+    { code: 'BR', fa: 'برزیل', en: 'Brazil' }, { code: 'RO', fa: 'رومانی', en: 'Romania' },
+    { code: 'BG', fa: 'بلغارستان', en: 'Bulgaria' }, { code: 'UA', fa: 'اوکراین', en: 'Ukraine' },
+    { code: 'HU', fa: 'مجارستان', en: 'Hungary' }, { code: 'GR', fa: 'یونان', en: 'Greece' },
+    { code: 'PT', fa: 'پرتغال', en: 'Portugal' }, { code: 'EE', fa: 'استونی', en: 'Estonia' },
+    { code: 'LV', fa: 'لتونی', en: 'Latvia' }, { code: 'LT', fa: 'لیتوانی', en: 'Lithuania' },
+    { code: 'GL', fa: 'سرور جهانی / خودکار', en: 'Global / Auto' }
+  ];
 
   const GLOBE_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 28"><rect width="42" height="28" rx="5" fill="#0D1222"/><circle cx="21" cy="14" r="8" fill="none" stroke="#A78BFA" stroke-width="1.5"/><ellipse cx="21" cy="14" rx="4" ry="8" fill="none" stroke="#A78BFA" stroke-width="1.3"/><line x1="13" y1="14" x2="29" y2="14" stroke="#A78BFA" stroke-width="1.3"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 28"><rect width="42" height="28" rx="5" fill="#0D1222"/><circle cx="21" cy="14" r="8" fill="none" stroke="#38BDF8" stroke-width="1.6"/><ellipse cx="21" cy="14" rx="4" ry="8" fill="none" stroke="#A78BFA" stroke-width="1.3"/><line x1="13" y1="14" x2="29" y2="14" stroke="#38BDF8" stroke-width="1.3"/></svg>'
   );
 
   function flagImgUrl(code) {
     const c = String(code || 'GL').trim().toUpperCase();
-    if (!c || c === 'GL') return GLOBE_SVG;
+    if (!c || c === 'GL' || c === 'AUTO') return GLOBE_SVG;
     return '/static/flags/' + c.toLowerCase() + '.png';
+  }
+
+  function getCountriesList() {
+    return (countriesCatalog && countriesCatalog.length) ? countriesCatalog : DEFAULT_COUNTRIES_FALLBACK;
+  }
+
+  function findCountryMeta(code) {
+    const c = String(code || 'GL').trim().toUpperCase();
+    return getCountriesList().find(x => x.code === c) || { code: c, fa: c === 'GL' ? 'جهانی' : c, en: 'Global' };
   }
 
   function toPersianNum(n) {
     return String(n).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
   }
 
+  function formatSshBytes(b) {
+    const n = Number(b || 0);
+    if (n >= 1099511627776) return (n / 1099511627776).toFixed(2) + ' TB';
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n > 0 ? (n + ' B') : '0 MB';
+  }
+
   function showSrvToast(msg) {
     const el = document.getElementById('srvToast');
+    if (!el) return;
     el.textContent = msg;
     el.classList.remove('hidden');
     clearTimeout(window._srvToastTimer);
     window._srvToastTimer = setTimeout(() => el.classList.add('hidden'), 5000);
   }
 
+  function switchSrvPane(pane) {
+    activeSrvPane = pane || 'aether';
+    ['aether', 'catalog', 'builder', 'ssh'].forEach(p => {
+      document.getElementById('srvPane_' + p)?.classList.toggle('hidden', p !== activeSrvPane);
+    });
+    document.querySelectorAll('.srv-subnav-btn').forEach(b => {
+      b.classList.toggle('active', b.getAttribute('data-srv-pane') === activeSrvPane);
+    });
+    if (activeSrvPane === 'builder') {
+      renderAetherFlagMatrix();
+      updateAetherPreview();
+    }
+  }
+
+  async function refreshAllServersStudio(notify = false) {
+    await Promise.all([loadGlobalLinks(), loadServersCatalog(), loadSshServers()]);
+    loadOverview(false);
+    if (notify) showToast('✅ آمار ترافیک Aether و کاتالوگ سرورها بروزرسانی شد.');
+  }
+
+  function updateServersStudioKpis() {
+    const sum = aetherSummaryCache || {};
+    const rawBytes = Number(sum.total_raw_bytes || 0);
+    const billedBytes = Number(sum.total_billed_bytes || 0);
+    const downB = Number(sum.tracked_down_bytes || 0);
+    const upB = Number(sum.tracked_up_bytes || 0);
+    const todayRaw = Number(sum.today_raw_bytes || 0);
+    const onlineCnt = Number(sum.online_sessions || 0);
+    const aeEnabled = Number(sum.links_enabled || 0);
+    const aeTotal = Number(sum.links_total || 0);
+    const sshCnt = (window._sshServersCache || []).length;
+    const pgCnt = (serversCatalog || []).length;
+    const glCnt = (globalLinksCache || []).length;
+
+    const elRaw = document.getElementById('aeKpiTotalRaw');
+    if (elRaw) elRaw.textContent = toFaNum(formatSshBytes(rawBytes));
+
+    const elDU = document.getElementById('aeKpiDownUp');
+    if (elDU) {
+      if (downB > 0 || upB > 0) {
+        elDU.textContent = `⬇ ${formatSshBytes(downB)} • ⬆ ${formatSshBytes(upB)}`;
+      } else if (rawBytes > 0) {
+        elDU.textContent = `شامل مصرف تجمیعی کاربران`;
+      } else {
+        elDU.textContent = `⬇ 0 MB • ⬆ 0 MB`;
+      }
+    }
+
+    const elToday = document.getElementById('aeKpiToday');
+    if (elToday) elToday.textContent = `امروز: ${toFaNum(formatSshBytes(todayRaw))}`;
+
+    const elBilled = document.getElementById('aeKpiBilled');
+    if (elBilled) elBilled.textContent = toFaNum(formatSshBytes(billedBytes));
+
+    const elOnl = document.getElementById('aeKpiOnline');
+    if (elOnl) elOnl.textContent = `${toFaNum(onlineCnt)} آنلاین`;
+
+    const elAct = document.getElementById('aeKpiActiveLinks');
+    if (elAct) elAct.textContent = `${toFaNum(aeEnabled)} از ${toFaNum(aeTotal)} لینک Aether فعال`;
+
+    const elTop = document.getElementById('aeKpiTopLink');
+    if (elTop) {
+      const top = sum.top_link;
+      elTop.textContent = top ? `برتر: ${top.name_fa}` : '—';
+    }
+
+    const totAllServers = pgCnt + glCnt + sshCnt;
+    const elCatTot = document.getElementById('aeKpiCatalogTotal');
+    if (elCatTot) elCatTot.textContent = `${toFaNum(totAllServers)} سرور`;
+
+    const elCatBr = document.getElementById('aeKpiCatalogBreak');
+    if (elCatBr) elCatBr.textContent = `PasarGuard: ${toFaNum(pgCnt)} • سراسری: ${toFaNum(glCnt)} • SSH: ${toFaNum(sshCnt)}`;
+
+    const tAe = document.getElementById('srvTabCntAether');
+    if (tAe) tAe.textContent = toFaNum(glCnt);
+    const tCat = document.getElementById('srvTabCntCatalog');
+    if (tCat) tCat.textContent = toFaNum(pgCnt);
+    const tSsh = document.getElementById('srvTabCntSsh');
+    if (tSsh) tSsh.textContent = toFaNum(sshCnt);
+
+    const navCnt = document.getElementById('navCntServers');
+    if (navCnt) navCnt.textContent = toFaNum(pgCnt + glCnt);
+
+    const stAeEl = document.getElementById('stAetherTraffic');
+    const stAeSubEl = document.getElementById('stAetherSub');
+    if (stAeEl) stAeEl.textContent = toFaNum(formatSshBytes(rawBytes));
+    if (stAeSubEl) stAeSubEl.textContent = `کسرشده: ${toFaNum(formatSshBytes(billedBytes))} • ${toFaNum(onlineCnt)} آنلاین`;
+  }
+
+  // ==================== VISUAL FLAG PICKER MODAL ====================
+  function openFlagPickerModal(currentCode, onSelect) {
+    flagPickerActiveCode = String(currentCode || 'GL').trim().toUpperCase() || 'GL';
+    flagPickerCallback = onSelect;
+    const sIn = document.getElementById('flagPickerSearch');
+    if (sIn) sIn.value = '';
+    renderFlagPickerGrid();
+    document.getElementById('flagPickerModal')?.classList.remove('hidden');
+    setTimeout(() => sIn?.focus(), 60);
+  }
+
+  function closeFlagPickerModal() {
+    document.getElementById('flagPickerModal')?.classList.add('hidden');
+    flagPickerCallback = null;
+  }
+
+  function renderFlagPickerGrid() {
+    const host = document.getElementById('flagPickerGridHost');
+    if (!host) return;
+    const q = (document.getElementById('flagPickerSearch')?.value || '').trim().toLowerCase();
+    const list = getCountriesList().filter(c => {
+      if (!q) return true;
+      return `${c.fa} ${c.en} ${c.code}`.toLowerCase().includes(q);
+    });
+    if (!list.length) {
+      host.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:22px;color:var(--text-muted);">کشوری با این عبارت یافت نشد.</div>';
+      return;
+    }
+    host.innerHTML = list.map(c => {
+      const sel = c.code === flagPickerActiveCode;
+      return `<div class="fp-tile ${sel ? 'selected' : ''}" onclick="pickFlagFromModal('${escHtml(c.code)}')">
+        <img src="${flagImgUrl(c.code)}" alt="${escHtml(c.code)}" onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:800;font-size:12.3px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(c.fa)}</div>
+          <div class="ltr" style="font-size:10.4px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(c.code)} • ${escHtml(c.en)}</div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function pickFlagFromModal(code) {
+    const cb = flagPickerCallback;
+    closeFlagPickerModal();
+    if (cb) cb(code);
+  }
+
+  function openFlagPickerForInput(inputId, imgId) {
+    const inEl = document.getElementById(inputId);
+    const cur = inEl?.value || 'GL';
+    openFlagPickerModal(cur, code => {
+      if (inEl) inEl.value = code;
+      const im = document.getElementById(imgId);
+      if (im) im.src = flagImgUrl(code);
+    });
+  }
+
+  function openFlagPickerForPgServer(srvId) {
+    syncDomInputsToState();
+    const item = serversCatalog.find(x => x.id === srvId);
+    if (!item) return;
+    openFlagPickerModal(item.country_code || 'GL', code => {
+      item.country_code = code;
+      renderServersTable();
+      showSrvToast(`🏳 پرچم به «${findCountryMeta(code).fa} (${code})» تغییر کرد؛ برای ثبت نهایی «ذخیره تغییرات در اپ‌ها» را بزنید.`);
+    });
+  }
+
+  function openFlagPickerForGlobalCard(linkId) {
+    const it = globalLinksCache.find(x => x.id === linkId);
+    if (!it) return;
+    openFlagPickerModal(it.country_code || 'GL', async code => {
+      try {
+        await api(`/api/admin/global-links/${linkId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ country_code: code })
+        });
+        await loadGlobalLinks();
+        showToast(`✅ پرچم سرور به «${findCountryMeta(code).fa} (${code})» تغییر یافت.`);
+      } catch (e) {
+        showToast(e.message, 'err');
+      }
+    });
+  }
+
+  // ==================== PANE 2: PASARGUARD SERVERS & FLAGS BENTO GRID ====================
   function syncDomInputsToState() {
-    document.querySelectorAll('#serversTbody tr[data-srv-id]').forEach(tr => {
-      const id = parseInt(tr.getAttribute('data-srv-id'));
+    document.querySelectorAll('.js-srv-card[data-srv-id]').forEach(card => {
+      const id = parseInt(card.getAttribute('data-srv-id'), 10);
       const item = serversCatalog.find(x => x.id === id);
       if (!item) return;
-      item.country_code = tr.querySelector('.js-srv-cc').value;
-      item.custom_name_fa = tr.querySelector('.js-srv-fa').value;
-      item.custom_name_en = tr.querySelector('.js-srv-en').value;
-      const multEl = tr.querySelector('.js-srv-mult');
-      item.traffic_multiplier = multEl ? (parseFloat(multEl.value) || 1.0) : (item.traffic_multiplier || 1.0);
-      item.is_enabled = tr.querySelector('.js-srv-enab').checked ? 1 : 0;
+      const faEl = card.querySelector('.js-srv-fa');
+      const enEl = card.querySelector('.js-srv-en');
+      const multEl = card.querySelector('.js-srv-mult');
+      const enabEl = card.querySelector('.js-srv-enab');
+      if (faEl) item.custom_name_fa = faEl.value;
+      if (enEl) item.custom_name_en = enEl.value;
+      if (multEl) item.traffic_multiplier = parseFloat(multEl.value) || 1.0;
+      if (enabEl) item.is_enabled = enabEl.checked ? 1 : 0;
     });
   }
 
   async function loadServersCatalog() {
     try {
       const res = await api('/api/admin/servers');
-      countriesCatalog = res.countries || [];
+      if (res.countries && res.countries.length) countriesCatalog = res.countries;
       serversCatalog = res.servers || [];
-      document.getElementById('navCntServers').textContent = toFaNum(serversCatalog.length);
       renderServersTable();
+      updateServersStudioKpis();
     } catch (e) {
       showToast(e.message, 'err');
     }
+  }
+
+  function setPgSrvFilter(flt, btn) {
+    syncDomInputsToState();
+    currentPgSrvFilter = flt || 'all';
+    document.querySelectorAll('[data-pgsrv-flt]').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    renderServersTable();
   }
 
   async function syncServersFromPg(prune = false) {
     if (prune && !confirm('لینک‌هایی که دیگر در پنل PasarGuard وجود ندارند به‌صورت خودکار حذف شوند؟')) return;
     const btn = document.getElementById(prune ? 'btnPrunePgSrv' : 'btnSyncPgSrv');
-    const origTxt = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = prune ? '⏳ در حال پاک‌سازی...' : '⏳ در حال دریافت...';
+    const origTxt = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = prune ? '⏳ پاک‌سازی...' : '⏳ دریافت...';
+    }
     try {
       syncDomInputsToState();
       const res = await api(prune ? '/api/admin/servers/sync?prune=true' : '/api/admin/servers/sync', { method: 'POST' });
-      countriesCatalog = res.countries || countriesCatalog;
+      if (res.countries && res.countries.length) countriesCatalog = res.countries;
       serversCatalog = res.servers || [];
-      document.getElementById('navCntServers').textContent = toFaNum(serversCatalog.length);
+      selectedPgSrvIds.clear();
       renderServersTable();
-      const extra = res.removed ? ` و ${res.removed} لینک قدیمی/اضافی حذف شد` : '';
+      updateServersStudioKpis();
+      const extra = res.removed ? ` و ${res.removed} لینک قدیمی حذف شد` : '';
       showSrvToast(`✅ همگام‌سازی کامل شد: مجموع ${serversCatalog.length} سرور (${res.added} سرور جدید${extra}).`);
     } catch (e) {
       showToast(e.message, 'err');
     } finally {
-      btn.disabled = false;
-      btn.textContent = origTxt;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origTxt;
+      }
     }
   }
 
+  function togglePgSrvCheckbox(id, checked) {
+    if (checked) selectedPgSrvIds.add(id);
+    else selectedPgSrvIds.delete(id);
+    updateBulkDeleteBtn();
+  }
+
   function toggleSelectAllServers(checked) {
-    document.querySelectorAll('#serversTbody .js-srv-chk').forEach(cb => { cb.checked = checked; });
+    syncDomInputsToState();
+    document.querySelectorAll('#serversBentoGrid .js-srv-chk').forEach(cb => {
+      cb.checked = checked;
+      const id = parseInt(cb.value, 10);
+      if (checked) selectedPgSrvIds.add(id);
+      else selectedPgSrvIds.delete(id);
+    });
     updateBulkDeleteBtn();
   }
 
   function updateBulkDeleteBtn() {
-    const selected = document.querySelectorAll('#serversTbody .js-srv-chk:checked').length;
+    const selected = selectedPgSrvIds.size;
     const btn = document.getElementById('btnBulkDelSrv');
     const cnt = document.getElementById('bulkDelCnt');
-    if (cnt) cnt.textContent = selected;
+    if (cnt) cnt.textContent = toFaNum(selected);
     if (btn) btn.style.display = selected > 0 ? '' : 'none';
   }
 
   async function bulkDeleteSelectedServers() {
-    const ids = Array.from(document.querySelectorAll('#serversTbody .js-srv-chk:checked'))
-      .map(cb => parseInt(cb.value, 10))
-      .filter(n => !isNaN(n) && n > 0);
+    const ids = Array.from(selectedPgSrvIds).filter(n => n > 0);
     if (!ids.length) return;
-    if (!confirm(`${ids.length} لینک انتخاب‌شده از کاتالوگ حذف شوند؟`)) return;
+    if (!confirm(`${ids.length} سرور انتخاب‌شده از کاتالوگ حذف شوند؟`)) return;
     try {
       syncDomInputsToState();
       const res = await api('/api/admin/servers/bulk-delete', {
@@ -4219,11 +5200,12 @@
         body: JSON.stringify({ ids })
       });
       serversCatalog = res.servers || serversCatalog.filter(x => !ids.includes(x.id));
-      document.getElementById('navCntServers').textContent = toFaNum(serversCatalog.length);
+      selectedPgSrvIds.clear();
       const selAll = document.getElementById('srvSelectAll');
       if (selAll) selAll.checked = false;
       renderServersTable();
-      showToast(`🗑 ${res.deleted || ids.length} لینک حذف شد.`);
+      updateServersStudioKpis();
+      showToast(`🗑 ${res.deleted || ids.length} سرور حذف شد.`);
     } catch (e) {
       showToast(e.message, 'err');
     }
@@ -4241,7 +5223,7 @@
       const c = (s.country_code || 'GL').toUpperCase();
       seen[c] = (seen[c] || 0) + 1;
       const idx = seen[c];
-      const meta = countriesCatalog.find(x => x.code === c) || { fa: 'سرور اختصاصی', en: 'Global Server' };
+      const meta = findCountryMeta(c);
       const fa = totals[c] > 1 ? `${meta.fa} ${toPersianNum(idx)}` : meta.fa;
       const en = totals[c] > 1 ? `${meta.en} ${idx}` : meta.en;
       map[s.id] = { fa, en };
@@ -4250,96 +5232,117 @@
   }
 
   function renderServersTable() {
-    const tb = document.getElementById('serversTbody');
+    const grid = document.getElementById('serversBentoGrid');
+    if (!grid) return;
     if (!serversCatalog.length) {
-      tb.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--text-muted);">
-        هنوز سروری در کاتالوگ ثبت نشده است؛ روی دکمه <b>«↻ دریافت سرورها از PasarGuard»</b> کلیک کنید.
-      </td></tr>`;
+      grid.innerHTML = `<div class="sub-panel" style="grid-column:1/-1;text-align:center;padding:30px;margin-top:0;color:var(--text-muted);">
+        هنوز سروری در کاتالوگ ثبت نشده است؛ روی دکمه <b>«↻ دریافت از PasarGuard»</b> کلیک کنید.
+      </div>`;
       updateBulkDeleteBtn();
       return;
     }
 
+    const q = (document.getElementById('pgSrvSearchInput')?.value || '').trim().toLowerCase();
     const autoMap = computeAutoPlaceholders();
-    tb.innerHTML = serversCatalog.map((s, idx) => {
-      const cc = (s.country_code || 'GL').toUpperCase();
-      const autoNames = autoMap[s.id] || { fa: 'سرور', en: 'Server' };
-      const optsHtml = countriesCatalog.map(c =>
-        `<option value="${c.code}" ${c.code === cc ? 'selected' : ''}>${escHtml(c.fa)} (${escHtml(c.en)}) [${c.code}]</option>`
-      ).join('');
 
-      return `
-        <tr data-srv-id="${s.id}" style="${s.is_enabled ? '' : 'opacity:0.52;'}">
-          <td style="text-align:center;">
-            <input type="checkbox" class="js-srv-chk" value="${s.id}" onchange="updateBulkDeleteBtn()">
-          </td>
-          <td>
-            <div class="ord-group">
-              <span class="ord-num">${idx + 1}</span>
-              <button type="button" class="ord-btn" title="انتقال به بالا" onclick="moveServerRow(${idx}, -1)">▲</button>
-              <button type="button" class="ord-btn" title="انتقال به پایین" onclick="moveServerRow(${idx}, 1)">▼</button>
+    const filtered = serversCatalog.map((s, idx) => ({ s, idx })).filter(({ s, idx }) => {
+      const onl = Number(s.online_sessions || 0);
+      if (currentPgSrvFilter === 'online' && onl <= 0) return false;
+      if (currentPgSrvFilter === 'enabled' && !s.is_enabled) return false;
+      if (currentPgSrvFilter === 'disabled' && s.is_enabled) return false;
+      if (!q) return true;
+      const meta = findCountryMeta(s.country_code);
+      const hay = `${s.custom_name_fa || ''} ${s.custom_name_en || ''} ${s.raw_remark || ''} ${s.host || ''} ${s.protocol || ''} ${s.country_code || ''} ${meta.fa} ${meta.en}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (!filtered.length) {
+      grid.innerHTML = `<div class="sub-panel" style="grid-column:1/-1;text-align:center;padding:26px;margin-top:0;color:var(--text-muted);">سروری مطابق فیلتر یا جستجوی شما یافت نشد.</div>`;
+      updateBulkDeleteBtn();
+      return;
+    }
+
+    grid.innerHTML = filtered.map(({ s, idx }) => {
+      const cc = (s.country_code || 'GL').toUpperCase();
+      const cMeta = findCountryMeta(cc);
+      const autoNames = autoMap[s.id] || { fa: 'سرور', en: 'Server' };
+      const onl = Number(s.online_sessions || 0);
+      const rawTraffic = Number(s.total_raw_bytes || 0);
+      const checked = selectedPgSrvIds.has(s.id);
+
+      return `<div class="srv-bento-card js-srv-card ${s.is_enabled ? '' : 'is-disabled'}" data-srv-id="${s.id}">
+        <div class="srv-card-head">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+            <button type="button" class="srv-flag-btn" title="کلیک برای تغییر پرچم (${escHtml(cMeta.fa)})" onclick="openFlagPickerForPgServer(${s.id})">
+              <img src="${flagImgUrl(cc)}" alt="${escHtml(cc)}" onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
+              <span class="srv-flag-cc-tag">${escHtml(cc)}</span>
+            </button>
+            <div class="srv-title-col">
+              <div class="srv-title-fa" title="${escHtml(s.raw_remark || '')}">${escHtml(s.custom_name_fa || autoNames.fa)}</div>
+              <div class="srv-title-sub">
+                <span class="srv-micro-pill" style="cursor:pointer;" onclick="openFlagPickerForPgServer(${s.id})">🏳 ${escHtml(cMeta.fa)} ✎</span>
+                <span class="srv-micro-pill ltr">${escHtml((s.protocol || 'vless').toUpperCase())}</span>
+                ${onl > 0 ? `<span class="srv-micro-pill p-online">● ${toFaNum(onl)} آنلاین</span>` : ''}
+              </div>
             </div>
-          </td>
-          <td>
-            <div style="font-weight:700;font-size:12.5px;color:var(--text-primary);">${escHtml(s.raw_remark || 'بدون عنوان در پنل')}</div>
-            <span class="srv-meta-pill">${escHtml((s.protocol || 'vless').toUpperCase())} • ${escHtml(s.host)}:${s.port}</span>
-          </td>
-          <td>
-            <div style="display:flex;align-items:center;gap:10px;">
-              <img class="flag-preview js-srv-flag" src="${flagImgUrl(cc)}" alt="${cc}"
-                   onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
-              <select class="js-srv-cc" onchange="onRowFlagChange(this)">
-                ${optsHtml}
-              </select>
-            </div>
-          </td>
-          <td>
-            <input class="js-srv-fa" value="${escHtml(s.custom_name_fa || '')}" placeholder="پیش‌فرض: ${escHtml(autoNames.fa)}">
-          </td>
-          <td>
-            <input class="js-srv-en ltr" value="${escHtml(s.custom_name_en || '')}" placeholder="Default: ${escHtml(autoNames.en)}">
-          </td>
-          <td style="text-align:center;">
-            <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
-              <input type="number" step="0.1" min="0.1" max="20" class="js-srv-mult ltr"
-                     style="width:70px;text-align:center;font-weight:700;"
-                     value="${Number(s.traffic_multiplier || 1).toString()}" title="1 = بدون ضریب • مثلاً 1.5 یا 2.5 یا 0.5">
-              <span style="font-size:11px;font-weight:800;color:var(--text-muted);">x</span>
-            </div>
-          </td>
-          <td style="text-align:center;">
-            <label class="switch">
-              <input type="checkbox" class="js-srv-enab" ${s.is_enabled ? 'checked' : ''}
-                     onchange="this.closest('tr').style.opacity=this.checked?'1':'0.52'">
+          </div>
+
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+            <input type="checkbox" class="js-srv-chk" value="${s.id}" ${checked ? 'checked' : ''} title="انتخاب برای حذف گروهی" onchange="togglePgSrvCheckbox(${s.id}, this.checked)">
+            <label class="switch" title="فعال / غیرفعال در اپ کاربران">
+              <input type="checkbox" class="js-srv-enab" ${s.is_enabled ? 'checked' : ''} onchange="this.closest('.srv-bento-card').classList.toggle('is-disabled', !this.checked)">
               <span class="switch-slider"></span>
             </label>
-          </td>
-          <td style="text-align:center;">
-            <button type="button" class="btn btn-xs btn-danger-soft" title="حذف از کاتالوگ" onclick="deleteServerRow(${s.id})">🗑 حذف</button>
-          </td>
-        </tr>
-      `;
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--bg-input);border:1px solid var(--border);border-radius:10px;padding:6px 9px;">
+          <span class="mono" style="font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(s.raw_remark || '')} • ${escHtml(s.host)}:${s.port}">
+            ${escHtml(s.host)}:${s.port}
+          </span>
+          <span style="font-size:10.8px;color:var(--text-secondary);white-space:nowrap;">${escHtml((s.raw_remark || '').slice(0, 22))}</span>
+        </div>
+
+        <div class="srv-card-inputs-2">
+          <div>
+            <label style="font-size:10.5px;color:var(--text-muted);display:block;margin-bottom:3px;">نام فارسی در اپ</label>
+            <input class="js-srv-fa" value="${escHtml(s.custom_name_fa || '')}" placeholder="پیش‌فرض: ${escHtml(autoNames.fa)}">
+          </div>
+          <div>
+            <label style="font-size:10.5px;color:var(--text-muted);display:block;margin-bottom:3px;">English Name</label>
+            <input class="js-srv-en ltr" value="${escHtml(s.custom_name_en || '')}" placeholder="${escHtml(autoNames.en)}">
+          </div>
+        </div>
+
+        <div class="srv-card-foot">
+          <div class="ord-group">
+            <span class="ord-num">#${toFaNum(idx + 1)}</span>
+            <button type="button" class="ord-btn" title="انتقال به جلو" onclick="moveServerById(${s.id}, -1)">▲</button>
+            <button type="button" class="ord-btn" title="انتقال به عقب" onclick="moveServerById(${s.id}, 1)">▼</button>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:5px;">
+            <span style="font-size:10.8px;color:var(--text-muted);">ضریب:</span>
+            <input type="number" step="0.1" min="0.1" max="20" class="js-srv-mult ltr"
+                   style="width:62px;height:28px;padding:3px 6px;text-align:center;font-size:11.8px;font-weight:800;"
+                   value="${Number(s.traffic_multiplier || 1)}">
+            <span style="font-size:10.8px;font-weight:800;color:var(--warn);">x</span>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:6px;">
+            ${rawTraffic > 0 ? `<span class="srv-micro-pill ltr" title="ترافیک ثبت‌شده در اپ">${formatSshBytes(rawTraffic)}</span>` : ''}
+            <button type="button" class="btn btn-xs btn-danger-soft" title="حذف از کاتالوگ" onclick="deleteServerRow(${s.id})">🗑</button>
+          </div>
+        </div>
+      </div>`;
     }).join('');
     updateBulkDeleteBtn();
   }
 
-  function onRowFlagChange(sel) {
-    const tr = sel.closest('tr');
-    const img = tr.querySelector('.js-srv-flag');
-    img.src = flagImgUrl(sel.value);
+  function moveServerById(srvId, dir) {
     syncDomInputsToState();
-    const autoMap = computeAutoPlaceholders();
-    document.querySelectorAll('#serversTbody tr[data-srv-id]').forEach(row => {
-      const id = parseInt(row.getAttribute('data-srv-id'));
-      const auto = autoMap[id];
-      if (auto) {
-        row.querySelector('.js-srv-fa').placeholder = 'پیش‌فرض: ' + auto.fa;
-        row.querySelector('.js-srv-en').placeholder = 'Default: ' + auto.en;
-      }
-    });
-  }
-
-  function moveServerRow(idx, dir) {
-    syncDomInputsToState();
+    const idx = serversCatalog.findIndex(x => x.id === srvId);
+    if (idx < 0) return;
     const target = idx + dir;
     if (target < 0 || target >= serversCatalog.length) return;
     const tmp = serversCatalog[idx];
@@ -4359,14 +5362,16 @@
       }
     });
     renderServersTable();
-    showSrvToast('🪄 نام فارسی و انگلیسی همه سرورها بر اساس پرچم کشورها تکمیل شد؛ برای اعمال نهایی «ذخیره» را بزنید.');
+    showSrvToast('🪄 نام فارسی و انگلیسی همه سرورها بر اساس پرچم کشورها تکمیل شد؛ روی «ذخیره تغییرات در اپ‌ها» بزنید.');
   }
 
   async function saveAllServers() {
     syncDomInputsToState();
     const btn = document.getElementById('btnSaveSrv');
-    btn.disabled = true;
-    btn.textContent = '⏳ در حال ذخیره...';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ در حال ذخیره...';
+    }
     try {
       const payload = {
         servers: serversCatalog.map((s, idx) => ({
@@ -4386,13 +5391,16 @@
       });
       serversCatalog = res.servers || serversCatalog;
       renderServersTable();
-      showSrvToast('✅ نام‌ها، پرچم‌ها و ترتیب سرورها با موفقیت ذخیره شد و در اپلیکیشن کاربران اعمال می‌گردد!');
+      updateServersStudioKpis();
+      showSrvToast('✅ نام‌ها، پرچم‌ها و چیدمان سرورها با موفقیت ذخیره شد و در اپلیکیشن همه کاربران اعمال گردید!');
       showToast('تغییرات سرورها ذخیره شد.');
     } catch (e) {
       showToast(e.message, 'err');
     } finally {
-      btn.disabled = false;
-      btn.textContent = '💾 ذخیره و اعمال در اپ‌ها';
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '💾 ذخیره تغییرات در اپ‌ها';
+      }
     }
   }
 
@@ -4402,77 +5410,262 @@
       syncDomInputsToState();
       await api(`/api/admin/servers/${id}`, { method: 'DELETE' });
       serversCatalog = serversCatalog.filter(x => x.id !== id);
-      document.getElementById('navCntServers').textContent = toFaNum(serversCatalog.length);
+      selectedPgSrvIds.delete(id);
       renderServersTable();
-      showToast('ردیف سرور حذف شد.');
+      updateServersStudioKpis();
+      showToast('سرور از کاتالوگ حذف شد.');
     } catch (e) {
       showToast(e.message, 'err');
     }
   }
+
+  // ==================== PANE 1: AETHER & GLOBAL LINKS BENTO GRID ====================
+  function toggleQuickAddGlobalBar() {
+    document.getElementById('quickAddGlobalWrap')?.classList.toggle('hidden');
+  }
+
+  function setGlobalLinkFilter(flt, btn) {
+    currentGlFilter = flt || 'all';
+    document.querySelectorAll('[data-gl-flt]').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    renderGlobalLinksGrid();
+  }
+
   async function loadGlobalLinks() {
     const host = document.getElementById('globalLinksList');
     if (!host) return;
     try {
       const res = await api('/api/admin/global-links');
-      const items = res.links || [];
-      if (!items.length) {
-        host.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">هنوز لینک سراسری خارج از پنلی اضافه نشده است.</div>';
-        return;
+      globalLinksCache = res.links || [];
+      aetherSummaryCache = res.aether_summary || {};
+      if (res.countries && res.countries.length && !countriesCatalog.length) {
+        countriesCatalog = res.countries;
       }
-      host.innerHTML = items.map(it => {
-        const rawUri = it.raw_uri || '';
-        const proto = rawUri.split('://')[0].toUpperCase();
-        const isAether = proto === 'AETHER';
-        const shortUri = rawUri.length > 76 ? rawUri.slice(0, 76) + '…' : rawUri;
-        const safeUriAttr = rawUri.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-        const safeFa = String(it.custom_name_fa || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-        const safeEn = String(it.custom_name_en || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-        const safeCc = String(it.country_code || 'GL').replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-        const multVal = (it.traffic_multiplier !== undefined && it.traffic_multiplier !== null) ? Number(it.traffic_multiplier) : 1;
-        const protoBadge = isAether
-          ? `<span style="font-size:10.5px;padding:2px 8px;border-radius:999px;background:rgba(34,211,238,0.16);color:#22d3ee;border:1px solid rgba(34,211,238,0.35);font-weight:800;white-space:nowrap;">⚡ AETHER</span>`
-          : `<span style="font-size:10.5px;padding:2px 8px;border-radius:999px;background:rgba(129,140,248,0.14);color:var(--accent);border:1px solid rgba(129,140,248,0.3);font-weight:700;white-space:nowrap;">${proto}</span>`;
-        return `<div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid ${isAether ? 'rgba(34,211,238,0.32)' : 'var(--border)'};border-radius:11px;background:${isAether ? 'rgba(8,145,178,0.07)' : 'rgba(255,255,255,0.02)'};">
-          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-            ${protoBadge}
-            <input id="glFa_${it.id}" type="text" value="${safeFa}" placeholder="نام فارسی در اپ (مثلاً ایتالیا • سایفون)"
-                   title="نام فارسی سرور در اپلیکیشن"
-                   style="flex:1 1 200px;min-width:170px;padding:6px 10px;font-size:12.5px;font-weight:700;"
-                   onkeydown="if(event.key==='Enter'){event.preventDefault();saveGlobalLinkMeta(${it.id});}" />
-            <input id="glEn_${it.id}" type="text" value="${safeEn}" placeholder="English Name (optional)"
-                   title="نام انگلیسی سرور در اپلیکیشن"
-                   style="flex:0 1 165px;min-width:125px;direction:ltr;text-align:left;padding:6px 9px;font-size:12px;"
-                   onkeydown="if(event.key==='Enter'){event.preventDefault();saveGlobalLinkMeta(${it.id});}" />
-            <input id="glCc_${it.id}" type="text" maxlength="4" value="${safeCc}" placeholder="IT"
-                   title="کد کشور ۲ حرفی پرچم (مثلاً IT, ES, NO, DE, US)"
-                   style="width:54px;text-align:center;direction:ltr;text-transform:uppercase;padding:6px 4px;font-size:12px;font-weight:800;"
-                   onkeydown="if(event.key==='Enter'){event.preventDefault();saveGlobalLinkMeta(${it.id});}" />
-            <div style="display:flex;align-items:center;gap:4px;" title="ضریب مصرف حجم (۱ = عادی، ۰.۵ = نیم‌بها، ۲ = دو برابر، ۰ = رایگان)">
-              <span style="font-size:11px;color:var(--text-muted);white-space:nowrap;">ضریب:</span>
-              <input id="glMult_${it.id}" type="number" step="0.1" min="0" max="20" value="${multVal}"
-                     style="width:62px;text-align:center;direction:ltr;padding:5px 6px;font-size:12px;font-weight:700;"
-                     onkeydown="if(event.key==='Enter'){event.preventDefault();saveGlobalLinkMeta(${it.id});}" />
-            </div>
-            <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#4f46e5,#0891b2);padding:5px 11px;"
-                    title="ذخیره نام، پرچم و ضریب" onclick="saveGlobalLinkMeta(${it.id})">💾 ذخیره</button>
-            <button type="button" class="btn btn-sm ${it.is_enabled ? '' : 'btn-ghost'}" onclick="toggleGlobalLink(${it.id}, ${it.is_enabled ? 'false' : 'true'})">${it.is_enabled ? '● فعال' : '○ خاموش'}</button>
-            <button type="button" class="btn btn-ghost btn-sm" style="color:var(--err);" onclick="deleteGlobalLink(${it.id})">حذف</button>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <div style="font-size:11px;color:var(--text-muted);direction:ltr;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${shortUri}</div>
-            <div style="display:flex;gap:5px;flex-shrink:0;">
-              <button type="button" class="btn btn-ghost btn-sm" style="padding:3px 8px;font-size:11px;" title="کپی لینک خام" data-uri="${safeUriAttr}" onclick="navigator.clipboard.writeText(this.dataset.uri);showToast('لینک کپی شد.');">📋 کپی لینک</button>
-              ${isAether ? `<button type="button" class="btn btn-ghost btn-sm" style="padding:3px 8px;font-size:11px;" title="بارگذاری پارامترها در استودیو Aether بالا" data-uri="${safeUriAttr}" onclick="loadAetherUriIntoForm(this.dataset.uri)">⚡ ویرایش در استودیو</button>` : ''}
-            </div>
-          </div>
-        </div>`;
-      }).join('');
+      renderGlobalLinksGrid();
+      updateServersStudioKpis();
       updateAetherPreview();
     } catch (e) {
-      host.innerHTML = `<div style="font-size:12px;color:var(--err);">خطا در دریافت لینک‌ها: ${e.message}</div>`;
+      host.innerHTML = `<div style="grid-column:1/-1;font-size:12.5px;color:var(--err);padding:16px;">خطا در دریافت لینک‌های سراسری: ${escHtml(e.message)}</div>`;
     }
   }
 
+  function renderGlobalLinksGrid() {
+    const host = document.getElementById('globalLinksList');
+    if (!host) return;
+    if (!globalLinksCache.length) {
+      host.innerHTML = `<div class="sub-panel" style="grid-column:1/-1;text-align:center;padding:30px;margin-top:0;color:var(--text-muted);">
+        هنوز لینک سراسری یا Aether ثبت نشده است. روی <b>«⚡ ساخت سریع Aether»</b> کلیک کنید تا در چند ثانیه ساخته شود.
+      </div>`;
+      return;
+    }
+
+    const q = (document.getElementById('glSearchInput')?.value || '').trim().toLowerCase();
+    const sortMode = document.getElementById('glSortSelect')?.value || 'order';
+
+    let maxLinkBytes = 1;
+    globalLinksCache.forEach(it => {
+      const rb = Number(it.total_raw_bytes || 0);
+      if (rb > maxLinkBytes) maxLinkBytes = rb;
+    });
+
+    let items = globalLinksCache.filter(it => {
+      const isAe = Boolean(it.is_aether) || String(it.raw_uri || '').toLowerCase().startsWith('aether://');
+      const onl = Number(it.online_sessions || 0);
+      if (currentGlFilter === 'aether' && !isAe) return false;
+      if (currentGlFilter === 'online' && onl <= 0) return false;
+      if (currentGlFilter === 'disabled' && it.is_enabled) return false;
+      if (!q) return true;
+      const meta = findCountryMeta(it.country_code);
+      const hay = `${it.custom_name_fa || ''} ${it.custom_name_en || ''} ${it.country_code || ''} ${it.protocol || ''} ${meta.fa} ${meta.en} ${it.raw_uri || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    if (sortMode === 'traffic') {
+      items = [...items].sort((a, b) => (Number(b.total_raw_bytes || 0) - Number(a.total_raw_bytes || 0)) || (Number(b.online_sessions || 0) - Number(a.online_sessions || 0)));
+    } else if (sortMode === 'online') {
+      items = [...items].sort((a, b) => (Number(b.online_sessions || 0) - Number(a.online_sessions || 0)) || (Number(b.total_raw_bytes || 0) - Number(a.total_raw_bytes || 0)));
+    } else if (sortMode === 'name') {
+      items = [...items].sort((a, b) => String(a.custom_name_fa || '').localeCompare(String(b.custom_name_fa || ''), 'fa'));
+    }
+
+    if (!items.length) {
+      host.innerHTML = `<div class="sub-panel" style="grid-column:1/-1;text-align:center;padding:24px;margin-top:0;color:var(--text-muted);">هیچ لینکی با فیلتر فعلی مطابقت ندارد.</div>`;
+      return;
+    }
+
+    host.innerHTML = items.map(it => {
+      const rawUri = String(it.raw_uri || '');
+      const proto = String(it.protocol || rawUri.split('://')[0] || 'LINK').toUpperCase();
+      const isAe = proto === 'AETHER';
+      const cc = String(it.country_code || 'GL').toUpperCase();
+      const cMeta = findCountryMeta(cc);
+      const titleFa = it.custom_name_fa || cMeta.fa || 'سرور سراسری';
+      const titleEn = it.custom_name_en || cMeta.en || '';
+      const multVal = (it.traffic_multiplier !== undefined && it.traffic_multiplier !== null) ? Number(it.traffic_multiplier) : 1;
+      const onl = Number(it.online_sessions || 0);
+      const downB = Number(it.total_down_bytes || 0);
+      const upB = Number(it.total_up_bytes || 0);
+      const rawB = Number(it.total_raw_bytes || (downB + upB));
+      const billedB = Number(it.total_billed_bytes || 0);
+      const todayB = Number(it.today_raw_bytes || 0);
+      const barPct = rawB > 0 ? Math.max(5, Math.min(100, Math.round((rawB / maxLinkBytes) * 100))) : (onl > 0 ? 12 : 0);
+
+      const aeMeta = it.aether_meta || {};
+      const techTag = isAe
+        ? `${(aeMeta.transport || 'h3').toUpperCase()}${aeMeta.psiphon && aeMeta.psiphon !== 'off' ? ' • سایفون' : ' • MASQUE'}`
+        : proto;
+      const safeUriAttr = rawUri.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+
+      return `<div class="srv-bento-card ${isAe ? 'is-aether' : ''} ${it.is_enabled ? '' : 'is-disabled'}">
+        <div class="srv-card-head">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+            <button type="button" class="srv-flag-btn" title="کلیک برای تغییر پرچم (${escHtml(cMeta.fa)})" onclick="openFlagPickerForGlobalCard(${it.id})">
+              <img src="${flagImgUrl(cc)}" alt="${escHtml(cc)}" onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
+              <span class="srv-flag-cc-tag">${escHtml(cc)}</span>
+            </button>
+            <div class="srv-title-col">
+              <div class="srv-title-fa" title="${escHtml(titleFa)}">${escHtml(titleFa)}</div>
+              <div class="srv-title-sub">
+                <span class="srv-micro-pill ${isAe ? 'p-aether' : ''}">${isAe ? '⚡ ' : ''}${escHtml(techTag)}</span>
+                <span class="srv-micro-pill p-mult">ضریب ${toFaNum(multVal)}x</span>
+                ${onl > 0 ? `<span class="srv-micro-pill p-online">● ${toFaNum(onl)} آنلاین</span>` : ''}
+              </div>
+            </div>
+          </div>
+
+          <label class="switch" title="${it.is_enabled ? 'فعال (کلیک برای خاموش کردن)' : 'خاموش (کلیک برای فعال‌سازی)'}">
+            <input type="checkbox" ${it.is_enabled ? 'checked' : ''} onchange="toggleGlobalLink(${it.id}, this.checked)">
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <!-- Per-Link Consumed Traffic Box -->
+        <div class="srv-traffic-box">
+          <div class="srv-traffic-top">
+            <span style="font-weight:700;color:var(--text-secondary);">ترافیک مصرفی این لینک:</span>
+            <strong class="ltr" style="color:${rawB > 0 ? '#22d3ee' : 'var(--text-muted)'};font-size:13px;">${formatSshBytes(rawB)}</strong>
+          </div>
+          <div class="srv-traffic-bar"><div class="srv-traffic-fill" style="width:${barPct}%;"></div></div>
+          <div class="srv-traffic-sub">
+            <span class="ltr">⬇ ${formatSshBytes(downB)}  •  ⬆ ${formatSshBytes(upB)}</span>
+            <span>کسرشده: <b class="ltr" style="color:var(--c-s-l);">${formatSshBytes(billedB)}</b>${todayB > 0 ? ` • امروز: <b class="ltr">${formatSshBytes(todayB)}</b>` : ''}</span>
+          </div>
+        </div>
+
+        <!-- Card Actions Footer -->
+        <div class="srv-card-foot">
+          <div class="ord-group">
+            <button type="button" class="ord-btn" title="انتقال به جلو" onclick="moveGlobalLink(${it.id}, -1)">▲</button>
+            <button type="button" class="ord-btn" title="انتقال به عقب" onclick="moveGlobalLink(${it.id}, 1)">▼</button>
+            ${titleEn ? `<span class="ltr" style="font-size:10.8px;color:var(--text-muted);margin-right:4px;">${escHtml(titleEn.slice(0, 18))}</span>` : ''}
+          </div>
+
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-xs btn-outline" onclick="openGlinkEditModal(${it.id})">✏️ ویرایش</button>
+            ${isAe ? `<button type="button" class="btn btn-xs btn-ghost" title="بارگذاری در استودیو ساخت Aether" data-uri="${safeUriAttr}" onclick="loadAetherUriIntoForm(this.dataset.uri)">⚡ استودیو</button>` : ''}
+            <button type="button" class="btn btn-xs btn-ghost" title="کپی لینک" data-uri="${safeUriAttr}" onclick="copyText(this.dataset.uri, 'لینک سرور کپی شد.')">📋</button>
+            <button type="button" class="btn btn-xs btn-danger-soft" title="حذف لینک" onclick="deleteGlobalLink(${it.id})">🗑</button>
+          </div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  async function moveGlobalLink(linkId, dir) {
+    const idx = globalLinksCache.findIndex(x => x.id === linkId);
+    if (idx < 0) return;
+    const target = idx + dir;
+    if (target < 0 || target >= globalLinksCache.length) return;
+    const tmp = globalLinksCache[idx];
+    globalLinksCache[idx] = globalLinksCache[target];
+    globalLinksCache[target] = tmp;
+    renderGlobalLinksGrid();
+    try {
+      const res = await api('/api/admin/global-links/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: globalLinksCache.map(x => x.id) })
+      });
+      if (res.links) globalLinksCache = res.links;
+      if (res.aether_summary) aetherSummaryCache = res.aether_summary;
+      renderGlobalLinksGrid();
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  function openGlinkEditModal(linkId) {
+    const it = globalLinksCache.find(x => x.id === linkId);
+    if (!it) return;
+    document.getElementById('gleId').value = it.id;
+    const cc = (it.country_code || 'GL').toUpperCase();
+    document.getElementById('gleCc').value = cc;
+    document.getElementById('gleFlagPrev').src = flagImgUrl(cc);
+    document.getElementById('gleFa').value = it.custom_name_fa || '';
+    document.getElementById('gleEn').value = it.custom_name_en || '';
+    document.getElementById('gleMult').value = (it.traffic_multiplier !== undefined && it.traffic_multiplier !== null) ? it.traffic_multiplier : 1;
+    document.getElementById('gleEnabled').checked = Boolean(it.is_enabled);
+    document.getElementById('gleUri').value = it.raw_uri || '';
+    document.getElementById('glinkEditModal')?.classList.remove('hidden');
+  }
+
+  function closeGlinkEditModal() {
+    document.getElementById('glinkEditModal')?.classList.add('hidden');
+  }
+
+  async function submitGlinkEditModal() {
+    const id = parseInt(document.getElementById('gleId')?.value || '0', 10);
+    if (!id) return;
+    const fa = (document.getElementById('gleFa')?.value || '').trim();
+    const en = (document.getElementById('gleEn')?.value || '').trim();
+    const cc = ((document.getElementById('gleCc')?.value || 'GL').trim().toUpperCase()) || 'GL';
+    const rawM = parseFloat(document.getElementById('gleMult')?.value ?? '1');
+    const mult = Number.isNaN(rawM) ? 1.0 : Math.max(0, Math.min(20, rawM));
+    const is_enabled = Boolean(document.getElementById('gleEnabled')?.checked);
+    const raw_uri = (document.getElementById('gleUri')?.value || '').trim();
+    try {
+      await api(`/api/admin/global-links/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ custom_name_fa: fa, custom_name_en: en, country_code: cc, traffic_multiplier: mult, is_enabled, raw_uri })
+      });
+      closeGlinkEditModal();
+      await loadGlobalLinks();
+      showToast(`✅ مشخصات و پرچم «${fa || en || cc}» ذخیره شد.`);
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  async function resetSingleGlinkTrafficFromModal() {
+    const id = parseInt(document.getElementById('gleId')?.value || '0', 10);
+    if (!id) return;
+    await resetAetherTraffic(id);
+    closeGlinkEditModal();
+  }
+
+  async function resetAetherTraffic(linkId = 0) {
+    const msg = linkId > 0
+      ? 'شمارنده ترافیک مصرفی این لینک صفر شود؟'
+      : 'آیا مطمئن هستید که شمارنده کل ترافیک مصرفی همه لینک‌های Aether صفر شود؟';
+    if (!confirm(msg)) return;
+    try {
+      const res = await api('/api/admin/global-links/reset-traffic', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ link_id: linkId })
+      });
+      globalLinksCache = res.links || [];
+      aetherSummaryCache = res.aether_summary || {};
+      renderGlobalLinksGrid();
+      updateServersStudioKpis();
+      showToast('♻ آمار ترافیک مصرفی بازنشانی شد.');
+    } catch (e) {
+      showToast(e.message, 'err');
+    }
+  }
+
+  // ==================== PANE 3: INTERACTIVE AETHER BUILDER & FLAG MATRIX ====================
   const _AE_COUNTRY_LABELS = {
     ES: { fa: 'اسپانیا', en: 'Spain' }, DE: { fa: 'آلمان', en: 'Germany' }, NL: { fa: 'هلند', en: 'Netherlands' },
     GB: { fa: 'انگلیس', en: 'UK' }, US: { fa: 'آمریکا', en: 'USA' }, FR: { fa: 'فرانسه', en: 'France' },
@@ -4480,8 +5673,49 @@
     SE: { fa: 'سوئد', en: 'Sweden' }, NO: { fa: 'نروژ', en: 'Norway' }, IT: { fa: 'ایتالیا', en: 'Italy' },
     PL: { fa: 'لهستان', en: 'Poland' }, CA: { fa: 'کانادا', en: 'Canada' }, JP: { fa: 'ژاپن', en: 'Japan' },
     SG: { fa: 'سنگاپور', en: 'Singapore' }, BE: { fa: 'بلژیک', en: 'Belgium' }, DK: { fa: 'دانمارک', en: 'Denmark' },
-    IE: { fa: 'ایرلند', en: 'Ireland' }, CZ: { fa: 'جمهوری چک', en: 'Czechia' }, AUTO: { fa: 'سریع‌ترین کشور', en: 'Auto Best' }
+    IE: { fa: 'ایرلند', en: 'Ireland' }, CZ: { fa: 'جمهوری چک', en: 'Czechia' }, AUTO: { fa: 'سریع‌ترین', en: 'Auto Best' }
   };
+
+  function renderAetherFlagMatrix() {
+    const host = document.getElementById('aeFlagMatrixHost');
+    if (!host) return;
+    const isMulti = Boolean(document.getElementById('aeBatchMultiMode')?.checked);
+    if (!isMulti) aeSelectedMultiRegions.clear();
+    const curReg = (document.getElementById('aeRegion')?.value || 'ES').toUpperCase();
+    const codes = Object.keys(_AE_COUNTRY_LABELS);
+
+    host.innerHTML = codes.map(code => {
+      const info = _AE_COUNTRY_LABELS[code];
+      const active = isMulti ? (aeSelectedMultiRegions.has(code) || code === curReg) : (code === curReg);
+      return `<div class="ae-flag-tile ${active ? 'selected' : ''}" onclick="onClickAeMatrixFlag('${code}')">
+        <img src="${flagImgUrl(code === 'AUTO' ? 'GL' : code)}" alt="${code}" onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:11.8px;font-weight:800;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(info.fa)}</div>
+          <div class="ltr" style="font-size:9.8px;color:var(--text-muted);">${code}</div>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function onClickAeMatrixFlag(code) {
+    const isMulti = Boolean(document.getElementById('aeBatchMultiMode')?.checked);
+    const sel = document.getElementById('aeRegion');
+    if (!isMulti) {
+      if (sel) sel.value = code;
+      aeSelectedMultiRegions.clear();
+    } else {
+      if (aeSelectedMultiRegions.has(code)) {
+        aeSelectedMultiRegions.delete(code);
+      } else {
+        aeSelectedMultiRegions.add(code);
+      }
+      if (sel && !aeSelectedMultiRegions.has(sel.value) && aeSelectedMultiRegions.size > 0) {
+        sel.value = Array.from(aeSelectedMultiRegions)[0];
+      }
+    }
+    renderAetherFlagMatrix();
+    updateAetherPreview();
+  }
 
   function setAeEndpoint(val) {
     const el = document.getElementById('aeEndpoint');
@@ -4489,12 +5723,14 @@
   }
 
   function onAeRegionChange() {
+    renderAetherFlagMatrix();
     updateAetherPreview();
   }
 
   function collectAetherFormPayload(publishFlag) {
-    const multiRegs = Array.from(document.querySelectorAll('.ae-multi-reg:checked')).map(cb => cb.value);
     const reg = (document.getElementById('aeRegion')?.value || 'ES').trim().toUpperCase();
+    const isMulti = Boolean(document.getElementById('aeBatchMultiMode')?.checked);
+    const multiRegs = isMulti ? Array.from(aeSelectedMultiRegions).filter(x => x !== reg) : [];
     return {
       endpoint: (document.getElementById('aeEndpoint')?.value || '').trim(),
       protocol: document.getElementById('aeProtocol')?.value || 'masque',
@@ -4516,7 +5752,7 @@
       custom_name_fa: (document.getElementById('aeNameFa')?.value || '').trim(),
       custom_name_en: (document.getElementById('aeNameEn')?.value || '').trim(),
       country_code: reg === 'AUTO' ? 'GL' : reg,
-      traffic_multiplier: parseFloat(document.getElementById('aeMult')?.value || '1') || 1.0,
+      traffic_multiplier: parseFloat(document.getElementById('aeMult')?.value ?? '0.7') || 0.7,
       publish: !!publishFlag
     };
   }
@@ -4568,7 +5804,7 @@
 
   function applyAetherPreset(kind) {
     if (kind === 'masque_psiphon_h3') {
-      document.getElementById('aeEndpoint').value = '162.159.198.1:8443';
+      document.getElementById('aeEndpoint').value = '162.159.198.2:8443';
       document.getElementById('aeProtocol').value = 'masque';
       document.getElementById('aeTransport').value = 'h3';
       document.getElementById('aeScan').value = 'balanced';
@@ -4612,6 +5848,7 @@
       return;
     }
     try {
+      switchSrvPane('builder');
       const rest = text.slice('aether://'.length);
       const [beforeHash, fragPart] = rest.split('#');
       const [ep, qStr] = beforeHash.split('?');
@@ -4635,15 +5872,16 @@
       document.getElementById('aeFragment').checked = params.get('fragment') === '1';
       document.getElementById('aeEch').checked = params.get('ech') === '1';
       if (fragPart) document.getElementById('aeNameFa').value = decodeURIComponent(fragPart);
+      renderAetherFlagMatrix();
       updateAetherPreview();
-      showToast('✅ لینک در استودیو Aether بارگذاری شد.');
+      showToast('✅ پارامترهای لینک در استودیو Aether بارگذاری شد.');
     } catch (e) {
       showToast('خطا در خواندن لینک: ' + e.message, 'err');
     }
   }
 
   function promptImportAetherUri() {
-    const sample = 'aether://162.159.198.1:8443?protocol=masque&scan=balanced&ip=both&transport=h3&psiphon=chain&psiphon_mode=direct&region=ES#a';
+    const sample = 'aether://162.159.198.2:8443?protocol=masque&scan=balanced&ip=both&transport=h3&psiphon=chain&psiphon_mode=direct&region=ES#Spain';
     const val = window.prompt('لینک aether:// مورد نظر را وارد کنید:', sample);
     if (val) loadAetherUriIntoForm(val);
   }
@@ -4656,10 +5894,16 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      document.querySelectorAll('.ae-multi-reg:checked').forEach(cb => { cb.checked = false; });
-      await loadGlobalLinks();
+      aeSelectedMultiRegions.clear();
+      const multiCb = document.getElementById('aeBatchMultiMode');
+      if (multiCb) multiCb.checked = false;
+      if (res.links) globalLinksCache = res.links;
+      if (res.aether_summary) aetherSummaryCache = res.aether_summary;
+      renderGlobalLinksGrid();
+      updateServersStudioKpis();
+      switchSrvPane('aether');
       const cnt = (res.built || []).length || 1;
-      showToast(`✅ ${cnt} کانفیگ Aether ساخته شد و در لیست سرورهای اپ همه کاربران قرار گرفت.`);
+      showToast(`✅ ${toFaNum(cnt)} کانفیگ Aether ساخته شد و در شبکه سرورها قرار گرفت.`);
     } catch (e) {
       showToast(e.message, 'err');
     }
@@ -4670,62 +5914,27 @@
     const fa = (document.getElementById('gLinkFa')?.value || '').trim();
     const en = (document.getElementById('gLinkEn')?.value || '').trim();
     const cc = (document.getElementById('gLinkCc')?.value || 'US').trim().toUpperCase();
-    const mult = parseFloat(document.getElementById('gLinkMult')?.value || '1') || 1.0;
+    const mult = parseFloat(document.getElementById('gLinkMult')?.value ?? '1');
+    const cleanMult = Number.isNaN(mult) ? 1.0 : Math.max(0, Math.min(20, mult));
     if (!uri || !uri.includes('://')) {
-      showToast('لطفاً یک لینک معتبر (مثلاً sudoku://... یا vless://...) وارد کنید.', 'err');
+      showToast('لطفاً یک لینک معتبر (مثلاً aether://، sudoku:// یا vless://) وارد کنید.', 'err');
       return;
     }
     try {
-      await api('/api/admin/global-links', {
+      const res = await api('/api/admin/global-links', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ raw_uri: uri, custom_name_fa: fa, custom_name_en: en, country_code: cc, traffic_multiplier: mult, is_enabled: true })
+        body: JSON.stringify({ raw_uri: uri, custom_name_fa: fa, custom_name_en: en, country_code: cc, traffic_multiplier: cleanMult, is_enabled: true })
       });
       document.getElementById('gLinkUri').value = '';
       document.getElementById('gLinkFa').value = '';
       document.getElementById('gLinkEn').value = '';
-      if (document.getElementById('gLinkMult')) document.getElementById('gLinkMult').value = '1';
-      await loadGlobalLinks();
-      showToast('✅ لینک سراسری اضافه شد و برای همه کاربران فعال ارسال می‌شود.');
-    } catch (e) {
-      showToast(e.message, 'err');
-    }
-  }
-
-  async function saveGlobalLinkMeta(id) {
-    const fa = (document.getElementById(`glFa_${id}`)?.value || '').trim();
-    const en = (document.getElementById(`glEn_${id}`)?.value || '').trim();
-    const cc = ((document.getElementById(`glCc_${id}`)?.value || 'GL').trim().toUpperCase()) || 'GL';
-    const rawM = parseFloat(document.getElementById(`glMult_${id}`)?.value ?? '1');
-    const mult = Number.isNaN(rawM) ? 1.0 : Math.max(0, Math.min(20, rawM));
-    try {
-      await api(`/api/admin/global-links/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          custom_name_fa: fa,
-          custom_name_en: en,
-          country_code: cc,
-          traffic_multiplier: mult
-        })
-      });
-      await loadGlobalLinks();
-      showToast(`✅ نام («${fa || en || cc}»)، پرچم و ضریب (${mult}x) ذخیره شد.`);
-    } catch (e) {
-      showToast(e.message, 'err');
-    }
-  }
-
-  async function updateGlobalLinkMult(id, val) {
-    const rawM = parseFloat(val);
-    const mult = Number.isNaN(rawM) ? 1.0 : Math.max(0, Math.min(20, rawM));
-    try {
-      await api(`/api/admin/global-links/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ traffic_multiplier: mult })
-      });
-      showToast(`ضریب مصرف به ${mult}x تغییر یافت.`);
+      document.getElementById('quickAddGlobalWrap')?.classList.add('hidden');
+      if (res.links) globalLinksCache = res.links;
+      if (res.aether_summary) aetherSummaryCache = res.aether_summary;
+      renderGlobalLinksGrid();
+      updateServersStudioKpis();
+      showToast('✅ لینک سراسری جدید ثبت شد.');
     } catch (e) {
       showToast(e.message, 'err');
     }
@@ -4746,7 +5955,7 @@
   }
 
   async function deleteGlobalLink(id) {
-    if (!confirm('این لینک سراسری برای همه کاربران حذف شود؟')) return;
+    if (!confirm('این لینک سراسری برای همه کاربران حذف شود؟ (ترافیک مصرفی قبلی آن در آمار کل حفظ می‌شود)')) return;
     try {
       await api(`/api/admin/global-links/${id}`, { method: 'DELETE' });
       await loadGlobalLinks();
@@ -4756,6 +5965,7 @@
     }
   }
 
+  // ==================== PANE 4: SSH SERVERS STUDIO ====================
   function onSshFormModeChange() {
     const tr = document.getElementById('sshTransport')?.value || 'direct';
     const am = document.getElementById('sshAuthMode')?.value || 'gateway';
@@ -4769,14 +5979,6 @@
     if (wsHostEl) wsHostEl.style.display = isWs ? '' : 'none';
     if (suEl) suEl.style.display = isStatic ? '' : 'none';
     if (spEl) spEl.style.display = isStatic ? '' : 'none';
-  }
-
-  function formatSshBytes(b) {
-    const n = Number(b || 0);
-    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
-    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
-    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
-    return n + ' B';
   }
 
   function buildSshInstallCmd(srv) {
@@ -4793,7 +5995,7 @@
     const cmd = buildSshInstallCmd(srv);
     try {
       await navigator.clipboard.writeText(cmd);
-      showToast('✅ دستور نصب ۱-خطی گیت‌وی کپی شد! آن را در ترمینال VPS اجرا کنید.');
+      showToast('✅ دستور نصب ۱-خطی گیت‌وی کپی شد!');
     } catch {
       prompt('دستور نصب گیت‌وی روی سرور SSH:', cmd);
     }
@@ -4806,42 +6008,64 @@
       const res = await api('/api/admin/ssh-servers');
       const items = res.servers || [];
       window._sshServersCache = items;
+      updateServersStudioKpis();
       if (!items.length) {
-        host.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">هنوز سرور SSH ثبت نشده است. سرور خود را بالا اضافه کنید و دستور نصب گیت‌وی را روی VPS اجرا نمایید.</div>';
+        host.innerHTML = '<div class="sub-panel" style="margin-top:0;text-align:center;padding:24px;color:var(--text-muted);font-size:12.2px;">هنوز سرور SSH ثبت نشده است. مشخصات سرور را در فرم کنار وارد کنید.</div>';
         return;
       }
       host.innerHTML = items.map(s => {
+        const cc = String(s.country_code || 'GL').toUpperCase();
         const badgeOnline = s.auth_mode === 'static'
-          ? '<span style="font-size:11px;color:var(--c-t);font-weight:700;">STATIC</span>'
+          ? '<span class="srv-micro-pill">STATIC</span>'
           : (s.is_online
-              ? `<span style="font-size:11px;color:var(--c-s);font-weight:700;">● آنلاین (${s.active_sessions || 0} نشست)</span>`
-              : '<span style="font-size:11px;color:#F59E0B;font-weight:700;">○ منتظر نصب گیت‌وی</span>');
+              ? `<span class="srv-micro-pill p-online">● ${toFaNum(s.active_sessions || 0)} نشست آنلاین</span>`
+              : '<span class="srv-micro-pill p-mult">○ منتظر گیت‌وی</span>');
         const trLabel = (s.transport || 'direct').toUpperCase();
         const totalTraffic = formatSshBytes((s.total_down_bytes || 0) + (s.total_up_bytes || 0));
-        const pgTag = s.deduct_pasarguard ? ' • کسر پاسارگارد ✓' : '';
-        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(var(--p-rgb), 0.04);flex-wrap:wrap;">
-          <div style="min-width:220px;flex:1;">
-            <div style="font-weight:700;font-size:13px;">
-              [${s.country_code || 'GL'}] ${s.name_fa || s.name_en || 'SSH'}
-              <span style="font-size:11px;color:var(--accent);font-weight:700;">(${trLabel})</span>
-              &nbsp;${badgeOnline}
+        return `<div class="srv-bento-card ${s.is_enabled ? '' : 'is-disabled'}">
+          <div class="srv-card-head">
+            <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+              <div class="srv-flag-btn" style="cursor:default;">
+                <img src="${flagImgUrl(cc)}" alt="${escHtml(cc)}" onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
+                <span class="srv-flag-cc-tag">${escHtml(cc)}</span>
+              </div>
+              <div class="srv-title-col">
+                <div class="srv-title-fa">${escHtml(s.name_fa || s.name_en || 'SSH Server')}</div>
+                <div class="srv-title-sub">
+                  <span class="srv-micro-pill ltr">${escHtml(trLabel)}</span>
+                  ${badgeOnline}
+                </div>
+              </div>
             </div>
-            <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;direction:ltr;text-align:left;">
-              ${s.host}:${s.port}${s.transport !== 'direct' ? (s.ws_path || '/ssh-ws') : ''} • مصرف کل: ${totalTraffic}${pgTag}
+            <label class="switch">
+              <input type="checkbox" ${s.is_enabled ? 'checked' : ''} onchange="toggleSshServer(${s.id}, this.checked)">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+
+          <div class="srv-traffic-box">
+            <div class="srv-traffic-top">
+              <span class="mono" style="font-size:11.2px;color:var(--text-secondary);">${escHtml(s.host)}:${s.port}</span>
+              <strong class="ltr" style="color:var(--c-s-l);">مصرف: ${totalTraffic}</strong>
             </div>
           </div>
-          <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;align-items:center;">
-            <input type="number" step="0.1" min="0.1" max="20" value="${Number(s.traffic_multiplier || 1)}" title="ضریب مصرف"
-                   style="width:62px;text-align:center;direction:ltr;padding:4px 6px;font-size:12px;font-weight:700;"
-                   onchange="updateSshServerMult(${s.id}, this.value)" />
-            ${s.auth_mode === 'gateway' ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--c-p-l);" onclick="copySshInstallCmd(${s.id})">📋 دستور نصب گیت‌وی</button>` : ''}
-            <button type="button" class="btn btn-sm ${s.is_enabled ? '' : 'btn-ghost'}" onclick="toggleSshServer(${s.id}, ${s.is_enabled ? 'false' : 'true'})">${s.is_enabled ? '● فعال' : '○ خاموش'}</button>
-            <button type="button" class="btn btn-ghost btn-sm" style="color:var(--err);" onclick="deleteSshServer(${s.id})">حذف</button>
+
+          <div class="srv-card-foot">
+            <div style="display:flex;align-items:center;gap:5px;">
+              <span style="font-size:11px;color:var(--text-muted);">ضریب:</span>
+              <input type="number" step="0.1" min="0.1" max="20" value="${Number(s.traffic_multiplier || 1)}"
+                     style="width:58px;height:28px;text-align:center;direction:ltr;padding:3px 6px;font-size:11.8px;font-weight:800;"
+                     onchange="updateSshServerMult(${s.id}, this.value)" />
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              ${s.auth_mode === 'gateway' ? `<button type="button" class="btn btn-xs btn-outline" onclick="copySshInstallCmd(${s.id})">📋 نصب گیت‌وی</button>` : ''}
+              <button type="button" class="btn btn-xs btn-danger-soft" onclick="deleteSshServer(${s.id})">🗑 حذف</button>
+            </div>
           </div>
         </div>`;
       }).join('');
     } catch (e) {
-      host.innerHTML = `<div style="font-size:12px;color:var(--err);">خطا در بارگذاری سرورهای SSH: ${e.message}</div>`;
+      host.innerHTML = `<div style="font-size:12px;color:var(--err);">خطا در بارگذاری سرورهای SSH: ${escHtml(e.message)}</div>`;
     }
   }
 
@@ -4884,7 +6108,7 @@
       document.getElementById('sshStaticPass').value = '';
       if (document.getElementById('sshMult')) document.getElementById('sshMult').value = '1';
       await loadSshServers();
-      showToast('✅ سرور SSH ثبت شد و بلافاصله در ساب همه کاربران قرار می‌گیرد.');
+      showToast('✅ سرور SSH ثبت شد و در ساب همه کاربران قرار می‌گیرد.');
     } catch (e) {
       showToast(e.message, 'err');
     }

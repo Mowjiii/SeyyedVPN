@@ -240,12 +240,38 @@ def init_db():
             if col_def[0] not in dev_cols:
                 db.execute(f"ALTER TABLE devices ADD COLUMN {col_def[0]} {col_def[1]}")
 
-        # Non-destructive traffic_multiplier column migrations for server tables
+        # Non-destructive traffic_multiplier & traffic telemetry column migrations for server tables
         for tbl_name in ("server_catalog", "global_extra_links", "ssh_servers"):
             try:
                 t_cols = {r["name"] for r in db.execute(f"PRAGMA table_info({tbl_name})").fetchall()}
                 if t_cols and "traffic_multiplier" not in t_cols:
                     db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN traffic_multiplier REAL NOT NULL DEFAULT 1.0")
+            except Exception:
+                pass
+
+        for col_name, col_ddl in [
+            ("total_down_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("total_up_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("total_billed_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("connected_seconds", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_active_at", "INTEGER NOT NULL DEFAULT 0"),
+        ]:
+            try:
+                gl_cols = {r["name"] for r in db.execute("PRAGMA table_info(global_extra_links)").fetchall()}
+                if gl_cols and col_name not in gl_cols:
+                    db.execute(f"ALTER TABLE global_extra_links ADD COLUMN {col_name} {col_ddl}")
+            except Exception:
+                pass
+
+        for col_name, col_ddl in [
+            ("total_down_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("total_up_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_active_at", "INTEGER NOT NULL DEFAULT 0"),
+        ]:
+            try:
+                sc_cols = {r["name"] for r in db.execute("PRAGMA table_info(server_catalog)").fetchall()}
+                if sc_cols and col_name not in sc_cols:
+                    db.execute(f"ALTER TABLE server_catalog ADD COLUMN {col_name} {col_ddl}")
             except Exception:
                 pass
 
@@ -379,6 +405,18 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_shop_orders_status ON shop_orders(status, payment_method, expires_at);
 
+        CREATE TABLE IF NOT EXISTS admin_push_devices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fcm_token TEXT NOT NULL UNIQUE,
+            device_model TEXT NOT NULL DEFAULT '',
+            app_version TEXT NOT NULL DEFAULT '',
+            notify_new_order INTEGER NOT NULL DEFAULT 1,
+            notify_receipt INTEGER NOT NULL DEFAULT 1,
+            notify_paid INTEGER NOT NULL DEFAULT 1,
+            notify_unmatched_sms INTEGER NOT NULL DEFAULT 1,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+
         CREATE TABLE IF NOT EXISTS shop_sms_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sender TEXT NOT NULL DEFAULT '',
@@ -389,7 +427,48 @@ def init_db():
             status TEXT NOT NULL DEFAULT 'unmatched',
             received_at INTEGER NOT NULL DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS global_link_daily_usage (
+            day_key TEXT NOT NULL,
+            link_id INTEGER NOT NULL,
+            down_bytes INTEGER NOT NULL DEFAULT 0,
+            up_bytes INTEGER NOT NULL DEFAULT 0,
+            billed_bytes INTEGER NOT NULL DEFAULT 0,
+            connected_seconds INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (day_key, link_id)
+        );
         """)
+
+        # One-time baseline snapshot of historical Aether/external traffic consumed prior to per-link columns
+        try:
+            has_legacy = db.execute("SELECT v FROM push_settings WHERE k = 'aether_legacy_billed_bytes'").fetchone()
+            if not has_legacy:
+                acc_ext_total = int(db.execute(
+                    "SELECT COALESCE(SUM(COALESCE(ext_used_bytes, 0) + COALESCE(ssh_pg_deducted_bytes, 0)), 0) FROM accounts"
+                ).fetchone()[0] or 0)
+                ssh_total = int(db.execute(
+                    "SELECT COALESCE(SUM(COALESCE(total_down_bytes, 0) + COALESCE(total_up_bytes, 0)), 0) FROM ssh_servers"
+                ).fetchone()[0] or 0)
+                tracked_gl_billed = int(db.execute(
+                    "SELECT COALESCE(SUM(COALESCE(total_billed_bytes, 0)), 0) FROM global_extra_links"
+                ).fetchone()[0] or 0)
+                legacy_billed = max(0, acc_ext_total - ssh_total - tracked_gl_billed)
+                avg_mult_row = db.execute(
+                    "SELECT AVG(traffic_multiplier) FROM global_extra_links WHERE LOWER(raw_uri) LIKE 'aether://%' AND traffic_multiplier > 0"
+                ).fetchone()
+                avg_mult = float(avg_mult_row[0]) if (avg_mult_row and avg_mult_row[0]) else 1.0
+                legacy_raw = int(round(legacy_billed / max(0.1, avg_mult))) if legacy_billed > 0 else 0
+                for k_name, v_val in [
+                    ("aether_legacy_billed_bytes", str(legacy_billed)),
+                    ("aether_legacy_raw_bytes", str(legacy_raw)),
+                    ("aether_deleted_billed_bytes", "0"),
+                    ("aether_deleted_raw_bytes", "0"),
+                    ("aether_deleted_down_bytes", "0"),
+                    ("aether_deleted_up_bytes", "0"),
+                ]:
+                    db.execute("INSERT OR IGNORE INTO push_settings (k, v) VALUES (?, ?)", (k_name, v_val))
+        except Exception:
+            pass
 
         # Backfill deterministic legacy device codes & timestamps for any pre-v3.4.3 active sessions
         alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -2169,12 +2248,22 @@ def _record_device_traffic_delta(
     )
 
     raw_delta = down_d + up_d
+    sk = (x_active_server_key or "").strip()
     if raw_delta <= 0:
+        if sec_d > 0 and sk.startswith("global_"):
+            try:
+                gid_idle = int(sk[7:])
+                db.execute(
+                    "UPDATE global_extra_links SET connected_seconds = COALESCE(connected_seconds, 0) + ?, last_active_at = ? WHERE id = ?",
+                    (sec_d, now_ts, gid_idle),
+                )
+            except Exception:
+                pass
         return 0
 
-    sk = (x_active_server_key or "").strip()
     mult = 1.0
     is_global = sk.startswith("global_")
+    gid = 0
     is_static_ssh = False
     deduct_ssh_pg = False
     ssh_sid = 0
@@ -2209,6 +2298,43 @@ def _record_device_traffic_delta(
 
     billed_b = max(0, int(round(raw_delta * mult)))
     root_to_sync = 0
+
+    if is_global and gid > 0:
+        try:
+            db.execute(
+                """UPDATE global_extra_links
+                   SET total_down_bytes = COALESCE(total_down_bytes, 0) + ?,
+                       total_up_bytes = COALESCE(total_up_bytes, 0) + ?,
+                       total_billed_bytes = COALESCE(total_billed_bytes, 0) + ?,
+                       connected_seconds = COALESCE(connected_seconds, 0) + ?,
+                       last_active_at = ?
+                   WHERE id = ?""",
+                (down_d, up_d, billed_b, sec_d, now_ts, gid),
+            )
+            db.execute(
+                """INSERT INTO global_link_daily_usage (day_key, link_id, down_bytes, up_bytes, billed_bytes, connected_seconds)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(day_key, link_id) DO UPDATE SET
+                       down_bytes = global_link_daily_usage.down_bytes + excluded.down_bytes,
+                       up_bytes = global_link_daily_usage.up_bytes + excluded.up_bytes,
+                       billed_bytes = global_link_daily_usage.billed_bytes + excluded.billed_bytes,
+                       connected_seconds = global_link_daily_usage.connected_seconds + excluded.connected_seconds""",
+                (day_key, gid, down_d, up_d, billed_b, sec_d),
+            )
+        except Exception:
+            pass
+    elif sk and not sk.startswith("ssh_"):
+        try:
+            db.execute(
+                """UPDATE server_catalog
+                   SET total_down_bytes = COALESCE(total_down_bytes, 0) + ?,
+                       total_up_bytes = COALESCE(total_up_bytes, 0) + ?,
+                       last_active_at = ?
+                   WHERE server_key = ?""",
+                (down_d, up_d, now_ts, sk),
+            )
+        except Exception:
+            pass
 
     if acc["parent_account_id"]:
         sub_charge = billed_b if (is_global or is_static_ssh or sk) else raw_delta
@@ -3238,6 +3364,7 @@ async def admin_overview(authorization: Optional[str] = Header(default=None)):
         releases = db.execute("SELECT * FROM app_releases ORDER BY id DESC").fetchall()
         anns = db.execute("SELECT * FROM announcements ORDER BY id DESC").fetchall()
         srv_count = db.execute("SELECT COUNT(*) AS c FROM server_catalog").fetchone()["c"]
+        _, aether_traffic_summary = _enrich_global_links_and_aether_summary(db)
         dev_rows = db.execute("""
             SELECT d.id, d.account_id, d.device_id, d.device_code, d.device_name, d.device_model,
                    d.platform, d.os_version, d.app_version, d.app_version_code, d.last_ip,
@@ -3290,8 +3417,13 @@ async def admin_overview(authorization: Optional[str] = Header(default=None)):
             "outdated_devices": outdated_devs,
             "windows_devices": win_count,
             "android_devices": and_count,
-            "servers": srv_count
+            "servers": srv_count,
+            "aether_links": aether_traffic_summary.get("links_total", 0),
+            "aether_online": aether_traffic_summary.get("online_sessions", 0),
+            "aether_raw_bytes": aether_traffic_summary.get("total_raw_bytes", 0),
+            "aether_billed_bytes": aether_traffic_summary.get("total_billed_bytes", 0),
         },
+        "aether_traffic": aether_traffic_summary,
         "accounts": [
             {
                 **{k: v for k, v in dict(a).items() if k != "password_hash"},
@@ -3306,6 +3438,31 @@ async def admin_overview(authorization: Optional[str] = Header(default=None)):
         "announcements": [dict(an) for an in anns]
     }
 
+def _enrich_server_catalog_rows(db: sqlite3.Connection) -> list[dict]:
+    now_ts = int(time.time())
+    active_map: dict[str, int] = {}
+    try:
+        for ar in db.execute(
+            "SELECT server_key, COUNT(*) AS cnt FROM isp_active_links WHERE updated_at >= ? AND server_key != '' GROUP BY server_key",
+            (now_ts - 120,),
+        ).fetchall():
+            active_map[str(ar["server_key"])] = int(ar["cnt"] or 0)
+    except Exception:
+        pass
+    rows = db.execute("SELECT * FROM server_catalog ORDER BY sort_order ASC, id ASC").fetchall()
+    out: list[dict] = []
+    for r in rows:
+        d = dict(r)
+        sk = str(d.get("server_key") or "")
+        down_b = max(0, int(d.get("total_down_bytes") or 0))
+        up_b = max(0, int(d.get("total_up_bytes") or 0))
+        d["total_down_bytes"] = down_b
+        d["total_up_bytes"] = up_b
+        d["total_raw_bytes"] = down_b + up_b
+        d["online_sessions"] = active_map.get(sk, 0)
+        out.append(d)
+    return out
+
 @app.get("/api/admin/servers")
 async def admin_list_servers(authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
@@ -3317,10 +3474,10 @@ async def admin_list_servers(authorization: Optional[str] = Header(default=None)
         except Exception:
             pass
     with get_db() as db:
-        rows = db.execute("SELECT * FROM server_catalog ORDER BY sort_order ASC, id ASC").fetchall()
+        srv_list = _enrich_server_catalog_rows(db)
     return {
         "countries": SUPPORTED_COUNTRIES,
-        "servers": [dict(r) for r in rows],
+        "servers": srv_list,
         "servers_rev": get_servers_rev(),
     }
 
@@ -3329,13 +3486,13 @@ async def admin_sync_servers(prune: bool = False, authorization: Optional[str] =
     verify_admin_header(authorization)
     added, removed = await discover_pasarguard_servers(prune_stale=prune)
     with get_db() as db:
-        rows = db.execute("SELECT * FROM server_catalog ORDER BY sort_order ASC, id ASC").fetchall()
+        srv_list = _enrich_server_catalog_rows(db)
     return {
         "ok": True,
         "added": added,
         "removed": removed,
         "countries": SUPPORTED_COUNTRIES,
-        "servers": [dict(r) for r in rows],
+        "servers": srv_list,
         "servers_rev": get_servers_rev(),
     }
 
@@ -3356,8 +3513,8 @@ async def admin_bulk_delete_servers(req: ServerBulkDeleteReq, authorization: Opt
         cur = db.execute(f"DELETE FROM server_catalog WHERE id IN ({placeholders})", clean_ids)
         db.execute("UPDATE server_catalog SET updated_at = ? WHERE id = (SELECT id FROM server_catalog LIMIT 1)", (new_rev,))
         db.commit()
-        rows = db.execute("SELECT * FROM server_catalog ORDER BY sort_order ASC, id ASC").fetchall()
-    return {"ok": True, "deleted": cur.rowcount, "servers_rev": new_rev, "servers": [dict(r) for r in rows]}
+        srv_list = _enrich_server_catalog_rows(db)
+    return {"ok": True, "deleted": cur.rowcount, "servers_rev": new_rev, "servers": srv_list}
 
 class ServerCatalogUpdateItem(BaseModel):
     id: int
@@ -3400,8 +3557,8 @@ async def admin_save_servers(req: ServerCatalogBulkSaveReq, authorization: Optio
                 ),
             )
         db.commit()
-        rows = db.execute("SELECT * FROM server_catalog ORDER BY sort_order ASC, id ASC").fetchall()
-    return {"ok": True, "servers_rev": new_rev, "servers": [dict(r) for r in rows]}
+        srv_list = _enrich_server_catalog_rows(db)
+    return {"ok": True, "servers_rev": new_rev, "servers": srv_list}
 
 @app.delete("/api/admin/servers/{srv_id}")
 async def admin_delete_server(srv_id: int, authorization: Optional[str] = Header(default=None)):
@@ -4977,21 +5134,195 @@ def admin_build_and_publish_aether(req: AetherBuildReq, authorization: Optional[
         if req.publish:
             db.commit()
             bump_global_servers_rev()
-        rows = db.execute("SELECT * FROM global_extra_links ORDER BY sort_order ASC, id DESC").fetchall()
+        enriched_links, aether_summary = _enrich_global_links_and_aether_summary(db)
     return {
         "ok": True,
         "uri": built_items[0]["uri"] if built_items else "",
         "built": built_items,
-        "links": [dict(r) for r in rows],
+        "links": enriched_links,
+        "aether_summary": aether_summary,
     }
+
+
+def _get_setting_int(db: sqlite3.Connection, key: str, default_val: int = 0) -> int:
+    try:
+        r = db.execute("SELECT v FROM push_settings WHERE k = ?", (key,)).fetchone()
+        return max(0, int(r["v"])) if r and r["v"] else default_val
+    except Exception:
+        return default_val
+
+
+def _set_setting_int(db: sqlite3.Connection, key: str, val: int) -> None:
+    db.execute(
+        "INSERT INTO push_settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+        (key, str(max(0, int(val)))),
+    )
+
+
+def _enrich_global_links_and_aether_summary(db: sqlite3.Connection) -> tuple[list[dict], dict]:
+    now_ts = int(time.time())
+    today_key = datetime.fromtimestamp(now_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+
+    active_by_key: dict[str, int] = {}
+    try:
+        for ar in db.execute(
+            "SELECT server_key, COUNT(*) AS cnt FROM isp_active_links WHERE updated_at >= ? AND server_key LIKE 'global_%' GROUP BY server_key",
+            (now_ts - 120,),
+        ).fetchall():
+            active_by_key[str(ar["server_key"])] = int(ar["cnt"] or 0)
+    except Exception:
+        pass
+
+    today_by_id: dict[int, dict] = {}
+    try:
+        for tr in db.execute(
+            "SELECT link_id, down_bytes, up_bytes, billed_bytes, connected_seconds FROM global_link_daily_usage WHERE day_key = ?",
+            (today_key,),
+        ).fetchall():
+            today_by_id[int(tr["link_id"])] = dict(tr)
+    except Exception:
+        pass
+
+    rows = db.execute("SELECT * FROM global_extra_links ORDER BY sort_order ASC, id ASC").fetchall()
+
+    aether_links_total = 0
+    aether_links_enabled = 0
+    aether_online_total = 0
+    aether_down_sum = 0
+    aether_up_sum = 0
+    aether_billed_sum = 0
+    aether_today_raw_sum = 0
+    aether_today_billed_sum = 0
+    aether_sec_sum = 0
+
+    all_global_raw_sum = 0
+    all_global_online_sum = 0
+    top_aether_item: Optional[dict] = None
+
+    enriched: list[dict] = []
+    for r in rows:
+        d = dict(r)
+        lid = int(d["id"])
+        raw_uri = str(d.get("raw_uri") or "").strip()
+        proto = raw_uri.split("://", 1)[0].lower() if "://" in raw_uri else "custom"
+        is_ae = proto == "aether"
+        down_b = max(0, int(d.get("total_down_bytes") or 0))
+        up_b = max(0, int(d.get("total_up_bytes") or 0))
+        raw_b = down_b + up_b
+        billed_b = max(0, int(d.get("total_billed_bytes") or 0))
+        sec_b = max(0, int(d.get("connected_seconds") or 0))
+        td = today_by_id.get(lid) or {}
+        td_down = max(0, int(td.get("down_bytes") or 0))
+        td_up = max(0, int(td.get("up_bytes") or 0))
+        td_raw = td_down + td_up
+        td_billed = max(0, int(td.get("billed_bytes") or 0))
+        onl = active_by_key.get(f"global_{lid}", 0)
+
+        ae_meta = {}
+        if is_ae:
+            try:
+                no_scheme = raw_uri[len("aether://"):]
+                before_frag = no_scheme.split("#", 1)[0]
+                ep_part = before_frag.split("?", 1)[0]
+                q_part = before_frag.split("?", 1)[1] if "?" in before_frag else ""
+                qp = dict(urllib.parse.parse_qsl(q_part, keep_blank_values=False))
+                ae_meta = {
+                    "endpoint": ep_part,
+                    "protocol": (qp.get("protocol") or "masque").lower(),
+                    "transport": (qp.get("transport") or "h3").lower(),
+                    "psiphon": (qp.get("psiphon") or "off").lower(),
+                    "region": (qp.get("region") or "").upper(),
+                    "scan": (qp.get("scan") or "balanced").lower(),
+                }
+            except Exception:
+                ae_meta = {}
+
+        d["protocol"] = proto
+        d["is_aether"] = is_ae
+        d["aether_meta"] = ae_meta
+        d["total_down_bytes"] = down_b
+        d["total_up_bytes"] = up_b
+        d["total_raw_bytes"] = raw_b
+        d["total_billed_bytes"] = billed_b
+        d["today_down_bytes"] = td_down
+        d["today_up_bytes"] = td_up
+        d["today_raw_bytes"] = td_raw
+        d["today_billed_bytes"] = td_billed
+        d["connected_seconds"] = sec_b
+        d["online_sessions"] = onl
+        enriched.append(d)
+
+        all_global_raw_sum += raw_b
+        all_global_online_sum += onl
+
+        if is_ae:
+            aether_links_total += 1
+            if d.get("is_enabled"):
+                aether_links_enabled += 1
+            aether_online_total += onl
+            aether_down_sum += down_b
+            aether_up_sum += up_b
+            aether_billed_sum += billed_b
+            aether_today_raw_sum += td_raw
+            aether_today_billed_sum += td_billed
+            aether_sec_sum += sec_b
+            if top_aether_item is None or (raw_b, onl) > (top_aether_item["total_raw_bytes"], top_aether_item["online_sessions"]):
+                top_aether_item = {
+                    "id": lid,
+                    "name_fa": d.get("custom_name_fa") or d.get("custom_name_en") or "Aether",
+                    "country_code": d.get("country_code") or "GL",
+                    "total_raw_bytes": raw_b,
+                    "online_sessions": onl,
+                }
+
+    legacy_billed = _get_setting_int(db, "aether_legacy_billed_bytes", 0)
+    legacy_raw = _get_setting_int(db, "aether_legacy_raw_bytes", 0)
+    del_billed = _get_setting_int(db, "aether_deleted_billed_bytes", 0)
+    del_raw = _get_setting_int(db, "aether_deleted_raw_bytes", 0)
+    del_down = _get_setting_int(db, "aether_deleted_down_bytes", 0)
+    del_up = _get_setting_int(db, "aether_deleted_up_bytes", 0)
+
+    tracked_down = aether_down_sum + del_down
+    tracked_up = aether_up_sum + del_up
+    tracked_raw = (aether_down_sum + aether_up_sum) + del_raw
+    tracked_billed = aether_billed_sum + del_billed
+
+    total_raw_all_time = legacy_raw + tracked_raw
+    total_billed_all_time = legacy_billed + tracked_billed
+
+    summary = {
+        "links_total": aether_links_total,
+        "links_enabled": aether_links_enabled,
+        "online_sessions": aether_online_total,
+        "tracked_down_bytes": tracked_down,
+        "tracked_up_bytes": tracked_up,
+        "tracked_raw_bytes": tracked_raw,
+        "tracked_billed_bytes": tracked_billed,
+        "legacy_raw_bytes": legacy_raw,
+        "legacy_billed_bytes": legacy_billed,
+        "total_raw_bytes": total_raw_all_time,
+        "total_billed_bytes": total_billed_all_time,
+        "today_raw_bytes": aether_today_raw_sum,
+        "today_billed_bytes": aether_today_billed_sum,
+        "connected_seconds": aether_sec_sum,
+        "all_global_raw_bytes": legacy_raw + all_global_raw_sum + del_raw,
+        "all_global_online_sessions": all_global_online_sum,
+        "top_link": top_aether_item,
+    }
+    return enriched, summary
 
 
 @app.get("/api/admin/global-links")
 def admin_list_global_links(authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
     with get_db() as db:
-        rows = db.execute("SELECT * FROM global_extra_links ORDER BY sort_order ASC, id DESC").fetchall()
-        return {"ok": True, "links": [dict(r) for r in rows]}
+        enriched_links, aether_summary = _enrich_global_links_and_aether_summary(db)
+        return {
+            "ok": True,
+            "links": enriched_links,
+            "aether_summary": aether_summary,
+            "countries": SUPPORTED_COUNTRIES,
+        }
 
 
 @app.post("/api/admin/global-links")
@@ -5024,8 +5355,8 @@ def admin_add_global_link(req: GlobalExtraLinkReq, authorization: Optional[str] 
         )
         db.commit()
         bump_global_servers_rev()
-        rows = db.execute("SELECT * FROM global_extra_links ORDER BY sort_order ASC, id DESC").fetchall()
-    return {"ok": True, "links": [dict(r) for r in rows]}
+        enriched_links, aether_summary = _enrich_global_links_and_aether_summary(db)
+    return {"ok": True, "links": enriched_links, "aether_summary": aether_summary}
 
 
 @app.patch("/api/admin/global-links/{link_id}")
@@ -5046,20 +5377,84 @@ def admin_toggle_global_link(link_id: int, req: dict, authorization: Optional[st
         cur_mult = float(row["traffic_multiplier"] if row["traffic_multiplier"] is not None else 1.0) if "traffic_multiplier" in row.keys() else 1.0
         raw_m = req.get("traffic_multiplier", cur_mult)
         mult = max(0.0, min(20.0, round(float(cur_mult if raw_m is None else raw_m), 2)))
+        sort_ord = safe_int(req.get("sort_order", row["sort_order"])) if "sort_order" in req else int(row["sort_order"] or 50)
         db.execute(
-            "UPDATE global_extra_links SET raw_uri = ?, is_enabled = ?, custom_name_fa = ?, custom_name_en = ?, country_code = ?, traffic_multiplier = ?, created_at = ? WHERE id = ?",
-            (raw_uri, is_en, fa, en, cc, mult, now, link_id)
+            "UPDATE global_extra_links SET raw_uri = ?, is_enabled = ?, custom_name_fa = ?, custom_name_en = ?, country_code = ?, traffic_multiplier = ?, sort_order = ?, created_at = ? WHERE id = ?",
+            (raw_uri, is_en, fa, en, cc, mult, sort_ord, now, link_id)
         )
         db.commit()
         bump_global_servers_rev()
     return {"ok": True}
 
 
+class GlobalLinksReorderReq(BaseModel):
+    ids: list[int]
+
+
+@app.post("/api/admin/global-links/reorder")
+def admin_reorder_global_links(req: GlobalLinksReorderReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    now = int(time.time())
+    with get_db() as db:
+        for idx, lid in enumerate(req.ids or []):
+            db.execute(
+                "UPDATE global_extra_links SET sort_order = ?, created_at = ? WHERE id = ?",
+                ((idx + 1) * 10, now, int(lid)),
+            )
+        db.commit()
+        bump_global_servers_rev()
+        enriched_links, aether_summary = _enrich_global_links_and_aether_summary(db)
+    return {"ok": True, "links": enriched_links, "aether_summary": aether_summary}
+
+
+class GlobalLinksResetTrafficReq(BaseModel):
+    link_id: int = 0
+
+
+@app.post("/api/admin/global-links/reset-traffic")
+def admin_reset_global_link_traffic(req: GlobalLinksResetTrafficReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    lid = int(req.link_id or 0)
+    with get_db() as db:
+        if lid > 0:
+            db.execute(
+                "UPDATE global_extra_links SET total_down_bytes = 0, total_up_bytes = 0, total_billed_bytes = 0, connected_seconds = 0 WHERE id = ?",
+                (lid,),
+            )
+            db.execute("DELETE FROM global_link_daily_usage WHERE link_id = ?", (lid,))
+        else:
+            db.execute("UPDATE global_extra_links SET total_down_bytes = 0, total_up_bytes = 0, total_billed_bytes = 0, connected_seconds = 0")
+            db.execute("DELETE FROM global_link_daily_usage")
+            for k_name in (
+                "aether_legacy_billed_bytes",
+                "aether_legacy_raw_bytes",
+                "aether_deleted_billed_bytes",
+                "aether_deleted_raw_bytes",
+                "aether_deleted_down_bytes",
+                "aether_deleted_up_bytes",
+            ):
+                _set_setting_int(db, k_name, 0)
+        db.commit()
+        enriched_links, aether_summary = _enrich_global_links_and_aether_summary(db)
+    return {"ok": True, "links": enriched_links, "aether_summary": aether_summary}
+
+
 @app.delete("/api/admin/global-links/{link_id}")
 def admin_delete_global_link(link_id: int, authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
     with get_db() as db:
+        row = db.execute("SELECT * FROM global_extra_links WHERE id = ?", (link_id,)).fetchone()
+        if row and str(row["raw_uri"] or "").lower().startswith("aether://"):
+            d_down = max(0, int(row["total_down_bytes"] or 0)) if "total_down_bytes" in row.keys() else 0
+            d_up = max(0, int(row["total_up_bytes"] or 0)) if "total_up_bytes" in row.keys() else 0
+            d_billed = max(0, int(row["total_billed_bytes"] or 0)) if "total_billed_bytes" in row.keys() else 0
+            if d_down > 0 or d_up > 0 or d_billed > 0:
+                _set_setting_int(db, "aether_deleted_down_bytes", _get_setting_int(db, "aether_deleted_down_bytes") + d_down)
+                _set_setting_int(db, "aether_deleted_up_bytes", _get_setting_int(db, "aether_deleted_up_bytes") + d_up)
+                _set_setting_int(db, "aether_deleted_raw_bytes", _get_setting_int(db, "aether_deleted_raw_bytes") + d_down + d_up)
+                _set_setting_int(db, "aether_deleted_billed_bytes", _get_setting_int(db, "aether_deleted_billed_bytes") + d_billed)
         db.execute("DELETE FROM global_extra_links WHERE id = ?", (link_id,))
+        db.execute("DELETE FROM global_link_daily_usage WHERE link_id = ?", (link_id,))
         db.commit()
         bump_global_servers_rev()
     return {"ok": True}
@@ -5825,6 +6220,161 @@ def admin_delete_push_notification(notif_id: int, authorization: Optional[str] =
     return {"ok": True}
 
 
+class AdminDevicePushReq(BaseModel):
+    fcm_token: str
+    device_model: str = "Android Admin"
+    app_version: str = "1.0.0"
+    notify_new_order: bool = True
+    notify_receipt: bool = True
+    notify_paid: bool = True
+    notify_unmatched_sms: bool = True
+
+
+async def notify_admins_fcm(
+    title: str,
+    body: str,
+    event_type: str = "tx_alert",
+    order_id: int = 0,
+    order_code: str = "",
+    extra_data: Optional[dict] = None,
+) -> int:
+    """Sends a high-priority Google Firebase Heads-Up Popup notification to all registered SeyyedAdmin devices."""
+    col_map = {
+        "new_order": "notify_new_order",
+        "manual_receipt": "notify_receipt",
+        "order_paid": "notify_paid",
+        "unmatched_sms": "notify_unmatched_sms",
+    }
+    filter_col = col_map.get(event_type, "")
+    with get_db() as db:
+        cfg = _get_push_cfg(db)
+        sa_raw = cfg.get("firebase_sa_json") or ""
+        if not sa_raw:
+            return 0
+        q = "SELECT fcm_token FROM admin_push_devices WHERE fcm_token != ''"
+        if filter_col:
+            q += f" AND {filter_col} = 1"
+        tokens = [r["fcm_token"].strip() for r in db.execute(q).fetchall() if (r["fcm_token"] or "").strip()]
+
+    if not tokens:
+        return 0
+
+    try:
+        sa_obj = json.loads(sa_raw)
+        access_token, project_id = await _get_fcm_access_token(sa_obj)
+        if not access_token or not project_id:
+            return 0
+        url = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
+        headers = {"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"}
+        data_map = {
+            "title": str(title),
+            "body": str(body),
+            "kind": "admin_alert",
+            "event_type": str(event_type),
+            "order_id": str(order_id or 0),
+            "order_code": str(order_code or ""),
+            "ts": str(int(time.time())),
+        }
+        if extra_data:
+            for k, v in extra_data.items():
+                data_map[str(k)] = str(v)
+
+        sent = 0
+        dead_tokens: list[str] = []
+        async with make_ipv4_client(timeout=10.0) as client:
+            for tok in tokens:
+                payload = {
+                    "message": {
+                        "token": tok,
+                        "notification": {"title": title, "body": body},
+                        "data": data_map,
+                        "android": {
+                            "priority": "HIGH",
+                            "ttl": "86400s",
+                            "notification": {
+                                "channel_id": "seyyed_admin_high_v2",
+                                "notification_priority": "PRIORITY_MAX",
+                                "visibility": "PUBLIC",
+                                "default_sound": True,
+                                "default_vibrate_timings": True,
+                                "tag": f"adm_{event_type}_{order_code or int(time.time())}",
+                            },
+                        },
+                    }
+                }
+                try:
+                    resp = await client.post(url, headers=headers, json=payload)
+                    if resp.status_code == 200:
+                        sent += 1
+                    elif resp.status_code in (404, 410) or "UNREGISTERED" in resp.text:
+                        dead_tokens.append(tok)
+                except Exception:
+                    pass
+        if dead_tokens:
+            with get_db() as db:
+                for dt in dead_tokens:
+                    db.execute("DELETE FROM admin_push_devices WHERE fcm_token = ?", (dt,))
+                db.commit()
+        return sent
+    except Exception:
+        return 0
+
+
+@app.post("/api/admin/push/register-admin-device")
+def admin_register_push_device(req: AdminDevicePushReq, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    tok = (req.fcm_token or "").strip()[:512]
+    if not tok:
+        raise HTTPException(status_code=400, detail="توکن FCM معتبر نیست")
+    now_ts = int(time.time())
+    with get_db() as db:
+        db.execute(
+            """INSERT INTO admin_push_devices
+               (fcm_token, device_model, app_version, notify_new_order, notify_receipt, notify_paid, notify_unmatched_sms, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(fcm_token) DO UPDATE SET
+                   device_model=excluded.device_model,
+                   app_version=excluded.app_version,
+                   notify_new_order=excluded.notify_new_order,
+                   notify_receipt=excluded.notify_receipt,
+                   notify_paid=excluded.notify_paid,
+                   notify_unmatched_sms=excluded.notify_unmatched_sms,
+                   updated_at=excluded.updated_at""",
+            (
+                tok,
+                (req.device_model or "Android Admin").strip()[:80],
+                (req.app_version or "1.0.0").strip()[:30],
+                1 if req.notify_new_order else 0,
+                1 if req.notify_receipt else 0,
+                1 if req.notify_paid else 0,
+                1 if req.notify_unmatched_sms else 0,
+                now_ts,
+            ),
+        )
+        cnt = int(db.execute("SELECT COUNT(*) FROM admin_push_devices").fetchone()[0] or 0)
+        db.commit()
+    return {"ok": True, "registered_admin_devices": cnt}
+
+
+@app.get("/api/admin/push/admin-devices")
+def admin_list_push_devices(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    with get_db() as db:
+        rows = [dict(r) for r in db.execute("SELECT id, device_model, app_version, notify_new_order, notify_receipt, notify_paid, notify_unmatched_sms, updated_at FROM admin_push_devices ORDER BY updated_at DESC").fetchall()]
+    return {"ok": True, "devices": rows}
+
+
+@app.post("/api/admin/push/test-admin-popup")
+async def admin_test_popup_push(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    sent = await notify_admins_fcm(
+        title="🔔 تست نوتیفیکیشن پاپ‌آپ SeyyedAdmin",
+        body="اتصال گوگل فایربیس ادمین برقرار است! تمامی تراکنش‌ها، رسیدها و پیامک‌های بانکی به صورت لحظه‌ای نمایش داده می‌شوند.",
+        event_type="test_popup",
+    )
+    return {"ok": True, "sent": sent}
+
+
 @app.delete("/api/admin/push")
 def admin_clear_push_notifications(authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
@@ -6191,6 +6741,15 @@ async def fulfill_shop_order(order_id: int, verified_by: str, tx_ref: str = "") 
                     (verified_by, tx_ref[:140], created_pg_user, created_acc_id, desired_u, now_ts, int(order_id)),
                 )
                 db.commit()
+            if verified_by in ("auto_sms", "auto_bep20"):
+                amt_lbl = f"{float(order_dict['exact_usdt']):.3f} USDT" if order_dict["payment_method"] == "bep20" else f"{int(order_dict['exact_toman']) * 10:,} ریال"
+                asyncio.create_task(notify_admins_fcm(
+                    title=f"💰 خرید خودکار جدید ({order_dict['order_code']})",
+                    body=f"اکانت جدید «{desired_u}» با پلن «{order_dict['plan_name_fa']}» ({amt_lbl}) خودکار فعال شد.",
+                    event_type="order_paid",
+                    order_id=int(order_id),
+                    order_code=str(order_dict["order_code"]),
+                ))
             return {"ok": True, "order_code": order_dict["order_code"], "created_username": desired_u, "account_id": created_acc_id}
         else:
             # Renew / Top-up existing account
@@ -6237,6 +6796,15 @@ async def fulfill_shop_order(order_id: int, verified_by: str, tx_ref: str = "") 
                     await _send_fcm_v1_to_tokens(push_cfg["firebase_sa_json"], toks, notif_title, notif_body, kind="alert")
                 except Exception:
                     pass
+            if verified_by in ("auto_sms", "auto_bep20"):
+                amt_lbl = f"{float(order_dict['exact_usdt']):.3f} USDT" if order_dict["payment_method"] == "bep20" else f"{int(order_dict['exact_toman']) * 10:,} ریال"
+                asyncio.create_task(notify_admins_fcm(
+                    title=f"💰 تمدید خودکار موفق ({order_dict['order_code']})",
+                    body=f"پلن «{order_dict['plan_name_fa']}» برای «{pg_uname}» ({amt_lbl}) خودکار شارژ شد.",
+                    event_type="order_paid",
+                    order_id=int(order_id),
+                    order_code=str(order_dict["order_code"]),
+                ))
             return {"ok": True, "order_code": order_dict["order_code"], "pg_username": pg_uname}
 
 
@@ -6538,7 +7106,7 @@ def client_validate_coupon(req: ShopCouponCheckReq):
 
 
 @app.post("/api/v1/shop/orders")
-def client_create_shop_order(
+async def client_create_shop_order(
     req: ShopCreateOrderReq,
     authorization: Optional[str] = Header(default=None),
     x_session_token: Optional[str] = Header(default=None),
@@ -6624,12 +7192,27 @@ def client_create_shop_order(
                 exp_ts, now_ts,
             ),
         )
+        order_id_new = int(cur.lastrowid)
+        acc_label = desired_u
+        if otype == "renew" and account_id:
+            ar_u = db.execute("SELECT app_username, pg_username FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            if ar_u:
+                acc_label = ar_u["app_username"] or ar_u["pg_username"] or f"#{account_id}"
         db.commit()
+
+    amt_disp = f"{exact_usdt:.3f} USDT (BEP20)" if method == "bep20" else f"{int(exact_toman) * 10:,} ریال"
+    asyncio.create_task(notify_admins_fcm(
+        title=f"🛒 فاکتور جدید ثبت شد ({order_code})",
+        body=f"کاربر «{acc_label}» سفارش «{plan['name_fa']}» به مبلغ {amt_disp} ثبت کرد.",
+        event_type="new_order",
+        order_id=order_id_new,
+        order_code=order_code,
+    ))
 
     return {
         "ok": True,
         "order": {
-            "id": cur.lastrowid,
+            "id": order_id_new,
             "order_code": order_code,
             "order_type": otype,
             "plan_name_fa": plan["name_fa"],
@@ -6733,7 +7316,22 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq):
                 db.execute("UPDATE shop_orders SET receipt_note = ?, receipt_file = ? WHERE id = ?", (note, saved_rel, row_d["id"]))
             elif note:
                 db.execute("UPDATE shop_orders SET receipt_note = ? WHERE id = ?", (note, row_d["id"]))
+            u_lbl = row_d.get("desired_username") or ""
+            if not u_lbl and row_d.get("account_id"):
+                ar_r = db.execute("SELECT app_username, pg_username FROM accounts WHERE id = ?", (int(row_d["account_id"]),)).fetchone()
+                if ar_r:
+                    u_lbl = ar_r["app_username"] or ar_r["pg_username"] or ""
             db.commit()
+
+        rial_str = f"{int(row_d.get('exact_toman') or 0) * 10:,} ریال"
+        asyncio.create_task(notify_admins_fcm(
+            title=f"📤 رسید جدید منتظر تایید ({row_d['order_code']})",
+            body=f"کاربر «{u_lbl or 'مشتری'}» برای «{row_d['plan_name_fa']}» ({rial_str}) رسید واریزی ارسال کرد.",
+            event_type="manual_receipt",
+            order_id=int(row_d["id"]),
+            order_code=str(row_d["order_code"]),
+            extra_data={"has_receipt": "1" if saved_rel else "0"},
+        ))
         return {"ok": True, "status": "pending", "has_receipt": bool(saved_rel), "message": "رسید واریزی ثبت شد و برای تایید دستی به پنل ادمین ارسال گردید ✅"}
 
 
@@ -6938,6 +7536,12 @@ async def internal_incoming_bank_sms(
                 "reason_fa": f"تطبیق با سفارش {matched_ord['order_code']} ثبت شد (در حال تکمیل خودکار در پس‌زمینه)",
                 "error": str(exc),
             }
+    asyncio.create_task(notify_admins_fcm(
+        title="⚠️ پیامک واریز بانکی بدون سفارش منطبق",
+        body=f"واریز {int(matched_amt) * 10:,} ریال از «{sender[:35]}» دریافت شد؛ برای تطبیق دستی بررسی کنید.",
+        event_type="unmatched_sms",
+        extra_data={"sms_id": str(log_id), "parsed_toman": str(matched_amt)},
+    ))
     return {
         "ok": True,
         "matched": False,
