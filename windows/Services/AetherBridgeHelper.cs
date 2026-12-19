@@ -431,6 +431,49 @@ public static class AetherBridgeHelper
         return args;
     }
 
+    private static bool CanReadWriteIfExists(string filePath)
+    {
+        try
+        {
+            if (!File.Exists(filePath))
+                return true;
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string ResolvePrivilegeSafeSubdir(string baseDataDir, string prefix, string[] sentinelFiles)
+    {
+        bool isAdmin = AdminHelper.IsAdministrator();
+        string primaryName = isAdmin ? $"{prefix}_elevated" : $"{prefix}_user";
+        string primaryPath = Path.Combine(baseDataDir, primaryName);
+        Directory.CreateDirectory(primaryPath);
+
+        bool allAccessible = sentinelFiles.All(f => CanReadWriteIfExists(Path.Combine(primaryPath, f)));
+        if (allAccessible)
+            return primaryPath;
+
+        // Self-heal if an existing directory ever got locked by a different Windows UAC token owner SID:
+        // rename the locked directory aside (requires only parent directory permission) or allocate a fresh dir.
+        try
+        {
+            string bak = $"{primaryPath}_locked_{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}";
+            Directory.Move(primaryPath, bak);
+            Directory.CreateDirectory(primaryPath);
+            return primaryPath;
+        }
+        catch
+        {
+            string fallback = Path.Combine(baseDataDir, $"{primaryName}_{Environment.UserName.GetHashCode():X8}");
+            Directory.CreateDirectory(fallback);
+            return fallback;
+        }
+    }
+
     public static ProcessStartInfo CreateStartInfo(
         string aetherExePath,
         string? psiphonExePath,
@@ -438,10 +481,17 @@ public static class AetherBridgeHelper
         string baseDataDir,
         IReadOnlyList<string> args)
     {
-        string workDir = Path.Combine(baseDataDir, "aether");
-        string psiphonDir = Path.Combine(baseDataDir, "psiphon");
-        Directory.CreateDirectory(workDir);
-        Directory.CreateDirectory(psiphonDir);
+        // Isolate elevated (TUN/Admin) vs non-elevated (SystemProxy/User) state directories because
+        // Rust Aether sets strict 0600-style owner-only Windows DACLs (BUILTIN\Administrators when elevated),
+        // which otherwise causes "io: Access is denied. (os error 5)" after switching from TUN back to SystemProxy!
+        string workDir = ResolvePrivilegeSafeSubdir(
+            baseDataDir,
+            "aether",
+            ["aether.toml", "aether-masque.toml", "aether-wg.toml"]);
+        string psiphonDir = ResolvePrivilegeSafeSubdir(
+            baseDataDir,
+            "psiphon",
+            ["aether-psiphon.json"]);
 
         var psi = new ProcessStartInfo
         {

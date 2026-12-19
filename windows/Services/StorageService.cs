@@ -205,7 +205,8 @@ public class StorageService
     public static string? ResolveAndEnsurePsiphonEntries()
     {
         string dataDir = ResolveWritableDataDirectory();
-        string workDir = Path.Combine(dataDir, "aether");
+        string subName = AdminHelper.IsAdministrator() ? "aether_elevated" : "aether_user";
+        string workDir = Path.Combine(dataDir, subName);
         Directory.CreateDirectory(workDir);
         string entriesPath = Path.Combine(workDir, "psiphon-servers.txt");
         string? rawDat = ExtractEmbeddedBinaryRule("psiphon_servers.dat", "psiphon_servers_v252.dat");
