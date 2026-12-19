@@ -1559,21 +1559,39 @@ class MainActivity : Activity() {
             }
             setOnClickListener { disableSmartAutoFromHomeBadge() }
         }
+        homeActiveMultiplierBadge = TextView(this).apply {
+            typeface = AppFonts.bold(this@MainActivity)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.2f)
+            setPadding(dp(8f), 0, dp(8f), 0)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(20f)).apply {
+                marginStart = dp(6f)
+            }
+        }
         homeWarpBadge = TextView(this).apply {
-            text = "WARP"
+            text = "⚡ WARP"
             typeface = AppFonts.spaceBold(this@MainActivity)
             includeFontPadding = false
+            gravity = Gravity.CENTER
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setTextColor(com.seyyedvpn.client.ThemeRemap.pc("#FBBF24"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
-            background = makeRoundedBox("#22F59E0B", "#66F59E0B", 7f)
-            setPadding(dp(5f), dp(1.5f), dp(5f), dp(1.5f))
+            setTextColor(if (isLight) Color.WHITE else Color.parseColor("#FFD29D"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.2f)
+            background = makePureNeonCapsule(
+                if (isLight) "#FF6200" else "#3DFF6200",
+                if (isLight) "#F43F5E" else "#38F43F5E",
+                if (isLight) "#FF9E44" else "#FF8C24"
+            )
+            setPadding(dp(8f), 0, dp(8f), 0)
             visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(20f)).apply {
                 marginStart = dp(5f)
             }
         }
+        activeNameText.maxWidth = dp(158f)
         srvTitleRow.addView(activeNameText)
+        srvTitleRow.addView(homeActiveMultiplierBadge)
         srvTitleRow.addView(homeAutoBestBadge)
         srvTitleRow.addView(homeWarpBadge)
 
@@ -6192,8 +6210,26 @@ class MainActivity : Activity() {
             if (m == 0) {
                 homeWarpBadge.visibility = View.GONE
             } else {
+                val isPlus = m == 2
+                val light = settings.isLightTheme
                 homeWarpBadge.visibility = View.VISIBLE
-                homeWarpBadge.text = if (m == 2) "WARP+" else "WARP"
+                homeWarpBadge.text = if (isPlus) "⚡ WARP+" else "⚡ WARP"
+                homeWarpBadge.setTextColor(
+                    if (light) Color.WHITE else Color.parseColor(if (isPlus) "#FFD29D" else "#FFE082")
+                )
+                homeWarpBadge.background = if (isPlus) {
+                    makePureNeonCapsule(
+                        if (light) "#FF6200" else "#3DFF6200",
+                        if (light) "#F43F5E" else "#38F43F5E",
+                        if (light) "#FF9E44" else "#FF8C24"
+                    )
+                } else {
+                    makePureNeonCapsule(
+                        if (light) "#FF7A00" else "#38FF7A00",
+                        if (light) "#F59E0B" else "#30F59E0B",
+                        if (light) "#FBBF24" else "#FFA726"
+                    )
+                }
             }
         }
         if (::homeWarpValueText.isInitialized) {
@@ -10351,6 +10387,71 @@ class MainActivity : Activity() {
         if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
     }
 
+    private lateinit var homeActiveMultiplierBadge: TextView
+
+    private fun makePureNeonCapsule(c1Hex: String, c2Hex: String, borderHex: String): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.parseColor(c1Hex), Color.parseColor(c2Hex))
+        ).apply {
+            cornerRadius = dpF(99f)
+            setStroke(dp(1.2f), Color.parseColor(borderHex))
+        }
+
+    private fun applyNeonMultiplierStyleToView(tv: TextView, mult: Double, isFa: Boolean, isLight: Boolean) {
+        val rawNum = if (kotlin.math.abs(mult - kotlin.math.round(mult)) < 0.01) {
+            "${kotlin.math.round(mult).toInt()}x"
+        } else {
+            String.format(Locale.US, "%.1fx", mult)
+        }
+        val num = com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawNum)
+        val label: String
+        val bg1: String
+        val bg2: String
+        val bd: String
+        val fg: String
+        when {
+            mult <= 0.001 -> {
+                label = if (isFa) "● رایگان • ۰x" else "● Free • 0x"
+                bg1 = if (isLight) "#00C985" else "#3600F5A0"
+                bg2 = if (isLight) "#06B6D4" else "#3000D9F5"
+                bd = if (isLight) "#10E89E" else "#00F5A0"
+                fg = if (isLight) "#FFFFFF" else "#67FCE8"
+            }
+            mult < 0.95 -> {
+                label = if (isFa) "● ضریب کمتر $num" else "● Lower $num"
+                bg1 = if (isLight) "#00C985" else "#3600F5A0"
+                bg2 = if (isLight) "#06B6D4" else "#3000D9F5"
+                bd = if (isLight) "#10E89E" else "#00F5A0"
+                fg = if (isLight) "#FFFFFF" else "#67FCE8"
+            }
+            mult >= 2.5 -> {
+                label = if (isFa) "● ضریب $num" else "● $num"
+                bg1 = if (isLight) "#F43F5E" else "#3BFF2E63"
+                bg2 = if (isLight) "#E11D48" else "#33E11D48"
+                bd = if (isLight) "#FB7185" else "#FF4D79"
+                fg = if (isLight) "#FFFFFF" else "#FFA6C1"
+            }
+            mult > 1.05 -> {
+                label = if (isFa) "● ضریب $num" else "● $num"
+                bg1 = if (isLight) "#F59E0B" else "#3BFFB800"
+                bg2 = if (isLight) "#EA580C" else "#33FF6B00"
+                bd = if (isLight) "#FBBF24" else "#FFD000"
+                fg = if (isLight) "#FFFFFF" else "#FFE082"
+            }
+            else -> {
+                label = if (isFa) "● بدون ضریب" else "● 1x"
+                bg1 = if (isLight) "#10B981" else "#2E10B981"
+                bg2 = if (isLight) "#0D9488" else "#2806B6D4"
+                bd = if (isLight) "#34D399" else "#34D399"
+                fg = if (isLight) "#FFFFFF" else "#6EE7B7"
+            }
+        }
+        tv.text = label
+        tv.setTextColor(Color.parseColor(fg))
+        tv.background = makePureNeonCapsule(bg1, bg2, bd)
+    }
+
     private fun updateActiveHeroCard() {
         if (!::activeFlagView.isInitialized) return
         val p = selectedProfile
@@ -10361,6 +10462,7 @@ class MainActivity : Activity() {
             activeMetaText.text = if (settings.smartAutoBest) {
                 if (settings.language == "fa") "⚡ انتخاب خودکار پینگ و سرعت" else "⚡ Auto Ping + Speed"
             } else "---"
+            if (::homeActiveMultiplierBadge.isInitialized) homeActiveMultiplierBadge.visibility = View.GONE
             applyLivePingCapsuleStyle(homeLivePingPill, homeLivePingText, activeSignalView, -1)
             updateConnectedHeroCard()
             return
@@ -10372,9 +10474,31 @@ class MainActivity : Activity() {
         activeFlagView.countryCode = p.countryCode
         activeFlagView.trafficMultiplier = p.trafficMultiplier
         activeNameText.text = p.name
+        if (::homeActiveMultiplierBadge.isInitialized) {
+            homeActiveMultiplierBadge.visibility = View.VISIBLE
+            applyNeonMultiplierStyleToView(homeActiveMultiplierBadge, p.trafficMultiplier, settings.language == "fa", settings.isLightTheme)
+        }
         activeMetaText.text = if (settings.smartAutoBest) "⚡ AUTO • ${p.protocolBadge}" else "🔒 ${p.protocolBadge}"
         applyLivePingCapsuleStyle(homeLivePingPill, homeLivePingText, activeSignalView, displayProfile.latencyMs)
         updateConnectedHeroCard()
+    }
+
+    private fun buildMultiplierNeonPill(mult: Double, isFa: Boolean, isLight: Boolean): TextView {
+        return TextView(this).apply {
+            typeface = AppFonts.bold(this@MainActivity)
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.4f)
+            setPadding(dp(8f), 0, dp(8f), 0)
+            maxLines = 1
+            applyNeonMultiplierStyleToView(this, mult, isFa, isLight)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(20f)
+            ).apply {
+                marginEnd = dp(6f)
+            }
+        }
     }
 
     private fun updateBypassSwitchUi() {
@@ -10598,58 +10722,6 @@ class MainActivity : Activity() {
             else -> "🌐 $publicIp  📋"
         }
         updateConnectedHeroCard()
-    }
-
-    private fun buildMultiplierNeonPill(mult: Double, isFa: Boolean, isLight: Boolean): TextView {
-        val rawNum = if (kotlin.math.abs(mult - kotlin.math.round(mult)) < 0.01) {
-            "${kotlin.math.round(mult).toInt()}x"
-        } else {
-            String.format(Locale.US, "%.1fx", mult)
-        }
-        val num = com.seyyedvpn.client.model.UiDigitLocalizer.digits(rawNum)
-        val (label, bg, bd, fg) = when {
-            mult <= 0.001 -> listOf(
-                if (isFa) "رایگان • ۰x" else "Free • 0x",
-                if (isLight) "#1A047857" else "#2210B981",
-                if (isLight) "#77047857" else "#8834D399",
-                if (isLight) "#047857" else "#4FE4BD"
-            )
-            mult < 0.95 -> listOf(
-                if (isFa) "ضریب کمتر $num" else "Lower $num",
-                if (isLight) "#1A047857" else "#2210B981",
-                if (isLight) "#77047857" else "#8834D399",
-                if (isLight) "#047857" else "#4FE4BD"
-            )
-            mult >= 2.5 -> listOf(
-                if (isFa) "ضریب $num" else num,
-                if (isLight) "#1ABE123C" else "#26F43F5E",
-                if (isLight) "#77BE123C" else "#88FB7185",
-                if (isLight) "#BE123C" else "#FDA4AF"
-            )
-            mult > 1.05 -> listOf(
-                if (isFa) "ضریب $num" else num,
-                if (isLight) "#1AB45309" else "#24F59E0B",
-                if (isLight) "#77B45309" else "#88FBBF24",
-                if (isLight) "#B45309" else "#FCD34D"
-            )
-            else -> listOf(
-                if (isFa) "بدون ضریب" else "1x",
-                if (isLight) "#14047857" else "#1C10B981",
-                if (isLight) "#55047857" else "#5534D399",
-                if (isLight) "#047857" else "#4FE4BD"
-            )
-        }
-            return makeLabel(label, 9.6f, fg, bold = true).apply {
-            background = makeRoundedBox(bg, bd, 99f)
-            setPadding(dp(7.5f), dp(2.5f), dp(7.5f), dp(2.5f))
-            maxLines = 1
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = dp(6f)
-            }
-        }
     }
 
     private inner class ServerListAdapter : BaseAdapter() {

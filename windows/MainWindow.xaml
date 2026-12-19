@@ -980,47 +980,80 @@
                                                                        Margin="0,0,12,0"/>
 
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <WrapPanel VerticalAlignment="Center">
                                                     <TextBlock x:Name="ActiveServerNameText"
                                                                Text="انتخاب سرور"
                                                                Foreground="{DynamicResource ThemeTextPrimary}"
                                                                FontSize="14.2"
                                                                FontWeight="ExtraBold"
-                                                               MaxWidth="185"
+                                                               VerticalAlignment="Center"
+                                                               Margin="0,0,0,1"
+                                                               MaxWidth="168"
                                                                TextTrimming="CharacterEllipsis"/>
                                                     <Border x:Name="HomeActiveMultiplierPill"
-                                                            Background="{DynamicResource ThemeEmeraldBg}"
-                                                            BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                                            BorderThickness="1"
-                                                            CornerRadius="7"
-                                                            Padding="6,1"
-                                                            Margin="6,0,0,0"
+                                                            Height="20"
+                                                            CornerRadius="10"
+                                                            BorderThickness="1.2"
+                                                            Padding="8,0,8,0"
+                                                            Margin="6,0,0,1"
+                                                            VerticalAlignment="Center"
+                                                            SnapsToDevicePixels="True"
                                                             Visibility="Collapsed">
-                                                        <TextBlock x:Name="HomeActiveMultiplierText" Text="بدون ضریب" Foreground="{DynamicResource ThemeEmeraldText}" FontSize="9" FontWeight="Bold"/>
+                                                        <Border.Effect>
+                                                            <DropShadowEffect x:Name="HomeActiveMultiplierGlow" Color="#00F5A0" BlurRadius="10" ShadowDepth="0" Opacity="0.38"/>
+                                                        </Border.Effect>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <Ellipse x:Name="HomeActiveMultiplierDot" Width="5" Height="5" Fill="#00F5A0" VerticalAlignment="Center" Margin="0,0,4.5,0"/>
+                                                            <TextBlock x:Name="HomeActiveMultiplierText"
+                                                                       Text="بدون ضریب"
+                                                                       FontSize="9.3"
+                                                                       FontWeight="ExtraBold"
+                                                                       VerticalAlignment="Center"/>
+                                                        </StackPanel>
                                                     </Border>
                                                     <Border x:Name="HomeAutoBestBadge"
-                                                            Background="{DynamicResource ThemeEmeraldBg}"
-                                                            BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                                            BorderThickness="1"
-                                                            CornerRadius="7"
-                                                            Padding="5,1"
-                                                            Margin="5,0,0,0"
+                                                            Height="20"
+                                                            Background="#2800F5A0"
+                                                            BorderBrush="#9900F5A0"
+                                                            BorderThickness="1.2"
+                                                            CornerRadius="10"
+                                                            Padding="7.5,0,7.5,0"
+                                                            Margin="5,0,0,1"
+                                                            VerticalAlignment="Center"
+                                                            Cursor="Hand"
                                                             Visibility="Collapsed"
                                                             MouseLeftButtonUp="DisableSmartAutoFromHomeBadge_Click">
-                                                        <TextBlock x:Name="HomeAutoBestBadgeText" Text="⚡ هوشمند" Foreground="{DynamicResource ThemeEmeraldText}" FontSize="8.8" FontWeight="Bold"/>
+                                                        <Border.Effect>
+                                                            <DropShadowEffect Color="#00E599" BlurRadius="9" ShadowDepth="0" Opacity="0.35"/>
+                                                        </Border.Effect>
+                                                        <TextBlock x:Name="HomeAutoBestBadgeText"
+                                                                   Text="⚡ هوشمند"
+                                                                   Foreground="#00D68F"
+                                                                   FontSize="9.1"
+                                                                   FontWeight="ExtraBold"
+                                                                   VerticalAlignment="Center"/>
                                                     </Border>
                                                     <Border x:Name="HomeWarpBadge"
-                                                            Background="{DynamicResource ThemeAmberBg}"
-                                                            BorderBrush="{DynamicResource ThemeAmberBorder}"
-                                                            BorderThickness="1"
-                                                            CornerRadius="7"
-                                                            Padding="5,1"
-                                                            Margin="5,0,0,0"
+                                                            Height="20"
+                                                            BorderThickness="1.2"
+                                                            CornerRadius="10"
+                                                            Padding="8,0,8,0"
+                                                            Margin="5,0,0,1"
+                                                            VerticalAlignment="Center"
                                                             FlowDirection="LeftToRight"
+                                                            SnapsToDevicePixels="True"
                                                             Visibility="Collapsed">
-                                                        <TextBlock x:Name="HomeWarpBadgeText" Text="WARP" FontFamily="{StaticResource SpaceGroteskFont}" Foreground="{DynamicResource ThemeAmberText}" FontSize="8.8" FontWeight="Bold"/>
+                                                        <Border.Effect>
+                                                            <DropShadowEffect x:Name="HomeWarpBadgeGlow" Color="#FF6B00" BlurRadius="10" ShadowDepth="0" Opacity="0.42"/>
+                                                        </Border.Effect>
+                                                        <TextBlock x:Name="HomeWarpBadgeText"
+                                                                   Text="⚡ WARP+"
+                                                                   FontFamily="{StaticResource SpaceGroteskFont}"
+                                                                   FontSize="9.3"
+                                                                   FontWeight="Bold"
+                                                                   VerticalAlignment="Center"/>
                                                     </Border>
-                                                </StackPanel>
+                                                </WrapPanel>
                                                 <StackPanel Orientation="Horizontal" FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,2.5,0,0">
                                                     <TextBlock x:Name="ActiveServerMetaText" Text="VLESS" FontFamily="{StaticResource SpaceGroteskFont}" Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.8" FontWeight="Medium"/>
                                                     <TextBlock Text=" • " Foreground="{DynamicResource ThemeTextMuted}" FontSize="10.5"/>
@@ -1772,35 +1805,41 @@
                                                                Foreground="{DynamicResource ThemeTextSecondary}"/>
                                                 </Border>
 
-                                                <!-- Full Unclipped Multiplier Pill -->
-                                                <Border CornerRadius="7"
-                                                        BorderThickness="1"
-                                                        Padding="7,1.5"
+                                                <!-- Full Unclipped Neon Multiplier Capsule -->
+                                                <Border Height="20"
+                                                        CornerRadius="10"
+                                                        BorderThickness="1.15"
+                                                        Padding="8,0,8,0"
                                                         Margin="0,0,5,2"
                                                         VerticalAlignment="Center">
                                                     <Border.Style>
                                                         <Style TargetType="Border">
-                                                            <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
+                                                            <Setter Property="Background" Value="#2200E599"/>
+                                                            <Setter Property="BorderBrush" Value="#8800E599"/>
                                                             <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding MultiplierKind}" Value="discount">
+                                                                    <Setter Property="Background" Value="#2600F5A0"/>
+                                                                    <Setter Property="BorderBrush" Value="#B800E5A3"/>
+                                                                </DataTrigger>
                                                                 <DataTrigger Binding="{Binding MultiplierKind}" Value="medium">
-                                                                    <Setter Property="Background" Value="{DynamicResource ThemeAmberBg}"/>
-                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeAmberBorder}"/>
+                                                                    <Setter Property="Background" Value="#28FF9500"/>
+                                                                    <Setter Property="BorderBrush" Value="#BBFFA500"/>
                                                                 </DataTrigger>
                                                                 <DataTrigger Binding="{Binding MultiplierKind}" Value="high">
-                                                                    <Setter Property="Background" Value="{DynamicResource ThemeCrimsonBg}"/>
-                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeCrimsonBorder}"/>
+                                                                    <Setter Property="Background" Value="#28FF2E63"/>
+                                                                    <Setter Property="BorderBrush" Value="#BBFF3D71"/>
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
                                                     </Border.Style>
-                                                    <TextBlock Text="{Binding MultiplierTagText}" FontSize="9.5" FontWeight="ExtraBold">
+                                                    <TextBlock Text="{Binding MultiplierTagText}" FontSize="9.3" FontWeight="ExtraBold" VerticalAlignment="Center">
                                                         <TextBlock.Style>
                                                             <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/>
+                                                                <Setter Property="Foreground" Value="#00B87C"/>
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="medium"><Setter Property="Foreground" Value="{DynamicResource ThemeAmberText}"/></DataTrigger>
-                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="high"><Setter Property="Foreground" Value="{DynamicResource ThemeCrimsonText}"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="discount"><Setter Property="Foreground" Value="#00C48C"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="medium"><Setter Property="Foreground" Value="#F59E0B"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="high"><Setter Property="Foreground" Value="#F43F5E"/></DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </TextBlock.Style>
@@ -2084,30 +2123,35 @@
                                                            MaxWidth="155"
                                                            TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center"/>
-                                                <Border CornerRadius="8" BorderThickness="1" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                <Border Height="20" CornerRadius="10" BorderThickness="1.15" Padding="7.5,0,7.5,0" Margin="6,0,0,0" VerticalAlignment="Center">
                                                     <Border.Style>
                                                         <Style TargetType="Border">
-                                                            <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
+                                                            <Setter Property="Background" Value="#2200E599"/>
+                                                            <Setter Property="BorderBrush" Value="#8800E599"/>
                                                             <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding MultiplierKind}" Value="discount">
+                                                                    <Setter Property="Background" Value="#2600F5A0"/>
+                                                                    <Setter Property="BorderBrush" Value="#B800E5A3"/>
+                                                                </DataTrigger>
                                                                 <DataTrigger Binding="{Binding MultiplierKind}" Value="medium">
-                                                                    <Setter Property="Background" Value="{DynamicResource ThemeAmberBg}"/>
-                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeAmberBorder}"/>
+                                                                    <Setter Property="Background" Value="#28FF9500"/>
+                                                                    <Setter Property="BorderBrush" Value="#BBFFA500"/>
                                                                 </DataTrigger>
                                                                 <DataTrigger Binding="{Binding MultiplierKind}" Value="high">
-                                                                    <Setter Property="Background" Value="{DynamicResource ThemeCrimsonBg}"/>
-                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeCrimsonBorder}"/>
+                                                                    <Setter Property="Background" Value="#28FF2E63"/>
+                                                                    <Setter Property="BorderBrush" Value="#BBFF3D71"/>
                                                                 </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
                                                     </Border.Style>
-                                                    <TextBlock Text="{Binding MultiplierTagText}" FontSize="9.2" FontWeight="Bold">
+                                                    <TextBlock Text="{Binding MultiplierTagText}" FontSize="9.1" FontWeight="ExtraBold" VerticalAlignment="Center">
                                                         <TextBlock.Style>
                                                             <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/>
+                                                                <Setter Property="Foreground" Value="#00B87C"/>
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="medium"><Setter Property="Foreground" Value="{DynamicResource ThemeAmberText}"/></DataTrigger>
-                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="high"><Setter Property="Foreground" Value="{DynamicResource ThemeCrimsonText}"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="discount"><Setter Property="Foreground" Value="#00C48C"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="medium"><Setter Property="Foreground" Value="#F59E0B"/></DataTrigger>
+                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="high"><Setter Property="Foreground" Value="#F43F5E"/></DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
                                                         </TextBlock.Style>

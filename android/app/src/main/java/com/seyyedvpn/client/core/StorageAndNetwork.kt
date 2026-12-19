@@ -975,8 +975,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 436
-    const val CURRENT_VERSION_NAME = "4.3.6"
+    const val CURRENT_VERSION_CODE = 437
+    const val CURRENT_VERSION_NAME = "4.3.7"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER

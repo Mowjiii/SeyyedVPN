@@ -566,6 +566,8 @@ public partial class MainWindow : Window
         UpdateAiWarpModeToggleUi();
         UpdateSmartAutoBestUi();
         UpdateBypassIranUi();
+        UpdateWarpPillsUi();
+        UpdateActiveServerHeroUi();
         SetLoginTabUi(_loginMode, _signUpStep);
         UpdateHeroConnectionStateUi();
         UpdateTabButtonsStyle(_activeTabName);
@@ -4369,7 +4371,9 @@ public partial class MainWindow : Window
         else
         {
             HomeWarpBadge.Visibility = Visibility.Visible;
-            HomeWarpBadgeText.Text = _settings.WarpMode == WarpRoutingMode.Full ? "WARP+" : "WARP";
+            bool isPlus = _settings.WarpMode == WarpRoutingMode.Full;
+            HomeWarpBadgeText.Text = isPlus ? "⚡ WARP+" : "⚡ WARP";
+            ApplyNeonWarpCapsuleStyle(isPlus);
         }
         UpdateWarpModalAndShortcutsUi();
     }
@@ -4835,15 +4839,7 @@ public partial class MainWindow : Window
         {
             HomeActiveMultiplierPill.Visibility = Visibility.Visible;
             HomeActiveMultiplierText.Text = _selectedProfile.MultiplierTagText;
-            string pfx = _selectedProfile.MultiplierKind switch
-            {
-                "medium" => "ThemeAmber",
-                "high" => "ThemeCrimson",
-                _ => "ThemeEmerald"
-            };
-            HomeActiveMultiplierPill.SetResourceReference(Border.BackgroundProperty, $"{pfx}Bg");
-            HomeActiveMultiplierPill.SetResourceReference(Border.BorderBrushProperty, $"{pfx}Border");
-            HomeActiveMultiplierText.SetResourceReference(TextBlock.ForegroundProperty, $"{pfx}Text");
+            ApplyNeonMultiplierCapsuleStyle(_selectedProfile.MultiplierKind);
         }
         string activeShield = _isConnected
             ? _coreService.ActiveAntiDpiProfile
@@ -4856,6 +4852,150 @@ public partial class MainWindow : Window
         if (IspLivePingText != null)
             IspLivePingText.Text = displayProfile.LatencyMs > 0 ? UiDigitLocalizer.Digits($"{displayProfile.LatencyMs} ms") : "LIVE";
         UpdateConnectedServerCardUi();
+    }
+
+    private static SolidColorBrush PureNeonSolid(string hex)
+    {
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        b.Freeze();
+        return b;
+    }
+
+    private static LinearGradientBrush PureNeonGradient(string c1, string c2)
+    {
+        var g = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0.5),
+            EndPoint = new Point(1, 0.5)
+        };
+        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(c1), 0.0));
+        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(c2), 1.0));
+        g.Freeze();
+        return g;
+    }
+
+    private void ApplyNeonWarpCapsuleStyle(bool isPlus)
+    {
+        if (HomeWarpBadge == null || HomeWarpBadgeText == null) return;
+        WindRay.ThemeRemap.SetPreserveNeon(HomeWarpBadge, true);
+        bool light = _settings.IsLightTheme;
+
+        if (light)
+        {
+            HomeWarpBadge.Background = isPlus
+                ? PureNeonGradient("#FF6200", "#F43F5E")
+                : PureNeonGradient("#FF7A00", "#F59E0B");
+            HomeWarpBadge.BorderBrush = PureNeonGradient("#FF9E44", "#FB7185");
+            HomeWarpBadgeText.Foreground = Brushes.White;
+            if (HomeWarpBadgeGlow != null)
+            {
+                HomeWarpBadgeGlow.Color = (Color)ColorConverter.ConvertFromString(isPlus ? "#FF5500" : "#FF8800");
+                HomeWarpBadgeGlow.BlurRadius = 10;
+                HomeWarpBadgeGlow.Opacity = 0.38;
+            }
+        }
+        else
+        {
+            HomeWarpBadge.Background = isPlus
+                ? PureNeonGradient("#3DFF6200", "#38F43F5E")
+                : PureNeonGradient("#38FF7A00", "#30F59E0B");
+            HomeWarpBadge.BorderBrush = isPlus
+                ? PureNeonGradient("#FF8C24", "#FF477E")
+                : PureNeonGradient("#FFA726", "#FFD54F");
+            HomeWarpBadgeText.Foreground = PureNeonSolid(isPlus ? "#FFD29D" : "#FFE082");
+            if (HomeWarpBadgeGlow != null)
+            {
+                HomeWarpBadgeGlow.Color = (Color)ColorConverter.ConvertFromString(isPlus ? "#FF5E00" : "#FF9500");
+                HomeWarpBadgeGlow.BlurRadius = 12;
+                HomeWarpBadgeGlow.Opacity = 0.52;
+            }
+        }
+    }
+
+    private void ApplyNeonMultiplierCapsuleStyle(string kind)
+    {
+        if (HomeActiveMultiplierPill == null || HomeActiveMultiplierText == null) return;
+        WindRay.ThemeRemap.SetPreserveNeon(HomeActiveMultiplierPill, true);
+        if (HomeAutoBestBadge != null)
+            WindRay.ThemeRemap.SetPreserveNeon(HomeAutoBestBadge, true);
+
+        bool light = _settings.IsLightTheme;
+        string bg1, bg2, bd1, bd2, fg, dot, glow;
+
+        switch (kind)
+        {
+            case "high":
+                if (light)
+                {
+                    bg1 = "#F43F5E"; bg2 = "#E11D48";
+                    bd1 = "#FB7185"; bd2 = "#F43F5E";
+                    fg = "#FFFFFF"; dot = "#FFE4E6"; glow = "#F43F5E";
+                }
+                else
+                {
+                    bg1 = "#3BFF2E63"; bg2 = "#33E11D48";
+                    bd1 = "#FF4D79"; bd2 = "#FB7185";
+                    fg = "#FFA6C1"; dot = "#FF4D79"; glow = "#FF2E63";
+                }
+                break;
+
+            case "medium":
+                if (light)
+                {
+                    bg1 = "#F59E0B"; bg2 = "#EA580C";
+                    bd1 = "#FBBF24"; bd2 = "#FB923C";
+                    fg = "#FFFFFF"; dot = "#FEF3C7"; glow = "#F59E0B";
+                }
+                else
+                {
+                    bg1 = "#3BFFB800"; bg2 = "#33FF6B00";
+                    bd1 = "#FFD000"; bd2 = "#FF8C1A";
+                    fg = "#FFE082"; dot = "#FFC837"; glow = "#FFA500";
+                }
+                break;
+
+            case "discount":
+                if (light)
+                {
+                    bg1 = "#00C985"; bg2 = "#06B6D4";
+                    bd1 = "#10E89E"; bd2 = "#22D3EE";
+                    fg = "#FFFFFF"; dot = "#CCFBF1"; glow = "#00D68F";
+                }
+                else
+                {
+                    bg1 = "#3600F5A0"; bg2 = "#3000D9F5";
+                    bd1 = "#00F5A0"; bd2 = "#22D3EE";
+                    fg = "#67FCE8"; dot = "#00F5A0"; glow = "#00F5A0";
+                }
+                break;
+
+            default:
+                if (light)
+                {
+                    bg1 = "#10B981"; bg2 = "#0D9488";
+                    bd1 = "#34D399"; bd2 = "#2DD4BF";
+                    fg = "#FFFFFF"; dot = "#D1FAE5"; glow = "#10B981";
+                }
+                else
+                {
+                    bg1 = "#2E10B981"; bg2 = "#2806B6D4";
+                    bd1 = "#34D399"; bd2 = "#22D3EE";
+                    fg = "#6EE7B7"; dot = "#34D399"; glow = "#10B981";
+                }
+                break;
+        }
+
+        HomeActiveMultiplierPill.Background = PureNeonGradient(bg1, bg2);
+        HomeActiveMultiplierPill.BorderBrush = PureNeonGradient(bd1, bd2);
+        HomeActiveMultiplierText.Foreground = PureNeonSolid(fg);
+        if (HomeActiveMultiplierDot != null)
+            HomeActiveMultiplierDot.Fill = PureNeonSolid(dot);
+        if (HomeActiveMultiplierGlow != null)
+        {
+            HomeActiveMultiplierGlow.Color = (Color)ColorConverter.ConvertFromString(glow);
+            HomeActiveMultiplierGlow.BlurRadius = light ? 10 : 12;
+            HomeActiveMultiplierGlow.Opacity = light ? 0.36 : 0.48;
+        }
     }
 
     private void InternetProviderNetworkChanged(object? sender, EventArgs e)

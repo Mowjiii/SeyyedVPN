@@ -169,11 +169,22 @@ public static class ThemeRemap
         }
     }
 
+    public static readonly DependencyProperty PreserveNeonProperty =
+        DependencyProperty.RegisterAttached(
+            "PreserveNeon",
+            typeof(bool),
+            typeof(ThemeRemap),
+            new PropertyMetadata(false));
+
+    public static void SetPreserveNeon(DependencyObject element, bool value) => element.SetValue(PreserveNeonProperty, value);
+    public static bool GetPreserveNeon(DependencyObject element) => (bool)element.GetValue(PreserveNeonProperty);
+
     public static void RemapAll(DependencyObject root)
     {
         if (root == null) return;
         try
         {
+            if (GetPreserveNeon(root)) return;
             foreach (var (type, props) in _targets)
             {
                 if (type.IsInstanceOfType(root))
