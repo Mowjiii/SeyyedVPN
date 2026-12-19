@@ -2301,6 +2301,7 @@ def _record_device_traffic_delta(
 
     if is_global and gid > 0:
         try:
+            _push_glink_live_sample(gid, down_d, up_d)
             db.execute(
                 """UPDATE global_extra_links
                    SET total_down_bytes = COALESCE(total_down_bytes, 0) + ?,
@@ -5144,6 +5145,56 @@ def admin_build_and_publish_aether(req: AetherBuildReq, authorization: Optional[
     }
 
 
+_glink_live_lock = threading.Lock()
+_glink_live_ring: dict[int, list[tuple[float, int, int]]] = {}
+
+
+def _push_glink_live_sample(link_id: int, down_bytes: int, up_bytes: int) -> None:
+    if link_id <= 0 or (down_bytes <= 0 and up_bytes <= 0):
+        return
+    now_f = time.time()
+    cutoff = now_f - 105.0
+    with _glink_live_lock:
+        arr = _glink_live_ring.get(link_id)
+        if arr is None:
+            arr = []
+            _glink_live_ring[link_id] = arr
+        arr.append((now_f, int(down_bytes), int(up_bytes)))
+        if len(arr) > 400 or (arr and arr[0][0] < cutoff):
+            _glink_live_ring[link_id] = [x for x in arr if x[0] >= cutoff]
+
+
+def _compute_glink_live_metrics(link_id: int, now_f: float) -> tuple[int, int, list[int], list[int]]:
+    """Returns (live_down_bps, live_up_bps, spark_down_18, spark_up_18) over a 12s rate window & 90s (18x5s) history."""
+    cutoff_90 = now_f - 90.0
+    win_sec = 12.0
+    cutoff_rate = now_f - win_sec
+    down_18 = [0] * 18
+    up_18 = [0] * 18
+    rate_down_sum = 0
+    rate_up_sum = 0
+    with _glink_live_lock:
+        samples = list(_glink_live_ring.get(link_id) or ())
+    for ts, db_v, ub_v in samples:
+        if ts < cutoff_90:
+            continue
+        if ts >= cutoff_rate:
+            rate_down_sum += db_v
+            rate_up_sum += ub_v
+        age = max(0.0, now_f - ts)
+        b_idx = 17 - min(17, int(age // 5.0))
+        down_18[b_idx] += db_v
+        up_18[b_idx] += ub_v
+    spark_down_bps = [int(round(v / 5.0)) for v in down_18]
+    spark_up_bps = [int(round(v / 5.0)) for v in up_18]
+    return (
+        int(round(rate_down_sum / win_sec)),
+        int(round(rate_up_sum / win_sec)),
+        spark_down_bps,
+        spark_up_bps,
+    )
+
+
 def _get_setting_int(db: sqlite3.Connection, key: str, default_val: int = 0) -> int:
     try:
         r = db.execute("SELECT v FROM push_settings WHERE k = ?", (key,)).fetchone()
@@ -5160,7 +5211,8 @@ def _set_setting_int(db: sqlite3.Connection, key: str, val: int) -> None:
 
 
 def _enrich_global_links_and_aether_summary(db: sqlite3.Connection) -> tuple[list[dict], dict]:
-    now_ts = int(time.time())
+    now_f = time.time()
+    now_ts = int(now_f)
     today_key = datetime.fromtimestamp(now_ts, tz=timezone.utc).strftime("%Y-%m-%d")
 
     active_by_key: dict[str, int] = {}
@@ -5194,6 +5246,10 @@ def _enrich_global_links_and_aether_summary(db: sqlite3.Connection) -> tuple[lis
     aether_today_raw_sum = 0
     aether_today_billed_sum = 0
     aether_sec_sum = 0
+    aether_live_down_bps = 0
+    aether_live_up_bps = 0
+    aether_series_down = [0] * 18
+    aether_series_up = [0] * 18
 
     all_global_raw_sum = 0
     all_global_online_sum = 0
@@ -5237,6 +5293,10 @@ def _enrich_global_links_and_aether_summary(db: sqlite3.Connection) -> tuple[lis
             except Exception:
                 ae_meta = {}
 
+        lv_down_bps, lv_up_bps, sp_down, sp_up = _compute_glink_live_metrics(lid, now_f)
+        lv_total_bps = lv_down_bps + lv_up_bps
+        sp_tot = [sp_down[i] + sp_up[i] for i in range(18)]
+
         d["protocol"] = proto
         d["is_aether"] = is_ae
         d["aether_meta"] = ae_meta
@@ -5250,6 +5310,10 @@ def _enrich_global_links_and_aether_summary(db: sqlite3.Connection) -> tuple[lis
         d["today_billed_bytes"] = td_billed
         d["connected_seconds"] = sec_b
         d["online_sessions"] = onl
+        d["live_down_bps"] = lv_down_bps
+        d["live_up_bps"] = lv_up_bps
+        d["live_bps"] = lv_total_bps
+        d["live_spark"] = sp_tot
         enriched.append(d)
 
         all_global_raw_sum += raw_b
@@ -5266,6 +5330,11 @@ def _enrich_global_links_and_aether_summary(db: sqlite3.Connection) -> tuple[lis
             aether_today_raw_sum += td_raw
             aether_today_billed_sum += td_billed
             aether_sec_sum += sec_b
+            aether_live_down_bps += lv_down_bps
+            aether_live_up_bps += lv_up_bps
+            for bi in range(18):
+                aether_series_down[bi] += sp_down[bi]
+                aether_series_up[bi] += sp_up[bi]
             if top_aether_item is None or (raw_b, onl) > (top_aether_item["total_raw_bytes"], top_aether_item["online_sessions"]):
                 top_aether_item = {
                     "id": lid,
@@ -5305,6 +5374,11 @@ def _enrich_global_links_and_aether_summary(db: sqlite3.Connection) -> tuple[lis
         "today_raw_bytes": aether_today_raw_sum,
         "today_billed_bytes": aether_today_billed_sum,
         "connected_seconds": aether_sec_sum,
+        "live_down_bps": aether_live_down_bps,
+        "live_up_bps": aether_live_up_bps,
+        "live_bps": aether_live_down_bps + aether_live_up_bps,
+        "live_series_down": aether_series_down,
+        "live_series_up": aether_series_up,
         "all_global_raw_bytes": legacy_raw + all_global_raw_sum + del_raw,
         "all_global_online_sessions": all_global_online_sum,
         "top_link": top_aether_item,
@@ -5417,12 +5491,16 @@ def admin_reset_global_link_traffic(req: GlobalLinksResetTrafficReq, authorizati
     lid = int(req.link_id or 0)
     with get_db() as db:
         if lid > 0:
+            with _glink_live_lock:
+                _glink_live_ring.pop(lid, None)
             db.execute(
                 "UPDATE global_extra_links SET total_down_bytes = 0, total_up_bytes = 0, total_billed_bytes = 0, connected_seconds = 0 WHERE id = ?",
                 (lid,),
             )
             db.execute("DELETE FROM global_link_daily_usage WHERE link_id = ?", (lid,))
         else:
+            with _glink_live_lock:
+                _glink_live_ring.clear()
             db.execute("UPDATE global_extra_links SET total_down_bytes = 0, total_up_bytes = 0, total_billed_bytes = 0, connected_seconds = 0")
             db.execute("DELETE FROM global_link_daily_usage")
             for k_name in (

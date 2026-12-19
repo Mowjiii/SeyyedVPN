@@ -1668,6 +1668,195 @@
       flex-wrap: wrap;
     }
 
+    /* ==================== VIEW MODE SWITCHER (LINEAR vs SQUARE) & LIVE STREAMING ==================== */
+    .srv-view-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 11px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+    }
+    .srv-view-btn {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 11.8px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: all 0.16s ease;
+    }
+    .srv-view-btn:hover { color: var(--text-primary); }
+    .srv-view-btn.active {
+      background: var(--accent-grad);
+      color: #FFFFFF;
+      box-shadow: 0 4px 12px rgba(var(--p-rgb), 0.28);
+    }
+
+    .srv-live-pill {
+      height: 34px;
+      padding: 0 13px;
+      border-radius: 99px;
+      border: 1px solid rgba(16, 185, 129, 0.42);
+      background: rgba(16, 185, 129, 0.13);
+      color: var(--c-s-l);
+      font-size: 11.8px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: all 0.18s ease;
+    }
+    body.light .srv-live-pill { color: #047857; }
+    .srv-live-pill.paused {
+      border-color: rgba(245, 158, 11, 0.42);
+      background: rgba(245, 158, 11, 0.12);
+      color: var(--warn);
+    }
+
+    .srv-live-chart-card {
+      background:
+        radial-gradient(380px 120px at 15% 0%, rgba(34, 211, 238, 0.10), transparent 70%),
+        linear-gradient(160deg, rgba(var(--sf1-rgb), 0.80), rgba(var(--sf0-rgb), 0.94));
+      border: 1px solid rgba(34, 211, 238, 0.28);
+      border-radius: 17px;
+      padding: 12px 15px 10px;
+      margin-bottom: 13px;
+    }
+    body.light .srv-live-chart-card {
+      background: #FFFFFF;
+      border-color: rgba(8, 145, 178, 0.28);
+    }
+    .srv-live-chart-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .srv-live-svg {
+      width: 100%;
+      height: 76px;
+      display: block;
+      overflow: visible;
+    }
+
+    .srv-linear-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .srv-linear-row {
+      background: linear-gradient(160deg, rgba(var(--sf1-rgb), 0.78), rgba(var(--sf0-rgb), 0.92));
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 10px 14px;
+      display: grid;
+      grid-template-columns: minmax(210px, 1.15fr) minmax(135px, 0.72fr) minmax(270px, 1.85fr) auto;
+      gap: 14px;
+      align-items: center;
+      transition: border-color 0.22s ease, box-shadow 0.22s ease, background 0.22s ease, opacity 0.2s ease;
+    }
+    body.light .srv-linear-row {
+      background: #FFFFFF;
+      border-color: rgba(15, 23, 42, 0.11);
+      box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+    }
+    .srv-linear-row.is-aether {
+      border-color: rgba(34, 211, 238, 0.25);
+    }
+    .srv-linear-row:hover {
+      border-color: var(--border-strong);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+    }
+    .srv-linear-row.is-disabled { opacity: 0.54; }
+
+    .srv-pg-linear-row {
+      background: linear-gradient(160deg, rgba(var(--sf1-rgb), 0.78), rgba(var(--sf0-rgb), 0.92));
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 9px 13px;
+      display: grid;
+      grid-template-columns: auto minmax(175px, 1fr) minmax(250px, 1.45fr) minmax(140px, 0.85fr) auto;
+      gap: 12px;
+      align-items: center;
+      transition: border-color 0.2s ease, opacity 0.2s ease;
+    }
+    body.light .srv-pg-linear-row {
+      background: #FFFFFF;
+      border-color: rgba(15, 23, 42, 0.11);
+    }
+    .srv-pg-linear-row.is-disabled { opacity: 0.54; }
+
+    @media (max-width: 1080px) {
+      .srv-linear-row {
+        grid-template-columns: 1fr auto;
+        gap: 10px;
+      }
+      .srv-linear-meter-col {
+        grid-column: 1 / -1;
+      }
+      .srv-pg-linear-row {
+        grid-template-columns: auto 1fr auto;
+      }
+      .srv-pg-inputs-col {
+        grid-column: 1 / -1;
+      }
+    }
+    @media (max-width: 640px) {
+      .srv-linear-row, .srv-pg-linear-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .srv-mini-spark {
+      width: 78px;
+      height: 26px;
+      flex-shrink: 0;
+      overflow: visible;
+    }
+    .srv-speed-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2.5px 9px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 900;
+      border: 1px solid var(--border);
+      background: rgba(148, 163, 184, 0.09);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+    .srv-speed-pill.is-flowing {
+      border-color: rgba(34, 211, 238, 0.48);
+      background: rgba(34, 211, 238, 0.15);
+      color: #22d3ee;
+      box-shadow: 0 0 12px rgba(34, 211, 238, 0.18);
+    }
+    body.light .srv-speed-pill.is-flowing { color: #0369a1; }
+
+    @keyframes srvLiveFlash {
+      0% { box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.65), 0 8px 24px rgba(34, 211, 238, 0.18); }
+      100% { box-shadow: none; }
+    }
+    .live-tick-flash {
+      animation: srvLiveFlash 0.75s ease-out;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .live-tick-flash { animation: none; }
+    }
+
     .ae-studio-split {
       display: grid;
       grid-template-columns: 1.25fr 1fr;
@@ -2284,11 +2473,20 @@
               <p class="section-desc">مدیریت شبکه‌ای و چندستونه لینک‌های Aether، مانیتورینگ زنده ترافیک مصرفی، انتخاب تصویری پرچم کشورها و چیدمان کاتالوگ PasarGuard</p>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button id="aeLiveMonitorBtn" type="button" class="srv-live-pill" onclick="toggleAetherLiveMonitor()" title="کلیک برای توقف یا ادامه مانیتورینگ زنده ترافیک">
+                <span id="aeLiveDot" class="sh-dot sh-dot-green"></span>
+                <span id="aeLiveStatusTxt">مانیتور زنده فعال</span>
+              </button>
+              <select id="aeLiveIntervalSel" style="width:94px;height:34px;padding:3px 8px;font-size:11.5px;border-radius:99px;" title="فاصله بروزرسانی زنده" onchange="setAetherLiveInterval(this.value)">
+                <option value="2000">هر ۲ ثانیه</option>
+                <option value="3000" selected>هر ۳ ثانیه</option>
+                <option value="5000">هر ۵ ثانیه</option>
+              </select>
               <button type="button" class="btn btn-sm" style="background:linear-gradient(135deg,#0891b2,#6366f1);" onclick="switchSrvPane('builder')">
                 ⚡ ساخت سریع Aether
               </button>
               <button type="button" class="btn btn-ghost btn-sm" onclick="refreshAllServersStudio(true)">
-                ↻ بروزرسانی ترافیک و سرورها
+                ↻ بروزرسانی
               </button>
             </div>
           </div>
@@ -2372,10 +2570,26 @@
             </button>
           </div>
 
-          <!-- ==================== PANE 1: AETHER & GLOBAL LINKS BENTO GRID ==================== -->
+          <!-- ==================== PANE 1: AETHER & GLOBAL LINKS (LINEAR + CARD DUAL VIEW) ==================== -->
           <div id="srvPane_aether">
+            <!-- Real-Time Streaming Dual-Line Linear Bandwidth Monitor -->
+            <div class="srv-live-chart-card">
+              <div class="srv-live-chart-head">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <span style="font-weight:900;font-size:13.2px;color:var(--text-primary);">📡 نمودار خطی زنده پهنای باند Aether (۹۰ ثانیه اخیر)</span>
+                  <span id="aeLiveTotalRatePill" class="srv-speed-pill is-flowing ltr">⚡ 0 KB/s</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:11.3px;">
+                  <span class="ltr" style="color:#22d3ee;font-weight:800;">━━ ⬇ <span id="aeLiveDownRateTxt">0 KB/s</span></span>
+                  <span class="ltr" style="color:var(--c-p-l);font-weight:800;">╌╌ ⬆ <span id="aeLiveUpRateTxt">0 KB/s</span></span>
+                  <span style="color:var(--text-muted);">اوج: <b id="aeLivePeakRateTxt" class="ltr" style="color:var(--text-secondary);">0 KB/s</b></span>
+                </div>
+              </div>
+              <svg id="aeLiveStreamSvg" class="srv-live-svg" viewBox="0 0 680 76" preserveAspectRatio="none"></svg>
+            </div>
+
             <div class="toolbar-row" style="margin-bottom:12px;">
-              <div class="search-box" style="max-width:320px;">
+              <div class="search-box" style="max-width:290px;">
                 <span class="search-box-icon">🔍</span>
                 <input id="glSearchInput" placeholder="جستجوی نام کشور، کد پرچم یا پروتکل..." oninput="renderGlobalLinksGrid()">
               </div>
@@ -2388,13 +2602,26 @@
               </div>
 
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <select id="glSortSelect" style="width:185px;height:35px;padding:4px 10px;font-size:12px;" onchange="renderGlobalLinksGrid()">
+                <!-- User Choice: Linear vs Square Card View -->
+                <div class="srv-view-switch" title="انتخاب حالت نمایش خطی یا مربعی">
+                  <button type="button" class="srv-view-btn js-view-mode-btn" data-vmode="linear" onclick="setSrvLayoutMode('linear')">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+                    <span>خطی</span>
+                  </button>
+                  <button type="button" class="srv-view-btn js-view-mode-btn" data-vmode="grid" onclick="setSrvLayoutMode('grid')">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                    <span>مربعی</span>
+                  </button>
+                </div>
+
+                <select id="glSortSelect" style="width:175px;height:35px;padding:4px 10px;font-size:12px;" onchange="renderGlobalLinksGrid()">
                   <option value="order">چیدمان نمایش در اپ</option>
                   <option value="traffic">🔥 بیشترین مصرف ترافیک</option>
+                  <option value="speed">⚡ بیشترین سرعت زنده</option>
                   <option value="online">🟢 بیشترین کاربر آنلاین</option>
                   <option value="name">الفبایی (نام فارسی)</option>
                 </select>
-                <button type="button" class="btn btn-outline btn-sm" onclick="toggleQuickAddGlobalBar()">➕ افزودن لینک دستی</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="toggleQuickAddGlobalBar()">➕ لینک دستی</button>
               </div>
             </div>
 
@@ -2441,6 +2668,16 @@
               </div>
 
               <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;">
+                <div class="srv-view-switch" title="انتخاب حالت نمایش خطی یا مربعی">
+                  <button type="button" class="srv-view-btn js-view-mode-btn" data-vmode="linear" onclick="setSrvLayoutMode('linear')">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+                    <span>خطی</span>
+                  </button>
+                  <button type="button" class="srv-view-btn js-view-mode-btn" data-vmode="grid" onclick="setSrvLayoutMode('grid')">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                    <span>مربعی</span>
+                  </button>
+                </div>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:5px 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-input);cursor:pointer;margin:0;">
                   <input id="srvSelectAll" type="checkbox" onchange="toggleSelectAllServers(this.checked)">
                   <span>انتخاب همه</span>
@@ -3931,8 +4168,12 @@
     document.getElementById('activePageHeading').textContent = TAB_TITLES[id] || 'پنل مدیریت SeyyedVPN';
     closeMobileMenu();
     if (id === 'serversTab') {
+      syncSrvViewModeButtons();
       renderAetherFlagMatrix();
       updateAetherPreview();
+      ensureAetherLiveTimer();
+    } else {
+      ensureAetherLiveTimer();
     }
   }
 
@@ -4860,6 +5101,223 @@
   let flagPickerCallback = null;
   let flagPickerActiveCode = 'GL';
 
+  // User-selectable Layout Mode ('linear' default, or 'grid' square cards) + Live Real-Time Monitor state
+  let srvLayoutMode = 'linear';
+  try {
+    const savedMode = localStorage.getItem('svpn_srv_layout');
+    if (savedMode === 'linear' || savedMode === 'grid') srvLayoutMode = savedMode;
+  } catch (e) {}
+
+  let aeLiveEnabled = true;
+  let aeLiveIntervalMs = 3000;
+  let aeLiveTimerId = null;
+  let aeLiveInFlight = false;
+  let aeLiveTickCounter = 0;
+  let prevGlobalRawById = {};
+
+  function syncSrvViewModeButtons() {
+    document.querySelectorAll('.js-view-mode-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-vmode') === srvLayoutMode);
+    });
+  }
+
+  function setSrvLayoutMode(mode) {
+    const next = (mode === 'grid') ? 'grid' : 'linear';
+    syncDomInputsToState();
+    srvLayoutMode = next;
+    try { localStorage.setItem('svpn_srv_layout', next); } catch (e) {}
+    syncSrvViewModeButtons();
+    renderGlobalLinksGrid(true);
+    renderServersTable();
+  }
+
+  function formatRateBps(bps) {
+    const n = Math.max(0, Number(bps || 0));
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB/s';
+    if (n >= 1048576) return (n / 1048576).toFixed(2) + ' MB/s';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB/s';
+    return n > 0 ? (Math.round(n) + ' B/s') : '0 KB/s';
+  }
+
+  function buildMiniSparkSvg(series, isFlowing) {
+    const pts = (Array.isArray(series) && series.length >= 2) ? series.map(x => Number(x || 0)) : [0, 0, 0, 0, 0, 0];
+    const w = 78, h = 24, pad = 2;
+    const maxV = Math.max(1024, ...pts);
+    const coords = pts.map((v, idx) => {
+      const x = ((idx / (pts.length - 1)) * w).toFixed(1);
+      const y = (h - pad - ((Math.min(maxV, Math.max(0, v)) / maxV) * (h - pad * 2))).toFixed(1);
+      return `${x},${y}`;
+    });
+    const stroke = isFlowing ? '#22d3ee' : 'rgba(148,163,184,0.38)';
+    const fillOp = isFlowing ? '0.20' : '0.05';
+    const areaPts = `0,${h} ${coords.join(' ')} ${w},${h}`;
+    return `<svg class="srv-mini-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
+      <polygon points="${areaPts}" fill="${isFlowing ? '#22d3ee' : '#94a3b8'}" fill-opacity="${fillOp}"></polygon>
+      <polyline points="${coords.join(' ')}" fill="none" stroke="${stroke}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></polyline>
+    </svg>`;
+  }
+
+  function renderLiveStreamAreaSvg() {
+    const svg = document.getElementById('aeLiveStreamSvg');
+    if (!svg) return;
+    const sum = aetherSummaryCache || {};
+    const downArr = (Array.isArray(sum.live_series_down) && sum.live_series_down.length >= 2)
+      ? sum.live_series_down.map(x => Number(x || 0))
+      : new Array(18).fill(0);
+    const upArr = (Array.isArray(sum.live_series_up) && sum.live_series_up.length >= 2)
+      ? sum.live_series_up.map(x => Number(x || 0))
+      : new Array(18).fill(0);
+
+    const liveDown = Number(sum.live_down_bps || 0);
+    const liveUp = Number(sum.live_up_bps || 0);
+    const liveTot = Number(sum.live_bps || (liveDown + liveUp));
+    const peakBps = Math.max(1024, liveDown, liveUp, ...downArr, ...upArr);
+
+    const totPill = document.getElementById('aeLiveTotalRatePill');
+    if (totPill) {
+      totPill.textContent = `⚡ ${formatRateBps(liveTot)}`;
+      totPill.classList.toggle('is-flowing', liveTot > 0);
+    }
+    const dTxt = document.getElementById('aeLiveDownRateTxt');
+    if (dTxt) dTxt.textContent = formatRateBps(liveDown);
+    const uTxt = document.getElementById('aeLiveUpRateTxt');
+    if (uTxt) uTxt.textContent = formatRateBps(liveUp);
+    const pTxt = document.getElementById('aeLivePeakRateTxt');
+    if (pTxt) pTxt.textContent = formatRateBps(Math.max(...downArr.map((v, i) => v + (upArr[i] || 0)), liveTot));
+
+    const w = 680, h = 76, topPad = 7, botPad = 5;
+    const usableH = h - topPad - botPad;
+    const toCoords = arr => arr.map((v, i) => {
+      const x = ((i / (arr.length - 1)) * w).toFixed(1);
+      const y = (topPad + usableH - ((Math.min(peakBps, Math.max(0, v)) / peakBps) * usableH)).toFixed(1);
+      return [x, y];
+    });
+    const dCoords = toCoords(downArr);
+    const uCoords = toCoords(upArr);
+    const dLine = dCoords.map(p => p.join(',')).join(' ');
+    const uLine = uCoords.map(p => p.join(',')).join(' ');
+    const dArea = `0,${h - botPad} ${dLine} ${w},${h - botPad}`;
+    const lastD = dCoords[dCoords.length - 1];
+
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="aeStreamGradDown" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.0"/>
+        </linearGradient>
+      </defs>
+      <line x1="0" y1="${topPad}" x2="${w}" y2="${topPad}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="4 4"/>
+      <line x1="0" y1="${(topPad + usableH / 2).toFixed(1)}" x2="${w}" y2="${(topPad + usableH / 2).toFixed(1)}" stroke="rgba(148,163,184,0.10)" stroke-dasharray="4 4"/>
+      <line x1="0" y1="${h - botPad}" x2="${w}" y2="${h - botPad}" stroke="rgba(148,163,184,0.16)"/>
+      <polygon points="${dArea}" fill="url(#aeStreamGradDown)"/>
+      <polyline points="${uLine}" fill="none" stroke="var(--c-p-l)" stroke-width="1.9" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline points="${dLine}" fill="none" stroke="#22d3ee" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      ${liveDown > 0 && lastD ? `<circle cx="${lastD[0]}" cy="${lastD[1]}" r="3.6" fill="#22d3ee" stroke="#090D18" stroke-width="1.4"/>` : ''}
+    `;
+  }
+
+  function updateLiveMonitorUiBadge() {
+    const btn = document.getElementById('aeLiveMonitorBtn');
+    const dot = document.getElementById('aeLiveDot');
+    const txt = document.getElementById('aeLiveStatusTxt');
+    if (!btn || !dot || !txt) return;
+    if (aeLiveEnabled) {
+      btn.classList.remove('paused');
+      dot.className = 'sh-dot sh-dot-green';
+      txt.textContent = 'مانیتور زنده فعال';
+    } else {
+      btn.classList.add('paused');
+      dot.className = 'sh-dot sh-dot-amber';
+      txt.textContent = 'مانیتور متوقف (کلیک = ادامه)';
+    }
+  }
+
+  function toggleAetherLiveMonitor() {
+    aeLiveEnabled = !aeLiveEnabled;
+    updateLiveMonitorUiBadge();
+    ensureAetherLiveTimer();
+    if (aeLiveEnabled) runAetherLiveTick();
+  }
+
+  function setAetherLiveInterval(val) {
+    const ms = parseInt(val, 10);
+    aeLiveIntervalMs = (ms >= 1500 && ms <= 15000) ? ms : 3000;
+    if (aeLiveTimerId) {
+      clearInterval(aeLiveTimerId);
+      aeLiveTimerId = null;
+    }
+    ensureAetherLiveTimer();
+  }
+
+  function isServersTabVisible() {
+    const el = document.getElementById('serversTab');
+    return Boolean(el && !el.classList.contains('hidden'));
+  }
+
+  function ensureAetherLiveTimer() {
+    updateLiveMonitorUiBadge();
+    syncSrvViewModeButtons();
+    if (aeLiveTimerId) {
+      clearInterval(aeLiveTimerId);
+      aeLiveTimerId = null;
+    }
+    if (!aeLiveEnabled || !token) return;
+    const period = isServersTabVisible() ? aeLiveIntervalMs : 8000;
+    aeLiveTimerId = setInterval(runAetherLiveTick, period);
+  }
+
+  async function runAetherLiveTick() {
+    if (!aeLiveEnabled || !token || aeLiveInFlight || document.visibilityState === 'hidden') return;
+    // Do not interrupt if admin is actively typing inside a modal or quick-add input
+    const ae = document.activeElement;
+    const typingInSearch = ae && (ae.id === 'glSearchInput' || ae.id === 'pgSrvSearchInput');
+    aeLiveInFlight = true;
+    aeLiveTickCounter++;
+    try {
+      const res = await api('/api/admin/global-links');
+      globalLinksCache = res.links || [];
+      aetherSummaryCache = res.aether_summary || {};
+      if (res.countries && res.countries.length && !countriesCatalog.length) {
+        countriesCatalog = res.countries;
+      }
+      updateServersStudioKpis();
+      renderLiveStreamAreaSvg();
+      if (isServersTabVisible() && activeSrvPane === 'aether' && !typingInSearch) {
+        if (!patchGlobalLinksLiveDom()) {
+          renderGlobalLinksGrid(false);
+        }
+      }
+      // Refresh PasarGuard online counts softly every 3rd tick ONLY when not editing an input
+      if (isServersTabVisible() && activeSrvPane === 'catalog' && (aeLiveTickCounter % 3 === 0)) {
+        const focusedInCard = ae && ae.closest && ae.closest('.js-srv-card');
+        if (!focusedInCard && !typingInSearch) {
+          syncDomInputsToState();
+          const sRes = await api('/api/admin/servers');
+          const freshMap = {};
+          (sRes.servers || []).forEach(x => { freshMap[x.id] = x; });
+          serversCatalog.forEach(item => {
+            const f = freshMap[item.id];
+            if (f) {
+              item.online_sessions = f.online_sessions;
+              item.total_raw_bytes = f.total_raw_bytes;
+            }
+          });
+          renderServersTable();
+        }
+      }
+    } catch (e) {
+      // Silent during background live tick
+    } finally {
+      aeLiveInFlight = false;
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && aeLiveEnabled && token && isServersTabVisible()) {
+      runAetherLiveTick();
+    }
+  });
+
   const DEFAULT_COUNTRIES_FALLBACK = [
     { code: 'DE', fa: 'آلمان', en: 'Germany' }, { code: 'NL', fa: 'هلند', en: 'Netherlands' },
     { code: 'ES', fa: 'اسپانیا', en: 'Spain' }, { code: 'NO', fa: 'نروژ', en: 'Norway' },
@@ -5009,8 +5467,13 @@
 
     const stAeEl = document.getElementById('stAetherTraffic');
     const stAeSubEl = document.getElementById('stAetherSub');
+    const liveTotBps = Number(sum.live_bps || 0);
     if (stAeEl) stAeEl.textContent = toFaNum(formatSshBytes(rawBytes));
-    if (stAeSubEl) stAeSubEl.textContent = `کسرشده: ${toFaNum(formatSshBytes(billedBytes))} • ${toFaNum(onlineCnt)} آنلاین`;
+    if (stAeSubEl) {
+      const ratePart = liveTotBps > 0 ? ` • ⚡ ${formatRateBps(liveTotBps)}` : '';
+      stAeSubEl.textContent = `کسرشده: ${toFaNum(formatSshBytes(billedBytes))} • ${toFaNum(onlineCnt)} آنلاین${ratePart}`;
+    }
+    renderLiveStreamAreaSvg();
   }
 
   // ==================== VISUAL FLAG PICKER MODAL ====================
@@ -5234,6 +5697,10 @@
   function renderServersTable() {
     const grid = document.getElementById('serversBentoGrid');
     if (!grid) return;
+    syncSrvViewModeButtons();
+    const isLinear = (srvLayoutMode === 'linear');
+    grid.className = isLinear ? 'srv-linear-list' : 'srv-bento-grid';
+
     if (!serversCatalog.length) {
       grid.innerHTML = `<div class="sub-panel" style="grid-column:1/-1;text-align:center;padding:30px;margin-top:0;color:var(--text-muted);">
         هنوز سروری در کاتالوگ ثبت نشده است؛ روی دکمه <b>«↻ دریافت از PasarGuard»</b> کلیک کنید.
@@ -5245,7 +5712,7 @@
     const q = (document.getElementById('pgSrvSearchInput')?.value || '').trim().toLowerCase();
     const autoMap = computeAutoPlaceholders();
 
-    const filtered = serversCatalog.map((s, idx) => ({ s, idx })).filter(({ s, idx }) => {
+    const filtered = serversCatalog.map((s, idx) => ({ s, idx })).filter(({ s }) => {
       const onl = Number(s.online_sessions || 0);
       if (currentPgSrvFilter === 'online' && onl <= 0) return false;
       if (currentPgSrvFilter === 'enabled' && !s.is_enabled) return false;
@@ -5270,6 +5737,61 @@
       const rawTraffic = Number(s.total_raw_bytes || 0);
       const checked = selectedPgSrvIds.has(s.id);
 
+      if (isLinear) {
+        return `<div class="srv-pg-linear-row js-srv-card ${s.is_enabled ? '' : 'is-disabled'}" data-srv-id="${s.id}">
+          <div style="display:flex;align-items:center;gap:7px;">
+            <input type="checkbox" class="js-srv-chk" value="${s.id}" ${checked ? 'checked' : ''} onchange="togglePgSrvCheckbox(${s.id}, this.checked)">
+            <div class="ord-group">
+              <span class="ord-num">#${toFaNum(idx + 1)}</span>
+              <button type="button" class="ord-btn" title="انتقال به بالا" onclick="moveServerById(${s.id}, -1)">▲</button>
+              <button type="button" class="ord-btn" title="انتقال به پایین" onclick="moveServerById(${s.id}, 1)">▼</button>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <button type="button" class="srv-flag-btn" style="width:46px;height:31px;" title="کلیک برای تغییر پرچم (${escHtml(cMeta.fa)})" onclick="openFlagPickerForPgServer(${s.id})">
+              <img src="${flagImgUrl(cc)}" alt="${escHtml(cc)}" onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
+              <span class="srv-flag-cc-tag">${escHtml(cc)}</span>
+            </button>
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:800;font-size:13px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(s.custom_name_fa || autoNames.fa)}</div>
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:2px;">
+                <span class="srv-micro-pill" style="cursor:pointer;" onclick="openFlagPickerForPgServer(${s.id})">🏳 ${escHtml(cMeta.fa)} ✎</span>
+                ${onl > 0 ? `<span class="srv-micro-pill p-online">● ${toFaNum(onl)} آنلاین</span>` : ''}
+              </div>
+            </div>
+          </div>
+
+          <div class="srv-pg-inputs-col" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <input class="js-srv-fa" style="height:34px;font-size:12.2px;padding:5px 10px;" value="${escHtml(s.custom_name_fa || '')}" placeholder="فارسی: ${escHtml(autoNames.fa)}">
+            <input class="js-srv-en ltr" style="height:34px;font-size:12.2px;padding:5px 10px;" value="${escHtml(s.custom_name_en || '')}" placeholder="EN: ${escHtml(autoNames.en)}">
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:3px;min-width:0;">
+            <span class="mono" style="font-size:11px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(s.raw_remark || '')}">
+              ${escHtml((s.protocol || 'vless').toUpperCase())} • ${escHtml(s.host)}:${s.port}
+            </span>
+            <span style="font-size:10.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              ${escHtml(s.raw_remark || '—')}${rawTraffic > 0 ? ` • ${formatSshBytes(rawTraffic)}` : ''}
+            </span>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:8px;justify-content:flex-end;">
+            <div style="display:flex;align-items:center;gap:4px;" title="ضریب مصرف ترافیک">
+              <input type="number" step="0.1" min="0.1" max="20" class="js-srv-mult ltr"
+                     style="width:58px;height:31px;padding:3px 5px;text-align:center;font-size:11.8px;font-weight:800;"
+                     value="${Number(s.traffic_multiplier || 1)}">
+              <span style="font-size:10.8px;font-weight:800;color:var(--warn);">x</span>
+            </div>
+            <label class="switch" title="فعال / غیرفعال">
+              <input type="checkbox" class="js-srv-enab" ${s.is_enabled ? 'checked' : ''} onchange="this.closest('.js-srv-card').classList.toggle('is-disabled', !this.checked)">
+              <span class="switch-slider"></span>
+            </label>
+            <button type="button" class="btn btn-xs btn-danger-soft" title="حذف سرور" onclick="deleteServerRow(${s.id})">🗑</button>
+          </div>
+        </div>`;
+      }
+
       return `<div class="srv-bento-card js-srv-card ${s.is_enabled ? '' : 'is-disabled'}" data-srv-id="${s.id}">
         <div class="srv-card-head">
           <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
@@ -5290,7 +5812,7 @@
           <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
             <input type="checkbox" class="js-srv-chk" value="${s.id}" ${checked ? 'checked' : ''} title="انتخاب برای حذف گروهی" onchange="togglePgSrvCheckbox(${s.id}, this.checked)">
             <label class="switch" title="فعال / غیرفعال در اپ کاربران">
-              <input type="checkbox" class="js-srv-enab" ${s.is_enabled ? 'checked' : ''} onchange="this.closest('.srv-bento-card').classList.toggle('is-disabled', !this.checked)">
+              <input type="checkbox" class="js-srv-enab" ${s.is_enabled ? 'checked' : ''} onchange="this.closest('.js-srv-card').classList.toggle('is-disabled', !this.checked)">
               <span class="switch-slider"></span>
             </label>
           </div>
@@ -5431,43 +5953,9 @@
     renderGlobalLinksGrid();
   }
 
-  async function loadGlobalLinks() {
-    const host = document.getElementById('globalLinksList');
-    if (!host) return;
-    try {
-      const res = await api('/api/admin/global-links');
-      globalLinksCache = res.links || [];
-      aetherSummaryCache = res.aether_summary || {};
-      if (res.countries && res.countries.length && !countriesCatalog.length) {
-        countriesCatalog = res.countries;
-      }
-      renderGlobalLinksGrid();
-      updateServersStudioKpis();
-      updateAetherPreview();
-    } catch (e) {
-      host.innerHTML = `<div style="grid-column:1/-1;font-size:12.5px;color:var(--err);padding:16px;">خطا در دریافت لینک‌های سراسری: ${escHtml(e.message)}</div>`;
-    }
-  }
-
-  function renderGlobalLinksGrid() {
-    const host = document.getElementById('globalLinksList');
-    if (!host) return;
-    if (!globalLinksCache.length) {
-      host.innerHTML = `<div class="sub-panel" style="grid-column:1/-1;text-align:center;padding:30px;margin-top:0;color:var(--text-muted);">
-        هنوز لینک سراسری یا Aether ثبت نشده است. روی <b>«⚡ ساخت سریع Aether»</b> کلیک کنید تا در چند ثانیه ساخته شود.
-      </div>`;
-      return;
-    }
-
+  function getFilteredSortedGlobalLinks() {
     const q = (document.getElementById('glSearchInput')?.value || '').trim().toLowerCase();
     const sortMode = document.getElementById('glSortSelect')?.value || 'order';
-
-    let maxLinkBytes = 1;
-    globalLinksCache.forEach(it => {
-      const rb = Number(it.total_raw_bytes || 0);
-      if (rb > maxLinkBytes) maxLinkBytes = rb;
-    });
-
     let items = globalLinksCache.filter(it => {
       const isAe = Boolean(it.is_aether) || String(it.raw_uri || '').toLowerCase().startsWith('aether://');
       const onl = Number(it.online_sessions || 0);
@@ -5479,15 +5967,139 @@
       const hay = `${it.custom_name_fa || ''} ${it.custom_name_en || ''} ${it.country_code || ''} ${it.protocol || ''} ${meta.fa} ${meta.en} ${it.raw_uri || ''}`.toLowerCase();
       return hay.includes(q);
     });
-
     if (sortMode === 'traffic') {
       items = [...items].sort((a, b) => (Number(b.total_raw_bytes || 0) - Number(a.total_raw_bytes || 0)) || (Number(b.online_sessions || 0) - Number(a.online_sessions || 0)));
+    } else if (sortMode === 'speed') {
+      items = [...items].sort((a, b) => (Number(b.live_bps || 0) - Number(a.live_bps || 0)) || (Number(b.total_raw_bytes || 0) - Number(a.total_raw_bytes || 0)));
     } else if (sortMode === 'online') {
       items = [...items].sort((a, b) => (Number(b.online_sessions || 0) - Number(a.online_sessions || 0)) || (Number(b.total_raw_bytes || 0) - Number(a.total_raw_bytes || 0)));
     } else if (sortMode === 'name') {
       items = [...items].sort((a, b) => String(a.custom_name_fa || '').localeCompare(String(b.custom_name_fa || ''), 'fa'));
     }
+    return items;
+  }
 
+  /** Smooth zero-flicker in-place live DOM patching every 2-3s. Returns false if structure/order changed and full render is needed. */
+  function patchGlobalLinksLiveDom() {
+    const host = document.getElementById('globalLinksList');
+    if (!host) return false;
+    const expectedLayout = (srvLayoutMode === 'linear') ? 'srv-linear-list' : 'srv-bento-grid';
+    if (!host.classList.contains(expectedLayout)) return false;
+
+    const items = getFilteredSortedGlobalLinks();
+    const domNodes = Array.from(host.querySelectorAll('.js-gl-node[data-gl-id]'));
+    if (domNodes.length !== items.length) return false;
+    for (let i = 0; i < items.length; i++) {
+      if (parseInt(domNodes[i].getAttribute('data-gl-id'), 10) !== items[i].id) return false;
+    }
+
+    let maxLinkBytes = 1;
+    globalLinksCache.forEach(it => {
+      const rb = Number(it.total_raw_bytes || 0);
+      if (rb > maxLinkBytes) maxLinkBytes = rb;
+    });
+
+    items.forEach((it, idx) => {
+      const node = domNodes[idx];
+      const onl = Number(it.online_sessions || 0);
+      const downB = Number(it.total_down_bytes || 0);
+      const upB = Number(it.total_up_bytes || 0);
+      const rawB = Number(it.total_raw_bytes || (downB + upB));
+      const billedB = Number(it.total_billed_bytes || 0);
+      const todayB = Number(it.today_raw_bytes || 0);
+      const liveBps = Number(it.live_bps || 0);
+      const barPct = rawB > 0 ? Math.max(5, Math.min(100, Math.round((rawB / maxLinkBytes) * 100))) : (onl > 0 ? 12 : 0);
+
+      const prevRaw = prevGlobalRawById[it.id];
+      const tickedUp = (prevRaw !== undefined && rawB > prevRaw);
+      prevGlobalRawById[it.id] = rawB;
+
+      if (tickedUp) {
+        node.classList.remove('live-tick-flash');
+        void node.offsetWidth;
+        node.classList.add('live-tick-flash');
+      }
+
+      const rawEl = node.querySelector('.js-gl-raw');
+      if (rawEl) {
+        rawEl.textContent = formatSshBytes(rawB);
+        rawEl.style.color = rawB > 0 ? '#22d3ee' : 'var(--text-muted)';
+      }
+      const barEl = node.querySelector('.js-gl-bar');
+      if (barEl) barEl.style.width = barPct + '%';
+
+      const duEl = node.querySelector('.js-gl-du');
+      if (duEl) duEl.textContent = `⬇ ${formatSshBytes(downB)} • ⬆ ${formatSshBytes(upB)}`;
+
+      const bilEl = node.querySelector('.js-gl-billed');
+      if (bilEl) {
+        bilEl.innerHTML = `کسرشده: <b class="ltr" style="color:var(--c-s-l);">${formatSshBytes(billedB)}</b>${todayB > 0 ? ` • امروز: <b class="ltr">${formatSshBytes(todayB)}</b>` : ''}`;
+      }
+
+      const spdEl = node.querySelector('.js-gl-speed');
+      if (spdEl) {
+        spdEl.textContent = `⚡ ${formatRateBps(liveBps)}`;
+        spdEl.classList.toggle('is-flowing', liveBps > 0);
+      }
+
+      const onlEl = node.querySelector('.js-gl-onl');
+      if (onlEl) {
+        if (onl > 0) {
+          onlEl.style.display = '';
+          onlEl.textContent = `● ${toFaNum(onl)} آنلاین`;
+        } else {
+          onlEl.style.display = 'none';
+        }
+      }
+
+      const spWrap = node.querySelector('.js-gl-spark-wrap');
+      if (spWrap) spWrap.innerHTML = buildMiniSparkSvg(it.live_spark, liveBps > 0);
+    });
+    return true;
+  }
+
+  async function loadGlobalLinks() {
+    const host = document.getElementById('globalLinksList');
+    if (!host) return;
+    try {
+      const res = await api('/api/admin/global-links');
+      globalLinksCache = res.links || [];
+      aetherSummaryCache = res.aether_summary || {};
+      if (res.countries && res.countries.length && !countriesCatalog.length) {
+        countriesCatalog = res.countries;
+      }
+      renderGlobalLinksGrid(false);
+      updateServersStudioKpis();
+      updateAetherPreview();
+      ensureAetherLiveTimer();
+    } catch (e) {
+      host.innerHTML = `<div style="grid-column:1/-1;font-size:12.5px;color:var(--err);padding:16px;">خطا در دریافت لینک‌های سراسری: ${escHtml(e.message)}</div>`;
+    }
+  }
+
+  function renderGlobalLinksGrid(forceRebuild = true) {
+    const host = document.getElementById('globalLinksList');
+    if (!host) return;
+    syncSrvViewModeButtons();
+    const isLinear = (srvLayoutMode === 'linear');
+    host.className = isLinear ? 'srv-linear-list' : 'srv-bento-grid';
+
+    if (!globalLinksCache.length) {
+      host.innerHTML = `<div class="sub-panel" style="grid-column:1/-1;text-align:center;padding:30px;margin-top:0;color:var(--text-muted);">
+        هنوز لینک سراسری یا Aether ثبت نشده است. روی <b>«⚡ ساخت سریع Aether»</b> کلیک کنید تا در چند ثانیه ساخته شود.
+      </div>`;
+      return;
+    }
+
+    if (!forceRebuild && patchGlobalLinksLiveDom()) return;
+
+    let maxLinkBytes = 1;
+    globalLinksCache.forEach(it => {
+      const rb = Number(it.total_raw_bytes || 0);
+      if (rb > maxLinkBytes) maxLinkBytes = rb;
+    });
+
+    const items = getFilteredSortedGlobalLinks();
     if (!items.length) {
       host.innerHTML = `<div class="sub-panel" style="grid-column:1/-1;text-align:center;padding:24px;margin-top:0;color:var(--text-muted);">هیچ لینکی با فیلتر فعلی مطابقت ندارد.</div>`;
       return;
@@ -5508,15 +6120,78 @@
       const rawB = Number(it.total_raw_bytes || (downB + upB));
       const billedB = Number(it.total_billed_bytes || 0);
       const todayB = Number(it.today_raw_bytes || 0);
+      const liveBps = Number(it.live_bps || 0);
       const barPct = rawB > 0 ? Math.max(5, Math.min(100, Math.round((rawB / maxLinkBytes) * 100))) : (onl > 0 ? 12 : 0);
+      prevGlobalRawById[it.id] = rawB;
 
       const aeMeta = it.aether_meta || {};
       const techTag = isAe
         ? `${(aeMeta.transport || 'h3').toUpperCase()}${aeMeta.psiphon && aeMeta.psiphon !== 'off' ? ' • سایفون' : ' • MASQUE'}`
         : proto;
       const safeUriAttr = rawUri.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+      const sparkHtml = buildMiniSparkSvg(it.live_spark, liveBps > 0);
 
-      return `<div class="srv-bento-card ${isAe ? 'is-aether' : ''} ${it.is_enabled ? '' : 'is-disabled'}">
+      if (isLinear) {
+        return `<div class="srv-linear-row js-gl-node ${isAe ? 'is-aether' : ''} ${it.is_enabled ? '' : 'is-disabled'}" data-gl-id="${it.id}">
+          <!-- Col 1: Order + Flag + Title -->
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <div style="display:flex;flex-direction:column;gap:2px;">
+              <button type="button" class="ord-btn" style="width:22px;height:18px;font-size:8.5px;" title="انتقال به بالا" onclick="moveGlobalLink(${it.id}, -1)">▲</button>
+              <button type="button" class="ord-btn" style="width:22px;height:18px;font-size:8.5px;" title="انتقال به پایین" onclick="moveGlobalLink(${it.id}, 1)">▼</button>
+            </div>
+            <button type="button" class="srv-flag-btn" style="width:46px;height:31px;" title="کلیک برای تغییر پرچم (${escHtml(cMeta.fa)})" onclick="openFlagPickerForGlobalCard(${it.id})">
+              <img src="${flagImgUrl(cc)}" alt="${escHtml(cc)}" onerror="this.onerror=null;this.src='${GLOBE_SVG}'">
+              <span class="srv-flag-cc-tag">${escHtml(cc)}</span>
+            </button>
+            <div style="min-width:0;flex:1;">
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="srv-title-fa" title="${escHtml(titleFa)}">${escHtml(titleFa)}</span>
+                ${titleEn ? `<span class="ltr" style="font-size:10.6px;color:var(--text-muted);">(${escHtml(titleEn.slice(0, 16))})</span>` : ''}
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:3px;">
+                <span class="srv-micro-pill ${isAe ? 'p-aether' : ''}">${isAe ? '⚡ ' : ''}${escHtml(techTag)}</span>
+                <span class="srv-micro-pill p-mult">ضریب ${toFaNum(multVal)}x</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Col 2: Live Online + Instant Speed -->
+          <div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px;">
+            <span class="srv-speed-pill js-gl-speed ltr ${liveBps > 0 ? 'is-flowing' : ''}">⚡ ${formatRateBps(liveBps)}</span>
+            <span class="srv-micro-pill p-online js-gl-onl" style="${onl > 0 ? '' : 'display:none;'}">● ${toFaNum(onl)} آنلاین</span>
+          </div>
+
+          <!-- Col 3: Mini Linear Waveform + Linear Traffic Bar -->
+          <div class="srv-linear-meter-col" style="display:flex;align-items:center;gap:12px;min-width:0;">
+            <div class="js-gl-spark-wrap" title="نمودار خطی زنده ۹۰ ثانیه اخیر">${sparkHtml}</div>
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.6px;">
+                <span class="js-gl-du ltr" style="color:var(--text-muted);font-size:11px;">⬇ ${formatSshBytes(downB)} • ⬆ ${formatSshBytes(upB)}</span>
+                <strong class="js-gl-raw ltr" style="color:${rawB > 0 ? '#22d3ee' : 'var(--text-muted)'};font-size:13.2px;">${formatSshBytes(rawB)}</strong>
+              </div>
+              <div class="srv-traffic-bar"><div class="srv-traffic-fill js-gl-bar" style="width:${barPct}%;"></div></div>
+              <div class="js-gl-billed" style="font-size:10.7px;color:var(--text-muted);">
+                کسرشده: <b class="ltr" style="color:var(--c-s-l);">${formatSshBytes(billedB)}</b>${todayB > 0 ? ` • امروز: <b class="ltr">${formatSshBytes(todayB)}</b>` : ''}
+              </div>
+            </div>
+          </div>
+
+          <!-- Col 4: Quick Actions & Switch -->
+          <div style="display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:wrap;">
+            <button type="button" class="btn btn-xs btn-outline" onclick="openGlinkEditModal(${it.id})">✏️ ویرایش</button>
+            ${isAe ? `<button type="button" class="btn btn-xs btn-ghost" title="بارگذاری در استودیو Aether" data-uri="${safeUriAttr}" onclick="loadAetherUriIntoForm(this.dataset.uri)">⚡ استودیو</button>` : ''}
+            <button type="button" class="btn btn-xs btn-ghost" title="کپی لینک" data-uri="${safeUriAttr}" onclick="copyText(this.dataset.uri, 'لینک سرور کپی شد.')">📋</button>
+            <button type="button" class="btn btn-xs btn-danger-soft" title="حذف لینک" onclick="deleteGlobalLink(${it.id})">🗑</button>
+            <label class="switch" style="margin-right:2px;" title="${it.is_enabled ? 'فعال' : 'خاموش'}">
+              <input type="checkbox" ${it.is_enabled ? 'checked' : ''} onchange="toggleGlobalLink(${it.id}, this.checked)">
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+        </div>`;
+      }
+
+      // Square Bento Card Mode ('grid')
+      return `<div class="srv-bento-card js-gl-node ${isAe ? 'is-aether' : ''} ${it.is_enabled ? '' : 'is-disabled'}" data-gl-id="${it.id}">
         <div class="srv-card-head">
           <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
             <button type="button" class="srv-flag-btn" title="کلیک برای تغییر پرچم (${escHtml(cMeta.fa)})" onclick="openFlagPickerForGlobalCard(${it.id})">
@@ -5528,7 +6203,7 @@
               <div class="srv-title-sub">
                 <span class="srv-micro-pill ${isAe ? 'p-aether' : ''}">${isAe ? '⚡ ' : ''}${escHtml(techTag)}</span>
                 <span class="srv-micro-pill p-mult">ضریب ${toFaNum(multVal)}x</span>
-                ${onl > 0 ? `<span class="srv-micro-pill p-online">● ${toFaNum(onl)} آنلاین</span>` : ''}
+                <span class="srv-micro-pill p-online js-gl-onl" style="${onl > 0 ? '' : 'display:none;'}">● ${toFaNum(onl)} آنلاین</span>
               </div>
             </div>
           </div>
@@ -5539,16 +6214,19 @@
           </label>
         </div>
 
-        <!-- Per-Link Consumed Traffic Box -->
+        <!-- Per-Link Live Consumed Traffic Box -->
         <div class="srv-traffic-box">
           <div class="srv-traffic-top">
-            <span style="font-weight:700;color:var(--text-secondary);">ترافیک مصرفی این لینک:</span>
-            <strong class="ltr" style="color:${rawB > 0 ? '#22d3ee' : 'var(--text-muted)'};font-size:13px;">${formatSshBytes(rawB)}</strong>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span class="srv-speed-pill js-gl-speed ltr ${liveBps > 0 ? 'is-flowing' : ''}">⚡ ${formatRateBps(liveBps)}</span>
+              <span class="js-gl-spark-wrap">${sparkHtml}</span>
+            </div>
+            <strong class="js-gl-raw ltr" style="color:${rawB > 0 ? '#22d3ee' : 'var(--text-muted)'};font-size:13.2px;">${formatSshBytes(rawB)}</strong>
           </div>
-          <div class="srv-traffic-bar"><div class="srv-traffic-fill" style="width:${barPct}%;"></div></div>
+          <div class="srv-traffic-bar"><div class="srv-traffic-fill js-gl-bar" style="width:${barPct}%;"></div></div>
           <div class="srv-traffic-sub">
-            <span class="ltr">⬇ ${formatSshBytes(downB)}  •  ⬆ ${formatSshBytes(upB)}</span>
-            <span>کسرشده: <b class="ltr" style="color:var(--c-s-l);">${formatSshBytes(billedB)}</b>${todayB > 0 ? ` • امروز: <b class="ltr">${formatSshBytes(todayB)}</b>` : ''}</span>
+            <span class="js-gl-du ltr">⬇ ${formatSshBytes(downB)} • ⬆ ${formatSshBytes(upB)}</span>
+            <span class="js-gl-billed">کسرشده: <b class="ltr" style="color:var(--c-s-l);">${formatSshBytes(billedB)}</b>${todayB > 0 ? ` • امروز: <b class="ltr">${formatSshBytes(todayB)}</b>` : ''}</span>
           </div>
         </div>
 
