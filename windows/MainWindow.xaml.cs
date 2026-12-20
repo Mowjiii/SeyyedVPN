@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -286,6 +287,11 @@ public partial class MainWindow : Window
         {
             if (TutorialOverlay.Visibility == Visibility.Visible)
                 PositionTutorialSpotlight();
+            if (IsLoaded && WindowState == WindowState.Normal && Width >= 620 && Height >= 560)
+            {
+                _settings.WindowWidth = Math.Round(Width);
+                _settings.WindowHeight = Math.Round(Height);
+            }
         };
         TutorialOverlay.SizeChanged += (_, _) =>
         {
@@ -293,8 +299,74 @@ public partial class MainWindow : Window
                 PositionTutorialSpotlight();
         };
 
+        var wa = SystemParameters.WorkArea;
+        double savedW = _settings.WindowWidth >= 680 ? _settings.WindowWidth : 1120;
+        double savedH = _settings.WindowHeight >= 580 ? _settings.WindowHeight : 780;
+        Width = Math.Clamp(savedW, 680, Math.Max(900, wa.Width - 16));
+        Height = Math.Clamp(savedH, 580, Math.Max(680, wa.Height - 16));
+
+        SourceInitialized += MainWindow_SourceInitialized;
         Loaded += MainWindow_Loaded;
         Closing += MainWindow_Closing;
+    }
+
+    private void MainWindow_SourceInitialized(object? sender, EventArgs e)
+    {
+        if (HwndSource.FromHwnd(new WindowInteropHelper(this).Handle) is { } src)
+            src.AddHook(WindowResizeHitTestHook);
+    }
+
+    private IntPtr WindowResizeHitTestHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WM_NCHITTEST = 0x0084;
+        const int HTLEFT = 10;
+        const int HTRIGHT = 11;
+        const int HTTOP = 12;
+        const int HTTOPLEFT = 13;
+        const int HTTOPRIGHT = 14;
+        const int HTBOTTOM = 15;
+        const int HTBOTTOMLEFT = 16;
+        const int HTBOTTOMRIGHT = 17;
+
+        if (msg == WM_NCHITTEST && WindowState == WindowState.Normal && ActualWidth > 100 && ActualHeight > 100)
+        {
+            int sx = (short)(lParam.ToInt64() & 0xFFFF);
+            int sy = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+            Point pt = PointFromScreen(new Point(sx, sy));
+
+            // RootFrameBorder sits inside a 12px outer shadow margin, so 0..19 covers the outer shadow + 7px inside border
+            const double edgeBand = 19.0;
+            const double topBand = 17.0;
+            const double cornerBand = 26.0;
+
+            double w = ActualWidth;
+            double h = ActualHeight;
+
+            bool onLeft = pt.X >= 0 && pt.X <= edgeBand;
+            bool onRight = pt.X <= w && pt.X >= w - edgeBand;
+            bool onTop = pt.Y >= 0 && pt.Y <= topBand;
+            bool onBottom = pt.Y <= h && pt.Y >= h - edgeBand;
+
+            bool cornerLeft = pt.X >= 0 && pt.X <= cornerBand;
+            bool cornerRight = pt.X <= w && pt.X >= w - cornerBand;
+            bool cornerTop = pt.Y >= 0 && pt.Y <= cornerBand;
+            bool cornerBottom = pt.Y <= h && pt.Y >= h - cornerBand;
+
+            // Keep top-right window Close button (✕ at X ≈ w-54..w-24, Y ≈ 20..48) freely clickable
+            bool overCloseButton = pt.X >= w - 58 && pt.X <= w - 20 && pt.Y >= 18 && pt.Y <= 52;
+            if (!overCloseButton)
+            {
+                if (cornerLeft && cornerTop && (onLeft || onTop)) { handled = true; return (IntPtr)HTTOPLEFT; }
+                if (cornerRight && cornerTop && (onRight || onTop)) { handled = true; return (IntPtr)HTTOPRIGHT; }
+                if (cornerLeft && cornerBottom && (onLeft || onBottom)) { handled = true; return (IntPtr)HTBOTTOMLEFT; }
+                if (cornerRight && cornerBottom && (onRight || onBottom)) { handled = true; return (IntPtr)HTBOTTOMRIGHT; }
+                if (onLeft) { handled = true; return (IntPtr)HTLEFT; }
+                if (onRight) { handled = true; return (IntPtr)HTRIGHT; }
+                if (onTop) { handled = true; return (IntPtr)HTTOP; }
+                if (onBottom) { handled = true; return (IntPtr)HTBOTTOM; }
+            }
+        }
+        return IntPtr.Zero;
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -4758,7 +4830,7 @@ public partial class MainWindow : Window
             ? CountryDetector.GetCountryName(countryCode, isFa ? "fa" : "en")
             : (isFa ? "بدون سرور" : "No Server");
         string citySub = target != null
-            ? StripRedundantCountryPrefix(target.Name, countryTitle, 1, isFa)
+            ? ResolveActiveTargetCityLabel(target, countryTitle, isFa)
             : "—";
 
         ConnHeroFlag.CountryCode = countryCode;
@@ -13275,6 +13347,27 @@ public partial class MainWindow : Window
         if (TimerText != null) TimerText.FontSize = compact ? 24 : 30;
         if (ServersListBox != null && FindVisualChild<System.Windows.Controls.Primitives.UniformGrid>(ServersListBox) is { } ug)
             ug.Columns = compact ? 1 : 2;
+        if (ForestSideConnCol != null && ForestSpacerCol != null && ForestConnectionPanel != null)
+        {
+            if (width < 820.0)
+            {
+                ForestSpacerCol.Width = new GridLength(0);
+                ForestSideConnCol.Width = new GridLength(0);
+                ForestConnectionPanel.Visibility = Visibility.Collapsed;
+            }
+            else if (width < 1010.0)
+            {
+                ForestSpacerCol.Width = new GridLength(14);
+                ForestSideConnCol.Width = new GridLength(286);
+                ForestConnectionPanel.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ForestSpacerCol.Width = new GridLength(20);
+                ForestSideConnCol.Width = new GridLength(342);
+                ForestConnectionPanel.Visibility = Visibility.Visible;
+            }
+        }
         ApplyHeroWaveArtForCurrentState();
     }
 
@@ -14235,28 +14328,190 @@ public partial class MainWindow : Window
         return isFa ? UiDigitLocalizer.Digits(raw) : raw;
     }
 
+    private static readonly Dictionary<string, (string Fa, string En)[]> CountryDatacenterCities = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["DE"] = [("فالکنشتاین", "Falkenstein"), ("فرانکفورت", "Frankfurt"), ("نورنبرگ", "Nuremberg"), ("برلین", "Berlin"), ("مونیخ", "Munich"), ("دوسلدورف", "Düsseldorf"), ("هامبورگ", "Hamburg")],
+        ["NL"] = [("آمستردام", "Amsterdam"), ("روتردام", "Rotterdam"), ("لاهه", "The Hague"), ("آیندهوون", "Eindhoven")],
+        ["FI"] = [("هلسینکی", "Helsinki"), ("توسولا", "Tuusula"), ("تامپره", "Tampere")],
+        ["GB"] = [("لندن", "London"), ("منچستر", "Manchester"), ("اسلاو", "Slough")],
+        ["FR"] = [("پاریس", "Paris"), ("استراسبورگ", "Strasbourg"), ("مارسی", "Marseille"), ("لیون", "Lyon")],
+        ["US"] = [("اشبرن", "Ashburn"), ("نیویورک", "New York"), ("دالاس", "Dallas"), ("لس‌آنجلس", "Los Angeles"), ("شیکاگو", "Chicago")],
+        ["TR"] = [("استانبول", "Istanbul"), ("آنکارا", "Ankara"), ("ازمیر", "Izmir")],
+        ["AT"] = [("وین", "Vienna"), ("گراتس", "Graz")],
+        ["CH"] = [("زوریخ", "Zurich"), ("ژنو", "Geneva")],
+        ["ES"] = [("مادرید", "Madrid"), ("بارسلون", "Barcelona")],
+        ["SE"] = [("استکهلم", "Stockholm"), ("گوتنبرگ", "Gothenburg")],
+        ["NO"] = [("اسلو", "Oslo"), ("برگن", "Bergen")],
+        ["IT"] = [("میلان", "Milan"), ("رم", "Rome")],
+        ["PL"] = [("ورشو", "Warsaw"), ("کراکوف", "Krakow")],
+        ["CA"] = [("تورنتو", "Toronto"), ("مونترال", "Montreal"), ("ونکوور", "Vancouver")],
+        ["JP"] = [("توکیو", "Tokyo"), ("اوساکا", "Osaka")],
+        ["SG"] = [("سنگاپور", "Singapore")],
+        ["BE"] = [("بروکسل", "Brussels"), ("آنتورپ", "Antwerp")],
+        ["DK"] = [("کپنهاگ", "Copenhagen")],
+        ["IE"] = [("دوبلین", "Dublin")],
+        ["CZ"] = [("پراگ", "Prague")],
+        ["AE"] = [("دبی", "Dubai"), ("ابوظبی", "Abu Dhabi")],
+        ["KR"] = [("سئول", "Seoul")],
+        ["HK"] = [("هنگ‌کنگ", "Hong Kong")],
+        ["AU"] = [("سیدنی", "Sydney"), ("ملبورن", "Melbourne")],
+        ["RO"] = [("بخارست", "Bucharest")],
+        ["BG"] = [("صوفیه", "Sofia")],
+        ["EE"] = [("تالین", "Tallinn")],
+        ["LV"] = [("ریگا", "Riga")],
+        ["LT"] = [("ویلنیوس", "Vilnius")],
+        ["UA"] = [("کی‌یف", "Kyiv")],
+        ["HU"] = [("بوداپست", "Budapest")],
+        ["GR"] = [("آتن", "Athens")],
+        ["PT"] = [("لیسبون", "Lisbon")],
+        ["RU"] = [("مسکو", "Moscow"), ("سن‌پترزبورگ", "St. Petersburg")],
+        ["IN"] = [("بمبئی", "Mumbai")],
+        ["BR"] = [("سائوپائولو", "São Paulo")],
+        ["KZ"] = [("آلماتی", "Almaty")],
+        ["AZ"] = [("باکو", "Baku")],
+        ["AM"] = [("ایروان", "Yerevan")],
+        ["IQ"] = [("بغداد", "Baghdad")],
+        ["QA"] = [("دوحه", "Doha")],
+        ["BH"] = [("منامه", "Manama")],
+        ["KW"] = [("کویت", "Kuwait City")],
+        ["OM"] = [("مسقط", "Muscat")],
+        ["SA"] = [("ریاض", "Riyadh")],
+        ["CY"] = [("لیماسول", "Limassol")],
+        ["IL"] = [("تل‌آویو", "Tel Aviv")],
+        ["ZA"] = [("ژوهانسبورگ", "Johannesburg")],
+        ["IR"] = [("تهران", "Tehran"), ("شیراز", "Shiraz")]
+    };
+
+    private static readonly (string Keyword, string Fa, string En)[] ExplicitCityKeywords =
+    [
+        ("falkenstein", "فالکنشتاین", "Falkenstein"), ("فالکنشتاین", "فالکنشتاین", "Falkenstein"),
+        ("frankfurt", "فرانکفورت", "Frankfurt"), ("فرانکفورت", "فرانکفورت", "Frankfurt"),
+        ("nuremberg", "نورنبرگ", "Nuremberg"), ("نورنبرگ", "نورنبرگ", "Nuremberg"),
+        ("berlin", "برلین", "Berlin"), ("برلین", "برلین", "Berlin"),
+        ("munich", "مونیخ", "Munich"), ("مونیخ", "مونیخ", "Munich"),
+        ("amsterdam", "آمستردام", "Amsterdam"), ("آمستردام", "آمستردام", "Amsterdam"),
+        ("rotterdam", "روتردام", "Rotterdam"), ("روتردام", "روتردام", "Rotterdam"),
+        ("helsinki", "هلسینکی", "Helsinki"), ("هلسینکی", "هلسینکی", "Helsinki"),
+        ("london", "لندن", "London"), ("لندن", "لندن", "London"),
+        ("manchester", "منچستر", "Manchester"), ("منچستر", "منچستر", "Manchester"),
+        ("paris", "پاریس", "Paris"), ("پاریس", "پاریس", "Paris"),
+        ("marseille", "مارسی", "Marseille"), ("مارسی", "مارسی", "Marseille"),
+        ("strasbourg", "استراسبورگ", "Strasbourg"), ("استراسبورگ", "استراسبورگ", "Strasbourg"),
+        ("istanbul", "استانبول", "Istanbul"), ("استانبول", "استانبول", "Istanbul"),
+        ("ankara", "آنکارا", "Ankara"), ("آنکارا", "آنکارا", "Ankara"),
+        ("ashburn", "اشبرن", "Ashburn"), ("اشبرن", "اشبرن", "Ashburn"),
+        ("new york", "نیویورک", "New York"), ("نیویورک", "نیویورک", "New York"),
+        ("los angeles", "لس‌آنجلس", "Los Angeles"), ("لس‌آنجلس", "لس‌آنجلس", "Los Angeles"),
+        ("dallas", "دالاس", "Dallas"), ("دالاس", "دالاس", "Dallas"),
+        ("vienna", "وین", "Vienna"), ("وین", "وین", "Vienna"),
+        ("zurich", "زوریخ", "Zurich"), ("زوریخ", "زوریخ", "Zurich"),
+        ("geneva", "ژنو", "Geneva"), ("ژنو", "ژنو", "Geneva"),
+        ("madrid", "مادرید", "Madrid"), ("مادرید", "مادرید", "Madrid"),
+        ("barcelona", "بارسلون", "Barcelona"), ("بارسلون", "بارسلون", "Barcelona"),
+        ("stockholm", "استکهلم", "Stockholm"), ("استکهلم", "استکهلم", "Stockholm"),
+        ("oslo", "اسلو", "Oslo"), ("اسلو", "اسلو", "Oslo"),
+        ("milan", "میلان", "Milan"), ("میلان", "میلان", "Milan"),
+        ("warsaw", "ورشو", "Warsaw"), ("ورشو", "ورشو", "Warsaw"),
+        ("toronto", "تورنتو", "Toronto"), ("تورنتو", "تورنتو", "Toronto"),
+        ("tokyo", "توکیو", "Tokyo"), ("توکیو", "توکیو", "Tokyo"),
+        ("singapore", "سنگاپور", "Singapore"), ("سنگاپور", "سنگاپور", "Singapore"),
+        ("brussels", "بروکسل", "Brussels"), ("بروکسل", "بروکسل", "Brussels"),
+        ("copenhagen", "کپنهاگ", "Copenhagen"), ("کپنهاگ", "کپنهاگ", "Copenhagen"),
+        ("dublin", "دوبلین", "Dublin"), ("دوبلین", "دوبلین", "Dublin"),
+        ("prague", "پراگ", "Prague"), ("پراگ", "پراگ", "Prague"),
+        ("dubai", "دبی", "Dubai"), ("دبی", "دبی", "Dubai")
+    ];
+
+    private static string PickCountryHubCity(string? countryCode, int zeroBasedSlot, bool isFa)
+    {
+        string cc = (countryCode ?? "GL").Trim().ToUpperInvariant();
+        if (CountryDatacenterCities.TryGetValue(cc, out var hubs) && hubs.Length > 0)
+        {
+            var picked = hubs[Math.Abs(zeroBasedSlot) % hubs.Length];
+            return isFa ? picked.Fa : picked.En;
+        }
+        string fallbackCountry = CountryDetector.GetCountryName(cc, isFa ? "fa" : "en");
+        return fallbackCountry;
+    }
+
+    private static string ResolveServerCityTitle(ServerProfile? p, string countryName, int zeroBasedSlot, bool isFa)
+    {
+        string cc = p?.CountryCode ?? "GL";
+        string raw = (p?.Name ?? "").Trim();
+        string hay = $"{raw} {p?.CustomNameFa} {p?.CustomNameEn} {p?.Address}".ToLowerInvariant();
+        bool isIpv6 = hay.Contains("ipv6", StringComparison.OrdinalIgnoreCase);
+
+        foreach (var (kw, faCity, enCity) in ExplicitCityKeywords)
+        {
+            if (hay.Contains(kw, StringComparison.OrdinalIgnoreCase))
+            {
+                string c = isFa ? faCity : enCity;
+                return isIpv6 && !c.Contains("IPv6", StringComparison.OrdinalIgnoreCase) ? $"{c} · IPv6" : c;
+            }
+        }
+
+        string clean = raw;
+        if (clean.StartsWith('[') && clean.IndexOf(']') is > 1 and <= 5)
+            clean = clean[(clean.IndexOf(']') + 1)..].Trim(' ', '•', '·', '-', '|');
+
+        string countryFa = CountryDetector.GetCountryName(cc, "fa");
+        string countryEn = CountryDetector.GetCountryName(cc, "en");
+        foreach (string prefix in new[] { countryName, countryFa, countryEn })
+        {
+            if (!string.IsNullOrWhiteSpace(prefix) && clean.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                clean = clean[prefix.Length..].Trim(' ', '•', '·', '-', '_', '|');
+                break;
+            }
+        }
+
+        if (string.IsNullOrEmpty(clean) ||
+            clean.All(ch => char.IsDigit(ch) || (ch >= '۰' && ch <= '۹') || ch == '#') ||
+            clean.StartsWith("سرور", StringComparison.OrdinalIgnoreCase) ||
+            clean.StartsWith("server", StringComparison.OrdinalIgnoreCase) ||
+            clean.StartsWith("node", StringComparison.OrdinalIgnoreCase))
+        {
+            return PickCountryHubCity(cc, zeroBasedSlot, isFa);
+        }
+
+        if (clean.Equals("IPV6", StringComparison.OrdinalIgnoreCase) ||
+            clean.StartsWith("IPV6", StringComparison.OrdinalIgnoreCase))
+        {
+            string city = PickCountryHubCity(cc, zeroBasedSlot, isFa);
+            return $"{city} · IPv6";
+        }
+
+        return clean;
+    }
+
+    private string ResolveActiveTargetCityLabel(ServerProfile target, string countryTitle, bool isFa)
+    {
+        string cc = (target.CountryCode ?? "GL").Trim().ToUpperInvariant();
+        var grp = _countryGroups.FirstOrDefault(g => string.Equals(g.CountryCode, cc, StringComparison.OrdinalIgnoreCase));
+        var row = grp?.AllNodes.FirstOrDefault(n => n.Profile.Id == target.Id);
+        if (row != null && !string.IsNullOrWhiteSpace(row.NodeTitle))
+            return row.NodeTitle;
+
+        var siblings = _allProfiles
+            .Where(x => string.Equals((x.CountryCode ?? "GL").Trim(), cc, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        int idx = Math.Max(0, siblings.FindIndex(x => x.Id == target.Id));
+        return ResolveServerCityTitle(target, countryTitle, idx, isFa);
+    }
+
     private static string StripRedundantCountryPrefix(string rawName, string countryName, int fallbackIndex, bool isFa)
     {
         string clean = (rawName ?? "").Trim();
         if (string.IsNullOrEmpty(clean))
-            return isFa ? UiDigitLocalizer.Digits($"سرور #{fallbackIndex}") : $"Node #{fallbackIndex}";
-
+            return countryName;
         if (clean.StartsWith('[') && clean.IndexOf(']') is > 1 and <= 5)
             clean = clean[(clean.IndexOf(']') + 1)..].Trim(' ', '•', '·', '-', '|');
-
         if (!string.IsNullOrWhiteSpace(countryName) &&
             clean.StartsWith(countryName, StringComparison.OrdinalIgnoreCase))
         {
             string rest = clean[countryName.Length..].Trim(' ', '•', '·', '-', '_', '|');
-            if (string.IsNullOrEmpty(rest))
-                return isFa ? UiDigitLocalizer.Digits($"سرور #{fallbackIndex}") : $"Node #{fallbackIndex}";
-            if (rest.Equals("IPV6", StringComparison.OrdinalIgnoreCase))
-                return isFa ? "سرور IPv6" : "IPv6 Node";
-            if (rest.All(ch => char.IsDigit(ch) || (ch >= '۰' && ch <= '۹') || ch == '#'))
-            {
-                string numPart = rest.TrimStart('#');
-                return isFa ? UiDigitLocalizer.Digits($"سرور #{numPart}") : $"Node #{numPart}";
-            }
+            if (string.IsNullOrEmpty(rest) || rest.All(ch => char.IsDigit(ch) || (ch >= '۰' && ch <= '۹') || ch == '#'))
+                return countryName;
             return rest;
         }
         return clean;
@@ -14382,7 +14637,7 @@ public partial class MainWindow : Window
 
             var bestReachableNode = nodes.FirstOrDefault(p => p.LatencyMs > 0) ?? nodes.FirstOrDefault();
 
-            var rawTitles = nodes.Select((p, idx) => StripRedundantCountryPrefix(p.Name, cName, idx + 1, isFa)).ToList();
+            var rawTitles = nodes.Select((p, idx) => ResolveServerCityTitle(p, cName, idx, isFa)).ToList();
             var titleCounts = rawTitles.GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
                                        .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
             var titleSeen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -14400,7 +14655,8 @@ public partial class MainWindow : Window
                 {
                     int dupIdx = titleSeen.GetValueOrDefault(baseNodeTitle) + 1;
                     titleSeen[baseNodeTitle] = dupIdx;
-                    baseNodeTitle = isFa ? UiDigitLocalizer.Digits($"{baseNodeTitle} #{dupIdx}") : $"{baseNodeTitle} #{dupIdx}";
+                    if (dupIdx > 1)
+                        baseNodeTitle = isFa ? UiDigitLocalizer.Digits($"{baseNodeTitle} {dupIdx}") : $"{baseNodeTitle} {dupIdx}";
                 }
 
                 bool isDown = p.LatencyMs == 0;

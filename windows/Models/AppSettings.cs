@@ -21,8 +21,8 @@ public enum WarpRoutingMode
 
 public class AppSettings
 {
-    public const int CurrentVersionCode = 440;
-    public const string CurrentVersionName = "4.4.0";
+    public const int CurrentVersionCode = 441;
+    public const string CurrentVersionName = "4.4.1";
 
     private const string CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static readonly Lazy<string> CachedMachineGuid = new(ReadWindowsMachineGuid);
@@ -161,6 +161,8 @@ public class AppSettings
 
     public bool SystemProxyWasDirty { get; set; } = false;
     public bool KillSwitchWasArmed { get; set; } = false;
+    public double WindowWidth { get; set; } = 1120;
+    public double WindowHeight { get; set; } = 780;
 }
 
 public static class UiDigitLocalizer

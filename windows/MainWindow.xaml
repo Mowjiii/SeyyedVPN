@@ -6,8 +6,8 @@
         Title="Seyyed"
         Width="1120"
         Height="780"
-        MinWidth="420"
-        MinHeight="660"
+        MinWidth="620"
+        MinHeight="560"
         FontFamily="{StaticResource VazirFont}"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
@@ -16,8 +16,9 @@
         AllowDrop="False"
         PreviewKeyDown="Window_PreviewKeyDown"
         MouseLeave="Window_MouseLeave"
-        ResizeMode="CanResizeWithGrip">
+        ResizeMode="CanResize">
 
+    <Grid Background="#01000000">
     <Grid Margin="12">
         <!-- Outer Floating Drop Shadow (Clean Dark Shadow, Zero Edge Clipping) -->
         <Border CornerRadius="26" Background="#070914">
@@ -1391,8 +1392,8 @@
                         <!-- Strictly LeftToRight outer grid so Connection Panel stays on the PHYSICAL RIGHT of Server List in BOTH Persian & English -->
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="20"/>
-                            <ColumnDefinition Width="342"/>
+                            <ColumnDefinition x:Name="ForestSpacerCol" Width="20"/>
+                            <ColumnDefinition x:Name="ForestSideConnCol" Width="342"/>
                         </Grid.ColumnDefinitions>
 
                         <!-- Hidden Compatibility Container for Legacy Named Controls (Zero C# Regressions) -->
@@ -8265,5 +8266,6 @@
                 </Grid>
             </Grid>
         </Border>
+    </Grid>
     </Grid>
 </Window>
