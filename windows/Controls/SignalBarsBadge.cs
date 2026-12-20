@@ -25,6 +25,13 @@ public class SignalBarsBadge : FrameworkElement
             typeof(SignalBarsBadge),
             new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty IsLightForestProperty =
+        DependencyProperty.Register(
+            nameof(IsLightForest),
+            typeof(bool),
+            typeof(SignalBarsBadge),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public int LatencyMs
     {
         get => (int)GetValue(LatencyMsProperty);
@@ -37,11 +44,22 @@ public class SignalBarsBadge : FrameworkElement
         set => SetValue(IsObsidianProperty, value);
     }
 
-    private static readonly Brush ObsMutedBrush = FreezeRawBrush("#24FFFFFF");
-    private static readonly Brush ObsEmeraldBrush = FreezeRawBrush("#10B981");
-    private static readonly Brush ObsAmberBrush = FreezeRawBrush("#FBBF24");
-    private static readonly Brush ObsRedBrush = FreezeRawBrush("#F43F5E");
+    public bool IsLightForest
+    {
+        get => (bool)GetValue(IsLightForestProperty);
+        set => SetValue(IsLightForestProperty, value);
+    }
+
+    private static readonly Brush ObsMutedBrush = FreezeRawBrush("#29453C");
+    private static readonly Brush ObsEmeraldBrush = FreezeRawBrush("#34D399");
+    private static readonly Brush ObsAmberBrush = FreezeRawBrush("#F59E0B");
+    private static readonly Brush ObsRedBrush = FreezeRawBrush("#F87171");
     private static readonly Brush ObsSkyBrush = FreezeRawBrush("#38BDF8");
+
+    private static readonly Brush ForestLightMutedBrush = FreezeRawBrush("#B6CCC3");
+    private static readonly Brush ForestLightGreenBrush = FreezeRawBrush("#096B52");
+    private static readonly Brush ForestLightAmberBrush = FreezeRawBrush("#995811");
+    private static readonly Brush ForestLightRedBrush = FreezeRawBrush("#B91C1C");
 
     private static SolidColorBrush FreezeRawBrush(string hex)
     {
@@ -80,25 +98,32 @@ public class SignalBarsBadge : FrameworkElement
         int ms = LatencyMs;
         if (IsObsidian)
         {
+            bool lf = IsLightForest;
+            Brush unlit = lf ? ForestLightMutedBrush : ObsMutedBrush;
+            Brush goodB = lf ? ForestLightGreenBrush : ObsEmeraldBrush;
+            Brush slowB = lf ? ForestLightAmberBrush : ObsAmberBrush;
+            Brush badB = lf ? ForestLightRedBrush : ObsRedBrush;
+            Brush testB = lf ? ForestLightGreenBrush : ObsSkyBrush;
+
             var (obsLit, obsBrush) = ms switch
             {
-                -2 => (2, ObsSkyBrush),
-                -1 => (0, ObsMutedBrush),
-                0 => (1, ObsRedBrush),
-                <= 160 => (4, ObsEmeraldBrush),
-                <= 220 => (3, ObsEmeraldBrush),
-                <= 380 => (2, ObsAmberBrush),
-                _ => (1, ObsRedBrush)
+                -2 => (2, testB),
+                -1 => (0, unlit),
+                0 => (1, badB),
+                <= 135 => (4, goodB),
+                <= 180 => (3, goodB),
+                <= 360 => (2, slowB),
+                _ => (1, slowB)
             };
-            double obW = 2.5;
-            double obGap = Math.Max(1.2, (w - obW * 4) / 3.0);
-            double[] obRatios = [0.28, 0.50, 0.74, 0.96];
+            double obW = 2.2;
+            double obGap = Math.Max(1.3, (w - obW * 4) / 3.0);
+            double[] obRatios = [0.26, 0.48, 0.72, 0.96];
             for (int i = 0; i < 4; i++)
             {
-                double bh = Math.Max(3.2, h * obRatios[i]);
+                double bh = Math.Max(3.0, h * obRatios[i]);
                 double bx = i * (obW + obGap);
                 double by = h - bh;
-                dc.DrawRoundedRectangle(i < obsLit ? obsBrush : ObsMutedBrush, null, new Rect(bx, by, obW, bh), 0.85, 0.85);
+                dc.DrawRoundedRectangle(i < obsLit ? obsBrush : unlit, null, new Rect(bx, by, obW, bh), 0.85, 0.85);
             }
             return;
         }

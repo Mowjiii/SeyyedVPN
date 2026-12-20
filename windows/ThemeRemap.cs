@@ -25,12 +25,22 @@ public static class ThemeRemap
 
     private sealed record P(double PHue, double SHue, double THue, double PSat, double SSat, double TSat, double BgHue, double BgMul, double BgCap);
 
-    private static P? Params() => Style switch
+    private static P? Params() => NormalizeKey(Style) switch
     {
-        "gold" => new P(42, 48, 46, 1.0, 1.0, 0.9, 38, 0.65, 0.40),
-        "chrome" => new P(203, 192, 200, 0.95, 0.85, 0.85, 214, 1.0, 0.60),
-        "spatial" => new P(243, 138, 199, 0.70, 0.95, 0.85, 232, 0.22, 0.12),
-        _ => null
+        "forest" => new P(160, 152, 168, 0.92, 0.95, 0.85, 160, 0.72, 0.36),
+        "gold" => new P(40, 46, 36, 1.0, 1.0, 0.92, 38, 0.75, 0.42),
+        "ocean" => new P(201, 189, 208, 0.98, 0.92, 0.92, 208, 1.05, 0.58),
+        "crimson" => new P(346, 336, 14, 0.96, 0.92, 0.88, 344, 0.82, 0.44),
+        _ => null // obsidian (default cosmic violet)
+    };
+
+    public static string NormalizeKey(string? raw) => (raw ?? "obsidian").Trim().ToLowerInvariant() switch
+    {
+        "forest" or "spatial" => "forest",
+        "gold" => "gold",
+        "ocean" or "chrome" => "ocean",
+        "crimson" or "ruby" => "crimson",
+        _ => "obsidian"
     };
 
     public static string Map(string hex)

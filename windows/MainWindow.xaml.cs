@@ -169,7 +169,9 @@ public partial class MainWindow : Window
         _usageService = new UsageAnalyticsService(_storage.BaseDataDir);
 
         _settings = _storage.LoadSettings();
-        ThemeRemap.Style = string.IsNullOrWhiteSpace(_settings.UiStyle) ? "obsidian" : _settings.UiStyle;
+        _settings.UiStyle = ThemeRemap.NormalizeKey(_settings.UiStyle);
+        _settings.HideTimeoutServers = false;
+        ThemeRemap.Style = _settings.UiStyle;
         _vault = _storage.LoadVault();
 
         UsageLinksRankingItems.ItemsSource = _usageLinkRows;
@@ -418,147 +420,448 @@ public partial class MainWindow : Window
     }
 
     private readonly Dictionary<string, System.Windows.Media.Brush> _origStyleRes = new();
+    private System.Windows.Controls.Primitives.Popup? _themePickerPopup;
+
+    private sealed record AppThemeSpec(
+        string Key,
+        string TitleFa,
+        string TitleEn,
+        string SubFa,
+        string SubEn,
+        string Swatch1,
+        string Swatch2,
+        string Swatch3,
+        // Dark surface & accent tokens
+        string DarkCanvas,
+        string DarkRail,
+        string DarkChrome,
+        string DarkCard,
+        string DarkCardElev,
+        string DarkInput,
+        string DarkRowHover,
+        string DarkRowSel,
+        string DarkBorder,
+        string DarkAccent1,
+        string DarkAccent2,
+        string DarkAccentBg,
+        string DarkAccentBorder,
+        string DarkAccentText,
+        // Light surface & accent tokens
+        string LightCanvas,
+        string LightRail,
+        string LightChrome,
+        string LightCard,
+        string LightInput,
+        string LightRowHover,
+        string LightRowSel,
+        string LightBorder,
+        string LightAccentBg,
+        string LightAccentBorder,
+        string LightAccentText);
+
+    private static readonly AppThemeSpec[] FiveAppThemes =
+    [
+        new("forest",
+            "جنگل زمردی", "Emerald Forest",
+            "سبز عمیق طبیعت و آرامش چشم", "Calm alpine pine & forest emerald",
+            "#071510", "#126A53", "#34D399",
+            "#071410", "#0A1B15", "#081712", "#0E231C", "#132E25", "#0A1A14", "#17382D", "#1D4537", "#21493B",
+            "#0E7A5D", "#10B981", "#2210B981", "#6634D399", "#6EE7B7",
+            "#F3F8F6", "#F5F9F7", "#FFFFFF", "#FFFFFF", "#F5F9F7", "#E6F2EE", "#D7EBE4", "#CFE0D9",
+            "#E1EFEA", "#86C7B2", "#126A53"),
+
+        new("obsidian",
+            "اوبسیدین بنفش", "Obsidian Violet",
+            "کیهانی مدرن با کنتراست نئونی", "Deep cosmic indigo & electric violet",
+            "#080C18", "#7C3AED", "#38BDF8",
+            "#080C16", "#0A0F1E", "#080C18", "#10172A", "#162038", "#0C1324", "#17223B", "#1D2847", "#25324E",
+            "#6540E7", "#8B5CFF", "#228B5CFF", "#668B5CFF", "#A78BFA",
+            "#F1F4FB", "#F6F8FD", "#FFFFFF", "#FFFFFF", "#F8FAFC", "#EEF2FF", "#E0E7FF", "#CBD5E1",
+            "#EEF2FF", "#A5B4FC", "#4F46E5"),
+
+        new("gold",
+            "مشکی و طلایی رویال", "Royal Onyx Gold",
+            "لوکس و کلاسیک با طلای گرم", "Luxury onyx carbon & warm royal gold",
+            "#0E0B06", "#D97706", "#FBBF24",
+            "#0D0A06", "#130F08", "#100C07", "#1B150C", "#241C10", "#141009", "#2C2213", "#362A17", "#47371E",
+            "#D97706", "#F59E0B", "#24F59E0B", "#66FBBF24", "#FCD34D",
+            "#FAF7F0", "#FDFBF7", "#FFFFFF", "#FFFFFF", "#FBF8F1", "#FEF3C7", "#FDE68A", "#E2D5BE",
+            "#FEF3C7", "#F59E0B", "#B45309"),
+
+        new("ocean",
+            "اقیانوس سایبری", "Arctic Cyber Blue",
+            "آبی یاقوتی عمیق و فیروزه‌ای", "Abyssal sapphire & arctic cyan",
+            "#05101D", "#0284C7", "#22D3EE",
+            "#05101D", "#071628", "#061220", "#0C2038", "#122C4C", "#09192C", "#16365C", "#1C4270", "#214B7D",
+            "#0284C7", "#38BDF8", "#220EA5E9", "#6638BDF8", "#7DD3FC",
+            "#F0F7FC", "#F5FAFE", "#FFFFFF", "#FFFFFF", "#F6FAFD", "#E0F2FE", "#BAE6FD", "#C5DCEF",
+            "#E0F2FE", "#7DD3FC", "#0369A1"),
+
+        new("crimson",
+            "یاقوت سرخ", "Crimson Ruby",
+            "انرژی بالا با طیف زرشکی و رز", "Velvet burgundy & vibrant ruby rose",
+            "#15070C", "#E11D48", "#FB7185",
+            "#14070C", "#1C0A11", "#17080E", "#260E17", "#331420", "#1B0A10", "#3E1827", "#4B1D2F", "#592539",
+            "#E11D48", "#F43F5E", "#24F43F5E", "#66FB7185", "#FDA4AF",
+            "#FCF2F5", "#FEF7F9", "#FFFFFF", "#FFFFFF", "#FDF5F7", "#FFE4E6", "#FECDD3", "#EBC7D1",
+            "#FFE4E6", "#FDA4AF", "#BE123C")
+    ];
+
+    private static SolidColorBrush RawSolid(string hex)
+    {
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        b.Freeze();
+        return b;
+    }
+
+    private static LinearGradientBrush RawGrad(string c1, string c2, double endX = 1.0, double endY = 0.0)
+    {
+        var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(endX, endY) };
+        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(c1), 0.0));
+        g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(c2), 1.0));
+        g.Freeze();
+        return g;
+    }
+
+    private AppThemeSpec CurrentThemeSpec()
+    {
+        string norm = ThemeRemap.NormalizeKey(_settings.UiStyle);
+        return FiveAppThemes.FirstOrDefault(t => t.Key == norm) ?? FiveAppThemes[0];
+    }
 
     private void ApplyStyleToResources()
     {
-        var res = Application.Current.Resources;
-        foreach (var key in new[] { "BrandAccentGradient", "EmeraldAccentGradient", "AmberVioletGradient", "CyanVioletGradient", "ThemeAccent", "ThemeEmerald", "ThemeRailBg", "ThemeChromeBg" })
-        {
-            if (!_origStyleRes.ContainsKey(key) && res[key] is System.Windows.Media.Brush ob) _origStyleRes[key] = ob;
-            if (_origStyleRes.TryGetValue(key, out var o)) res[key] = ThemeRemap.RemapBrush(o) ?? o;
-        }
+        // Handled directly and comprehensively in ApplyThemePalette() across all 5 full-app palettes
     }
 
     private void InstallStylePicker()
     {
         if (ThemeToggleBtn.Parent is not System.Windows.Controls.StackPanel sp) return;
-        var btn = new System.Windows.Controls.Button { Content = "🎨", FontSize = 13, ToolTip = "سبک ظاهری / Visual style" };
-        if (TryFindResource("IconChromeBtn") is Style st) btn.Style = st;
-        btn.Click += (_, _) =>
+
+        var iconVb = new Viewbox { Width = 15.5, Height = 15.5, FlowDirection = System.Windows.FlowDirection.LeftToRight };
+        var iconCanvas = new Canvas { Width = 24, Height = 24 };
+        var palPath = new System.Windows.Shapes.Path
         {
-            var cm = new System.Windows.Controls.ContextMenu { FlowDirection = System.Windows.FlowDirection.RightToLeft };
-            foreach (var (key, title) in new[] { ("obsidian", "🟣 اوبسیدین نئون"), ("gold", "🟡 مشکی و طلایی VIP"), ("chrome", "🔵 کروم و آبی یخی"), ("spatial", "⚪ اپل Spatial Dark") })
-            {
-                var mi = new System.Windows.Controls.MenuItem { Header = title, IsCheckable = true, IsChecked = _settings.UiStyle == key };
-                string k = key;
-                mi.Click += (_, _) => SetUiStyle(k);
-                cm.Items.Add(mi);
-            }
-            cm.PlacementTarget = btn;
-            cm.IsOpen = true;
+            Data = Geometry.Parse("M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.68-.75 1.68-1.68 0-.43-.17-.83-.44-1.13-.27-.3-.43-.7-.43-1.13 0-.93.75-1.68 1.68-1.68H16.5c3.03 0 5.5-2.47 5.5-5.5C22 5.95 17.5 2 12 2z M7.5 11.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z M10.5 7.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z M15.5 7.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z M17.5 11.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"),
+            StrokeThickness = 1.85,
+            StrokeLineJoin = PenLineJoin.Round
         };
+        palPath.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "ThemeVioletText");
+        iconCanvas.Children.Add(palPath);
+        iconVb.Child = iconCanvas;
+
+        var btn = new System.Windows.Controls.Button
+        {
+            Content = iconVb,
+            ToolTip = "پالت رنگ برنامه / Color Theme"
+        };
+        if (TryFindResource("IconChromeBtn") is Style st) btn.Style = st;
+
+        btn.Click += (_, _) => OpenModernThemePickerPopup(btn);
         sp.Children.Insert(sp.Children.IndexOf(ThemeToggleBtn), btn);
+    }
+
+    private void OpenModernThemePickerPopup(UIElement targetBtn)
+    {
+        bool isFa = _settings.Language == "fa";
+        bool isLight = _settings.IsLightTheme;
+        string activeKey = ThemeRemap.NormalizeKey(_settings.UiStyle);
+
+        _themePickerPopup ??= new System.Windows.Controls.Primitives.Popup
+        {
+            AllowsTransparency = true,
+            StaysOpen = false,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            VerticalOffset = 7,
+            PopupAnimation = System.Windows.Controls.Primitives.PopupAnimation.Fade
+        };
+
+        var card = new Border
+        {
+            Width = 278,
+            Margin = new Thickness(14),
+            CornerRadius = new CornerRadius(18),
+            Background = RawSolid(isLight ? "#F9FFFFFF" : "#F2101624"),
+            BorderBrush = RawSolid(isLight ? "#CBD5E1" : "#36FFFFFF"),
+            BorderThickness = new Thickness(1.2),
+            Padding = new Thickness(12, 11, 12, 11),
+            FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect
+            {
+                Color = Colors.Black,
+                BlurRadius = 24,
+                ShadowDepth = 6,
+                Opacity = isLight ? 0.18 : 0.52
+            }
+        };
+
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock
+        {
+            Text = isFa ? "انتخاب تم رنگی برنامه (۵ پالت کامل)" : "Choose Full App Color Palette",
+            Foreground = RawSolid(isLight ? "#0F172A" : "#F8FAFC"),
+            FontSize = 12.2,
+            FontWeight = FontWeights.ExtraBold,
+            Margin = new Thickness(4, 0, 4, 9)
+        });
+
+        foreach (var theme in FiveAppThemes)
+        {
+            bool isSelected = theme.Key == activeKey;
+            var rowBd = new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 0, 0, 5),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Background = isSelected
+                    ? RawSolid(isLight ? theme.LightAccentBg : theme.DarkAccentBg)
+                    : Brushes.Transparent,
+                BorderBrush = isSelected
+                    ? RawSolid(isLight ? theme.LightAccentBorder : theme.DarkAccentBorder)
+                    : RawSolid(isLight ? "#18000000" : "#14FFFFFF"),
+                BorderThickness = new Thickness(1.1)
+            };
+
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // 3-Color Live Palette Swatch Pill
+            var swatchWrap = new Border
+            {
+                Width = 38,
+                Height = 26,
+                CornerRadius = new CornerRadius(8),
+                BorderBrush = RawSolid("#44FFFFFF"),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 10, 0),
+                ClipToBounds = true,
+                FlowDirection = System.Windows.FlowDirection.LeftToRight,
+                Background = RawGrad(theme.Swatch2, theme.Swatch3, 1, 1)
+            };
+            var swatchInner = new Grid();
+            swatchInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            swatchInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            swatchInner.Children.Add(new Border { Background = RawSolid(theme.Swatch1) });
+            var rightGrad = new Border { Background = RawGrad(theme.Swatch2, theme.Swatch3, 1, 1) };
+            Grid.SetColumn(rightGrad, 1);
+            swatchInner.Children.Add(rightGrad);
+            swatchWrap.Child = swatchInner;
+            rowGrid.Children.Add(swatchWrap);
+
+            // Title + Subtitle
+            var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            textStack.Children.Add(new TextBlock
+            {
+                Text = isFa ? theme.TitleFa : theme.TitleEn,
+                Foreground = RawSolid(isLight ? "#0F172A" : "#F8FAFC"),
+                FontSize = 12.5,
+                FontWeight = isSelected ? FontWeights.ExtraBold : FontWeights.SemiBold
+            });
+            textStack.Children.Add(new TextBlock
+            {
+                Text = isFa ? theme.SubFa : theme.SubEn,
+                Foreground = RawSolid(isLight ? "#64748B" : "#94A3B8"),
+                FontSize = 10.4,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            Grid.SetColumn(textStack, 1);
+            rowGrid.Children.Add(textStack);
+
+            // Un-mirrored Active Check Badge
+            if (isSelected)
+            {
+                var chkBd = new Border
+                {
+                    Width = 20,
+                    Height = 20,
+                    CornerRadius = new CornerRadius(10),
+                    Background = RawGrad(theme.DarkAccent1, theme.DarkAccent2, 1, 1),
+                    FlowDirection = System.Windows.FlowDirection.LeftToRight,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(8, 0, 0, 0),
+                    Child = new System.Windows.Shapes.Path
+                    {
+                        Data = Geometry.Parse("M 3.2,8 L 6.2,11 L 11.8,4.8"),
+                        Stroke = Brushes.White,
+                        StrokeThickness = 2.0,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        StrokeLineJoin = PenLineJoin.Round,
+                        Width = 11,
+                        Height = 11,
+                        Stretch = Stretch.Uniform,
+                        HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+                Grid.SetColumn(chkBd, 2);
+                rowGrid.Children.Add(chkBd);
+            }
+
+            rowBd.Child = rowGrid;
+            string capturedKey = theme.Key;
+            rowBd.MouseEnter += (_, _) =>
+            {
+                if (capturedKey != ThemeRemap.NormalizeKey(_settings.UiStyle))
+                    rowBd.Background = RawSolid(isLight ? "#0C000000" : "#16FFFFFF");
+            };
+            rowBd.MouseLeave += (_, _) =>
+            {
+                if (capturedKey != ThemeRemap.NormalizeKey(_settings.UiStyle))
+                    rowBd.Background = Brushes.Transparent;
+            };
+            rowBd.MouseLeftButtonUp += (_, _) =>
+            {
+                _themePickerPopup.IsOpen = false;
+                SetUiStyle(capturedKey);
+            };
+            stack.Children.Add(rowBd);
+        }
+
+        card.Child = stack;
+        _themePickerPopup.Child = card;
+        _themePickerPopup.PlacementTarget = targetBtn;
+        _themePickerPopup.IsOpen = true;
     }
 
     private void SetUiStyle(string key)
     {
-        _settings.UiStyle = key;
-        ThemeRemap.Style = key;
+        string norm = ThemeRemap.NormalizeKey(key);
+        _settings.UiStyle = norm;
+        ThemeRemap.Style = norm;
         _storage.SaveSettings(_settings);
         ApplyThemePalette();
         UpdateHeroConnectionStateUi();
         UpdateModePillsUi();
         UpdateWarpPillsUi();
         ThemeRemap.RemapAll(this);
+        RebuildObsidianCountryGroups();
     }
 
     private void ApplyThemePalette()
     {
         var res = Application.Current.Resources;
-        ApplyStyleToResources();
+        string normKey = ThemeRemap.NormalizeKey(_settings.UiStyle);
+        _settings.UiStyle = normKey;
+        ThemeRemap.Style = normKey;
+        var spec = CurrentThemeSpec();
+
         if (HomeQuantumBackdrop != null)
         {
             HomeQuantumBackdrop.IsLightMode = _settings.IsLightTheme;
-            HomeQuantumBackdrop.ThemeKey = _settings.UiStyle ?? "obsidian";
+            HomeQuantumBackdrop.ThemeKey = normKey;
             if (_suppressAnimations) HomeQuantumBackdrop.SnapPaletteImmediate();
         }
+
+        res["BrandAccentGradient"] = RawGrad(spec.DarkAccent1, spec.DarkAccent2, 1.0, 0.0);
+        res["ThemeAccent"] = RawSolid(spec.DarkAccent2);
+        res["AmberVioletGradient"] = RawGrad(spec.DarkAccent1, spec.Swatch3, 1.0, 0.0);
+        res["CyanVioletGradient"] = RawGrad(spec.Swatch3, spec.DarkAccent2, 1.0, 0.0);
+
         if (_settings.IsLightTheme)
         {
-            res["ThemeBgCanvas"] = BrushHex("#F1F5F9");
-            res["ThemeRailBg"] = BrushHex("#FFFFFF");
-            res["ThemeChromeBg"] = BrushHex("#FFFFFF");
-            res["ThemeBgCard"] = BrushHex("#FFFFFF");
-            res["ThemeBgCardElevated"] = BrushHex("#FFFFFF");
-            res["ThemeBgInput"] = BrushHex("#F8FAFC");
-            res["ThemeBgRow"] = BrushHex("#FFFFFF");
-            res["ThemeBgRowHover"] = BrushHex("#EEF2FF");
-            res["ThemeBgRowSelected"] = BrushHex("#E0E7FF");
-            res["ThemeBorder"] = BrushHex("#CBD5E1");
-            res["ThemeTextPrimary"] = BrushHex("#0F172A");
-            res["ThemeTextSecondary"] = BrushHex("#334155");
-            res["ThemeTextMuted"] = BrushHex("#64748B");
-            res["ThemeOverlayBg"] = BrushHex("#EAF1F5F9");
-            res["ThemeEmeraldBg"] = BrushHex("#ECFDF5");
-            res["ThemeEmeraldBorder"] = BrushHex("#6EE7B7");
-            res["ThemeEmeraldText"] = BrushHex("#047857");
-            res["ThemeAmberBg"] = BrushHex("#FFFBEB");
-            res["ThemeAmberBorder"] = BrushHex("#FCD34D");
-            res["ThemeAmberText"] = BrushHex("#B45309");
-            res["ThemeCrimsonBg"] = BrushHex("#FFF1F2");
-            res["ThemeCrimsonBorder"] = BrushHex("#FDA4AF");
-            res["ThemeCrimsonText"] = BrushHex("#BE123C");
-            res["ThemeCyanBg"] = BrushHex("#F0F9FF");
-            res["ThemeCyanBorder"] = BrushHex("#7DD3FC");
-            res["ThemeCyanText"] = BrushHex("#0369A1");
-            res["ThemeVioletBg"] = BrushHex("#EEF2FF");
-            res["ThemeVioletBorder"] = BrushHex("#A5B4FC");
-            res["ThemeVioletText"] = BrushHex("#4338CA");
+            res["ThemeBgCanvas"] = RawSolid(spec.LightCanvas);
+            res["ThemeRailBg"] = RawSolid(spec.LightRail);
+            res["ThemeChromeBg"] = RawSolid(spec.LightChrome);
+            res["ThemeBgCard"] = RawSolid(spec.LightCard);
+            res["ThemeBgCardElevated"] = RawSolid(spec.LightCard);
+            res["ThemeBgInput"] = RawSolid(spec.LightInput);
+            res["ThemeBgRow"] = RawSolid(spec.LightCard);
+            res["ThemeBgRowHover"] = RawSolid(spec.LightRowHover);
+            res["ThemeBgRowSelected"] = RawSolid(spec.LightRowSel);
+            res["ThemeBorder"] = RawSolid(spec.LightBorder);
+            res["ThemeTextPrimary"] = RawSolid("#0F172A");
+            res["ThemeTextSecondary"] = RawSolid("#334155");
+            res["ThemeTextMuted"] = RawSolid("#64748B");
+            res["ThemeOverlayBg"] = RawSolid("#DCE2E8F0");
+            res["ThemeEmeraldBg"] = RawSolid("#ECFDF5");
+            res["ThemeEmeraldBorder"] = RawSolid("#6EE7B7");
+            res["ThemeEmeraldText"] = RawSolid("#047857");
+            res["ThemeAmberBg"] = RawSolid("#FFFBEB");
+            res["ThemeAmberBorder"] = RawSolid("#FCD34D");
+            res["ThemeAmberText"] = RawSolid("#B45309");
+            res["ThemeCrimsonBg"] = RawSolid("#FFF1F2");
+            res["ThemeCrimsonBorder"] = RawSolid("#FDA4AF");
+            res["ThemeCrimsonText"] = RawSolid("#BE123C");
+            res["ThemeCyanBg"] = RawSolid("#F0F9FF");
+            res["ThemeCyanBorder"] = RawSolid("#7DD3FC");
+            res["ThemeCyanText"] = RawSolid("#0369A1");
+            res["ThemeVioletBg"] = RawSolid(spec.LightAccentBg);
+            res["ThemeVioletBorder"] = RawSolid(spec.LightAccentBorder);
+            res["ThemeVioletText"] = RawSolid(spec.LightAccentText);
             ThemeToggleBtn.Content = "🌙";
         }
         else
         {
-            res["ThemeBgCanvas"] = BrushHex("#080C16");
-            res["ThemeRailBg"] = BrushHex("#0A0F1E");
-            res["ThemeChromeBg"] = BrushHex("#080C18");
-            res["ThemeBgCard"] = BrushHex("#10172A");
-            res["ThemeBgCardElevated"] = BrushHex("#162038");
-            res["ThemeBgInput"] = BrushHex("#0C1324");
-            res["ThemeBgRow"] = BrushHex("#10172A");
-            res["ThemeBgRowHover"] = BrushHex("#17223B");
-            res["ThemeBgRowSelected"] = BrushHex("#1D2847");
-            res["ThemeBorder"] = BrushHex("#243049");
-            res["ThemeTextPrimary"] = BrushHex("#F8FAFC");
-            res["ThemeTextSecondary"] = BrushHex("#CBD5E1");
-            res["ThemeTextMuted"] = BrushHex("#7B8EA8");
-            res["ThemeOverlayBg"] = BrushHex("#E606070D");
-            res["ThemeEmeraldBg"] = BrushHex("#1E10B981");
-            res["ThemeEmeraldBorder"] = BrushHex("#6634D399");
-            res["ThemeEmeraldText"] = BrushHex("#34D399");
-            res["ThemeAmberBg"] = BrushHex("#22F59E0B");
-            res["ThemeAmberBorder"] = BrushHex("#77FBBF24");
-            res["ThemeAmberText"] = BrushHex("#FBBF24");
-            res["ThemeCrimsonBg"] = BrushHex("#22F43F5E");
-            res["ThemeCrimsonBorder"] = BrushHex("#77FB7185");
-            res["ThemeCrimsonText"] = BrushHex("#FB7185");
-            res["ThemeCyanBg"] = BrushHex("#1C38BDF8");
-            res["ThemeCyanBorder"] = BrushHex("#5538BDF8");
-            res["ThemeCyanText"] = BrushHex("#38BDF8");
-            res["ThemeVioletBg"] = BrushHex("#1A8B5CFF");
-            res["ThemeVioletBorder"] = BrushHex("#558B5CFF");
-            res["ThemeVioletText"] = BrushHex("#A78BFA");
+            res["ThemeBgCanvas"] = RawSolid(spec.DarkCanvas);
+            res["ThemeRailBg"] = RawSolid(spec.DarkRail);
+            res["ThemeChromeBg"] = RawSolid(spec.DarkChrome);
+            res["ThemeBgCard"] = RawSolid(spec.DarkCard);
+            res["ThemeBgCardElevated"] = RawSolid(spec.DarkCardElev);
+            res["ThemeBgInput"] = RawSolid(spec.DarkInput);
+            res["ThemeBgRow"] = RawSolid(spec.DarkCard);
+            res["ThemeBgRowHover"] = RawSolid(spec.DarkRowHover);
+            res["ThemeBgRowSelected"] = RawSolid(spec.DarkRowSel);
+            res["ThemeBorder"] = RawSolid(spec.DarkBorder);
+            res["ThemeTextPrimary"] = RawSolid("#F8FAFC");
+            res["ThemeTextSecondary"] = RawSolid("#CBD5E1");
+            res["ThemeTextMuted"] = RawSolid("#8496B0");
+            res["ThemeOverlayBg"] = RawSolid("#E606070D");
+            res["ThemeEmeraldBg"] = RawSolid("#1E10B981");
+            res["ThemeEmeraldBorder"] = RawSolid("#6634D399");
+            res["ThemeEmeraldText"] = RawSolid("#34D399");
+            res["ThemeAmberBg"] = RawSolid("#22F59E0B");
+            res["ThemeAmberBorder"] = RawSolid("#77FBBF24");
+            res["ThemeAmberText"] = RawSolid("#FBBF24");
+            res["ThemeCrimsonBg"] = RawSolid("#22F43F5E");
+            res["ThemeCrimsonBorder"] = RawSolid("#77FB7185");
+            res["ThemeCrimsonText"] = RawSolid("#FB7185");
+            res["ThemeCyanBg"] = RawSolid("#1C38BDF8");
+            res["ThemeCyanBorder"] = RawSolid("#5538BDF8");
+            res["ThemeCyanText"] = RawSolid("#38BDF8");
+            res["ThemeVioletBg"] = RawSolid(spec.DarkAccentBg);
+            res["ThemeVioletBorder"] = RawSolid(spec.DarkAccentBorder);
+            res["ThemeVioletText"] = RawSolid(spec.DarkAccentText);
             ThemeToggleBtn.Content = "☀";
         }
+
+        // Adapt Liquid Glass Profile Modal surfaces for Light vs Dark mode
+        if (ProfileGlassCard != null)
+            ProfileGlassCard.Background = RawSolid(_settings.IsLightTheme ? "#ECF4F8FB" : "#DA0F1626");
+        if (ProfileInnerGlassCard != null)
+            ProfileInnerGlassCard.Background = RawSolid(_settings.IsLightTheme ? "#85FFFFFF" : "#18FFFFFF");
+        if (ProfileDeviceCodeChip != null)
+        {
+            ProfileDeviceCodeChip.Background = RawSolid(_settings.IsLightTheme ? "#100F172A" : "#22000000");
+            ProfileDeviceCodeChip.BorderBrush = RawSolid(_settings.IsLightTheme ? "#220F172A" : "#2EFFFFFF");
+        }
+
+        ApplyForestServerListTheme();
+
         GlobeBackdrop.IsLightMode = _settings.IsLightTheme;
         LoginGlobeBackdrop.IsLightMode = _settings.IsLightTheme;
         LiveSpeedGauge.IsLightMode = _settings.IsLightTheme;
         HeroSlideDisconnect.IsLightMode = _settings.IsLightTheme;
-        MenuCheckUpdateBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#6EE7B7");
-        MenuCheckUpdateBtn.BorderBrush = BrushHex(_settings.IsLightTheme ? "#34D399" : "#4834D399");
-        MenuCheckUpdateBtn.Background = BrushHex(_settings.IsLightTheme ? "#1610B981" : "#142ACC8A");
-        MenuLogoutBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#E11D48" : "#FB7185");
-        MenuLogoutBtn.BorderBrush = BrushHex(_settings.IsLightTheme ? "#FB7185" : "#48FB7185");
-        MenuLogoutBtn.Background = BrushHex(_settings.IsLightTheme ? "#14F43F5E" : "#14FB7185");
+        MenuCheckUpdateBtn.Foreground = RawSolid(_settings.IsLightTheme ? "#059669" : "#6EE7B7");
+        MenuCheckUpdateBtn.BorderBrush = RawSolid(_settings.IsLightTheme ? "#34D399" : "#4834D399");
+        MenuCheckUpdateBtn.Background = RawSolid(_settings.IsLightTheme ? "#1610B981" : "#142ACC8A");
+        MenuLogoutBtn.Foreground = RawSolid(_settings.IsLightTheme ? "#E11D48" : "#FB7185");
+        MenuLogoutBtn.BorderBrush = RawSolid(_settings.IsLightTheme ? "#FB7185" : "#48FB7185");
+        MenuLogoutBtn.Background = RawSolid(_settings.IsLightTheme ? "#14F43F5E" : "#14FB7185");
         if (DrawerDeviceCodeText != null)
-            DrawerDeviceCodeText.Foreground = BrushHex(_settings.IsLightTheme ? "#4F46E5" : "#C4B5FD");
+            DrawerDeviceCodeText.Foreground = RawSolid(_settings.IsLightTheme ? spec.LightAccentText : spec.DarkAccentText);
         if (DrawerCopyHintText != null)
-            DrawerCopyHintText.Foreground = BrushHex(_settings.IsLightTheme ? "#4338CA" : "#818CF8");
+            DrawerCopyHintText.Foreground = RawSolid(_settings.IsLightTheme ? spec.LightAccentText : spec.DarkAccentText);
         if (DrawerServersCountText != null)
-            DrawerServersCountText.Foreground = BrushHex(_settings.IsLightTheme ? "#0284C7" : "#7DD3FC");
+            DrawerServersCountText.Foreground = RawSolid(_settings.IsLightTheme ? "#0284C7" : "#7DD3FC");
         if (DrawerAiPillText != null)
-            DrawerAiPillText.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#6EE7B7");
+            DrawerAiPillText.Foreground = RawSolid(_settings.IsLightTheme ? "#059669" : "#6EE7B7");
         if (DrawerSubUsersSlotText != null)
-            DrawerSubUsersSlotText.Foreground = BrushHex(_settings.IsLightTheme ? "#7E22CE" : "#E9D5FF");
-        AiRadarToolbarBtn.Foreground = BrushHex(_settings.IsLightTheme ? "#059669" : "#34D399");
+            DrawerSubUsersSlotText.Foreground = RawSolid(_settings.IsLightTheme ? spec.LightAccentText : "#E9D5FF");
+        AiRadarToolbarBtn.Foreground = RawSolid(_settings.IsLightTheme ? "#059669" : "#34D399");
         var emBrush = AccentEmeraldBrush();
         var viBrush = AccentVioletBrush();
         if (DownSpeedText != null) DownSpeedText.Foreground = emBrush;
@@ -566,7 +869,7 @@ public partial class MainWindow : Window
         if (UpSpeedText != null) UpSpeedText.Foreground = viBrush;
         if (UpSparkLine != null) UpSparkLine.Stroke = viBrush;
         if (SpeedPageCounterText != null) SpeedPageCounterText.Foreground = viBrush;
-        if (LogsTextBox != null) LogsTextBox.Foreground = BrushHex(_settings.IsLightTheme ? "#4338CA" : "#A78BFA");
+        if (LogsTextBox != null) LogsTextBox.Foreground = RawSolid(_settings.IsLightTheme ? spec.LightAccentText : spec.DarkAccentText);
         foreach (var aiCard in _aiMatrixCards)
             aiCard.SetLanguageAndTheme(_settings.Language, _settings.IsLightTheme);
         UpdateAiWarpModeToggleUi();
@@ -577,10 +880,15 @@ public partial class MainWindow : Window
         SetLoginTabUi(_loginMode, _signUpStep);
         UpdateHeroConnectionStateUi();
         UpdateTabButtonsStyle(_activeTabName);
+        RebuildObsidianCountryGroups();
     }
 
-    private SolidColorBrush AccentEmeraldBrush() => BrushHex(_settings.IsLightTheme ? "#047857" : "#4FE4BD");
-    private SolidColorBrush AccentVioletBrush() => BrushHex(_settings.IsLightTheme ? "#6D28D9" : "#AE94FF");
+    private SolidColorBrush AccentEmeraldBrush() => RawSolid(_settings.IsLightTheme ? "#047857" : "#4FE4BD");
+    private SolidColorBrush AccentVioletBrush()
+    {
+        var spec = CurrentThemeSpec();
+        return RawSolid(_settings.IsLightTheme ? spec.LightAccentText : spec.DarkAccentText);
+    }
     private SolidColorBrush AccentAmberBrush() => BrushHex(_settings.IsLightTheme ? "#B45309" : "#FBBF24");
     private SolidColorBrush AccentRedBrush() => BrushHex(_settings.IsLightTheme ? "#BE123C" : "#FB7185");
 
@@ -602,8 +910,28 @@ public partial class MainWindow : Window
         MainFlowGrid.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
         if (StageContentFlowHost != null)
             StageContentFlowHost.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        if (ForestExplorerRoot != null)
+            ForestExplorerRoot.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        if (ForestConnectionPanel != null)
+            ForestConnectionPanel.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        ApplyNavRailLanguagePlacement(isFa);
         AllLocTitleStack.FlowDirection = isFa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
         LangToggleBtn.Content = isFa ? "EN" : "FA";
+        if (RailMainMenuBtn != null)
+        {
+            RailMainMenuBtn.Tag = isFa ? "منوی اصلی" : "Main Menu";
+            RailMainMenuBtn.ToolTip = isFa ? "منوی اصلی" : "Main Menu";
+        }
+        if (RailHomeLbl != null) RailHomeLbl.Text = isFa ? "خانه" : "Home";
+        if (RailServersLbl != null) RailServersLbl.Text = isFa ? "لیست سرورها" : "Server List";
+        if (RailSpeedLbl != null) RailSpeedLbl.Text = isFa ? "تست سرعت" : "Speed Test";
+        if (RailRadarLbl != null) RailRadarLbl.Text = isFa ? "رادار اینترنت" : "Internet Radar";
+        if (RailAiLbl != null) RailAiLbl.Text = isFa ? "رادار هوش مصنوعی" : "AI Radar";
+        if (RailUsageLbl != null) RailUsageLbl.Text = isFa ? "آمار مصرف" : "Usage Stats";
+        if (RailLanLbl != null) RailLanLbl.Text = isFa ? "اشتراک شبکه (LAN)" : "LAN Share";
+        if (RailShopLbl != null) RailShopLbl.Text = isFa ? "خرید و تمدید" : "Shop & Renew";
+        if (RailSettingsLbl != null) RailSettingsLbl.Text = isFa ? "تنظیمات" : "Settings";
+        if (RailProfileLbl != null) RailProfileLbl.Text = isFa ? "حساب کاربری" : "Account Profile";
         if (RailHomeBtn != null) RailHomeBtn.ToolTip = isFa ? "خانه" : "Home";
         if (RailServersBtn != null) RailServersBtn.ToolTip = isFa ? "لیست سرورها" : "Servers";
         if (RailSpeedBtn != null) RailSpeedBtn.ToolTip = isFa ? "تست سرعت" : "Speed Test";
@@ -650,14 +978,40 @@ public partial class MainWindow : Window
         PingAllBtn.Content = T("PingAllShort");
         UpdateHideTimeoutButtonUi();
         AiRadarToolbarBtn.Content = T("AiRadarShort");
-        if (ObsidianLocHeaderTitle != null) ObsidianLocHeaderTitle.Text = isFa ? "موقعیت سرورها" : "Server Locations";
-        if (ObsidianPingAllBtnText != null) ObsidianPingAllBtnText.Text = isFa ? "تست پینگ همه" : "Ping All";
-        if (ObsidianSyncSubsBtnText != null) ObsidianSyncSubsBtnText.Text = isFa ? "بروزرسانی اشتراک" : "Update Sub";
+        if (ObsidianLocHeaderTitle != null) ObsidianLocHeaderTitle.Text = isFa ? "کشورها" : "Countries";
+        if (ObsidianPingAllBtnText != null) ObsidianPingAllBtnText.Text = isFa ? "تست پینگ" : "Test Ping";
+        if (ForestFilterBtnText != null) ForestFilterBtnText.Text = isFa ? "فیلتر" : "Filter";
+        if (ObsidianSyncSubsBtnText != null) ObsidianSyncSubsBtnText.Text = isFa ? "آخرین بررسی، چند لحظه پیش" : "Last checked, moments ago";
+        if (ForestStatTimeLabel != null) ForestStatTimeLabel.Text = isFa ? "زمان اتصال" : "Session Time";
+        if (ForestStatPingLabel != null) ForestStatPingLabel.Text = isFa ? "پینگ" : "Latency";
+        if (ForestStatProtoLabel != null) ForestStatProtoLabel.Text = isFa ? "پروتکل" : "Protocol";
+        if (ForestStatIpLabel != null) ForestStatIpLabel.Text = isFa ? "آدرس IP" : "IP Address";
+        if (ForestStatSpeedLabel != null) ForestStatSpeedLabel.Text = isFa ? "سرعت زنده" : "Live Speed";
+        if (ForestResetFilterBtn != null) ForestResetFilterBtn.Content = isFa ? "نمایش همه سرورها" : "Show All Servers";
+        if (ObsidianEmptySearchText != null) ObsidianEmptySearchText.Text = isFa ? "سروری مطابق با فیلتر یا عبارت جستجو یافت نشد." : "No servers matched your search or filter.";
+        if (ProfileModalTitleText != null) ProfileModalTitleText.Text = isFa ? "حساب کاربری" : "Account Profile";
+        if (ProfileModalSubTitleText != null) ProfileModalSubTitleText.Text = isFa ? "مدیریت اشتراک و امنیت نشست" : "Subscription & session security";
+        if (ProfileModalSyncText != null) ProfileModalSyncText.Text = isFa ? "همگام‌سازی" : "Sync";
+        if (ProfileModalStatusSub != null) ProfileModalStatusSub.Text = isFa ? "اشتراک فعال سید" : "Active Seyyed Account";
+        if (ProfileModalQuotaLabel != null) ProfileModalQuotaLabel.Text = isFa ? "حجم مصرفی اشتراک" : "Traffic Quota";
+        if (ProfileModalCopyDeviceLabel != null) ProfileModalCopyDeviceLabel.Text = isFa ? "کپی کد دستگاه" : "Copy Device ID";
+        if (ProfileActionShopText != null) ProfileActionShopText.Text = isFa ? "خرید و تمدید آنی اشتراک" : "Instant Renew & Shop";
+        if (ProfileActionCopySubText != null) ProfileActionCopySubText.Text = isFa ? "کپی لینک اشتراک (Subscription)" : "Copy Subscription URL";
+        if (ProfileActionCredsText != null) ProfileActionCredsText.Text = isFa ? "تغییر نام کاربری و رمز عبور" : "Change Username & Password";
+        if (ProfileActionSubUsersText != null) ProfileActionSubUsersText.Text = isFa ? "مدیریت کاربران زیرمجموعه" : "Manage Sub-Users";
+        if (ProfileActionLogoutText != null) ProfileActionLogoutText.Text = isFa ? "خروج از حساب کاربری" : "Sign Out";
+        if (SettingsHeaderSubtitle != null) SettingsHeaderSubtitle.Text = isFa ? "پورت شبکه، مسیریابی هوشمند و رفتار برنامه" : "Network ports, smart routing & app behavior";
+        if (SettingsSecRoutingTitle != null) SettingsSecRoutingTitle.Text = isFa ? "مسیریابی و حریم خصوصی" : "ROUTING & PRIVACY";
+        if (SettingsSecBehaviorTitle != null) SettingsSecBehaviorTitle.Text = isFa ? "رفتار برنامه در ویندوز" : "WINDOWS BEHAVIOR";
+        if (SetNotificationsChk != null) SetNotificationsChk.Content = isFa ? "اعلان‌های هوشمند (هشدار اتمام اشتراک و اطلاعیه‌های مهم)" : "Smart notifications (expiry alerts & announcements)";
+        if (CopySubUrlFromSettingsBtn != null) CopySubUrlFromSettingsBtn.Content = isFa ? "کپی لینک اشتراک" : "Copy Subscription URL";
+        if (ChangeCredentialsBtn != null) ChangeCredentialsBtn.Content = isFa ? "تغییر نام کاربری و رمز" : "Change Credentials";
+        if (SetManageTunAppsBtn != null) SetManageTunAppsBtn.Content = isFa ? "مدیریت برنامه‌های عبوری در حالت TUN (Split Tunneling)" : "Manage TUN Split-Tunneling Apps";
         if (InspectorHopIspLabel != null) InspectorHopIspLabel.Text = isFa ? "سرویس‌دهنده شما" : "Your ISP";
         if (InspectorHopExitLabel != null) InspectorHopExitLabel.Text = isFa ? "خروجی تونل" : "Tunnel Exit";
         if (InspectorDownLabel != null) InspectorDownLabel.Text = isFa ? "سرعت دریافت" : "Download";
         if (InspectorUpLabel != null) InspectorUpLabel.Text = isFa ? "سرعت ارسال" : "Upload";
-        SearchPlaceholder.Text = isFa ? "جستجوی کشور، شهر یا پروتکل (Ctrl+K)..." : "Search country, city or protocol (Ctrl+K)...";
+        SearchPlaceholder.Text = isFa ? "جستجوی کشور یا پروتکل" : "Search country or protocol";
         UpdateObsidianFilterTabsUi();
         RefreshServerList();
         UpdateConnectedServerCardUi();
@@ -787,7 +1141,12 @@ public partial class MainWindow : Window
         RunSingleSpeedBtn.Content = _isSpeedTesting ? T("StopSpeedBtn") : T("BtnTestSelected");
         RunBatchSpeedBtn.Content = T("SpeedAllBtn");
 
-        SettingsHeaderTitle.Text = T("SettingsTitle");
+        string profileChevData = isFa ? "M 10,3.5 L 5.5,8 L 10,12.5" : "M 6,3.5 L 10.5,8 L 6,12.5";
+        if (ProfileChev1 != null) ProfileChev1.Data = Geometry.Parse(profileChevData);
+        if (ProfileChev2 != null) ProfileChev2.Data = Geometry.Parse(profileChevData);
+        if (ProfileChev3 != null) ProfileChev3.Data = Geometry.Parse(profileChevData);
+        if (ProfileChev4 != null) ProfileChev4.Data = Geometry.Parse(profileChevData);
+        SettingsHeaderTitle.Text = T("SettingsTitle").TrimStart('⚙', '\uFE0F', ' ');
         SetBypassLanChk.Content = T("BypassLan");
         SetBypassIranChk.Content = T("BypassIran");
         SetMinimizeTrayChk.Content = T("MinToTray");
@@ -1252,7 +1611,7 @@ public partial class MainWindow : Window
                 SyncServersQuickBtn.Content = isFa ? "↻ بروزرسانی" : "↻ Refresh";
             }
             if (ObsidianSyncSubsBtn != null) ObsidianSyncSubsBtn.IsEnabled = true;
-            if (ObsidianSyncSubsBtnText != null) ObsidianSyncSubsBtnText.Text = isFa ? "بروزرسانی اشتراک" : "Update Sub";
+            if (ObsidianSyncSubsBtnText != null) ObsidianSyncSubsBtnText.Text = isFa ? "آخرین بررسی، چند لحظه پیش" : "Last checked, moments ago";
         }
     }
 
@@ -4317,94 +4676,132 @@ public partial class MainWindow : Window
     private void UpdateConnectedServerCardUi()
     {
         bool isFa = _settings.Language == "fa";
+        bool isLight = _settings.IsLightTheme;
         var activeConn = _connectedProfile ?? (_isConnected ? _selectedProfile : null);
         var target = activeConn ?? _selectedProfile ?? _allProfiles.FirstOrDefault();
 
         ConnectedServerHeroCard.Visibility = (_isConnected && activeConn != null) ? Visibility.Visible : Visibility.Collapsed;
 
-        if (ObsidianInspectorCard != null)
+        string forestPrimary = isLight ? "#126A53" : "#10B981";
+        string forestHealthy = isLight ? "#096B52" : "#34D399";
+        string forestSlow = isLight ? "#995811" : "#F59E0B";
+        string forestSecondary = isLight ? "#607570" : "#8FA89E";
+
+        if (_isConnected && activeConn != null)
         {
-            if (_isConnected && activeConn != null)
+            if (ForestShieldPath != null) ForestShieldPath.Stroke = RawSolid(forestPrimary);
+            if (InspectorStatusTimerText != null)
             {
-                ObsidianInspectorCard.BorderBrush = BrushHex("#4710B981");
-                if (InspectorStatusDot != null) InspectorStatusDot.Fill = BrushHex("#10B981");
-                if (InspectorStatusGlow != null) { InspectorStatusGlow.Color = Color.FromRgb(0x10, 0xB9, 0x81); InspectorStatusGlow.Opacity = 0.9; }
-                if (InspectorStatusTimerText != null)
-                {
-                    string tStr = string.IsNullOrWhiteSpace(TimerText?.Text) ? UiDigitLocalizer.Digits("00:00:00") : TimerText.Text;
-                    InspectorStatusTimerText.Foreground = BrushHex("#34D399");
-                    InspectorStatusTimerText.Text = isFa
-                        ? $"اتصال ایمن برقرار است · {tStr}"
-                        : $"Secure tunnel active · {tStr}";
-                }
-                if (InspectorConnectKillBtn != null)
-                {
-                    InspectorConnectKillBtn.Background = BrushHex("#24F43F5E");
-                    InspectorConnectKillBtn.BorderBrush = BrushHex("#59F43F5E");
-                    InspectorConnectKillBtn.Foreground = BrushHex("#FDA4AF");
-                }
-                if (InspectorConnectKillText != null)
-                    InspectorConnectKillText.Text = isFa ? "قطع اتصال فعلی" : "Disconnect Current Session";
+                InspectorStatusTimerText.Foreground = RawSolid(forestPrimary);
+                InspectorStatusTimerText.Text = isFa ? "متصل هستید" : "Connected";
             }
-            else if (_isConnecting)
+            if (InspectorConnectKillBtn != null)
             {
-                ObsidianInspectorCard.BorderBrush = BrushHex("#4738BDF8");
-                if (InspectorStatusDot != null) InspectorStatusDot.Fill = BrushHex("#38BDF8");
-                if (InspectorStatusGlow != null) { InspectorStatusGlow.Color = Color.FromRgb(0x38, 0xBD, 0xF8); InspectorStatusGlow.Opacity = 0.85; }
-                if (InspectorStatusTimerText != null)
-                {
-                    InspectorStatusTimerText.Foreground = BrushHex("#38BDF8");
-                    InspectorStatusTimerText.Text = isFa ? "در حال برقراری اتصال ایمن..." : "Establishing secure tunnel...";
-                }
-                if (InspectorConnectKillBtn != null)
-                {
-                    InspectorConnectKillBtn.Background = BrushHex("#24F43F5E");
-                    InspectorConnectKillBtn.BorderBrush = BrushHex("#59F43F5E");
-                    InspectorConnectKillBtn.Foreground = BrushHex("#FDA4AF");
-                }
-                if (InspectorConnectKillText != null)
-                    InspectorConnectKillText.Text = isFa ? "لغو اتصال در حال انجام" : "Cancel Connecting";
+                InspectorConnectKillBtn.Background = RawSolid("#126A53");
+                InspectorConnectKillBtn.BorderBrush = RawSolid("#126A53");
+                InspectorConnectKillBtn.Foreground = Brushes.White;
+            }
+            if (InspectorConnectKillText != null)
+                InspectorConnectKillText.Text = isFa ? "قطع اتصال" : "Disconnect";
+        }
+        else if (_isConnecting)
+        {
+            if (ForestShieldPath != null) ForestShieldPath.Stroke = RawSolid(forestSlow);
+            if (InspectorStatusTimerText != null)
+            {
+                InspectorStatusTimerText.Foreground = RawSolid(forestSlow);
+                InspectorStatusTimerText.Text = isFa ? "در حال اتصال..." : "Connecting...";
+            }
+            if (InspectorConnectKillBtn != null)
+            {
+                InspectorConnectKillBtn.Background = RawSolid("#995811");
+                InspectorConnectKillBtn.BorderBrush = RawSolid("#995811");
+                InspectorConnectKillBtn.Foreground = Brushes.White;
+            }
+            if (InspectorConnectKillText != null)
+                InspectorConnectKillText.Text = isFa ? "لغو اتصال" : "Cancel";
+        }
+        else
+        {
+            if (ForestShieldPath != null) ForestShieldPath.Stroke = RawSolid(forestSecondary);
+            if (InspectorStatusTimerText != null)
+            {
+                InspectorStatusTimerText.Foreground = RawSolid(forestSecondary);
+                InspectorStatusTimerText.Text = isFa ? "آماده اتصال" : "Disconnected";
+            }
+            if (InspectorConnectKillBtn != null)
+            {
+                InspectorConnectKillBtn.Background = RawSolid("#126A53");
+                InspectorConnectKillBtn.BorderBrush = RawSolid("#126A53");
+                InspectorConnectKillBtn.Foreground = Brushes.White;
+            }
+            if (InspectorConnectKillText != null)
+                InspectorConnectKillText.Text = isFa ? "اتصال" : "Connect";
+        }
+
+        string countryCode = target?.CountryCode ?? "GL";
+        string countryTitle = target != null
+            ? CountryDetector.GetCountryName(countryCode, isFa ? "fa" : "en")
+            : (isFa ? "بدون سرور" : "No Server");
+        string citySub = target != null
+            ? StripRedundantCountryPrefix(target.Name, countryTitle, 1, isFa)
+            : "—";
+
+        ConnHeroFlag.CountryCode = countryCode;
+        ConnHeroFlag.TrafficMultiplier = target?.TrafficMultiplier ?? 1.0;
+        ConnHeroNameText.Text = countryTitle;
+        if (ForestConnCityText != null)
+            ForestConnCityText.Text = citySub;
+
+        if (ForestStatTimeVal != null)
+        {
+            if (_isConnected)
+            {
+                var el = DateTime.Now - _connectedSince;
+                string rawClock = _connectedSince.Year >= 2020 && el.TotalSeconds >= 1 && el.TotalHours < 9999
+                    ? $"{(int)el.TotalHours:D2}:{el.Minutes:D2}:{el.Seconds:D2}"
+                    : UiDigitLocalizer.ToAsciiDigits(TimerText?.Text ?? "00:00:00");
+                ForestStatTimeVal.Text = rawClock;
             }
             else
             {
-                ObsidianInspectorCard.BorderBrush = BrushHex("#14FFFFFF");
-                if (InspectorStatusDot != null) InspectorStatusDot.Fill = BrushHex("#64748B");
-                if (InspectorStatusGlow != null) InspectorStatusGlow.Opacity = 0.0;
-                if (InspectorStatusTimerText != null)
-                {
-                    InspectorStatusTimerText.Foreground = BrushHex("#94A3B8");
-                    InspectorStatusTimerText.Text = isFa ? "اتصال فعال نیست · آماده اتصال" : "Disconnected · Ready to connect";
-                }
-                if (InspectorConnectKillBtn != null)
-                {
-                    InspectorConnectKillBtn.Background = BrushHex("#1F10B981");
-                    InspectorConnectKillBtn.BorderBrush = BrushHex("#4710B981");
-                    InspectorConnectKillBtn.Foreground = BrushHex("#34D399");
-                }
-                if (InspectorConnectKillText != null)
-                    InspectorConnectKillText.Text = isFa ? "اتصال به سرور انتخابی" : "Connect Selected Server";
+                ForestStatTimeVal.Text = "00:00:00";
             }
         }
 
-        ConnHeroFlag.CountryCode = target?.CountryCode ?? "GL";
-        ConnHeroFlag.TrafficMultiplier = target?.TrafficMultiplier ?? 1.0;
-        ConnHeroNameText.Text = FormatInspectorLocationTitle(target, isFa);
-        ConnHeroIpText.Text = FormatInspectorIpProtoLine(target);
+        if (ForestStatProtoVal != null)
+        {
+            ForestStatProtoVal.Text = _isConnected
+                ? (_settings.WarpMode switch
+                {
+                    WarpRoutingMode.Full => "WARP Full",
+                    WarpRoutingMode.Smart => "WARP Smart",
+                    _ => target?.ProtocolBadge ?? "VLESS"
+                })
+                : (target?.ProtocolBadge ?? "VLESS");
+        }
+
+        ConnHeroIpText.Text = _isConnected
+            ? (_ipMasked ? "•••.•••.•••.•••" : _currentPublicIp)
+            : "—";
 
         if (InspectorHopIspText != null)
             InspectorHopIspText.Text = GetShortDetectedIspName(isFa);
         if (InspectorHopPingText != null)
         {
-            InspectorHopPingText.Text = target == null
-                ? "— ms"
-                : target.LatencyMs > 0
-                    ? $"{target.LatencyMs} ms"
-                    : target.LatencyMs == -2
-                        ? "..."
-                        : target.LatencyMs == 0
-                            ? "Timeout"
-                            : "— ms";
-            InspectorHopPingText.Foreground = BrushHex(target?.LatencyMs == 0 ? "#F87171" : "#34D399");
+            int ms = target?.LatencyMs ?? -1;
+            InspectorHopPingText.Text = ms switch
+            {
+                > 0 => $"{ms} ms",
+                -2 => "...",
+                0 => isFa ? "عدم پاسخ" : "Timeout",
+                _ => "— ms"
+            };
+            InspectorHopPingText.Foreground = RawSolid(ms == 0
+                ? "#DC2626"
+                : ms > 200
+                    ? forestSlow
+                    : forestHealthy);
         }
         if (InspectorHopExitText != null)
             InspectorHopExitText.Text = FormatTunnelExitHop(target, isFa);
@@ -5496,14 +5893,12 @@ public partial class MainWindow : Window
     {
         if (!_isConnected) return;
         var el = DateTime.Now - _connectedSince;
-        TimerText.Text = UiDigitLocalizer.Digits($"{(int)el.TotalHours:D2}:{el.Minutes:D2}:{el.Seconds:D2}");
+        string asciiClock = $"{(int)el.TotalHours:D2}:{el.Minutes:D2}:{el.Seconds:D2}";
+        TimerText.Text = UiDigitLocalizer.Digits(asciiClock);
+        if (ForestStatTimeVal != null)
+            ForestStatTimeVal.Text = asciiClock;
         if (InspectorStatusTimerText != null)
-        {
-            bool isFa = _settings.Language == "fa";
-            InspectorStatusTimerText.Text = isFa
-                ? $"اتصال ایمن برقرار است · {TimerText.Text}"
-                : $"Secure tunnel active · {TimerText.Text}";
-        }
+            InspectorStatusTimerText.Text = _settings.Language == "fa" ? "متصل هستید" : "Connected";
     }
 
     private void OnCoreLogReceived(string line) => Dispatcher.BeginInvoke(() => AppendLog(line));
@@ -5528,7 +5923,6 @@ public partial class MainWindow : Window
 
         var query = _allProfiles.AsEnumerable();
         if (_favoritesOnlyTab) query = query.Where(p => p.IsFavorite);
-        if (_settings.HideTimeoutServers) query = query.Where(p => p.LatencyMs != 0);
         if (!string.IsNullOrEmpty(q))
         {
             query = query.Where(p =>
@@ -5799,7 +6193,7 @@ public partial class MainWindow : Window
             "Usage" => RailUsageBtn,
             "LanShare" => RailLanBtn,
             "Shop" => RailShopBtn,
-            "SubUsers" or "Subs" or "TunApps" or "Logs" => RailMoreToolsBtn,
+            "SubUsers" or "Subs" or "TunApps" or "Logs" => RailMainMenuBtn,
             _ => RailHomeBtn
         };
         if (RailActiveSliderTransform != null && AppLeftNavRail != null && activeRailBtn != null)
@@ -5812,8 +6206,8 @@ public partial class MainWindow : Window
                 "AiRadar" => 266,
                 "Usage" => 314,
                 "LanShare" => 362,
-                "Shop" => 492,
-                "SubUsers" or "Subs" or "TunApps" or "Logs" => 540,
+                "Shop" => 520,
+                "SubUsers" or "Subs" or "TunApps" or "Logs" => 16,
                 _ => 74
             };
             double targetY = fallbackY;
@@ -7785,6 +8179,37 @@ public partial class MainWindow : Window
             viewMode.Equals("servers_light", StringComparison.OrdinalIgnoreCase))
         {
             HighlightActiveTab("Servers");
+            if (AppLeftNavRail != null) AppLeftNavRail.Width = 68;
+        }
+        else if (viewMode.StartsWith("theme_", StringComparison.OrdinalIgnoreCase))
+        {
+            string tKey = viewMode["theme_".Length..];
+            SetUiStyle(tKey);
+            HighlightActiveTab("Home");
+            if (AppLeftNavRail != null) AppLeftNavRail.Width = 68;
+        }
+        else if (viewMode.Equals("servers_en", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.Language = "en";
+            _settings.IsLightTheme = true;
+            ApplyThemePalette();
+            ApplyLocalization();
+            HighlightActiveTab("Servers");
+        }
+        else if (viewMode.Equals("profile_glass", StringComparison.OrdinalIgnoreCase))
+        {
+            HighlightActiveTab("Home");
+            OpenProfileModal_Click(this, null!);
+        }
+        else if (viewMode.Equals("settings_modal", StringComparison.OrdinalIgnoreCase))
+        {
+            HighlightActiveTab("Home");
+            OpenSettings_Click(this, new RoutedEventArgs());
+        }
+        else if (viewMode.Equals("rail_open", StringComparison.OrdinalIgnoreCase))
+        {
+            HighlightActiveTab("Servers");
+            if (AppLeftNavRail != null) AppLeftNavRail.Width = 216;
         }
         else if (viewMode.Equals("dashboard_light", StringComparison.OrdinalIgnoreCase))
         {
@@ -8293,32 +8718,37 @@ public partial class MainWindow : Window
         if (SmartAutoBestCard == null || HomeAutoBestBadge == null) return;
         bool on = _settings.SmartAutoBestEnabled;
         bool isFa = _settings.Language == "fa";
+        bool isLight = _settings.IsLightTheme;
         string ispName = GetShortDetectedIspName(isFa);
 
         HomeAutoBestBadge.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         HomeAutoBestBadgeText.Text = T("SmartAutoBadge");
 
-        SmartAutoTitleText.Text = isFa ? "اتصال هوشمند پویا" : "Dynamic Smart Failover";
-        SmartAutoSubText.Text = isFa
-            ? UiDigitLocalizer.Digits($"سوییچ خودکار به سریع‌ترین سرور سازگار با {ispName} در صورت قطعی یا افزایش پینگ بالای 220ms.")
-            : $"Automatic failover to the fastest {ispName}-compatible server on drop or ping above 220ms.";
+        SmartAutoTitleText.Text = isFa ? "اتصال هوشمند" : "Smart Connect";
+        if (SmartAutoSubText != null)
+        {
+            SmartAutoSubText.Text = isFa
+                ? UiDigitLocalizer.Digits($"سوییچ خودکار به سریع‌ترین سرور سازگار با {ispName} در صورت قطعی یا افزایش پینگ بالای 220ms.")
+                : $"Automatic failover to the fastest {ispName}-compatible server on drop or ping above 220ms.";
+        }
         if (SmartAutoToggleText != null)
             SmartAutoToggleText.Text = on ? T("SmartAutoActivePill") : T("SmartAutoOffPill");
 
-        SmartAutoBestCard.Background = BrushHex("#121720");
-        SmartAutoBestCard.BorderBrush = BrushHex(on ? "#3810B981" : "#12FFFFFF");
+        SmartAutoBestCard.Background = Brushes.Transparent;
+        if (ForestSmartBoltPath != null)
+            ForestSmartBoltPath.Stroke = RawSolid(on ? (isLight ? "#126A53" : "#34D399") : (isLight ? "#607570" : "#8FA89E"));
 
         if (on)
         {
-            SmartAutoSwitchTrack.Background = BrushHex("#10B981");
-            SmartAutoSwitchKnob.Fill = BrushHex("#052E16");
-            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+            SmartAutoSwitchTrack.Background = RawSolid("#126A53");
+            SmartAutoSwitchKnob.Fill = Brushes.White;
+            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
         }
         else
         {
-            SmartAutoSwitchTrack.Background = BrushHex("#1E293B");
-            SmartAutoSwitchKnob.Fill = BrushHex("#94A3B8");
-            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+            SmartAutoSwitchTrack.Background = RawSolid(isLight ? "#CBDCD5" : "#253B33");
+            SmartAutoSwitchKnob.Fill = RawSolid(isLight ? "#FFFFFF" : "#94A3B8");
+            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
         }
 
         UpdateObsidianFastSwitchBtnText();
@@ -13223,7 +13653,15 @@ public partial class MainWindow : Window
 
     private void OpenProfileModal_Click(object sender, MouseButtonEventArgs e)
     {
-        if (ProfileModalUserText != null) ProfileModalUserText.Text = AccountUserText?.Text ?? "—";
+        string uName = AccountUserText?.Text ?? "mowjiii";
+        if (ProfileModalUserText != null) ProfileModalUserText.Text = uName;
+        if (ProfileModalAvatarInitial != null)
+        {
+            string trimmed = uName.Trim();
+            ProfileModalAvatarInitial.Text = string.IsNullOrEmpty(trimmed) || trimmed == "—"
+                ? "S"
+                : char.ToUpperInvariant(trimmed[0]).ToString();
+        }
         if (ProfileModalExpiryText != null) ProfileModalExpiryText.Text = AccountExpiryBadge?.Text ?? "";
         if (ProfileModalQuotaText != null) ProfileModalQuotaText.Text = HomeAccountQuotaText?.Text ?? "";
         if (ProfileModalQuotaBar != null && HomeAccountQuotaBar != null) ProfileModalQuotaBar.Value = HomeAccountQuotaBar.Value;
@@ -13233,6 +13671,40 @@ public partial class MainWindow : Window
     private void CloseProfileModal_Click(object sender, RoutedEventArgs e)
     {
         if (ProfileModalOverlay != null) ProfileModalOverlay.Visibility = Visibility.Collapsed;
+    }
+    private void ProfileModalBackdrop_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, ProfileModalOverlay))
+            CloseProfileModal_Click(sender, new RoutedEventArgs());
+    }
+    private void SettingsBackdrop_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, SettingsOverlay))
+            CloseSettings_Click(sender, new RoutedEventArgs());
+    }
+    private void ProfileGlassCard_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (ProfileGlassCard == null || ProfileSpecularBrush == null) return;
+        double w = ProfileGlassCard.ActualWidth;
+        double h = ProfileGlassCard.ActualHeight;
+        if (w <= 10 || h <= 10) return;
+
+        var pt = e.GetPosition(ProfileGlassCard);
+        double nx = Math.Clamp(pt.X / w, 0.05, 0.95);
+        double ny = Math.Clamp(pt.Y / h, 0.05, 0.95);
+        ProfileSpecularBrush.Center = new Point(nx, ny);
+        ProfileSpecularBrush.GradientOrigin = new Point(nx, ny);
+
+        if (ProfileOrb1Shift != null)
+        {
+            ProfileOrb1Shift.X = (nx - 0.5) * -18.0;
+            ProfileOrb1Shift.Y = (ny - 0.5) * -14.0;
+        }
+        if (ProfileOrb2Shift != null)
+        {
+            ProfileOrb2Shift.X = (nx - 0.5) * 16.0;
+            ProfileOrb2Shift.Y = (ny - 0.5) * 14.0;
+        }
     }
     private void ProfileOpenShop_Click(object sender, RoutedEventArgs e)
     {
@@ -13388,53 +13860,201 @@ public partial class MainWindow : Window
         return isFa ? "اینترنت شما" : "Your ISP";
     }
 
+    private void ApplyNavRailLanguagePlacement(bool isFa)
+    {
+        if (RailPlaceholderColLeft != null)
+            RailPlaceholderColLeft.Width = new GridLength(isFa ? 0 : 68);
+        if (RailPlaceholderColRight != null)
+            RailPlaceholderColRight.Width = new GridLength(isFa ? 68 : 0);
+        if (AppLeftNavRail != null)
+        {
+            AppLeftNavRail.HorizontalAlignment = isFa
+                ? System.Windows.HorizontalAlignment.Right
+                : System.Windows.HorizontalAlignment.Left;
+            AppLeftNavRail.FlowDirection = isFa
+                ? System.Windows.FlowDirection.RightToLeft
+                : System.Windows.FlowDirection.LeftToRight;
+            AppLeftNavRail.BorderThickness = isFa
+                ? new Thickness(1, 0, 0, 0)
+                : new Thickness(0, 0, 1, 0);
+        }
+    }
+
+    private void NavRail_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (AppLeftNavRail == null || _suppressAnimations) return;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        AppLeftNavRail.BeginAnimation(WidthProperty, new DoubleAnimation(216, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease });
+        if (NavRailDrawerShadow != null)
+            NavRailDrawerShadow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty,
+                new DoubleAnimation(_settings.IsLightTheme ? 0.16 : 0.48, TimeSpan.FromMilliseconds(190)));
+    }
+
+    private void NavRail_MouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (AppLeftNavRail == null) return;
+        if (_suppressAnimations)
+        {
+            AppLeftNavRail.BeginAnimation(WidthProperty, null);
+            AppLeftNavRail.Width = 68;
+            return;
+        }
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        AppLeftNavRail.BeginAnimation(WidthProperty, new DoubleAnimation(68, TimeSpan.FromMilliseconds(175)) { EasingFunction = ease });
+        if (NavRailDrawerShadow != null)
+            NavRailDrawerShadow.BeginAnimation(System.Windows.Media.Effects.DropShadowEffect.OpacityProperty,
+                new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(175)));
+    }
+
+    private void ApplyForestServerListTheme()
+    {
+        if (LocationsPanel == null) return;
+        bool isLight = _settings.IsLightTheme;
+        var spec = CurrentThemeSpec();
+
+        // In Light Mode: exact SEYYED-3.png Forest tokens (#FFFFFF / #F5F9F7 / #E1EFEA / #126A53 / #142E28 / #607570 / #E1EBE5)
+        // In Dark Mode: adaptive Dark Forest / Theme-harmonized dark surfaces
+        string mainBg = isLight ? "#FFFFFF" : spec.DarkCanvas;
+        string panelBg = isLight ? "#F5F9F7" : spec.DarkCard;
+        string borderHex = isLight ? "#E1EBE5" : spec.DarkBorder;
+        string textPrimary = isLight ? "#142E28" : "#F1F8F5";
+        string textSecondary = isLight ? "#607570" : "#8DA69D";
+        string ctrlBg = isLight ? "#F8FBFA" : spec.DarkInput;
+        string ctrlKBadgeBg = isLight ? "#EDF4F1" : spec.DarkCardElev;
+
+        LocationsPanel.Background = RawSolid(mainBg);
+        if (ForestConnectionPanel != null)
+        {
+            ForestConnectionPanel.Background = RawSolid(panelBg);
+            ForestConnectionPanel.BorderBrush = RawSolid(borderHex);
+        }
+        if (ForestHeroArt != null)
+            ForestHeroArt.IsLightMode = isLight;
+
+        if (ObsidianLocHeaderTitle != null) ObsidianLocHeaderTitle.Foreground = RawSolid(textPrimary);
+        if (ObsidianLocHeaderSub != null) ObsidianLocHeaderSub.Foreground = RawSolid(textSecondary);
+        if (ObsidianSyncSubsBtnText != null) ObsidianSyncSubsBtnText.Foreground = RawSolid(textSecondary);
+        if (ForestRefreshIconPath != null) ForestRefreshIconPath.Stroke = RawSolid(textSecondary);
+
+        if (ObsidianSearchBarBorder != null)
+        {
+            ObsidianSearchBarBorder.Background = RawSolid(ctrlBg);
+            ObsidianSearchBarBorder.BorderBrush = RawSolid(borderHex);
+        }
+        if (SearchBox != null) SearchBox.Foreground = RawSolid(textPrimary);
+        if (SearchPlaceholder != null) SearchPlaceholder.Foreground = RawSolid(textSecondary);
+        if (ForestCtrlKBadge != null)
+        {
+            ForestCtrlKBadge.Background = RawSolid(ctrlKBadgeBg);
+            ForestCtrlKBadge.BorderBrush = RawSolid(borderHex);
+        }
+        if (ForestCtrlKText != null) ForestCtrlKText.Foreground = RawSolid(textSecondary);
+
+        if (ForestFilterBtn != null)
+        {
+            ForestFilterBtn.Background = RawSolid(ctrlBg);
+            ForestFilterBtn.BorderBrush = RawSolid(borderHex);
+            ForestFilterBtn.Foreground = RawSolid(textPrimary);
+        }
+        if (ForestFilterPopupCard != null)
+        {
+            ForestFilterPopupCard.Background = RawSolid(isLight ? "#FFFFFF" : spec.DarkCardElev);
+            ForestFilterPopupCard.BorderBrush = RawSolid(borderHex);
+        }
+        if (ObsidianPingAllBtn != null)
+        {
+            ObsidianPingAllBtn.Background = RawSolid(ctrlBg);
+            ObsidianPingAllBtn.BorderBrush = RawSolid(borderHex);
+            ObsidianPingAllBtn.Foreground = RawSolid(textPrimary);
+        }
+
+        if (ObsidianEmptySearchPanel != null)
+        {
+            ObsidianEmptySearchPanel.Background = RawSolid(panelBg);
+            ObsidianEmptySearchPanel.BorderBrush = RawSolid(borderHex);
+        }
+        if (ObsidianEmptySearchText != null) ObsidianEmptySearchText.Foreground = RawSolid(textSecondary);
+
+        if (ConnHeroNameText != null) ConnHeroNameText.Foreground = RawSolid(textPrimary);
+        if (ForestConnCityText != null) ForestConnCityText.Foreground = RawSolid(textSecondary);
+        if (ForestStatTimeLabel != null) ForestStatTimeLabel.Foreground = RawSolid(textSecondary);
+        if (ForestStatTimeVal != null) ForestStatTimeVal.Foreground = RawSolid(textPrimary);
+        if (ForestStatPingLabel != null) ForestStatPingLabel.Foreground = RawSolid(textSecondary);
+        if (ForestStatProtoLabel != null) ForestStatProtoLabel.Foreground = RawSolid(textSecondary);
+        if (ForestStatProtoVal != null) ForestStatProtoVal.Foreground = RawSolid(textPrimary);
+        if (ForestStatIpLabel != null) ForestStatIpLabel.Foreground = RawSolid(textSecondary);
+        if (ConnHeroIpText != null) ConnHeroIpText.Foreground = RawSolid(textPrimary);
+        if (ForestStatSpeedLabel != null) ForestStatSpeedLabel.Foreground = RawSolid(textSecondary);
+        if (ConnHeroDownText != null) ConnHeroDownText.Foreground = RawSolid(isLight ? "#096B52" : "#34D399");
+        if (ConnHeroUpText != null) ConnHeroUpText.Foreground = RawSolid(textSecondary);
+        if (ForestBottomDivider != null) ForestBottomDivider.Background = RawSolid(borderHex);
+        if (SmartAutoTitleText != null) SmartAutoTitleText.Foreground = RawSolid(textPrimary);
+
+        UpdateObsidianFilterTabsUi();
+    }
+
     private void UpdateObsidianFilterTabsUi()
     {
-        if (FilterTabAllBtn == null || FilterTabIspBtn == null || FilterTabLowRateBtn == null || FilterTabNoDropBtn == null)
-            return;
+        if (_obsidianServerFilter == "reachable")
+            _obsidianServerFilter = "all"; // بدون قطعی removed per user request
 
         bool isFa = _settings.Language == "fa";
+        bool isLight = _settings.IsLightTheme;
         string isp = GetShortDetectedIspName(isFa);
         bool hasKnownIsp = _internetProvider != null || !string.IsNullOrWhiteSpace(_previewOverrideIspNameFa);
 
-        var lowestDiscount = _allProfiles
-            .Where(p => p.TrafficMultiplier > 0.001 && p.TrafficMultiplier < 0.99)
-            .Select(p => p.TrafficMultiplier)
-            .DefaultIfEmpty(0.7)
-            .Min();
-        string multStr = FormatPlainMultiplier(lowestDiscount, isFa);
+        if (ForestFilterOptAllText != null) ForestFilterOptAllText.Text = isFa ? "همه سرورها" : "All Servers";
+        if (ForestFilterOptIspText != null)
+            ForestFilterOptIspText.Text = isFa
+                ? (hasKnownIsp ? $"بهینه {isp}" : "بهینه اپراتور")
+                : (hasKnownIsp ? $"Optimal {isp}" : "ISP Optimal");
+        if (ForestFilterOptLowMultText != null) ForestFilterOptLowMultText.Text = isFa ? "ضریب کم‌مصرف (سبز)" : "Low Multiplier (Green)";
+        if (ForestFilterOptFavText != null) ForestFilterOptFavText.Text = isFa ? "علاقه‌مندی‌ها ★" : "Favorites ★";
 
-        FilterTabAllBtn.Content = isFa ? "همه" : "All";
-        FilterTabIspBtn.Content = isFa
-            ? (hasKnownIsp ? $"بهینه {isp}" : "بهینه اپراتور")
-            : (hasKnownIsp ? $"Optimal {isp}" : "ISP Optimal");
-        FilterTabLowRateBtn.Content = isFa ? $"کم‌مصرف \u2066{multStr}\u2069" : $"Low Rate {multStr}";
-        FilterTabNoDropBtn.Content = isFa ? "بدون قطعی" : "Reachable";
+        if (ForestFilterActiveDot != null)
+            ForestFilterActiveDot.Visibility = _obsidianServerFilter == "all" ? Visibility.Collapsed : Visibility.Visible;
 
-        void StyleTab(Button btn, bool active)
+        void StyleOpt(Button? btn, bool active)
         {
-            btn.Background = active ? BrushHex("#1E293B") : Brushes.Transparent;
-            btn.Foreground = active ? BrushHex("#F8FAFC") : BrushHex("#94A3B8");
-            btn.FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold;
+            if (btn == null) return;
+            btn.Background = active
+                ? RawSolid(isLight ? "#E1EFEA" : "#1D3B30")
+                : Brushes.Transparent;
+            btn.Foreground = RawSolid(active
+                ? (isLight ? "#126A53" : "#6EE7B7")
+                : (isLight ? "#142E28" : "#E2E8F0"));
+            btn.FontWeight = active ? FontWeights.Bold : FontWeights.Medium;
         }
 
-        StyleTab(FilterTabAllBtn, _obsidianServerFilter == "all");
-        StyleTab(FilterTabIspBtn, _obsidianServerFilter == "isp");
-        StyleTab(FilterTabLowRateBtn, _obsidianServerFilter == "low_mult");
-        StyleTab(FilterTabNoDropBtn, _obsidianServerFilter == "reachable");
+        StyleOpt(ForestFilterOptAllBtn, _obsidianServerFilter == "all");
+        StyleOpt(ForestFilterOptIspBtn, _obsidianServerFilter == "isp");
+        StyleOpt(ForestFilterOptLowMultBtn, _obsidianServerFilter == "low_mult");
+        StyleOpt(ForestFilterOptFavBtn, _obsidianServerFilter == "fav");
     }
 
-    private void ObsidianFilterTab_Click(object sender, RoutedEventArgs e)
+    private void ForestFilterBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (ForestFilterPopup == null) return;
+        UpdateObsidianFilterTabsUi();
+        ForestFilterPopup.IsOpen = !ForestFilterPopup.IsOpen;
+    }
+
+    private void ForestFilterOption_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not string tag) return;
         _obsidianServerFilter = tag;
+        if (ForestFilterPopup != null) ForestFilterPopup.IsOpen = false;
         UpdateObsidianFilterTabsUi();
         RebuildObsidianCountryGroups();
     }
 
+    private void ObsidianFilterTab_Click(object sender, RoutedEventArgs e)
+        => ForestFilterOption_Click(sender, e);
+
     private void ObsidianResetFilter_Click(object sender, RoutedEventArgs e)
     {
         _obsidianServerFilter = "all";
+        _favoritesOnlyTab = false;
         if (SearchBox != null) SearchBox.Text = "";
         UpdateObsidianFilterTabsUi();
         RefreshServerList();
@@ -13443,13 +14063,45 @@ public partial class MainWindow : Window
     private void ObsidianSearchBox_GotFocus(object sender, RoutedEventArgs e)
     {
         if (ObsidianSearchBarBorder != null)
-            ObsidianSearchBarBorder.BorderBrush = BrushHex("#5910B981");
+            ObsidianSearchBarBorder.BorderBrush = RawSolid("#126A53");
     }
 
     private void ObsidianSearchBox_LostFocus(object sender, RoutedEventArgs e)
     {
         if (ObsidianSearchBarBorder != null)
-            ObsidianSearchBarBorder.BorderBrush = BrushHex("#14FFFFFF");
+            ObsidianSearchBarBorder.BorderBrush = RawSolid(_settings.IsLightTheme ? "#E1EBE5" : CurrentThemeSpec().DarkBorder);
+    }
+
+    private static (System.Windows.Media.Brush Fg, System.Windows.Media.Brush Bg, System.Windows.Media.Brush Bd) ResolveMultiplierGradeBrushes(double mult, bool isLight)
+    {
+        // Progressive color scale: Low (<0.9x) = bright emerald green -> 1.0x = calm teal -> 1.1-1.55x = warm amber -> 1.56-2.25x = vivid orange -> >2.25x = crimson red
+        if (mult <= 0.89)
+        {
+            return isLight
+                ? (RawSolid("#047857"), RawSolid("#CBEFDE"), RawSolid("#6EE7B7"))
+                : (RawSolid("#34D399"), RawSolid("#2610B981"), RawSolid("#6634D399"));
+        }
+        if (mult <= 1.05)
+        {
+            return isLight
+                ? (RawSolid("#126A53"), RawSolid("#D4E7E0"), RawSolid("#AFCFC3"))
+                : (RawSolid("#6EE7B7"), RawSolid("#1814B8A6"), RawSolid("#402DD4BF"));
+        }
+        if (mult <= 1.55)
+        {
+            return isLight
+                ? (RawSolid("#B45309"), RawSolid("#FEF3C7"), RawSolid("#F59E0B"))
+                : (RawSolid("#FBBF24"), RawSolid("#26F59E0B"), RawSolid("#66FBBF24"));
+        }
+        if (mult <= 2.25)
+        {
+            return isLight
+                ? (RawSolid("#C2410C"), RawSolid("#FFEDD5"), RawSolid("#FB923C"))
+                : (RawSolid("#FB923C"), RawSolid("#28F97316"), RawSolid("#66FB923C"));
+        }
+        return isLight
+            ? (RawSolid("#BE123C"), RawSolid("#FFE4E6"), RawSolid("#FB7185"))
+            : (RawSolid("#FB7185"), RawSolid("#2BF43F5E"), RawSolid("#6EFB7185"));
     }
 
     private static string FormatPlainMultiplier(double mult, bool isFa)
@@ -13496,26 +14148,32 @@ public partial class MainWindow : Window
         return text[idx..].Trim();
     }
 
+    private readonly HashSet<string> _countryGroupShowAll = new(StringComparer.OrdinalIgnoreCase);
+
     private void RebuildObsidianCountryGroups()
     {
         if (CountryGroupsItemsControl == null) return;
 
         bool isFa = _settings.Language == "fa";
+        bool isLight = _settings.IsLightTheme;
+        var spec = CurrentThemeSpec();
         string q = (SearchBox?.Text ?? "").Trim();
         bool isSearching = !string.IsNullOrEmpty(q);
         string ispName = GetShortDetectedIspName(isFa);
         bool hasKnownIsp = _internetProvider != null || !string.IsNullOrWhiteSpace(_previewOverrideIspNameFa);
         var activeConn = _isConnected ? (_connectedProfile ?? _selectedProfile) : null;
 
+        if (_obsidianServerFilter == "reachable")
+            _obsidianServerFilter = "all";
+
         IEnumerable<ServerProfile> filtered = _visibleProfiles;
         filtered = _obsidianServerFilter switch
         {
             "isp" => filtered.Where(p =>
-                p.LatencyMs != 0 &&
-                (p.IspHealthStatus is "optimal" or "good" ||
-                 (string.IsNullOrEmpty(p.IspHealthStatus) && (p.LatencyMs <= 170 || p.LatencyMs < 0)))),
+                p.IspHealthStatus is "optimal" or "good" ||
+                (string.IsNullOrEmpty(p.IspHealthStatus) && (p.LatencyMs <= 185 || p.LatencyMs < 0))),
             "low_mult" => filtered.Where(p => p.TrafficMultiplier < 0.99),
-            "reachable" => filtered.Where(p => p.LatencyMs != 0 && !string.Equals(p.IspHealthStatus, "outage", StringComparison.OrdinalIgnoreCase)),
+            "fav" => filtered.Where(p => p.IsFavorite),
             _ => filtered
         };
 
@@ -13524,6 +14182,7 @@ public partial class MainWindow : Window
         if (ObsidianEmptySearchPanel != null)
             ObsidianEmptySearchPanel.Visibility = (_allProfiles.Count > 0 && filteredList.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
 
+        // Sort countries from MOST servers to LEAST servers (لیست سرور ها از تعداد زیاد به کم باشه)
         var rawGroups = filteredList
             .GroupBy(p => string.IsNullOrWhiteSpace(p.CountryCode) ? "GL" : p.CountryCode.Trim().ToUpperInvariant(), StringComparer.OrdinalIgnoreCase)
             .Select(g =>
@@ -13535,21 +14194,39 @@ public partial class MainWindow : Window
                 int bestMs = orderedNodes.Where(p => p.LatencyMs > 0).Select(p => p.LatencyMs).DefaultIfEmpty(int.MaxValue).Min();
                 return (Code: g.Key, Nodes: orderedNodes, BestMs: bestMs);
             })
-            .OrderBy(g => g.BestMs)
+            .OrderByDescending(g => g.Nodes.Count)
+            .ThenBy(g => g.BestMs)
             .ToList();
 
         if (ObsidianLocHeaderSub != null)
         {
             ObsidianLocHeaderSub.Text = isFa
-                ? UiDigitLocalizer.Digits($"گروه‌بندی بر اساس کشور ({rawGroups.Count} کشور · {filteredList.Count} نود)")
-                : $"Grouped by country ({rawGroups.Count} countries · {filteredList.Count} nodes)";
+                ? UiDigitLocalizer.Digits($"{_allProfiles.Count} سرور")
+                : $"{_allProfiles.Count} servers";
         }
 
         if (_countryGroupExpanded.Count == 0 && rawGroups.Count > 0)
         {
-            string autoDefaultExpandCode = rawGroups.FirstOrDefault(g => g.Nodes.Count > 1).Code ?? rawGroups[0].Code;
-            _countryGroupExpanded[autoDefaultExpandCode] = true;
+            _countryGroupExpanded[rawGroups[0].Code] = true;
         }
+
+        var primaryTextBrush = RawSolid(isLight ? "#142E28" : "#F1F8F5");
+        var secondaryTextBrush = RawSolid(isLight ? "#607570" : "#8FA89E");
+        var countryDividerBrush = RawSolid(isLight ? "#E1EBE5" : spec.DarkBorder);
+        var countryHoverBrush = RawSolid(isLight ? "#F5F9F7" : spec.DarkRowHover);
+        var expandedBgBrush = RawSolid(isLight ? "#E1EFEA" : (spec.Key == "forest" ? "#132921" : spec.DarkCardElev));
+        var expandedBdBrush = RawSolid(isLight ? "#CDE2DA" : spec.DarkBorder);
+        var rowDividerBrush = RawSolid(isLight ? "#CDE0D9" : "#16FFFFFF");
+        var rowHoverBrush = RawSolid(isLight ? "#D4E8E0" : "#14FFFFFF");
+        var moreBtnFg = RawSolid(isLight ? "#126A53" : "#6EE7B7");
+        var healthyPingFg = RawSolid(isLight ? "#096B52" : "#34D399");
+        var slowPingFg = RawSolid(isLight ? "#995811" : "#FBBF24");
+        var timeoutPingFg = RawSolid(isLight ? "#B91C1C" : "#F87171");
+        var starGoldFill = RawSolid("#E6A326");
+        var starMutedStroke = RawSolid(isLight ? "#8CA39B" : "#64748B");
+        var primaryGreenBg = RawSolid("#126A53");
+        var secondaryActionBg = RawSolid(isLight ? "#FFFFFF" : "#182C25");
+        var secondaryActionBd = RawSolid(isLight ? "#C5DBD2" : "#2D4A3F");
 
         var builtGroups = new List<ServerCountryGroupVm>(rawGroups.Count);
         foreach (var grp in rawGroups)
@@ -13558,93 +14235,36 @@ public partial class MainWindow : Window
             string cName = CountryDetector.GetCountryName(cc, isFa ? "fa" : "en");
             var nodes = grp.Nodes;
             bool hasActive = activeConn != null && nodes.Any(p => p.Id == activeConn.Id);
-            var activeNodeInGroup = hasActive ? nodes.First(p => p.Id == activeConn!.Id) : null;
 
-            int disruptedCount = nodes.Count(p => p.LatencyMs == 0 || string.Equals(p.IspHealthStatus, "outage", StringComparison.OrdinalIgnoreCase));
             int localTimeoutCount = nodes.Count(p => p.LatencyMs == 0);
-            int activeCount = Math.Max(0, nodes.Count - disruptedCount);
             bool hasPing = grp.BestMs < int.MaxValue;
             bool allDown = nodes.Count > 0 && localTimeoutCount == nodes.Count;
             bool anyTesting = nodes.Any(p => p.LatencyMs == -2);
 
+            // Latin digits for technical ms values per Forest spec Section 3
             string bestPingVal = hasPing
-                ? (isFa ? UiDigitLocalizer.Digits($"{grp.BestMs} ms") : $"{grp.BestMs} ms")
-                : allDown
-                    ? (isFa ? "عدم پاسخ" : "Timeout")
-                    : anyTesting
-                        ? "..."
-                        : (isFa ? "آماده" : "Ready");
+                ? $"{grp.BestMs} ms"
+                : anyTesting
+                    ? "..."
+                    : allDown
+                        ? (isFa ? "عدم پاسخ" : "Timeout")
+                        : (isFa ? "تست پینگ" : "Ping");
 
-            var bestReachableNode = nodes.FirstOrDefault(p => p.LatencyMs > 0)
-                                    ?? nodes.FirstOrDefault(p => p.LatencyMs != 0 && !string.Equals(p.IspHealthStatus, "outage", StringComparison.OrdinalIgnoreCase))
-                                    ?? nodes.FirstOrDefault(p => p.LatencyMs != 0);
+            int countrySignalMs = hasPing ? grp.BestMs : (allDown ? 0 : -1);
+            var countryPingFg = !hasPing
+                ? (allDown ? timeoutPingFg : secondaryTextBrush)
+                : (grp.BestMs > 200 ? slowPingFg : healthyPingFg);
 
-            string expandedSummary = isFa
-                ? (disruptedCount > 0
-                    ? UiDigitLocalizer.Digits($"{activeCount} سرور فعال · {disruptedCount} سرور دارای اختلال")
-                    : UiDigitLocalizer.Digits($"{activeCount} سرور فعال"))
-                : (disruptedCount > 0
-                    ? $"{activeCount} active · {disruptedCount} disrupted"
-                    : $"{activeCount} active servers");
-
-            string firstNodeCity = nodes.Count > 0 ? StripRedundantCountryPrefix(nodes[0].Name, cName, 1, isFa) : "";
-            bool hasDistinctCity = !string.IsNullOrWhiteSpace(firstNodeCity) &&
-                                   !firstNodeCity.StartsWith("سرور ", StringComparison.Ordinal) &&
-                                   !firstNodeCity.StartsWith("Node ", StringComparison.Ordinal) &&
-                                   !firstNodeCity.Contains("IPv6", StringComparison.OrdinalIgnoreCase) &&
-                                   firstNodeCity.Length <= 18;
-            string cleanCity = hasDistinctCity ? firstNodeCity.Split('#')[0].Trim() : "";
-
-            string expandedTitle = hasActive
-                ? (isFa ? $"{cName} (متصل)" : $"{cName} (Connected)")
-                : cName;
-
-            string collapsedTitle = hasActive
-                ? (!string.IsNullOrWhiteSpace(cleanCity)
-                    ? (isFa ? $"{cName} · {cleanCity} (متصل)" : $"{cName} · {cleanCity} (Active)")
-                    : (isFa ? $"{cName} (متصل)" : $"{cName} (Active)"))
-                : (!string.IsNullOrWhiteSpace(cleanCity) ? $"{cName} · {cleanCity}" : cName);
-
-            string collapsedSummary;
-            if (hasActive && activeNodeInGroup != null)
-            {
-                string protoOrWarp = _settings.WarpMode switch
-                {
-                    WarpRoutingMode.Full => "WARP Full",
-                    WarpRoutingMode.Smart => "WARP Smart",
-                    _ => activeNodeInGroup.ProtocolBadge
-                };
-                string ipDisp = _ipMasked ? "•••.•••.•••.•••" : _currentPublicIp;
-                collapsedSummary = $"{protoOrWarp} · {ipDisp}";
-            }
-            else
-            {
-                string mainProto = (bestReachableNode ?? nodes[0]).ProtocolBadge;
-                double minMult = nodes.Min(p => p.TrafficMultiplier);
-                if (hasKnownIsp && nodes.Any(p => p.IspHealthStatus == "optimal" || (p.LatencyMs > 0 && p.LatencyMs <= 145)))
-                {
-                    collapsedSummary = isFa
-                        ? UiDigitLocalizer.Digits($"{nodes.Count} سرور · بهینه روی اینترنت {ispName} · {mainProto}")
-                        : $"{nodes.Count} nodes · Optimal on {ispName} · {mainProto}";
-                }
-                else if (minMult < 0.99)
-                {
-                    collapsedSummary = isFa
-                        ? UiDigitLocalizer.Digits($"{nodes.Count} سرور · کم‌مصرف {FormatPlainMultiplier(minMult, true)} · {mainProto}")
-                        : $"{nodes.Count} nodes · Low rate {FormatPlainMultiplier(minMult, false)} · {mainProto}";
-                }
-                else
-                {
-                    collapsedSummary = isFa
-                        ? UiDigitLocalizer.Digits($"{nodes.Count} سرور · بدون ضریب ۱.۰× · پایدار · {mainProto}")
-                        : $"{nodes.Count} nodes · Standard 1.0× · Stable · {mainProto}";
-                }
-            }
+            var bestReachableNode = nodes.FirstOrDefault(p => p.LatencyMs > 0) ?? nodes.FirstOrDefault();
 
             var rawTitles = nodes.Select((p, idx) => StripRedundantCountryPrefix(p.Name, cName, idx + 1, isFa)).ToList();
             var titleCounts = rawTitles.GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
                                        .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
             var titleSeen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            bool showAllInCountry = isSearching || _countryGroupShowAll.Contains(cc);
+            int initialCap = 3;
+            int visibleCount = showAllInCountry ? nodes.Count : Math.Min(nodes.Count, initialCap);
 
             var nodeRows = new List<ServerNodeRowVm>(nodes.Count);
             for (int i = 0; i < nodes.Count; i++)
@@ -13661,88 +14281,159 @@ public partial class MainWindow : Window
                 bool isDown = p.LatencyMs == 0;
                 bool isBestInGroup = !isDown && hasPing && bestReachableNode != null && p.Id == bestReachableNode.Id;
                 bool isNodeConn = activeConn != null && p.Id == activeConn.Id;
+                bool isPrimaryBtn = isNodeConn || (i == 0 && !hasActive) || isBestInGroup;
 
                 string ispText = "";
                 bool ispWarn = false;
-                if (p.HasIspHealth)
+                if (p.HasIspHealth && !isDown)
                 {
                     ispText = StripLeadingEmojis(p.IspHealthBadgeText);
-                    ispWarn = p.IspHealthStatus is "degraded" or "outage" || (!isDown && p.LatencyMs > 225);
+                    ispWarn = p.IspHealthStatus is "degraded" or "outage" || p.LatencyMs > 225;
                 }
-                else if (isDown)
+                else if (!isDown && hasKnownIsp && p.LatencyMs is > 0 and <= 135)
                 {
-                    ispText = isFa ? "اختلال موقت ارتباط" : "Temporary unreachable";
-                }
-                else if (p.LatencyMs > 225)
-                {
-                    ispText = isFa ? "بار ترافیکی بالا" : "High traffic load";
-                    ispWarn = true;
-                }
-                else if (hasKnownIsp && p.LatencyMs > 0)
-                {
-                    ispText = p.LatencyMs <= 145
-                        ? (isFa ? $"بهینه {ispName}" : $"Optimal {ispName}")
-                        : (isFa ? $"پایدار روی {ispName}" : $"Stable on {ispName}");
+                    ispText = isFa ? $"بهینه {ispName}" : $"Optimal {ispName}";
                 }
 
-                string pingNum = p.LatencyMs switch
+                string pingDisp = p.LatencyMs switch
                 {
-                    > 0 => isFa ? UiDigitLocalizer.Digits(p.LatencyMs.ToString()) : p.LatencyMs.ToString(),
+                    > 0 => $"{p.LatencyMs} ms",
                     -2 => "...",
-                    -1 => isFa ? "آماده" : "Ready",
-                    _ => "—"
+                    0 => isFa ? "عدم پاسخ" : "Timeout",
+                    _ => isFa ? "تست پینگ" : "Test"
                 };
+
+                var nodePingFg = p.LatencyMs switch
+                {
+                    0 => timeoutPingFg,
+                    > 200 => slowPingFg,
+                    > 0 => healthyPingFg,
+                    _ => secondaryTextBrush
+                };
+
+                var (mFg, mBg, mBd) = ResolveMultiplierGradeBrushes(p.TrafficMultiplier, isLight);
 
                 nodeRows.Add(new ServerNodeRowVm
                 {
                     Profile = p,
                     NodeTitle = baseNodeTitle,
-                    IsGroupBestPing = isBestInGroup && nodes.Count > 1,
-                    IsRowBestHighlight = isBestInGroup && !isNodeConn,
+                    ProtocolText = p.ProtocolBadge,
                     IspCompatText = ispText,
                     IsIspWarn = ispWarn,
-                    ProtocolText = p.ProtocolBadge,
-                    MultiplierText = FormatPlainMultiplier(p.TrafficMultiplier, isFa),
-                    IsLowMultiplier = p.TrafficMultiplier < 0.99,
-                    IsTimeoutDown = isDown,
+                    MultiplierText = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.TrafficMultiplier:F1}×"),
+                    MultiplierForeground = mFg,
+                    MultiplierBackground = mBg,
+                    MultiplierBorderBrush = mBd,
+                    StarFillBrush = p.IsFavorite ? starGoldFill : Brushes.Transparent,
+                    StarStrokeBrush = p.IsFavorite ? starGoldFill : starMutedStroke,
+                    IsTimeoutDimmed = isDown,
+                    IsLightForest = isLight,
                     LatencyMs = p.LatencyMs,
-                    PingNumberText = pingNum,
-                    ShowPingMsUnit = !isDown && p.LatencyMs > 0,
+                    PingDisplayText = pingDisp,
+                    PingForeground = nodePingFg,
                     IsActiveConnected = isNodeConn,
-                    IsPrimaryAction = isBestInGroup && !isNodeConn && !isDown,
+                    IsPrimaryAction = isPrimaryBtn,
                     ActionButtonText = isNodeConn
-                        ? (isFa ? "متصل" : "Active")
+                        ? (isFa ? "متصل" : "Connected")
                         : (isFa ? "اتصال" : "Connect"),
-                    IsLastInGroup = i == nodes.Count - 1
+                    ActionBtnBackground = isPrimaryBtn ? primaryGreenBg : secondaryActionBg,
+                    ActionBtnBorderBrush = isPrimaryBtn ? primaryGreenBg : secondaryActionBd,
+                    ActionBtnForeground = isPrimaryBtn ? Brushes.White : primaryTextBrush,
+                    IsLastVisibleInGroup = (i == visibleCount - 1) && (nodes.Count <= initialCap),
+                    PrimaryTextBrush = primaryTextBrush,
+                    SecondaryTextBrush = secondaryTextBrush,
+                    RowDividerBrush = rowDividerBrush,
+                    RowHoverBrush = rowHoverBrush
                 });
             }
 
             bool expanded = isSearching || (_countryGroupExpanded.TryGetValue(cc, out bool savedExp) && savedExp);
 
-            builtGroups.Add(new ServerCountryGroupVm
+            var groupVm = new ServerCountryGroupVm
             {
                 CountryCode = cc,
                 CountryName = cName,
-                ExpandedTitle = expandedTitle,
-                CollapsedTitle = collapsedTitle,
-                ExpandedSummaryText = expandedSummary,
-                CollapsedSummaryText = collapsedSummary,
-                BestPingValueText = bestPingVal,
-                ExpandedBestPingPrefix = isFa ? "بهترین پینگ: " : "Best ping: ",
-                HasReachablePing = hasPing,
-                AllNodesDown = allDown,
+                ServerCountText = isFa ? UiDigitLocalizer.Digits($"{nodes.Count} سرور") : $"{nodes.Count} servers",
+                BestPingText = bestPingVal,
+                BestLatencyMs = countrySignalMs,
+                BestPingForeground = countryPingFg,
+                IsLightForest = isLight,
                 HasActiveConnection = hasActive,
-                ActiveInUseText = isFa ? "در حال استفاده" : "In Use",
-                QuickConnectText = isFa ? "اتصال" : "Connect",
-                BestConnectTarget = bestReachableNode,
-                Nodes = nodeRows,
+                AllNodes = nodeRows,
+                InitialVisibleCap = initialCap,
+                IsPersian = isFa,
+                PrimaryTextBrush = primaryTextBrush,
+                SecondaryTextBrush = secondaryTextBrush,
+                CountryDividerBrush = countryDividerBrush,
+                CountryHoverBrush = countryHoverBrush,
+                ExpandedContainerBackground = expandedBgBrush,
+                ExpandedContainerBorder = expandedBdBrush,
+                MoreBtnForeground = moreBtnFg,
                 IsExpanded = expanded
-            });
+            };
+            if (showAllInCountry)
+                groupVm.ShowAllNodes = true;
+            else
+                groupVm.RefreshVisibleNodes();
+
+            builtGroups.Add(groupVm);
         }
 
         _countryGroups.Clear();
         foreach (var vm in builtGroups)
             _countryGroups.Add(vm);
+    }
+
+    private void ForestToggleShowMore_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not ServerCountryGroupVm grp) return;
+        bool next = !grp.ShowAllNodes;
+        if (next) _countryGroupShowAll.Add(grp.CountryCode);
+        else _countryGroupShowAll.Remove(grp.CountryCode);
+        RebuildObsidianCountryGroups();
+    }
+
+    private void ForestToggleFavorite_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not ServerNodeRowVm row) return;
+        row.Profile.IsFavorite = !row.Profile.IsFavorite;
+        _storage.SaveVault(_vault);
+        RebuildObsidianCountryGroups();
+    }
+
+    private async void PingSingleServer_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not ServerProfile target) return;
+        bool isFa = _settings.Language == "fa";
+        target.LatencyMs = -2; // immediate "..." testing indicator
+        RebuildObsidianCountryGroups();
+
+        int ms = await PingService.PingServerAsync(target);
+        UpdateActiveServerHeroUi();
+        RebuildObsidianCountryGroups();
+
+        string msg = ms > 0
+            ? (isFa ? $"⚡ پینگ {target.Name}: {ms} ms" : $"⚡ {target.Name}: {ms} ms")
+            : (isFa ? $"⚠ {target.Name}: عدم پاسخ (امکان اتصال همچنان فعال است)" : $"⚠ {target.Name}: Timeout (still unlocked to connect)");
+        ShowToast(msg);
+    }
+
+    private async void PingCountryGroup_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not ServerCountryGroupVm grp) return;
+        var targets = grp.AllNodes.Select(n => n.Profile).ToList();
+        if (targets.Count == 0) return;
+
+        foreach (var p in targets) p.LatencyMs = -2;
+        RebuildObsidianCountryGroups();
+
+        await PingService.PingAllAsync(targets);
+        UpdateActiveServerHeroUi();
+        RebuildObsidianCountryGroups();
     }
 
     private void CountryGroupHeader_Click(object sender, MouseButtonEventArgs e)
@@ -13794,7 +14485,7 @@ public partial class MainWindow : Window
             dep = VisualTreeHelper.GetParent(dep);
         }
 
-        if ((sender as FrameworkElement)?.DataContext is not ServerNodeRowVm row || row.IsTimeoutDown)
+        if ((sender as FrameworkElement)?.DataContext is not ServerNodeRowVm row)
             return;
 
         var target = row.Profile;

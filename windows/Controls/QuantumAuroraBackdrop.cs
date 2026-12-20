@@ -166,7 +166,7 @@ public class QuantumAuroraBackdrop : FrameworkElement
     private ((int R, int G, int B) C1, (int R, int G, int B) C2, double Speed) ResolveTargetPalette()
     {
         string mood = (TunnelMood ?? "idle").ToLowerInvariant();
-        string theme = (ThemeKey ?? "obsidian").ToLowerInvariant();
+        string theme = WindRay.ThemeRemap.NormalizeKey(ThemeKey);
         bool isLight = IsLightMode;
 
         return mood switch
@@ -174,19 +174,35 @@ public class QuantumAuroraBackdrop : FrameworkElement
             "connecting" => isLight
                 ? ((217, 119, 6), (245, 158, 11), 2.35)
                 : ((245, 158, 11), (253, 224, 71), 2.35),
-            "connected" => isLight
-                ? ((5, 150, 105), (8, 145, 178), 1.45)
-                : theme == "gold"
-                    ? ((16, 185, 129), (251, 191, 36), 1.45)
-                    : ((16, 185, 129), (34, 211, 238), 1.45),
+            "connected" => theme switch
+            {
+                "gold" => isLight ? ((180, 83, 9), (16, 185, 129), 1.45) : ((245, 158, 11), (16, 185, 129), 1.45),
+                "ocean" => isLight ? ((2, 132, 199), (14, 165, 233), 1.45) : ((14, 165, 233), (45, 212, 191), 1.45),
+                "crimson" => isLight ? ((190, 18, 60), (16, 185, 129), 1.45) : ((244, 63, 94), (52, 211, 153), 1.45),
+                "forest" => isLight ? ((18, 106, 83), (16, 185, 129), 1.45) : ((16, 185, 129), (110, 231, 183), 1.45),
+                _ => isLight ? ((5, 150, 105), (8, 145, 178), 1.45) : ((16, 185, 129), (34, 211, 238), 1.45)
+            },
             "error" => isLight
                 ? ((225, 29, 72), (234, 88, 12), 1.15)
                 : ((244, 63, 94), (251, 146, 60), 1.15),
-            _ => isLight
-                ? ((109, 40, 217), (8, 145, 178), 0.95)
-                : theme == "gold"
-                    ? ((217, 119, 6), (251, 191, 36), 0.95)
+            _ => theme switch
+            {
+                "forest" => isLight
+                    ? ((18, 106, 83), (13, 148, 136), 0.95)
+                    : ((16, 185, 129), (20, 184, 166), 0.95),
+                "gold" => isLight
+                    ? ((180, 83, 9), (217, 119, 6), 0.95)
+                    : ((217, 119, 6), (251, 191, 36), 0.95),
+                "ocean" => isLight
+                    ? ((3, 105, 161), (14, 165, 233), 0.95)
+                    : ((14, 165, 233), (56, 189, 248), 0.95),
+                "crimson" => isLight
+                    ? ((190, 18, 60), (225, 29, 72), 0.95)
+                    : ((244, 63, 94), (251, 113, 133), 0.95),
+                _ => isLight
+                    ? ((109, 40, 217), (8, 145, 178), 0.95)
                     : ((139, 92, 246), (56, 189, 248), 0.95)
+            }
         };
     }
 
