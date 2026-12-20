@@ -1278,11 +1278,18 @@ def is_dummy_info_link(raw_remark: str, host: str = "", port: int = 443) -> bool
         return True
     if not raw_remark:
         return False
-    if any(sym in raw_remark for sym in ("🆘", "⏳", "⌛", "✅", "📅", "📢")):
+    low_raw = raw_remark.lower()
+    if any(tpl in low_raw for tpl in ("{username}", "{data_left}", "{days_left}", "{status_emoji}")):
+        return True
+    if any(sym in raw_remark for sym in ("🆘", "⏳", "⌛", "📅", "📢")):
         return True
     norm = unicodedata.normalize("NFKD", raw_remark).lower()
-    if any(kw in norm for kw in _DUMMY_KEYWORDS):
-        return True
+    has_mult_word = ("ضریب" in norm)
+    for kw in _DUMMY_KEYWORDS:
+        if has_mult_word and kw in ("حجم", "ترافیک", "traffic"):
+            continue
+        if kw in norm:
+            return True
     if re.search(r"(?:^|[^a-z0-9])user(?:[^a-z0-9]|$)", norm):
         return True
     return False
@@ -1374,10 +1381,25 @@ def parse_share_link_info(uri: str) -> Optional[dict]:
             remark = str(obj.get("ps") or "").strip()
             if not host:
                 return None
+            net = str(obj.get("net") or "tcp").strip().lower()
+            vtype = str(obj.get("type") or "none").strip().lower()
+            tls = str(obj.get("tls") or "").strip().lower()
+            path = str(obj.get("path") or "").strip()
+            sni = str(obj.get("sni") or "").strip().lower()
+            host_hdr = str(obj.get("host") or "").strip().lower()
+            scy = str(obj.get("scy") or "").strip().lower()
+            alpn = str(obj.get("alpn") or "").strip().lower()
+            tsig = f"vmess|{host}|{port}|net={net}|type={vtype}|tls={tls}|path={path}|sni={sni}|host={host_hdr}|scy={scy}|alpn={alpn}"
+            fp = hashlib.sha256(tsig.encode("utf-8")).hexdigest()[:12]
             return {
                 "protocol": "vmess",
                 "host": host,
                 "port": port,
+                "path": path,
+                "net_type": net,
+                "security": tls or "none",
+                "transport_sig": tsig,
+                "canonical_key": f"vmess://{host}:{port}?fp={fp}",
                 "raw_remark": remark,
                 "is_dummy": is_dummy_info_link(remark, host, port),
             }
@@ -1422,13 +1444,70 @@ def parse_share_link_info(uri: str) -> Optional[dict]:
     if not host:
         return None
 
+    q_pairs = []
+    q_map: dict[str, str] = {}
+    if query_part:
+        for k_raw, v_raw in urllib.parse.parse_qsl(query_part, keep_blank_values=False):
+            k_clean = k_raw.strip()
+            k_low = k_clean.lower()
+            if k_low in ("spx",):
+                continue
+            v_clean = v_raw.strip()
+            if k_low not in q_map:
+                q_map[k_low] = v_clean
+            q_pairs.append((k_low, v_clean))
+    q_pairs.sort(key=lambda kv: (kv[0], kv[1]))
+    canon_q = "&".join(f"{k}={v}" for k, v in q_pairs)
+    tsig = f"{proto_norm}|{host}|{port}|{canon_q}"
+    fp = hashlib.sha256(tsig.encode("utf-8")).hexdigest()[:12]
+
     return {
         "protocol": proto_norm,
         "host": host,
         "port": port,
+        "path": q_map.get("path") or q_map.get("servicename") or "",
+        "net_type": (q_map.get("type") or "tcp").lower(),
+        "security": (q_map.get("security") or "none").lower(),
+        "transport_sig": tsig,
+        "canonical_key": f"{proto_norm}://{host}:{port}?fp={fp}",
         "raw_remark": frag,
         "is_dummy": is_dummy_info_link(frag, host, port),
     }
+
+def parse_share_links_batch(links: list[str]) -> tuple[list[tuple[int, str, Optional[dict]]], dict[tuple[str, str, int], int]]:
+    """
+    Parses an ordered subscription link list while guaranteeing 1-to-1 distinct canonical_key
+    values for every non-dummy host in PasarGuard — even when multiple hosts share the exact
+    same domain:port (e.g. sob.1406.info:443 / rob.1406.info:443) or even identical transport params.
+    """
+    raw_parsed: list[tuple[int, str, Optional[dict]]] = []
+    tsig_counts: dict[str, int] = {}
+    ep_counts: dict[tuple[str, str, int], int] = {}
+
+    for idx, lnk in enumerate(links):
+        info = parse_share_link_info(lnk)
+        raw_parsed.append((idx, lnk, info))
+        if info and not info["is_dummy"]:
+            ts = info["transport_sig"]
+            tsig_counts[ts] = tsig_counts.get(ts, 0) + 1
+            ep = (info["protocol"].lower(), info["host"].lower(), int(info["port"]))
+            ep_counts[ep] = ep_counts.get(ep, 0) + 1
+
+    pair_occ: dict[tuple[str, str], int] = {}
+    for _, _, info in raw_parsed:
+        if not info or info["is_dummy"]:
+            continue
+        ts = info["transport_sig"]
+        if tsig_counts.get(ts, 0) > 1:
+            rem = (info["raw_remark"] or "").strip()
+            pk = (ts, rem)
+            occ = pair_occ.get(pk, 0)
+            pair_occ[pk] = occ + 1
+            disambig = f"{ts}|rem={rem}|occ={occ}"
+            fp = hashlib.sha256(disambig.encode("utf-8")).hexdigest()[:12]
+            info["canonical_key"] = f"{info['protocol']}://{info['host']}:{info['port']}?fp={fp}"
+
+    return raw_parsed, ep_counts
 
 def rewrite_share_link_remark(uri: str, new_remark: str) -> str:
     line = (uri or "").strip()
@@ -1471,78 +1550,142 @@ def get_servers_rev(db: Optional[sqlite3.Connection] = None) -> int:
     with get_db() as conn:
         return _calc(conn)
 
-def match_or_register_catalog_row(db: sqlite3.Connection, info: dict) -> sqlite3.Row:
+_last_auto_pg_discover_ts: float = 0.0
+
+def match_or_register_catalog_row(
+    db: sqlite3.Connection,
+    info: dict,
+    claimed_ids: Optional[set[int]] = None,
+    ep_counts: Optional[dict[tuple[str, str, int], int]] = None,
+) -> sqlite3.Row:
     proto = info["protocol"].lower()
     host = info["host"].lower()
     port = int(info["port"])
     remark = (info["raw_remark"] or "").strip()
+    canon_key = info.get("canonical_key") or f"{proto}://{host}:{port}"
 
+    # 1. Exact canonical fingerprint key match
+    exact_row = db.execute("SELECT * FROM server_catalog WHERE server_key = ?", (canon_key,)).fetchone()
+    if exact_row and (claimed_ids is None or int(exact_row["id"]) not in claimed_ids):
+        rid = int(exact_row["id"])
+        if claimed_ids is not None:
+            claimed_ids.add(rid)
+        if remark and (exact_row["raw_remark"] or "").strip() != remark:
+            db.execute("UPDATE server_catalog SET raw_remark = ? WHERE id = ?", (remark, rid))
+            db.commit()
+            exact_row = db.execute("SELECT * FROM server_catalog WHERE id = ?", (rid,)).fetchone()
+        return exact_row
+
+    # 2. Seamless upgrade of legacy pre-fingerprint row (where '?fp=' was not yet in server_key)
     rows = db.execute(
         "SELECT * FROM server_catalog WHERE LOWER(protocol) = ? AND LOWER(host) = ? AND port = ? ORDER BY sort_order ASC, id ASC",
         (proto, host, port),
     ).fetchall()
+    legacy_unclaimed = [
+        r for r in rows
+        if "?fp=" not in (r["server_key"] or "")
+        and (claimed_ids is None or int(r["id"]) not in claimed_ids)
+    ]
 
-    if rows:
-        for r in rows:
-            if (r["raw_remark"] or "").strip() == remark:
-                return r
-        if len(rows) == 1:
-            if remark and not rows[0]["raw_remark"]:
-                db.execute("UPDATE server_catalog SET raw_remark = ? WHERE id = ?", (remark, rows[0]["id"]))
-                db.commit()
-            return rows[0]
+    upgrade_target = None
+    for r in legacy_unclaimed:
+        if (r["raw_remark"] or "").strip() == remark and remark:
+            upgrade_target = r
+            break
 
-    base_key = f"{proto}://{host}:{port}"
-    key = base_key if not rows else f"{base_key}#{remark or (len(rows) + 1)}"
-    existing_key = db.execute("SELECT * FROM server_catalog WHERE server_key = ?", (key,)).fetchone()
-    if existing_key:
-        return existing_key
+    if upgrade_target is None and len(legacy_unclaimed) == 1:
+        ep_total = ep_counts.get((proto, host, port), 1) if ep_counts is not None else len(rows)
+        if ep_total == 1:
+            upgrade_target = legacy_unclaimed[0]
+
+    if upgrade_target is not None:
+        rid = int(upgrade_target["id"])
+        old_key = str(upgrade_target["server_key"] or "")
+        conflict = db.execute("SELECT id FROM server_catalog WHERE server_key = ? AND id != ?", (canon_key, rid)).fetchone()
+        new_key = canon_key if not conflict else f"{canon_key}~{rid}"
+        db.execute(
+            "UPDATE server_catalog SET server_key = ?, raw_remark = CASE WHEN ? != '' THEN ? ELSE raw_remark END WHERE id = ?",
+            (new_key, remark, remark, rid),
+        )
+        if old_key and old_key != new_key:
+            try:
+                db.execute("UPDATE isp_server_probes SET server_key = ? WHERE server_key = ?", (new_key, old_key))
+                db.execute("UPDATE isp_active_links SET server_key = ? WHERE server_key = ?", (new_key, old_key))
+            except Exception:
+                pass
+        db.commit()
+        if claimed_ids is not None:
+            claimed_ids.add(rid)
+        return db.execute("SELECT * FROM server_catalog WHERE id = ?", (rid,)).fetchone()
+
+    # 3. Distinct host in PasarGuard -> register its own dedicated catalog row (NEVER merge!)
+    key = canon_key
+    suffix = 2
+    while db.execute("SELECT 1 FROM server_catalog WHERE server_key = ?", (key,)).fetchone():
+        key = f"{canon_key}~{suffix}"
+        suffix += 1
 
     max_ord_row = db.execute("SELECT COALESCE(MAX(sort_order), 0) AS m FROM server_catalog").fetchone()
     next_ord = int(max_ord_row["m"] or 0) + 10
     auto_cc = detect_country_code_from_link(remark, host)
     now = int(time.time())
 
-    db.execute(
+    cur = db.execute(
         """INSERT INTO server_catalog
            (server_key, protocol, host, port, raw_remark, custom_name_fa, custom_name_en, country_code, sort_order, is_enabled, updated_at)
            VALUES (?, ?, ?, ?, ?, '', '', ?, ?, 1, ?)""",
         (key, proto, host, port, remark, auto_cc, next_ord, now),
     )
     db.commit()
-    return db.execute("SELECT * FROM server_catalog WHERE server_key = ?", (key,)).fetchone()
+    new_id = int(cur.lastrowid)
+    if claimed_ids is not None:
+        claimed_ids.add(new_id)
+    return db.execute("SELECT * FROM server_catalog WHERE id = ?", (new_id,)).fetchone()
 
-async def discover_pasarguard_servers(prune_stale: bool = False) -> tuple[int, int]:
+async def discover_pasarguard_servers(prune_stale: bool = True) -> tuple[int, int]:
     """
-    Pulls active subscription links from live PasarGuard (falling back to cache only if live fails)
-    and registers all unique connectable servers into server_catalog without overwriting custom names/flags.
-    When prune_stale=True and live links were fetched, removes any catalog rows no longer present in PasarGuard.
+    Mirrors active connectable hosts from live PasarGuard 1-to-1 into server_catalog
+    (preserving custom names, flags, multipliers, and traffic stats of existing hosts).
+    Never collapses multiple hosts sharing domain:port, and when prune_stale=True removes
+    stale catalog rows that were deleted from PasarGuard.
     """
+    global _last_auto_pg_discover_ts
+    _last_auto_pg_discover_ts = time.time()
+
     candidates: list[tuple[str, str]] = []
     discovered_infos: list[dict] = []
-    live_endpoints: set[tuple[str, str, int]] = set()
-    seen_ep: set[tuple[str, str, int, str]] = set()
+    merged_ep_counts: dict[tuple[str, str, int], int] = {}
+    seen_canon_keys: set[str] = set()
     got_live = False
+    covered_full_group = False
 
-    def _harvest_links(links_iter, is_live: bool = False):
-        for lnk in links_iter:
-            info = parse_share_link_info(lnk)
+    def _harvest_batch(raw_links: list[str]):
+        parsed_batch, ep_counts = parse_share_links_batch(raw_links)
+        for ep, cnt in ep_counts.items():
+            merged_ep_counts[ep] = max(merged_ep_counts.get(ep, 0), cnt)
+        for _, _, info in parsed_batch:
             if not info or info["is_dummy"]:
                 continue
-            if is_live:
-                live_endpoints.add((info["protocol"].lower(), info["host"].lower(), int(info["port"])))
-            sig = (info["protocol"], info["host"], info["port"], info["raw_remark"])
-            if sig not in seen_ep:
-                seen_ep.add(sig)
+            ck = info["canonical_key"]
+            if ck not in seen_canon_keys:
+                seen_canon_keys.add(ck)
                 discovered_infos.append(info)
 
     cached_fallback: list[list[str]] = []
     with get_db() as db:
         acc_rows = db.execute(
-            "SELECT pg_username, sub_url, cached_links_json FROM accounts WHERE is_blocked = 0 AND parent_account_id IS NULL ORDER BY last_login_at DESC, id DESC LIMIT 6"
+            """SELECT pg_username, sub_url, cached_links_json
+               FROM accounts
+               WHERE is_blocked = 0 AND parent_account_id IS NULL
+               ORDER BY CASE WHEN LOWER(app_username) = 'mowjiii' THEN 0 ELSE 1 END, last_login_at DESC, id DESC
+               LIMIT 10"""
         ).fetchall()
+        seen_pg_u: set[str] = set()
         for r in acc_rows:
-            candidates.append((r["pg_username"], r["sub_url"] or ""))
+            pgu = (r["pg_username"] or "").strip()
+            if pgu and pgu.lower() not in seen_pg_u:
+                seen_pg_u.add(pgu.lower())
+                candidates.append((pgu, r["sub_url"] or ""))
             try:
                 cached = json.loads(r["cached_links_json"] or "[]")
                 if isinstance(cached, list) and cached:
@@ -1552,7 +1695,7 @@ async def discover_pasarguard_servers(prune_stale: bool = False) -> tuple[int, i
 
     if not candidates:
         try:
-            pg_users = await asyncio.wait_for(pg.search_users("", limit=5), timeout=4.5)
+            pg_users = await asyncio.wait_for(pg.search_users("", limit=8), timeout=4.5)
             for u in pg_users:
                 uname = str(u.get("username") or "").strip()
                 if uname and str(u.get("status") or "").lower() == "active":
@@ -1560,43 +1703,58 @@ async def discover_pasarguard_servers(prune_stale: bool = False) -> tuple[int, i
         except Exception:
             pass
 
-    for pg_uname, sub_url in candidates[:3]:
+    seen_group_sets: set[tuple[int, ...]] = set()
+    live_fetches = 0
+    for pg_uname, sub_url in candidates:
+        if live_fetches >= 3 and covered_full_group:
+            break
         try:
             pg_user = await asyncio.wait_for(pg.get_user(pg_uname), timeout=4.5)
             if not pg_user:
                 continue
+            gids = tuple(sorted(int(g) for g in (pg_user.get("group_ids") or []) if str(g).isdigit()))
+            if gids in seen_group_sets and got_live:
+                continue
             links = await asyncio.wait_for(pg.fetch_links_for_pg_user(pg_user, sub_url), timeout=4.5)
             if links:
-                _harvest_links(links, is_live=True)
+                seen_group_sets.add(gids)
+                live_fetches += 1
+                _harvest_batch(links)
                 got_live = True
-                break
+                if 1 in gids or not gids:
+                    covered_full_group = True
         except Exception:
             continue
 
     if not got_live:
-        for cached in cached_fallback:
-            _harvest_links(cached, is_live=False)
+        for cached in cached_fallback[:2]:
+            _harvest_batch(cached)
 
     removed = 0
+    added = 0
     with get_db() as db:
-        before_count = db.execute("SELECT COUNT(*) AS c FROM server_catalog").fetchone()["c"]
+        before_ids = {int(r["id"]) for r in db.execute("SELECT id FROM server_catalog").fetchall()}
+        claimed_ids: set[int] = set()
         for info in discovered_infos:
-            match_or_register_catalog_row(db, info)
-        if prune_stale and got_live and live_endpoints:
-            all_rows = db.execute("SELECT id, protocol, host, port FROM server_catalog").fetchall()
-            stale_ids = [
-                int(r["id"]) for r in all_rows
-                if ((r["protocol"] or "").lower(), (r["host"] or "").lower(), int(r["port"] or 0)) not in live_endpoints
-            ]
+            match_or_register_catalog_row(db, info, claimed_ids=claimed_ids, ep_counts=merged_ep_counts)
+
+        after_reg_ids = {int(r["id"]) for r in db.execute("SELECT id FROM server_catalog").fetchall()}
+        added = len(after_reg_ids - before_ids)
+
+        if prune_stale and got_live and covered_full_group and claimed_ids:
+            stale_ids = [rid for rid in after_reg_ids if rid not in claimed_ids]
             if stale_ids:
                 placeholders = ",".join("?" for _ in stale_ids)
                 db.execute(f"DELETE FROM server_catalog WHERE id IN ({placeholders})", stale_ids)
                 removed = len(stale_ids)
-                new_rev = max(int(time.time()), get_servers_rev(db) + 1)
-                db.execute("UPDATE server_catalog SET updated_at = ? WHERE id = (SELECT id FROM server_catalog LIMIT 1)", (new_rev,))
-                db.commit()
-        after_count = db.execute("SELECT COUNT(*) AS c FROM server_catalog").fetchone()["c"]
-        added = max(0, int(after_count) + removed - int(before_count))
+
+        if added > 0 or removed > 0:
+            new_rev = max(int(time.time()), get_servers_rev(db) + 1)
+            bump_global_servers_rev()
+            db.execute("UPDATE server_catalog SET updated_at = ? WHERE id = (SELECT id FROM server_catalog LIMIT 1)", (new_rev,))
+            db.execute("UPDATE accounts SET cached_at = 0")
+            db.commit()
+
         return added, removed
 
 async def _fetch_live_pg_and_cache(account_id: int, pg_username: str, sub_url: str) -> tuple[Optional[dict], list[str]]:
@@ -1688,8 +1846,8 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
     pg_user: Optional[dict] = None
     raw_links: list[str] = []
 
-    # Fast path (< 20ms!): serve local cache if updated within 90s UNLESS client requested live refresh on app open/reopen
-    if not force_fresh and cached_links and cached_pg and (now - cached_at) < 90:
+    # Fast path (< 20ms!): serve local cache if updated within 15s UNLESS client requested live refresh on app open/reopen
+    if not force_fresh and cached_links and cached_pg and (now - cached_at) < 15:
         pg_user = cached_pg
         raw_links = cached_links
         asyncio.create_task(_refresh_account_cache_bg(root_acc["id"], root_acc["pg_username"], root_acc["sub_url"]))
@@ -1721,17 +1879,18 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
 
     ordered_entries: list[tuple[int, int, int, str, dict]] = []
     passthrough_entries: list[tuple[int, str, dict]] = []
+    parsed_batch, ep_counts = parse_share_links_batch(raw_links)
+    claimed_sync_ids: set[int] = set()
 
     with get_db() as db:
-        for idx, lnk in enumerate(raw_links):
-            info = parse_share_link_info(lnk)
+        for idx, lnk, info in parsed_batch:
             if info is None:
                 passthrough_entries.append((idx, lnk, {}))
                 continue
             if info["is_dummy"]:
                 continue
 
-            cat_row = match_or_register_catalog_row(db, info)
+            cat_row = match_or_register_catalog_row(db, info, claimed_ids=claimed_sync_ids, ep_counts=ep_counts)
             if not cat_row["is_enabled"]:
                 continue
 
@@ -3496,11 +3655,9 @@ def _enrich_server_catalog_rows(db: sqlite3.Connection) -> list[dict]:
 @app.get("/api/admin/servers")
 async def admin_list_servers(authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
-    with get_db() as db:
-        cnt = db.execute("SELECT COUNT(*) AS c FROM server_catalog").fetchone()["c"]
-    if cnt == 0:
+    if (time.time() - _last_auto_pg_discover_ts) >= 3.0:
         try:
-            await discover_pasarguard_servers()
+            await discover_pasarguard_servers(prune_stale=True)
         except Exception:
             pass
     with get_db() as db:
@@ -3512,7 +3669,7 @@ async def admin_list_servers(authorization: Optional[str] = Header(default=None)
     }
 
 @app.post("/api/admin/servers/sync")
-async def admin_sync_servers(prune: bool = False, authorization: Optional[str] = Header(default=None)):
+async def admin_sync_servers(prune: bool = True, authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
     added, removed = await discover_pasarguard_servers(prune_stale=prune)
     with get_db() as db:

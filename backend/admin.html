@@ -2683,8 +2683,8 @@
                   <span>انتخاب همه</span>
                 </label>
                 <button id="btnBulkDelSrv" type="button" class="btn btn-danger-soft btn-sm" style="display:none;" onclick="bulkDeleteSelectedServers()">🗑 حذف (<span id="bulkDelCnt">0</span>)</button>
-                <button id="btnSyncPgSrv" type="button" class="btn btn-ghost btn-sm" onclick="syncServersFromPg(false)">↻ دریافت از PasarGuard</button>
-                <button id="btnPrunePgSrv" type="button" class="btn btn-danger-soft btn-sm" onclick="syncServersFromPg(true)">🧹 پاک‌سازی اضافی</button>
+                <button id="btnSyncPgSrv" type="button" class="btn btn-ghost btn-sm" onclick="syncServersFromPg(true)">↻ همگام‌سازی ۱ به ۱ با PasarGuard</button>
+                <button id="btnPrunePgSrv" type="button" class="btn btn-danger-soft btn-sm" style="display:none;" onclick="syncServersFromPg(true)">🧹 پاک‌سازی اضافی</button>
                 <button type="button" class="btn btn-outline btn-sm" onclick="autoFillNamesFromFlags()">🪄 نام‌گذاری از پرچم</button>
                 <button id="btnSaveSrv" type="button" class="btn btn-sm" onclick="saveAllServers()">💾 ذخیره تغییرات در اپ‌ها</button>
               </div>
@@ -5598,17 +5598,16 @@
     renderServersTable();
   }
 
-  async function syncServersFromPg(prune = false) {
-    if (prune && !confirm('لینک‌هایی که دیگر در پنل PasarGuard وجود ندارند به‌صورت خودکار حذف شوند؟')) return;
-    const btn = document.getElementById(prune ? 'btnPrunePgSrv' : 'btnSyncPgSrv');
+  async function syncServersFromPg(prune = true) {
+    const btn = document.getElementById('btnSyncPgSrv');
     const origTxt = btn ? btn.textContent : '';
     if (btn) {
       btn.disabled = true;
-      btn.textContent = prune ? '⏳ پاک‌سازی...' : '⏳ دریافت...';
+      btn.textContent = '⏳ همگام‌سازی...';
     }
     try {
       syncDomInputsToState();
-      const res = await api(prune ? '/api/admin/servers/sync?prune=true' : '/api/admin/servers/sync', { method: 'POST' });
+      const res = await api(prune ? '/api/admin/servers/sync?prune=true' : '/api/admin/servers/sync?prune=false', { method: 'POST' });
       if (res.countries && res.countries.length) countriesCatalog = res.countries;
       serversCatalog = res.servers || [];
       selectedPgSrvIds.clear();
@@ -5819,10 +5818,10 @@
         </div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--bg-input);border:1px solid var(--border);border-radius:10px;padding:6px 9px;">
-          <span class="mono" style="font-size:11px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(s.raw_remark || '')} • ${escHtml(s.host)}:${s.port}">
+          <span class="mono" style="font-size:11px;color:var(--text-muted);flex-shrink:0;" title="${escHtml(s.server_key || '')}">
             ${escHtml(s.host)}:${s.port}
           </span>
-          <span style="font-size:10.8px;color:var(--text-secondary);white-space:nowrap;">${escHtml((s.raw_remark || '').slice(0, 22))}</span>
+          <span style="font-size:10.8px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(s.raw_remark || '')}">${escHtml(s.raw_remark || '—')}</span>
         </div>
 
         <div class="srv-card-inputs-2">
