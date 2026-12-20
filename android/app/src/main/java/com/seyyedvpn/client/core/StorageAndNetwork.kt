@@ -574,23 +574,35 @@ data class RadarRouteStat(
 data class RadarActiveLink(
     val serverKey: String = "",
     val countryCode: String = "GL",
+    val protocol: String = "VLESS",
     val nameFa: String = "",
     val nameEn: String = "",
     val onlineCount: Int = 0,
     val successRate: Double = 0.0,
-    val avgMs: Int = 0
+    val avgMs: Int = 0,
+    val trafficMultiplier: Double = 1.0,
+    val passedBytes: Long = 0L,
+    val downBytes: Long = 0L,
+    val upBytes: Long = 0L,
+    val serverTotalBytes: Long = 0L
 )
 
 data class RadarIspCard(
     val ispId: String = "",
     val nameFa: String = "",
     val nameEn: String = "",
+    val category: String = "broadband",
     val status: String = "insufficient",
     val statusFa: String = "",
     val statusEn: String = "",
     val score: Double = 0.0,
     val successRate: Double = 0.0,
     val onlineCount: Int = 0,
+    val sharePct: Double = 0.0,
+    val connectedServersCount: Int = 0,
+    val totalPassedBytes: Long = 0L,
+    val totalDownBytes: Long = 0L,
+    val totalUpBytes: Long = 0L,
     val totalTests: Int = 0,
     val recommendedRouteKey: String = "",
     val recommendedRouteFa: String = "",
@@ -606,6 +618,13 @@ data class RouteRadarResponse(
     val verdictFa: String = "",
     val verdictEn: String = "",
     val totalOnline: Int = 0,
+    val activeIspsCount: Int = 0,
+    val totalPassedBytes: Long = 0L,
+    val topIspId: String = "",
+    val topIspFa: String = "",
+    val topIspEn: String = "",
+    val topIspOnline: Int = 0,
+    val topIspSharePct: Double = 0.0,
     val totalTests: Int = 0,
     val userIsp: RadarIspCard? = null,
     val otherIsps: List<RadarIspCard> = emptyList()
@@ -975,8 +994,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 441
-    const val CURRENT_VERSION_NAME = "4.4.1"
+    const val CURRENT_VERSION_CODE = 442
+    const val CURRENT_VERSION_NAME = "4.4.2"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -1635,11 +1654,17 @@ object BackendApi {
                     RadarActiveLink(
                         serverKey = l.optString("server_key"),
                         countryCode = l.optString("country_code", "GL"),
+                        protocol = l.optString("protocol", "VLESS"),
                         nameFa = l.optString("name_fa"),
                         nameEn = l.optString("name_en"),
                         onlineCount = l.optInt("online_count", 0),
                         successRate = l.optDouble("success_rate", 0.0),
-                        avgMs = l.optInt("avg_ms", 0)
+                        avgMs = l.optInt("avg_ms", 0),
+                        trafficMultiplier = l.optDouble("traffic_multiplier", 1.0),
+                        passedBytes = l.optLong("passed_bytes", 0L),
+                        downBytes = l.optLong("down_bytes", 0L),
+                        upBytes = l.optLong("up_bytes", 0L),
+                        serverTotalBytes = l.optLong("server_total_bytes", 0L)
                     )
                 )
             }
@@ -1648,12 +1673,18 @@ object BackendApi {
             ispId = o.optString("isp_id"),
             nameFa = o.optString("name_fa"),
             nameEn = o.optString("name_en"),
+            category = o.optString("category", "broadband"),
             status = o.optString("status", "insufficient"),
             statusFa = o.optString("status_fa"),
             statusEn = o.optString("status_en"),
             score = o.optDouble("score", 0.0),
             successRate = o.optDouble("success_rate", 0.0),
             onlineCount = o.optInt("online_count", 0),
+            sharePct = o.optDouble("share_pct", 0.0),
+            connectedServersCount = o.optInt("connected_servers_count", 0),
+            totalPassedBytes = o.optLong("total_passed_bytes", 0L),
+            totalDownBytes = o.optLong("total_down_bytes", 0L),
+            totalUpBytes = o.optLong("total_up_bytes", 0L),
             totalTests = o.optInt("total_tests", 0),
             recommendedRouteKey = o.optString("recommended_route_key"),
             recommendedRouteFa = o.optString("recommended_route_fa"),
@@ -1688,6 +1719,13 @@ object BackendApi {
                 verdictFa = o.optString("verdict_fa"),
                 verdictEn = o.optString("verdict_en"),
                 totalOnline = o.optInt("total_online", 0),
+                activeIspsCount = o.optInt("active_isps_count", 0),
+                totalPassedBytes = o.optLong("total_passed_bytes", 0L),
+                topIspId = o.optString("top_isp_id"),
+                topIspFa = o.optString("top_isp_fa"),
+                topIspEn = o.optString("top_isp_en"),
+                topIspOnline = o.optInt("top_isp_online", 0),
+                topIspSharePct = o.optDouble("top_isp_share_pct", 0.0),
                 totalTests = o.optInt("total_tests", 0),
                 userIsp = parseRadarIspCard(o.optJSONObject("user_isp")),
                 otherIsps = others
@@ -1795,6 +1833,16 @@ object BackendApi {
             setRequestProperty("Authorization", "Bearer $sessionToken")
             attachTelemetryHeaders(this, deviceId)
             setRequestProperty("X-Force-Refresh", if (forceFresh) "1" else "0")
+            if (activeRadarServerKey.isNotBlank()) {
+                setRequestProperty("X-Active-Server-Key", activeRadarServerKey)
+                if (activeRadarOptIn) {
+                    if (activeRadarIspId.isNotBlank()) {
+                        setRequestProperty("X-Isp-Id", activeRadarIspId)
+                    }
+                    setRequestProperty("X-Active-Route", activeRadarRouteKey)
+                    setRequestProperty("X-Radar-Hash", computeRadarReporterHash())
+                }
+            }
         }
         try {
             val code = conn.responseCode

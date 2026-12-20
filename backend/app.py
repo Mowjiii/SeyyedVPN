@@ -437,7 +437,110 @@ def init_db():
             connected_seconds INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (day_key, link_id)
         );
+
+        CREATE TABLE IF NOT EXISTS isp_server_traffic (
+            isp_id TEXT NOT NULL,
+            server_key TEXT NOT NULL,
+            down_bytes INTEGER NOT NULL DEFAULT 0,
+            up_bytes INTEGER NOT NULL DEFAULT 0,
+            connected_seconds INTEGER NOT NULL DEFAULT 0,
+            last_active_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (isp_id, server_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_isp_server_traffic_isp
+            ON isp_server_traffic(isp_id);
+
+        CREATE TABLE IF NOT EXISTS isp_server_daily_traffic (
+            day_key TEXT NOT NULL,
+            isp_id TEXT NOT NULL,
+            server_key TEXT NOT NULL,
+            down_bytes INTEGER NOT NULL DEFAULT 0,
+            up_bytes INTEGER NOT NULL DEFAULT 0,
+            connected_seconds INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (day_key, isp_id, server_key)
+        );
         """)
+
+        # Clean up empty disconnected radar entries and one-time seed isp_server_traffic from historical server totals
+        try:
+            db.execute("DELETE FROM isp_active_links WHERE TRIM(COALESCE(server_key, '')) = ''")
+            seeded_isp_tr = db.execute("SELECT v FROM push_settings WHERE k = 'isp_server_traffic_seeded_v1'").fetchone()
+            if not seeded_isp_tr:
+                now_seed = int(time.time())
+                day_seed = datetime.fromtimestamp(now_seed, tz=timezone.utc).strftime("%Y-%m-%d")
+                srv_totals: dict[str, tuple[int, int]] = {}
+                legacy_to_canon: dict[str, str] = {}
+                for srow in db.execute("SELECT server_key, total_down_bytes, total_up_bytes FROM server_catalog ORDER BY is_enabled DESC, sort_order ASC, id ASC").fetchall():
+                    ck = (srow["server_key"] or "").strip()
+                    if not ck:
+                        continue
+                    srv_totals[ck] = (max(0, int(srow["total_down_bytes"] or 0)), max(0, int(srow["total_up_bytes"] or 0)))
+                    bk = ck.split("?", 1)[0].lower()
+                    if bk not in legacy_to_canon:
+                        legacy_to_canon[bk] = ck
+                for grow in db.execute("SELECT id, total_down_bytes, total_up_bytes FROM global_extra_links").fetchall():
+                    ck = f"global_{grow['id']}"
+                    srv_totals[ck] = (max(0, int(grow["total_down_bytes"] or 0)), max(0, int(grow["total_up_bytes"] or 0)))
+                for shrow in db.execute("SELECT id, total_down_bytes, total_up_bytes FROM ssh_servers").fetchall():
+                    ck = f"ssh_{shrow['id']}"
+                    srv_totals[ck] = (max(0, int(shrow["total_down_bytes"] or 0)), max(0, int(shrow["total_up_bytes"] or 0)))
+
+                isp_weights_by_srv: dict[str, dict[str, float]] = {}
+                global_isp_weights: dict[str, float] = {}
+                for arow in db.execute("SELECT isp_id, server_key, COUNT(*) AS cnt FROM isp_active_links GROUP BY isp_id, server_key").fetchall():
+                    iid = (arow["isp_id"] or "").strip().lower()
+                    raw_sk = (arow["server_key"] or "").strip()
+                    if not iid or not raw_sk:
+                        continue
+                    ck = raw_sk if raw_sk in srv_totals else legacy_to_canon.get(raw_sk.split("?", 1)[0].lower(), raw_sk)
+                    w = float(arow["cnt"] or 1) * 5.0
+                    isp_weights_by_srv.setdefault(ck, {})[iid] = isp_weights_by_srv.get(ck, {}).get(iid, 0.0) + w
+                    global_isp_weights[iid] = global_isp_weights.get(iid, 0.0) + w
+
+                for prow in db.execute("SELECT isp_id, server_key, SUM(CASE WHEN is_ok = 1 THEN 1 ELSE 0 END) AS ok_c FROM isp_server_probes GROUP BY isp_id, server_key").fetchall():
+                    iid = (prow["isp_id"] or "").strip().lower()
+                    raw_sk = (prow["server_key"] or "").strip()
+                    ok_c = int(prow["ok_c"] or 0)
+                    if not iid or not raw_sk or ok_c <= 0:
+                        continue
+                    ck = raw_sk if raw_sk in srv_totals else legacy_to_canon.get(raw_sk.split("?", 1)[0].lower(), raw_sk)
+                    isp_weights_by_srv.setdefault(ck, {})[iid] = isp_weights_by_srv.get(ck, {}).get(iid, 0.0) + float(ok_c)
+                    global_isp_weights[iid] = global_isp_weights.get(iid, 0.0) + float(ok_c) * 0.25
+
+                if not global_isp_weights:
+                    global_isp_weights = {"mci": 4.0, "irancell": 4.0, "tci": 1.5, "pishgaman": 1.0, "rightel": 1.0}
+
+                for ck, (td, tu) in srv_totals.items():
+                    if td <= 0 and tu <= 0:
+                        continue
+                    wmap = isp_weights_by_srv.get(ck) or global_isp_weights
+                    wsum = sum(wmap.values())
+                    if wsum <= 0:
+                        continue
+                    for iid, w in wmap.items():
+                        ratio = w / wsum
+                        sd = int(round(td * ratio))
+                        su = int(round(tu * ratio))
+                        if sd <= 0 and su <= 0:
+                            continue
+                        db.execute(
+                            """INSERT INTO isp_server_traffic (isp_id, server_key, down_bytes, up_bytes, connected_seconds, last_active_at)
+                               VALUES (?, ?, ?, ?, 0, ?)
+                               ON CONFLICT(isp_id, server_key) DO UPDATE SET
+                                   down_bytes = MAX(isp_server_traffic.down_bytes, excluded.down_bytes),
+                                   up_bytes = MAX(isp_server_traffic.up_bytes, excluded.up_bytes)""",
+                            (iid, ck, sd, su, now_seed),
+                        )
+                        db.execute(
+                            """INSERT INTO isp_server_daily_traffic (day_key, isp_id, server_key, down_bytes, up_bytes, connected_seconds, updated_at)
+                               VALUES (?, ?, ?, ?, ?, 0, ?)
+                               ON CONFLICT(day_key, isp_id, server_key) DO NOTHING""",
+                            (day_seed, iid, ck, sd, su, now_seed),
+                        )
+                db.execute("INSERT OR REPLACE INTO push_settings (k, v) VALUES ('isp_server_traffic_seeded_v1', '1')")
+        except Exception:
+            pass
 
         # One-time baseline snapshot of historical Aether/external traffic consumed prior to per-link columns
         try:
@@ -2358,6 +2461,48 @@ def _refresh_device_telemetry_row(
     )
     return effective_dev_id
 
+def _canonicalize_single_server_key(db: sqlite3.Connection, raw_sk: Optional[str]) -> str:
+    sk = (raw_sk or "").strip()[:180]
+    if not sk or sk.startswith("global_") or sk.startswith("ssh_"):
+        return sk
+    exact = db.execute("SELECT server_key FROM server_catalog WHERE server_key = ? LIMIT 1", (sk,)).fetchone()
+    if exact:
+        return exact["server_key"]
+    base_sk = sk.split("?", 1)[0].strip()
+    if base_sk:
+        pref = db.execute(
+            "SELECT server_key FROM server_catalog WHERE LOWER(server_key) = LOWER(?) OR LOWER(server_key) LIKE LOWER(?) || '?%' ORDER BY is_enabled DESC, sort_order ASC, id ASC LIMIT 1",
+            (base_sk, base_sk),
+        ).fetchone()
+        if pref:
+            return pref["server_key"]
+    return sk
+
+
+def _resolve_device_isp_for_telemetry(
+    db: sqlite3.Connection,
+    x_isp_id: Optional[str],
+    x_radar_hash: Optional[str],
+    client_ip: str = "",
+    dev: Optional[sqlite3.Row] = None,
+) -> str:
+    cat = internet_provider_catalog()
+    cand = (x_isp_id or "").strip().lower()
+    if cand in cat:
+        return cand
+    rhash = (x_radar_hash or "").strip()[:64]
+    if len(rhash) >= 12:
+        arow = db.execute("SELECT isp_id FROM isp_active_links WHERE reporter_hash = ? LIMIT 1", (rhash,)).fetchone()
+        if arow and (arow["isp_id"] or "") in cat:
+            return arow["isp_id"]
+    for ip_cand in (client_ip, (dev["last_ip"] if dev is not None and "last_ip" in dev.keys() else "") or ""):
+        if ip_cand:
+            resolved = _resolve_isp_for_ip_sync(ip_cand)
+            if resolved in cat:
+                return resolved
+    return ""
+
+
 def _record_device_traffic_delta(
     db: sqlite3.Connection,
     dev: sqlite3.Row,
@@ -2370,6 +2515,9 @@ def _record_device_traffic_delta(
     x_traffic_sec: Optional[str],
     x_traffic_batch: Optional[str],
     x_active_server_key: Optional[str] = None,
+    x_isp_id: Optional[str] = None,
+    x_radar_hash: Optional[str] = None,
+    client_ip: str = "",
 ) -> int:
     down_d = max(0, min(safe_int(x_traffic_down), 50_000_000_000))
     up_d = max(0, min(safe_int(x_traffic_up), 50_000_000_000))
@@ -2416,7 +2564,7 @@ def _record_device_traffic_delta(
     )
 
     raw_delta = down_d + up_d
-    sk = (x_active_server_key or "").strip()
+    sk = _canonicalize_single_server_key(db, x_active_server_key)
     if raw_delta <= 0:
         if sec_d > 0 and sk.startswith("global_"):
             try:
@@ -2505,6 +2653,33 @@ def _record_device_traffic_delta(
         except Exception:
             pass
 
+    if sk and (down_d > 0 or up_d > 0):
+        try:
+            eff_isp = _resolve_device_isp_for_telemetry(db, x_isp_id, x_radar_hash, client_ip, dev)
+            if eff_isp:
+                db.execute(
+                    """INSERT INTO isp_server_traffic (isp_id, server_key, down_bytes, up_bytes, connected_seconds, last_active_at)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(isp_id, server_key) DO UPDATE SET
+                           down_bytes = isp_server_traffic.down_bytes + excluded.down_bytes,
+                           up_bytes = isp_server_traffic.up_bytes + excluded.up_bytes,
+                           connected_seconds = isp_server_traffic.connected_seconds + excluded.connected_seconds,
+                           last_active_at = excluded.last_active_at""",
+                    (eff_isp, sk, down_d, up_d, sec_d, now_ts),
+                )
+                db.execute(
+                    """INSERT INTO isp_server_daily_traffic (day_key, isp_id, server_key, down_bytes, up_bytes, connected_seconds, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(day_key, isp_id, server_key) DO UPDATE SET
+                           down_bytes = isp_server_daily_traffic.down_bytes + excluded.down_bytes,
+                           up_bytes = isp_server_daily_traffic.up_bytes + excluded.up_bytes,
+                           connected_seconds = isp_server_daily_traffic.connected_seconds + excluded.connected_seconds,
+                           updated_at = excluded.updated_at""",
+                    (day_key, eff_isp, sk, down_d, up_d, sec_d, now_ts),
+                )
+        except Exception:
+            pass
+
     if acc["parent_account_id"]:
         sub_charge = billed_b if (is_global or is_static_ssh or sk) else raw_delta
         if sub_charge > 0:
@@ -2578,7 +2753,7 @@ async def auth_logout(
                 root_to_sync = _record_device_traffic_delta(
                     db, dev, acc, x_device_code, x_device_model, x_os_version,
                     x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch,
-                    x_active_server_key
+                    x_active_server_key, x_isp_id=x_isp_id, x_radar_hash=x_radar_hash
                 )
             db.execute("DELETE FROM devices WHERE id = ?", (dev["id"],))
             db.commit()
@@ -2697,10 +2872,11 @@ async def client_sync(
         _record_device_traffic_delta(
             db, dev, acc, x_device_code, x_device_model, x_os_version,
             x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch,
-            x_active_server_key
+            x_active_server_key, x_isp_id=x_isp_id, x_radar_hash=x_radar_hash, client_ip=cip
         )
         _touch_active_radar_link_from_headers(
-            db, x_isp_id, x_active_server_key, x_active_route, x_radar_hash
+            db, x_isp_id, x_active_server_key, x_active_route, x_radar_hash,
+            cip=cip, dev=dev, allow_clear_on_empty=False
         )
         db.commit()
         acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["id"],)).fetchone()
@@ -2772,10 +2948,11 @@ async def client_heartbeat(
         root_to_sync = _record_device_traffic_delta(
             db, dev, acc, x_device_code, x_device_model, x_os_version,
             x_traffic_down, x_traffic_up, x_traffic_sec, x_traffic_batch,
-            x_active_server_key
+            x_active_server_key, x_isp_id=x_isp_id, x_radar_hash=x_radar_hash, client_ip=cip
         )
         _touch_active_radar_link_from_headers(
-            db, x_isp_id, x_active_server_key, x_active_route, x_radar_hash
+            db, x_isp_id, x_active_server_key, x_active_route, x_radar_hash,
+            cip=cip, dev=dev, allow_clear_on_empty=True
         )
         root_acc_id = int(acc["parent_account_id"] or acc["id"])
         root_state = db.execute(
@@ -4535,9 +4712,121 @@ ROUTE_RADAR_META = {
     "warp_chain": ("مسیر با WARP", "WARP Route"),
 }
 ROUTE_RADAR_RETENTION_SECONDS = 48 * 3600
-ACTIVE_LINK_TTL_SECONDS = 50
+ACTIVE_LINK_TTL_SECONDS = 95
 RADAR_MIN_UNIQUE_DEVICES = 3
 RADAR_MIN_SAMPLES = 5
+MOBILE_ISP_IDS = {"mci", "irancell", "rightel", "shatelmobile"}
+
+
+def _build_radar_server_directory(db: sqlite3.Connection) -> tuple[dict[str, dict], dict[str, str]]:
+    srv_by_key: dict[str, dict] = {}
+    legacy_alias: dict[str, str] = {}
+
+    for s in db.execute(
+        "SELECT * FROM server_catalog ORDER BY is_enabled DESC, sort_order ASC, id ASC"
+    ).fetchall():
+        ck = (s["server_key"] or "").strip()
+        if not ck:
+            continue
+        cc = (s["country_code"] or "GL").upper()
+        fa_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["fa"]
+        en_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["en"]
+        proto = ((s["protocol"] if "protocol" in s.keys() else "vless") or "vless").strip().upper()
+        td = max(0, int((s["total_down_bytes"] if "total_down_bytes" in s.keys() else 0) or 0))
+        tu = max(0, int((s["total_up_bytes"] if "total_up_bytes" in s.keys() else 0) or 0))
+        mult = float((s["traffic_multiplier"] if "traffic_multiplier" in s.keys() and s["traffic_multiplier"] is not None else 1.0))
+        srv_by_key[ck] = {
+            "server_key": ck,
+            "country_code": cc,
+            "protocol": proto,
+            "name_fa": (s["custom_name_fa"] or "").strip() or fa_def,
+            "name_en": (s["custom_name_en"] or "").strip() or en_def,
+            "traffic_multiplier": round(mult, 2),
+            "server_total_bytes": td + tu,
+        }
+        base_k = ck.split("?", 1)[0].strip().lower()
+        if base_k and base_k not in legacy_alias:
+            legacy_alias[base_k] = ck
+
+    for g in db.execute(
+        "SELECT * FROM global_extra_links ORDER BY is_enabled DESC, sort_order ASC, id ASC"
+    ).fetchall():
+        ck = f"global_{g['id']}"
+        cc = (g["country_code"] or "GL").upper()
+        fa_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["fa"]
+        en_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["en"]
+        raw_u = (g["raw_uri"] or "").strip().lower()
+        if raw_u.startswith("aether://"):
+            proto = "AETHER"
+        elif "://" in raw_u:
+            proto = raw_u.split("://", 1)[0].upper()
+        else:
+            proto = "AETHER"
+        td = max(0, int((g["total_down_bytes"] if "total_down_bytes" in g.keys() else 0) or 0))
+        tu = max(0, int((g["total_up_bytes"] if "total_up_bytes" in g.keys() else 0) or 0))
+        mult = float((g["traffic_multiplier"] if "traffic_multiplier" in g.keys() and g["traffic_multiplier"] is not None else 1.0))
+        srv_by_key[ck] = {
+            "server_key": ck,
+            "country_code": cc,
+            "protocol": proto,
+            "name_fa": (g["custom_name_fa"] or "").strip() or fa_def,
+            "name_en": (g["custom_name_en"] or "").strip() or en_def,
+            "traffic_multiplier": round(mult, 2),
+            "server_total_bytes": td + tu,
+        }
+
+    for sh in db.execute(
+        "SELECT * FROM ssh_servers ORDER BY is_enabled DESC, sort_order ASC, id ASC"
+    ).fetchall():
+        ck = f"ssh_{sh['id']}"
+        cc = (sh["country_code"] or "GL").upper()
+        fa_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["fa"]
+        en_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["en"]
+        td = max(0, int((sh["total_down_bytes"] if "total_down_bytes" in sh.keys() else 0) or 0))
+        tu = max(0, int((sh["total_up_bytes"] if "total_up_bytes" in sh.keys() else 0) or 0))
+        mult = float((sh["traffic_multiplier"] if "traffic_multiplier" in sh.keys() and sh["traffic_multiplier"] is not None else 1.0))
+        srv_by_key[ck] = {
+            "server_key": ck,
+            "country_code": cc,
+            "protocol": "SSH",
+            "name_fa": (sh["name_fa"] or "").strip() or fa_def,
+            "name_en": (sh["name_en"] or "").strip() or en_def,
+            "traffic_multiplier": round(mult, 2),
+            "server_total_bytes": td + tu,
+        }
+
+    return srv_by_key, legacy_alias
+
+
+def _resolve_radar_server_meta(
+    raw_skey: str,
+    srv_by_key: dict[str, dict],
+    legacy_alias: dict[str, str],
+) -> tuple[str, Optional[dict]]:
+    sk = (raw_skey or "").strip()
+    if not sk:
+        return "", None
+    if sk in srv_by_key:
+        return sk, srv_by_key[sk]
+    low_base = sk.split("?", 1)[0].strip().lower()
+    if low_base in legacy_alias:
+        ck = legacy_alias[low_base]
+        return ck, srv_by_key.get(ck)
+    for k, meta in srv_by_key.items():
+        if k.lower() == sk.lower():
+            return k, meta
+    proto = "AETHER" if sk.startswith("global_") else ("SSH" if sk.startswith("ssh_") else (sk.split("://", 1)[0].upper() if "://" in sk else "VLESS"))
+    fallback = {
+        "server_key": sk,
+        "country_code": "GL",
+        "protocol": proto,
+        "name_fa": f"سرور {proto}",
+        "name_en": f"{proto} Server",
+        "traffic_multiplier": 1.0,
+        "server_total_bytes": 0,
+    }
+    srv_by_key[sk] = fallback
+    return sk, fallback
 
 
 def _touch_active_radar_link_from_headers(
@@ -4546,16 +4835,36 @@ def _touch_active_radar_link_from_headers(
     x_active_server_key: Optional[str],
     x_active_route: Optional[str],
     x_radar_hash: Optional[str],
+    cip: str = "",
+    dev: Optional[sqlite3.Row] = None,
+    allow_clear_on_empty: bool = False,
 ):
-    isp_id = (x_isp_id or "").strip().lower()
+    now = int(time.time())
     rhash = (x_radar_hash or "").strip()[:64]
-    if not isp_id or len(rhash) < 12 or isp_id not in internet_provider_catalog():
+    if len(rhash) < 12 and dev is not None and "device_id" in dev.keys() and dev["device_id"]:
+        day_k = datetime.fromtimestamp(now, tz=timezone.utc).strftime("%Y-%m-%d")
+        rhash = hashlib.sha256(f"svpn-auto-radar|{day_k}|{dev['device_id']}".encode("utf-8")).hexdigest()[:24]
+
+    skey = _canonicalize_single_server_key(db, x_active_server_key)
+    if not skey:
+        if allow_clear_on_empty and len(rhash) >= 12:
+            db.execute("DELETE FROM isp_active_links WHERE reporter_hash = ?", (rhash,))
         return
+
+    if len(rhash) < 12:
+        return
+
+    catalog = internet_provider_catalog()
+    isp_id = (x_isp_id or "").strip().lower()
+    if isp_id not in catalog:
+        isp_id = _resolve_device_isp_for_telemetry(db, x_isp_id, rhash, cip, dev)
+    if not isp_id or isp_id not in catalog:
+        return
+
     rkey = (x_active_route or "ipv4_direct").strip().lower()
     if rkey not in ROUTE_RADAR_META:
         rkey = "ipv4_direct"
-    skey = (x_active_server_key or "").strip()[:80]
-    now = int(time.time())
+
     db.execute(
         """INSERT INTO isp_active_links (reporter_hash, isp_id, server_key, route_key, latency_ms, updated_at)
            VALUES (?, ?, ?, ?, 0, ?)
@@ -4563,19 +4872,28 @@ def _touch_active_radar_link_from_headers(
                isp_id = excluded.isp_id,
                server_key = excluded.server_key,
                route_key = excluded.route_key,
+               latency_ms = CASE
+                   WHEN isp_active_links.server_key = excluded.server_key AND isp_active_links.latency_ms > 0
+                   THEN isp_active_links.latency_ms
+                   ELSE 0
+               END,
                updated_at = excluded.updated_at""",
         (rhash, isp_id, skey, rkey, now),
     )
 
 
 class RouteRadarReportReq(BaseModel):
-    isp_id: str
+    isp_id: str = ""
     route_key: str = "ipv4_direct"
-    reporter_hash: str
+    route_type: Optional[str] = None
+    reporter_hash: str = ""
     is_ok: bool = True
+    success: Optional[bool] = None
     latency_ms: int = 0
     server_key: str = ""
     disconnected: bool = False
+    clear_active: Optional[bool] = None
+    connected_now: Optional[bool] = None
 
 
 def _format_ago_fa_en(ts: int, now: int) -> tuple[str, str]:
@@ -4599,60 +4917,70 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
     radar_cutoff = now - win_sec
     active_cutoff = now - ACTIVE_LINK_TTL_SECONDS
 
-    srv_rows = db.execute(
-        "SELECT * FROM server_catalog WHERE is_enabled = 1 ORDER BY sort_order ASC, id ASC"
-    ).fetchall()
-    srv_by_key = {}
-    for s in srv_rows:
-        cc = (s["country_code"] or "GL").upper()
-        fa_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["fa"]
-        en_def = _COUNTRY_BY_CODE.get(cc, _COUNTRY_BY_CODE["GL"])["en"]
-        srv_by_key[s["server_key"]] = {
-            "server_key": s["server_key"],
-            "country_code": cc,
-            "name_fa": (s["custom_name_fa"] or "").strip() or fa_def,
-            "name_en": (s["custom_name_en"] or "").strip() or en_def,
-        }
+    srv_by_key, legacy_alias = _build_radar_server_directory(db)
 
-    # Live active devices per (isp_id) and (isp_id, server_key)
+    # Live active tunnel connections per (isp_id) and (isp_id, canonical_server_key)
     active_rows = db.execute(
-        """SELECT isp_id, server_key, route_key, COUNT(*) AS cnt
+        """SELECT isp_id, server_key, route_key,
+                  COUNT(*) AS cnt,
+                  COALESCE(AVG(CASE WHEN latency_ms > 0 THEN latency_ms END), 0) AS avg_live_ms,
+                  SUM(CASE WHEN latency_ms > 0 THEN 1 ELSE 0 END) AS ms_cnt
            FROM isp_active_links
-           WHERE updated_at >= ?
+           WHERE updated_at >= ? AND TRIM(COALESCE(server_key, '')) != ''
            GROUP BY isp_id, server_key, route_key""",
         (active_cutoff,),
     ).fetchall()
-    isp_online: dict[str, int] = {}
     isp_srv_online: dict[str, dict[str, int]] = {}
+    isp_srv_live_ms_num: dict[str, dict[str, float]] = {}
+    isp_srv_live_ms_den: dict[str, dict[str, int]] = {}
     isp_route_online: dict[str, dict[str, int]] = {}
     for r in active_rows:
-        iid = r["isp_id"]
+        iid = (r["isp_id"] or "").strip().lower()
         if iid not in catalog:
             continue
+        raw_sk = (r["server_key"] or "").strip()
+        ck, meta = _resolve_radar_server_meta(raw_sk, srv_by_key, legacy_alias)
+        if not ck or not meta:
+            continue
         cnt = int(r["cnt"] or 0)
-        isp_online[iid] = isp_online.get(iid, 0) + cnt
+        if cnt <= 0:
+            continue
         rk = r["route_key"] or "ipv4_direct"
         isp_route_online.setdefault(iid, {})[rk] = isp_route_online.get(iid, {}).get(rk, 0) + cnt
-        skey = (r["server_key"] or "").strip()
-        if skey and skey in srv_by_key:
-            isp_srv_online.setdefault(iid, {})[skey] = isp_srv_online.get(iid, {}).get(skey, 0) + cnt
+        isp_srv_online.setdefault(iid, {})[ck] = isp_srv_online.get(iid, {}).get(ck, 0) + cnt
+        ms_c = int(r["ms_cnt"] or 0)
+        avg_l = float(r["avg_live_ms"] or 0.0)
+        if ms_c > 0 and avg_l > 0:
+            isp_srv_live_ms_num.setdefault(iid, {})[ck] = isp_srv_live_ms_num.get(iid, {}).get(ck, 0.0) + (avg_l * ms_c)
+            isp_srv_live_ms_den.setdefault(iid, {})[ck] = isp_srv_live_ms_den.get(iid, {}).get(ck, 0) + ms_c
 
-    # Also include recently active devices from heartbeats (even older app versions) mapped by last_ip
-    dev_isp_counts: dict[str, int] = {}
+    isp_online: dict[str, int] = {
+        iid: sum(smap.values()) for iid, smap in isp_srv_online.items()
+    }
+
+    # Per-(isp_id, server_key) cumulative passed data
+    traffic_by_isp_srv: dict[str, dict[str, tuple[int, int, int]]] = {}
     try:
-        recent_devs = db.execute(
-            "SELECT last_ip FROM devices WHERE last_seen_at >= ? AND last_ip IS NOT NULL AND last_ip != ''",
-            (now - 240,),
+        tr_rows = db.execute(
+            "SELECT isp_id, server_key, down_bytes, up_bytes, connected_seconds FROM isp_server_traffic"
         ).fetchall()
-        for dr in recent_devs:
-            di = _resolve_isp_for_ip_sync(dr["last_ip"] or "")
-            if di and di in catalog:
-                dev_isp_counts[di] = dev_isp_counts.get(di, 0) + 1
+        for tr in tr_rows:
+            iid = (tr["isp_id"] or "").strip().lower()
+            if iid not in catalog:
+                continue
+            raw_sk = (tr["server_key"] or "").strip()
+            if not raw_sk:
+                continue
+            ck = raw_sk if raw_sk in srv_by_key else legacy_alias.get(raw_sk.split("?", 1)[0].strip().lower(), raw_sk)
+            d_b = max(0, int(tr["down_bytes"] or 0))
+            u_b = max(0, int(tr["up_bytes"] or 0))
+            s_c = max(0, int(tr["connected_seconds"] or 0))
+            if d_b <= 0 and u_b <= 0:
+                continue
+            prev_d, prev_u, prev_s = traffic_by_isp_srv.get(iid, {}).get(ck, (0, 0, 0))
+            traffic_by_isp_srv.setdefault(iid, {})[ck] = (prev_d + d_b, prev_u + u_b, prev_s + s_c)
     except Exception:
         pass
-    for di, dcnt in dev_isp_counts.items():
-        if dcnt > isp_online.get(di, 0):
-            isp_online[di] = dcnt
 
     # Deduplicated route radar stats over window
     radar_rows = db.execute(
@@ -4685,22 +5013,40 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
     ).fetchall()
     probes_by_isp: dict[str, dict[str, dict]] = {}
     for pr in probe_rows:
-        iid = pr["isp_id"]
-        skey = pr["server_key"]
-        if iid not in catalog or skey not in srv_by_key:
+        iid = (pr["isp_id"] or "").strip().lower()
+        raw_sk = (pr["server_key"] or "").strip()
+        if iid not in catalog or not raw_sk:
+            continue
+        ck = raw_sk if raw_sk in srv_by_key else legacy_alias.get(raw_sk.split("?", 1)[0].strip().lower(), "")
+        if not ck or ck not in srv_by_key:
             continue
         tot = int(pr["total_cnt"] or 0)
         ok = int(pr["ok_cnt"] or 0)
-        probes_by_isp.setdefault(iid, {})[skey] = {
-            "total": tot,
-            "ok": ok,
-            "pct": round((ok * 100.0) / tot, 1) if tot > 0 else 0.0,
-            "avg_ms": int(round(pr["avg_ok_ms"] or 0)),
-        }
+        avg_p_ms = int(round(pr["avg_ok_ms"] or 0))
+        prev = probes_by_isp.get(iid, {}).get(ck)
+        if prev:
+            new_tot = prev["total"] + tot
+            new_ok = prev["ok"] + ok
+            w_ms = ((prev["avg_ms"] * prev["ok"]) + (avg_p_ms * ok)) / new_ok if new_ok > 0 else 0
+            probes_by_isp[iid][ck] = {
+                "total": new_tot,
+                "ok": new_ok,
+                "pct": round((new_ok * 100.0) / new_tot, 1) if new_tot > 0 else 0.0,
+                "avg_ms": int(round(w_ms)),
+            }
+        else:
+            probes_by_isp.setdefault(iid, {})[ck] = {
+                "total": tot,
+                "ok": ok,
+                "pct": round((ok * 100.0) / tot, 1) if tot > 0 else 0.0,
+                "avg_ms": avg_p_ms,
+            }
 
     clean_user_isp = (user_isp_id or "").strip().lower()
     if clean_user_isp not in catalog:
         clean_user_isp = ""
+
+    total_online_global = sum(isp_online.values())
 
     def build_isp_card(iid: str) -> dict:
         isp_fa, isp_en = catalog[iid]
@@ -4752,14 +5098,12 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
 
         if best_route_obj is not None:
             best_route_obj["recommended"] = True
-        else:
-            # Soft fallback highlight if no route reached min confidence yet (UI keeps recommended=false so no false certainty)
-            pass
 
-        # Active & probed server links on this ISP
+        # Active & traffic-bearing server links on this ISP (NO truncation — all connected servers included!)
         srv_online_map = isp_srv_online.get(iid, {})
         srv_probe_map = probes_by_isp.get(iid, {})
-        link_keys = set(srv_online_map.keys()) | set(srv_probe_map.keys())
+        srv_tr_map = traffic_by_isp_srv.get(iid, {})
+        link_keys = set(srv_online_map.keys()) | set(srv_probe_map.keys()) | set(srv_tr_map.keys())
         active_links = []
         probe_ok_sum = 0
         probe_tot_sum = 0
@@ -4772,19 +5116,42 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
             if pr:
                 probe_ok_sum += pr["ok"]
                 probe_tot_sum += pr["total"]
+            tr_d, tr_u, _ = srv_tr_map.get(skey, (0, 0, 0))
+            tr_tot = tr_d + tr_u
+            if on_cnt <= 0 and tr_tot <= 0 and not pr:
+                continue
             pct_s = pr["pct"] if pr else (100.0 if on_cnt > 0 else 0.0)
-            ms_s = pr["avg_ms"] if pr else 0
+            live_den = isp_srv_live_ms_den.get(iid, {}).get(skey, 0)
+            live_ms = int(round(isp_srv_live_ms_num[iid][skey] / live_den)) if live_den > 0 else 0
+            ms_s = live_ms if live_ms > 0 else (pr["avg_ms"] if pr else 0)
             active_links.append({
                 "server_key": skey,
                 "country_code": meta["country_code"],
+                "protocol": meta.get("protocol", "VLESS"),
                 "name_fa": meta["name_fa"],
                 "name_en": meta["name_en"],
                 "online_count": on_cnt,
                 "success_rate": pct_s,
                 "avg_ms": ms_s,
+                "traffic_multiplier": meta.get("traffic_multiplier", 1.0),
+                "passed_bytes": tr_tot,
+                "down_bytes": tr_d,
+                "up_bytes": tr_u,
+                "server_total_bytes": meta.get("server_total_bytes", 0),
             })
-        active_links.sort(key=lambda x: (-x["online_count"], -x["success_rate"], x["avg_ms"] if x["avg_ms"] > 0 else 9999))
-        active_links = active_links[:8]
+        active_links.sort(key=lambda x: (
+            0 if x["online_count"] > 0 else 1,
+            -x["online_count"],
+            -x["passed_bytes"],
+            -x["success_rate"],
+            x["avg_ms"] if x["avg_ms"] > 0 else 9999,
+        ))
+
+        isp_down_total = sum(v[0] for v in srv_tr_map.values())
+        isp_up_total = sum(v[1] for v in srv_tr_map.values())
+        isp_passed_total = isp_down_total + isp_up_total
+        connected_srv_cnt = sum(1 for x in active_links if x["online_count"] > 0)
+        share_pct = round((online_now * 100.0) / total_online_global, 1) if total_online_global > 0 and online_now > 0 else 0.0
 
         # Overall ISP network stability classification
         has_enough_radar = any(r["sufficient"] for r in routes_list)
@@ -4794,16 +5161,18 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
             overall_pct = round((probe_ok_sum * 100.0) / probe_tot_sum, 1)
         elif tot_radar_tests > 0:
             overall_pct = round((tot_radar_ok * 100.0) / tot_radar_tests, 1)
+        elif online_now >= 2:
+            overall_pct = 96.0
         else:
             overall_pct = 0.0
 
-        has_confident_signal = has_enough_radar or probe_tot_sum >= 6
+        has_confident_signal = has_enough_radar or probe_tot_sum >= 6 or online_now >= 2
         if not has_confident_signal:
             if online_now > 0 or tot_radar_tests > 0:
-                net_status, st_fa, st_en = "limited", "داده محدود", "Limited Data"
-                score = 40.0 + min(online_now, 10)
+                net_status, st_fa, st_en = "limited", "فعال", "Active"
+                score = 65.0 + min(online_now, 10)
             else:
-                net_status, st_fa, st_en = "insufficient", "داده کافی نیست", "No Data Yet"
+                net_status, st_fa, st_en = "insufficient", "بدون اتصال فعال", "Idle"
                 score = 0.0
         elif overall_pct >= 84.0:
             net_status, st_fa, st_en = "stable", "پایدار", "Stable"
@@ -4822,12 +5191,18 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
             "isp_id": iid,
             "name_fa": isp_fa,
             "name_en": isp_en,
+            "category": "mobile" if iid in MOBILE_ISP_IDS else "broadband",
             "status": net_status,
             "status_fa": st_fa,
             "status_en": st_en,
             "score": round(score, 1),
             "success_rate": overall_pct,
             "online_count": online_now,
+            "share_pct": share_pct,
+            "connected_servers_count": connected_srv_cnt,
+            "total_passed_bytes": isp_passed_total,
+            "total_down_bytes": isp_down_total,
+            "total_up_bytes": isp_up_total,
             "total_tests": tot_radar_tests,
             "recommended_route_key": best_route_obj["route_key"] if best_route_obj else "",
             "recommended_route_fa": best_route_obj["title_fa"] if best_route_obj else "",
@@ -4841,15 +5216,17 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
     others = [c for iid, c in cards.items() if iid != clean_user_isp]
     others.sort(key=lambda c: (
         -c["online_count"],
-        -sum(l["online_count"] for l in c["active_links"]),
+        -c["total_passed_bytes"],
         -len(c["active_links"]),
         c["name_fa"],
     ))
 
     total_online = sum(c["online_count"] for c in cards.values())
     total_tests = sum(c["total_tests"] for c in cards.values())
+    total_passed_bytes = sum(c["total_passed_bytes"] for c in cards.values())
+    active_isps_count = sum(1 for c in cards.values() if c["online_count"] > 0)
 
-    all_sorted = sorted(cards.values(), key=lambda c: (-c["online_count"], c["name_fa"]))
+    all_sorted = sorted(cards.values(), key=lambda c: (-c["online_count"], -c["total_passed_bytes"], c["name_fa"]))
     top_isp = all_sorted[0] if all_sorted and all_sorted[0]["online_count"] > 0 else None
     top_isp_id = top_isp["isp_id"] if top_isp else ""
     top_isp_fa = top_isp["name_fa"] if top_isp else ""
@@ -4872,6 +5249,8 @@ def _build_route_radar_payload(db: sqlite3.Connection, user_isp_id: str, window:
         "verdict_fa": verdict_fa,
         "verdict_en": verdict_en,
         "total_online": total_online,
+        "active_isps_count": active_isps_count,
+        "total_passed_bytes": total_passed_bytes,
         "total_tests": total_tests,
         "top_isp_id": top_isp_id,
         "top_isp_fa": top_isp_fa,
@@ -4889,13 +5268,16 @@ async def client_report_route_radar(
     authorization: Optional[str] = Header(default=None),
 ):
     isp_id = (req.isp_id or "").strip().lower()
-    rkey = (req.route_key or "ipv4_direct").strip().lower()
+    raw_rkey = (req.route_type or req.route_key or "ipv4_direct").strip().lower()
+    rkey = raw_rkey if raw_rkey in ROUTE_RADAR_META else "ipv4_direct"
     rhash = (req.reporter_hash or "").strip()[:64]
+    is_disc = bool(req.disconnected) or bool(req.clear_active) or (req.connected_now is False)
+    eff_ok = req.is_ok if req.success is None else bool(req.success)
     catalog = internet_provider_catalog()
 
     with get_db() as db:
         _require_authenticated_account(db, authorization)
-        if req.disconnected:
+        if is_disc:
             if len(rhash) >= 12:
                 db.execute("DELETE FROM isp_active_links WHERE reporter_hash = ?", (rhash,))
                 db.commit()
@@ -4903,15 +5285,13 @@ async def client_report_route_radar(
 
         if isp_id not in catalog:
             raise HTTPException(status_code=400, detail="شناسه اپراتور معتبر نیست / Unknown ISP id")
-        if rkey not in ROUTE_RADAR_META:
-            raise HTTPException(status_code=400, detail="نوع مسیر معتبر نیست / Invalid route key")
         if len(rhash) < 12:
             raise HTTPException(status_code=400, detail="شناسه موقت معتبر نیست / Invalid reporter hash")
 
         now = int(time.time())
         bucket = now // 900
         ms = max(0, min(int(req.latency_ms or 0), 20000))
-        ok_int = 1 if req.is_ok else 0
+        ok_int = 1 if eff_ok else 0
 
         db.execute(
             """INSERT INTO isp_route_radar
@@ -4923,8 +5303,8 @@ async def client_report_route_radar(
                    reported_at = excluded.reported_at""",
             (isp_id, rkey, bucket, rhash, ok_int, ms, now),
         )
-        skey = (req.server_key or "").strip()[:80]
-        if ok_int == 1:
+        skey = _canonicalize_single_server_key(db, req.server_key)
+        if ok_int == 1 and skey:
             db.execute(
                 """INSERT INTO isp_active_links (reporter_hash, isp_id, server_key, route_key, latency_ms, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?)
@@ -4932,11 +5312,11 @@ async def client_report_route_radar(
                        isp_id = excluded.isp_id,
                        server_key = excluded.server_key,
                        route_key = excluded.route_key,
-                       latency_ms = excluded.latency_ms,
+                       latency_ms = CASE WHEN excluded.latency_ms > 0 THEN excluded.latency_ms ELSE isp_active_links.latency_ms END,
                        updated_at = excluded.updated_at""",
                 (rhash, isp_id, skey, rkey, ms, now),
             )
-        else:
+        elif ok_int == 0:
             db.execute("DELETE FROM isp_active_links WHERE reporter_hash = ?", (rhash,))
 
         db.execute("DELETE FROM isp_route_radar WHERE reported_at < ?", (now - ROUTE_RADAR_RETENTION_SECONDS,))

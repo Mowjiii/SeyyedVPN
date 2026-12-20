@@ -925,6 +925,8 @@ public partial class MainWindow : Window
         }
 
         ApplyForestServerListTheme();
+        if (_activeTabName == "InternetStatus")
+            RenderInternetStatusContent();
 
         GlobeBackdrop.IsLightMode = _settings.IsLightTheme;
         LoginGlobeBackdrop.IsLightMode = _settings.IsLightTheme;
@@ -1160,13 +1162,13 @@ public partial class MainWindow : Window
         if (DrawerRadarLiveText != null)
             DrawerRadarLiveText.Text = isFa ? "رادار" : "RADAR";
         if (InternetStatusTitleText != null)
-            InternetStatusTitleText.Text = isFa ? "وضعیت اتصال اینترنت من" : "My Internet Connection Status";
+            InternetStatusTitleText.Text = isFa ? "رادار اپراتورها و دیتای عبوری" : "ISP Radar & Passed Traffic";
         if (InternetStatusSubtitleText != null)
             InternetStatusSubtitleText.Text = isFa
-                ? "تعداد متصل‌های زنده هر اپراتور و محبوب‌ترین لینک‌ها"
-                : "Live connected count per ISP & top active links";
+                ? "بخش‌بندی کامل هر اپراتور، سرورهای متصل زنده و حجم دیتای عبوری"
+                : "Segmented live ISP breakdown, connected servers & transferred data";
         if (InternetStatusLiveBadgeText != null)
-            InternetStatusLiveBadgeText.Text = isFa ? "زنده" : "LIVE";
+            InternetStatusLiveBadgeText.Text = isFa ? "مانیتورینگ زنده" : "LIVE RADAR";
         if (SetRadarOptInChk != null)
             SetRadarOptInChk.Content = isFa
                 ? "مشارکت ناشناس در وضعیت اینترنت من (رادار شبکه)"
@@ -8285,6 +8287,19 @@ public partial class MainWindow : Window
             HighlightActiveTab("SpeedTest");
             if (AppLeftNavRail != null) AppLeftNavRail.Width = 204;
         }
+        else if (viewMode.StartsWith("radar", StringComparison.OrdinalIgnoreCase))
+        {
+            if (viewMode.Contains("light", StringComparison.OrdinalIgnoreCase))
+                _settings.IsLightTheme = true;
+            if (viewMode.Contains("crimson", StringComparison.OrdinalIgnoreCase))
+                SetUiStyle("crimson");
+            else
+                ApplyThemePalette();
+            SeedDemoRadarDataForRenderShot();
+            HighlightActiveTab("InternetStatus");
+            RenderInternetStatusContent();
+            if (AppLeftNavRail != null) AppLeftNavRail.Width = 68;
+        }
         else if (viewMode.StartsWith("theme_", StringComparison.OrdinalIgnoreCase))
         {
             string tKey = viewMode["theme_".Length..];
@@ -12694,6 +12709,248 @@ public partial class MainWindow : Window
         RenderInternetStatusContent();
     }
 
+    private string _selectedRadarOperatorFilter = "ALL";
+    private readonly HashSet<string> _collapsedRadarIspSections = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _expandedOfflineRadarIsps = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string FormatRadarBytes(long bytes, bool fa = false)
+    {
+        _ = fa;
+        double b = Math.Max(0, bytes);
+        string raw;
+        if (b >= 1024d * 1024d * 1024d * 1024d)
+            raw = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{b / (1024d * 1024d * 1024d * 1024d):F2} TB");
+        else if (b >= 1024d * 1024d * 1024d)
+            raw = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{b / (1024d * 1024d * 1024d):F2} GB");
+        else if (b >= 1024d * 1024d)
+            raw = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{b / (1024d * 1024d):F1} MB");
+        else if (b >= 1024d)
+            raw = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{b / 1024d:F0} KB");
+        else
+            raw = "0 MB";
+        return $"\u200E{raw}\u200E";
+    }
+
+    private ServerProfile? FindMatchingProfileForRadarServer(RadarActiveLinkDto link)
+    {
+        if (_allProfiles.Count == 0) return null;
+        string sk = (link.ServerKey ?? "").Trim();
+        if (!string.IsNullOrEmpty(sk))
+        {
+            var exact = _allProfiles.FirstOrDefault(p => string.Equals((p.ServerKey ?? "").Trim(), sk, StringComparison.OrdinalIgnoreCase));
+            if (exact != null) return exact;
+
+            string skBase = sk.Split('?')[0];
+            if (!string.IsNullOrEmpty(skBase))
+            {
+                var byBase = _allProfiles.FirstOrDefault(p =>
+                    !string.IsNullOrWhiteSpace(p.ServerKey) &&
+                    string.Equals(p.ServerKey.Trim().Split('?')[0], skBase, StringComparison.OrdinalIgnoreCase));
+                if (byBase != null) return byBase;
+            }
+        }
+
+        string cc = (link.CountryCode ?? "").Trim();
+        string proto = (link.Protocol ?? "").Trim();
+        if (!string.IsNullOrEmpty(cc) && !string.IsNullOrEmpty(proto))
+        {
+            var byCountryProto = _allProfiles
+                .Where(p => string.Equals(p.CountryCode, cc, StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(p.Protocol, proto, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(p => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue)
+                .FirstOrDefault();
+            if (byCountryProto != null) return byCountryProto;
+        }
+
+        if (!string.IsNullOrEmpty(cc))
+        {
+            return _allProfiles
+                .Where(p => string.Equals(p.CountryCode, cc, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(p => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue)
+                .FirstOrDefault();
+        }
+        return null;
+    }
+
+    private async Task ConnectRadarServerDirectlyAsync(RadarActiveLinkDto link)
+    {
+        bool fa = _settings.Language == "fa";
+        var target = FindMatchingProfileForRadarServer(link);
+        if (target == null)
+        {
+            ShowToast(fa ? "این سرور در لیست اشتراک فعلی شما یافت نشد" : "Server not found in your current subscription");
+            return;
+        }
+
+        if (_settings.SmartAutoBestEnabled)
+        {
+            _settings.SmartAutoBestEnabled = false;
+            UpdateSmartAutoBestUi();
+        }
+
+        _selectedProfile = target;
+        _settings.SelectedServerId = target.Id;
+        _storage.SaveSettings(_settings);
+        ServersListBox.SelectedItem = target;
+        if (SideServersListBox != null) SideServersListBox.SelectedItem = target;
+        UpdateActiveServerHeroUi();
+        UpdateConnectedServerCardUi();
+
+        NavigateToTabAnimated("Home");
+        if (_isConnected && _connectedProfile?.Id == target.Id)
+            return;
+
+        await ConnectAsync(target, allowInterruptConnecting: true);
+    }
+
+    private string ResolveRadarServerDisplayTitle(RadarActiveLinkDto link, int slotIdx, bool fa)
+    {
+        var matched = FindMatchingProfileForRadarServer(link);
+        string cc = string.IsNullOrWhiteSpace(link.CountryCode) ? "GL" : link.CountryCode.Trim().ToUpperInvariant();
+        string countryTitle = CountryDetector.GetCountryName(cc, fa ? "fa" : "en");
+        string baseName = fa
+            ? (!string.IsNullOrWhiteSpace(link.NameFa) ? link.NameFa.Trim() : countryTitle)
+            : (!string.IsNullOrWhiteSpace(link.NameEn) ? link.NameEn.Trim() : countryTitle);
+
+        string city = matched != null
+            ? ResolveActiveTargetCityLabel(matched, countryTitle, fa)
+            : PickCountryHubCity(cc, slotIdx, fa);
+
+        if (!string.IsNullOrWhiteSpace(city) &&
+            !baseName.Contains(city, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(baseName, city, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{baseName} · {city}";
+        }
+        return baseName;
+    }
+
+    private void SeedDemoRadarDataForRenderShot()
+    {
+        _routeRadarData = new RouteRadarResponseDto
+        {
+            Ok = true,
+            UserIspId = "pishgaman",
+            TotalOnline = 16,
+            ActiveIspsCount = 6,
+            TotalPassedBytes = 64_070_180_864L,
+            TopIspId = "mci",
+            TopIspFa = "همراه اول",
+            TopIspEn = "Hamrah Aval",
+            TopIspOnline = 6,
+            TopIspSharePct = 37.5,
+            VerdictFa = "بیشترین اتصال زنده الان روی «همراه اول» است (۶ از ۱۶ متصل)",
+            VerdictEn = "Most live connections right now: Hamrah Aval (6 of 16 online)",
+            UserIsp = new RadarIspCardDto
+            {
+                IspId = "pishgaman",
+                NameFa = "پیشگامان",
+                NameEn = "Pishgaman",
+                Category = "broadband",
+                Status = "stable",
+                StatusFa = "پایدار",
+                StatusEn = "Stable",
+                OnlineCount = 2,
+                SharePct = 12.5,
+                ConnectedServersCount = 2,
+                TotalPassedBytes = 3_618_530_000L,
+                TotalDownBytes = 3_210_000_000L,
+                TotalUpBytes = 408_530_000L,
+                ActiveLinks =
+                [
+                    new RadarActiveLinkDto { ServerKey = "vless://sob.1406.info:443?fp=a12b35aa696c", CountryCode = "GB", Protocol = "VLESS", NameFa = "انگلیس ۱", NameEn = "United Kingdom 1", OnlineCount = 1, AvgMs = 112, TrafficMultiplier = 0.7, PassedBytes = 1_940_200_000L, DownBytes = 1_720_000_000L, UpBytes = 220_200_000L },
+                    new RadarActiveLinkDto { ServerKey = "global_16", CountryCode = "NL", Protocol = "AETHER", NameFa = "هلند", NameEn = "Netherlands", OnlineCount = 1, AvgMs = 94, TrafficMultiplier = 0.7, PassedBytes = 1_678_330_000L, DownBytes = 1_490_000_000L, UpBytes = 188_330_000L }
+                ]
+            },
+            OtherIsps =
+            [
+                new RadarIspCardDto
+                {
+                    IspId = "mci",
+                    NameFa = "همراه اول",
+                    NameEn = "Hamrah Aval",
+                    Category = "mobile",
+                    Status = "stable",
+                    StatusFa = "پایدار",
+                    StatusEn = "Stable",
+                    OnlineCount = 6,
+                    SharePct = 37.5,
+                    ConnectedServersCount = 4,
+                    TotalPassedBytes = 24_538_420_000L,
+                    TotalDownBytes = 21_900_000_000L,
+                    TotalUpBytes = 2_638_420_000L,
+                    ActiveLinks =
+                    [
+                        new RadarActiveLinkDto { ServerKey = "global_14", CountryCode = "CH", Protocol = "AETHER", NameFa = "سوئیس", NameEn = "Switzerland", OnlineCount = 2, AvgMs = 124, TrafficMultiplier = 0.7, PassedBytes = 8_420_000_000L, DownBytes = 7_600_000_000L, UpBytes = 820_000_000L },
+                        new RadarActiveLinkDto { ServerKey = "vless://ir.itcenter.blog:8899?fp=9f737ecbe5c2", CountryCode = "FI", Protocol = "VLESS", NameFa = "فنلاند", NameEn = "Finland", OnlineCount = 2, AvgMs = 136, TrafficMultiplier = 1.5, PassedBytes = 6_910_000_000L, DownBytes = 6_180_000_000L, UpBytes = 730_000_000L },
+                        new RadarActiveLinkDto { ServerKey = "vless://rob.1406.info:443?fp=05a1c85ff1ef", CountryCode = "NL", Protocol = "VLESS", NameFa = "هلند ۳", NameEn = "Netherlands 3", OnlineCount = 1, AvgMs = 118, TrafficMultiplier = 0.7, PassedBytes = 5_480_000_000L, DownBytes = 4_910_000_000L, UpBytes = 570_000_000L },
+                        new RadarActiveLinkDto { ServerKey = "vless://5.161.201.236:443?fp=2c68a8a44203", CountryCode = "US", Protocol = "VLESS", NameFa = "آمریکا ۱", NameEn = "United States 1", OnlineCount = 1, AvgMs = 186, TrafficMultiplier = 0.7, PassedBytes = 3_728_420_000L, DownBytes = 3_210_000_000L, UpBytes = 518_420_000L }
+                    ]
+                },
+                new RadarIspCardDto
+                {
+                    IspId = "irancell",
+                    NameFa = "ایرانسل",
+                    NameEn = "Irancell",
+                    Category = "mobile",
+                    Status = "stable",
+                    StatusFa = "پایدار",
+                    StatusEn = "Stable",
+                    OnlineCount = 5,
+                    SharePct = 31.2,
+                    ConnectedServersCount = 4,
+                    TotalPassedBytes = 20_175_800_000L,
+                    TotalDownBytes = 18_100_000_000L,
+                    TotalUpBytes = 2_075_800_000L,
+                    ActiveLinks =
+                    [
+                        new RadarActiveLinkDto { ServerKey = "vless://cdn.seyyedomowji.com:25565?fp=819630070cfd", CountryCode = "DE", Protocol = "VLESS", NameFa = "آلمان ۱", NameEn = "Germany 1", OnlineCount = 2, AvgMs = 104, TrafficMultiplier = 0.7, PassedBytes = 7_640_000_000L, DownBytes = 6_900_000_000L, UpBytes = 740_000_000L },
+                        new RadarActiveLinkDto { ServerKey = "vless://tor.1406.info:443?fp=90af4765e020", CountryCode = "TR", Protocol = "VLESS", NameFa = "ترکیه", NameEn = "Turkey", OnlineCount = 1, AvgMs = 128, TrafficMultiplier = 0.7, PassedBytes = 5_820_000_000L, DownBytes = 5_210_000_000L, UpBytes = 610_000_000L },
+                        new RadarActiveLinkDto { ServerKey = "global_22", CountryCode = "IT", Protocol = "AETHER", NameFa = "ایتالیا", NameEn = "Italy", OnlineCount = 1, AvgMs = 165, TrafficMultiplier = 0.7, PassedBytes = 4_120_000_000L, DownBytes = 3_690_000_000L, UpBytes = 430_000_000L },
+                        new RadarActiveLinkDto { ServerKey = "global_19", CountryCode = "FR", Protocol = "AETHER", NameFa = "فرانسه", NameEn = "France", OnlineCount = 1, AvgMs = 172, TrafficMultiplier = 0.7, PassedBytes = 2_595_800_000L, DownBytes = 2_300_000_000L, UpBytes = 295_800_000L }
+                    ]
+                },
+                new RadarIspCardDto
+                {
+                    IspId = "tci",
+                    NameFa = "مخابرات ایران",
+                    NameEn = "TCI",
+                    Category = "broadband",
+                    Status = "stable",
+                    StatusFa = "پایدار",
+                    StatusEn = "Stable",
+                    OnlineCount = 2,
+                    SharePct = 12.5,
+                    ConnectedServersCount = 2,
+                    TotalPassedBytes = 8_940_000_000L,
+                    ActiveLinks =
+                    [
+                        new RadarActiveLinkDto { ServerKey = "vless://ir2.itcenter.blog:8899?fp=84f1e0b789a9", CountryCode = "DE", Protocol = "VLESS", NameFa = "آلمان ۵", NameEn = "Germany 5", OnlineCount = 1, AvgMs = 99, TrafficMultiplier = 1.5, PassedBytes = 5_140_000_000L, DownBytes = 4_620_000_000L, UpBytes = 520_000_000L },
+                        new RadarActiveLinkDto { ServerKey = "global_15", CountryCode = "ES", Protocol = "AETHER", NameFa = "اسپانیا", NameEn = "Spain", OnlineCount = 1, AvgMs = 144, TrafficMultiplier = 0.7, PassedBytes = 3_800_000_000L, DownBytes = 3_400_000_000L, UpBytes = 400_000_000L }
+                    ]
+                },
+                new RadarIspCardDto
+                {
+                    IspId = "rightel",
+                    NameFa = "رایتل",
+                    NameEn = "Rightel",
+                    Category = "mobile",
+                    Status = "fair",
+                    StatusFa = "فعال",
+                    StatusEn = "Active",
+                    OnlineCount = 1,
+                    SharePct = 6.2,
+                    ConnectedServersCount = 1,
+                    TotalPassedBytes = 2_410_000_000L,
+                    ActiveLinks =
+                    [
+                        new RadarActiveLinkDto { ServerKey = "vless://cdn.seyyedomowji.com:25565?fp=819630070cfd", CountryCode = "DE", Protocol = "VLESS", NameFa = "آلمان ۱", NameEn = "Germany 1", OnlineCount = 1, AvgMs = 134, TrafficMultiplier = 0.7, PassedBytes = 2_410_000_000L, DownBytes = 2_190_000_000L, UpBytes = 220_000_000L }
+                    ]
+                }
+            ]
+        };
+    }
+
     private void RenderInternetStatusContent()
     {
         if (InternetStatusHost == null) return;
@@ -12701,110 +12958,25 @@ public partial class MainWindow : Window
         InternetStatusHost.Children.Clear();
 
         bool fa = _settings.Language == "fa";
+        bool lightMode = _settings.IsLightTheme;
         var cardBg = (System.Windows.Media.Brush)FindResource("ThemeBgCard");
         var elevBg = (System.Windows.Media.Brush)FindResource("ThemeBgCardElevated");
+        var rowSelBg = (System.Windows.Media.Brush)FindResource("ThemeBgRowSelected");
         var borderBr = (System.Windows.Media.Brush)FindResource("ThemeBorder");
         var txtPrim = (System.Windows.Media.Brush)FindResource("ThemeTextPrimary");
         var txtSec = (System.Windows.Media.Brush)FindResource("ThemeTextSecondary");
         var txtMuted = (System.Windows.Media.Brush)FindResource("ThemeTextMuted");
+        var emBg = (System.Windows.Media.Brush)FindResource("ThemeEmeraldBg");
+        var emBd = (System.Windows.Media.Brush)FindResource("ThemeEmeraldBorder");
+        var emFg = (System.Windows.Media.Brush)FindResource("ThemeEmeraldText");
+        var amBg = (System.Windows.Media.Brush)FindResource("ThemeAmberBg");
+        var amBd = (System.Windows.Media.Brush)FindResource("ThemeAmberBorder");
+        var amFg = (System.Windows.Media.Brush)FindResource("ThemeAmberText");
         var accentGrad = (System.Windows.Media.Brush)FindResource("BrandAccentGradient");
         var flatBtnStyle = (Style)FindResource("FlatActionButton");
         var flowDir = fa ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
         InternetStatusHost.FlowDirection = flowDir;
 
-        // 0. Try Result / IPv6 Diagnostic Banner (if any)
-        if (!string.IsNullOrWhiteSpace(_radarBannerText))
-        {
-            string lvl = _radarBannerTone switch
-            {
-                "ok" => "good",
-                "warn" => "warn",
-                "err" => "bad",
-                _ => "info"
-            };
-            var (bg, bd, fg) = GetRadarLevelColors(lvl, _settings.IsLightTheme);
-            var banner = new Border
-            {
-                Background = BrushHex(bg),
-                BorderBrush = BrushHex(bd),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(12, 10, 12, 10),
-                Margin = new Thickness(0, 0, 0, 10)
-            };
-            var sp = new StackPanel();
-            sp.Children.Add(new TextBlock
-            {
-                Text = _radarBannerText,
-                Foreground = BrushHex(fg),
-                FontSize = 11.8,
-                FontWeight = FontWeights.SemiBold,
-                TextWrapping = TextWrapping.Wrap
-            });
-
-            if (_radarHasPendingKeep || _radarShowOpenNetworkBtn)
-            {
-                var btnRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-                if (_radarHasPendingKeep)
-                {
-                    var keepBtn = new Button
-                    {
-                        Content = fa ? "✓ نگه دار (تایید)" : "✓ Keep Setup",
-                        Background = BrushHex("#10B981"),
-                        Foreground = Brushes.White,
-                        BorderThickness = new Thickness(0),
-                        Padding = new Thickness(12, 6, 12, 6),
-                        FontSize = 11.5,
-                        FontWeight = FontWeights.Bold,
-                        Margin = new Thickness(0, 0, 8, 0),
-                        Cursor = Cursors.Hand
-                    };
-                    keepBtn.Click += (_, _) =>
-                    {
-                        _radarHasPendingKeep = false;
-                        _radarBannerText = "";
-                        _storage.SaveSettings(_settings);
-                        ShowToast(fa ? "تنظیم جدید ذخیره شد ✓" : "Configuration saved ✓");
-                        RenderInternetStatusContent();
-                    };
-                    btnRow.Children.Add(keepBtn);
-
-                    var revBtn = new Button
-                    {
-                        Content = fa ? "برگشت به قبلی" : "Revert",
-                        Style = flatBtnStyle,
-                        Padding = new Thickness(11, 5, 11, 5),
-                        FontSize = 11.5
-                    };
-                    revBtn.Click += async (_, _) => await RevertRadarTryAsync();
-                    btnRow.Children.Add(revBtn);
-                }
-                if (_radarShowOpenNetworkBtn)
-                {
-                    var netBtn = new Button
-                    {
-                        Content = fa ? "⚙ باز کردن تنظیمات شبکه ویندوز" : "⚙ Open Windows Network Settings",
-                        Style = flatBtnStyle,
-                        Padding = new Thickness(12, 6, 12, 6),
-                        FontSize = 11.5
-                    };
-                    netBtn.Click += (_, _) =>
-                    {
-                        try { Process.Start(new ProcessStartInfo("ms-settings:network-status") { UseShellExecute = true }); }
-                        catch
-                        {
-                            try { Process.Start(new ProcessStartInfo("ncpa.cpl") { UseShellExecute = true }); } catch { }
-                        }
-                    };
-                    btnRow.Children.Add(netBtn);
-                }
-                sp.Children.Add(btnRow);
-            }
-            banner.Child = sp;
-            InternetStatusHost.Children.Add(banner);
-        }
-
-        // 1. Loading indicator or empty prompt
         var data = _routeRadarData;
         if (data == null)
         {
@@ -12814,16 +12986,17 @@ public partial class MainWindow : Window
                 BorderBrush = borderBr,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(16),
-                Margin = new Thickness(0, 6, 0, 0)
+                Padding = new Thickness(20),
+                Margin = new Thickness(0, 8, 0, 0)
             };
             loadingCard.Child = new TextBlock
             {
                 Text = _isLoadingRouteRadar
-                    ? (fa ? "در حال دریافت گزارش زنده رادار اینترنت..." : "Loading live internet route radar...")
-                    : (fa ? "برای دریافت وضعیت لحظه‌ای دکمه بروزرسانی (↻) را بزنید." : "Tap Refresh (↻) to load live ISP status."),
+                    ? (fa ? "در حال دریافت گزارش زنده اپراتورها، سرورهای متصل و دیتای عبوری..." : "Loading live ISP sections, connected servers & passed traffic...")
+                    : (fa ? "برای دریافت وضعیت لحظه‌ای اپراتورها دکمه بروزرسانی (↻) را بزنید." : "Click Refresh (↻) to load live ISP radar."),
                 Foreground = txtSec,
-                FontSize = 12,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
             };
@@ -12831,470 +13004,897 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 2. Hero Card: User's Current Internet & Live Leader Banner
-        var currentCardDto = data.UserIsp;
-        string myIspName = currentCardDto != null
-            ? (fa ? currentCardDto.NameFa : currentCardDto.NameEn)
-            : (_internetProvider?.Name(_settings.Language) ?? (fa ? "نامشخص" : "Unknown"));
-        string myIspId = currentCardDto?.IspId ?? _internetProvider?.Id ?? "";
+        // Gather all operators cleanly
+        var allIsps = new List<RadarIspCardDto>();
+        if (data.UserIsp != null)
+            allIsps.Add(data.UserIsp);
+        foreach (var o in data.OtherIsps)
+        {
+            if (allIsps.All(x => !string.Equals(x.IspId, o.IspId, StringComparison.OrdinalIgnoreCase)))
+                allIsps.Add(o);
+        }
 
-        var heroCard = new Border
+        string myIspId = data.UserIsp?.IspId ?? _internetProvider?.Id ?? "";
+        string myIspName = data.UserIsp != null
+            ? (fa ? data.UserIsp.NameFa : data.UserIsp.NameEn)
+            : (_internetProvider?.Name(_settings.Language) ?? (fa ? "تشخیص خودکار" : "Auto-Detect"));
+
+        long grandPassedBytes = data.TotalPassedBytes > 0
+            ? data.TotalPassedBytes
+            : allIsps.Sum(x => x.TotalPassedBytes);
+        int activeIspCount = data.ActiveIspsCount > 0
+            ? data.ActiveIspsCount
+            : allIsps.Count(x => x.OnlineCount > 0);
+
+        // =========================================================================
+        // 1. TOP SUMMARY TELEMETRY STRIP (4 Clean KPI Cards)
+        // =========================================================================
+        var summaryGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        for (int c = 0; c < 4; c++)
+        {
+            summaryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (c < 3) summaryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+        }
+
+        Border BuildSummaryKpiTile(string label, string mainValue, string subValue, bool accentHighlight, string? logoIspId = null)
+        {
+            var tile = new Border
+            {
+                Background = accentHighlight ? rowSelBg : cardBg,
+                BorderBrush = accentHighlight ? emBd : borderBr,
+                BorderThickness = new Thickness(accentHighlight ? 1.3 : 1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(13, 11, 13, 11)
+            };
+            var st = new StackPanel();
+            st.Children.Add(new TextBlock
+            {
+                Text = label,
+                Foreground = txtMuted,
+                FontSize = 10.8,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 5)
+            });
+
+            var valRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (!string.IsNullOrWhiteSpace(logoIspId))
+            {
+                try
+                {
+                    var lb = new Border
+                    {
+                        Width = 30,
+                        Height = 19,
+                        CornerRadius = new CornerRadius(5),
+                        Background = BrushHex("#F8FAFC"),
+                        BorderBrush = BrushHex("#22000000"),
+                        BorderThickness = new Thickness(0.6),
+                        Padding = new Thickness(2),
+                        Margin = new Thickness(0, 0, 7, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    lb.Child = new System.Windows.Controls.Image
+                    {
+                        Source = new System.Windows.Media.Imaging.BitmapImage(InternetProviderService.AssetUri($"{logoIspId}.png")),
+                        Stretch = Stretch.Uniform,
+                        FlowDirection = System.Windows.FlowDirection.LeftToRight
+                    };
+                    valRow.Children.Add(lb);
+                }
+                catch { }
+            }
+            valRow.Children.Add(new TextBlock
+            {
+                Text = mainValue,
+                Foreground = accentHighlight ? emFg : txtPrim,
+                FontSize = 14.5,
+                FontWeight = FontWeights.ExtraBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            st.Children.Add(valRow);
+
+            st.Children.Add(new TextBlock
+            {
+                Text = subValue,
+                Foreground = txtSec,
+                FontSize = 10.5,
+                Margin = new Thickness(0, 4, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            tile.Child = st;
+            return tile;
+        }
+
+        int myIspOnline = data.UserIsp?.OnlineCount ?? 0;
+        long myIspPassed = data.UserIsp?.TotalPassedBytes ?? 0;
+        var kpi0 = BuildSummaryKpiTile(
+            fa ? "اینترنت فعلی شما" : "Your Internet (ISP)",
+            myIspName,
+            fa ? UiDigitLocalizer.Digits($"{myIspOnline} متصل زنده · {FormatRadarBytes(myIspPassed, true)}") : $"{myIspOnline} online · {FormatRadarBytes(myIspPassed, false)}",
+            accentHighlight: true,
+            logoIspId: myIspId);
+        Grid.SetColumn(kpi0, 0);
+        summaryGrid.Children.Add(kpi0);
+
+        var kpi1 = BuildSummaryKpiTile(
+            fa ? "کل کاربران متصل زنده" : "Total Connected Users",
+            fa ? UiDigitLocalizer.Digits($"{data.TotalOnline} نفر متصل") : $"{data.TotalOnline} Connected",
+            fa ? UiDigitLocalizer.Digits($"در {activeIspCount} اپراتور فعال کشور") : $"Across {activeIspCount} active ISPs",
+            accentHighlight: false);
+        Grid.SetColumn(kpi1, 2);
+        summaryGrid.Children.Add(kpi1);
+
+        var kpi2 = BuildSummaryKpiTile(
+            fa ? "کل دیتای عبوری اپراتورها" : "Total Passed Traffic",
+            FormatRadarBytes(grandPassedBytes, fa),
+            fa ? "مجموع دانلود و آپلود سرورها" : "Cumulative tunnel throughput",
+            accentHighlight: false);
+        Grid.SetColumn(kpi2, 4);
+        summaryGrid.Children.Add(kpi2);
+
+        string topLeaderTitle = !string.IsNullOrWhiteSpace(data.TopIspFa)
+            ? (fa ? data.TopIspFa : data.TopIspEn)
+            : (fa ? "—" : "—");
+        string topLeaderSub = data.TopIspOnline > 0
+            ? (fa ? UiDigitLocalizer.Digits($"{data.TopIspOnline} متصل ({data.TopIspSharePct:F0}٪ سهم کل)") : $"{data.TopIspOnline} online ({data.TopIspSharePct:F0}% share)")
+            : (fa ? "در انتظار اتصال زنده" : "Waiting for connections");
+        var kpi3 = BuildSummaryKpiTile(
+            fa ? "اپراتور پیشتاز فعلی" : "Most Active ISP",
+            topLeaderTitle,
+            topLeaderSub,
+            accentHighlight: false,
+            logoIspId: data.TopIspId);
+        Grid.SetColumn(kpi3, 6);
+        summaryGrid.Children.Add(kpi3);
+
+        InternetStatusHost.Children.Add(summaryGrid);
+
+        // =========================================================================
+        // 2. OPERATOR SEGMENTATION FILTER BAR (هر اپراتور بخش‌بخش)
+        // =========================================================================
+        var filterCard = new Border
         {
             Background = cardBg,
-            BorderBrush = BrushHex("#5510B981"),
-            BorderThickness = new Thickness(1.2),
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(14, 12, 14, 12),
-            Margin = new Thickness(0, 0, 0, 12)
+            BorderBrush = borderBr,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(13),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 0, 0, 14)
         };
-        var heroStack = new StackPanel();
-        var heroTop = new Grid();
-        heroTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        heroTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        heroTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var filterWrap = new WrapPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
 
-        if (!string.IsNullOrWhiteSpace(myIspId))
+        var visibleOperatorsForChips = allIsps
+            .Where(x => string.Equals(x.IspId, myIspId, StringComparison.OrdinalIgnoreCase) ||
+                        x.OnlineCount > 0 ||
+                        x.TotalPassedBytes > 0)
+            .ToList();
+
+        if (_selectedRadarOperatorFilter != "ALL" &&
+            _selectedRadarOperatorFilter != "MOBILE" &&
+            _selectedRadarOperatorFilter != "BROADBAND" &&
+            visibleOperatorsForChips.All(x => !string.Equals(x.IspId, _selectedRadarOperatorFilter, StringComparison.OrdinalIgnoreCase)))
         {
-            try
+            _selectedRadarOperatorFilter = "ALL";
+        }
+
+        void AddFilterChip(string filterKey, string title, int? countBadge = null)
+        {
+            bool active = string.Equals(_selectedRadarOperatorFilter, filterKey, StringComparison.OrdinalIgnoreCase);
+            var chip = new Border
             {
-                var logoBorder = new Border
+                Background = active ? emBg : elevBg,
+                BorderBrush = active ? emBd : borderBr,
+                BorderThickness = new Thickness(active ? 1.3 : 1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 5, 10, 5),
+                Margin = new Thickness(0, 2, 6, 2),
+                Cursor = Cursors.Hand
+            };
+            var row = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(new TextBlock
+            {
+                Text = title,
+                Foreground = active ? emFg : txtSec,
+                FontSize = 11.4,
+                FontWeight = active ? FontWeights.ExtraBold : FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (countBadge.HasValue)
+            {
+                var b = new Border
                 {
-                    Width = 42,
-                    Height = 24,
-                    CornerRadius = new CornerRadius(6),
-                    Background = BrushHex("#F8FAFC"),
-                    Padding = new Thickness(3),
-                    Margin = new Thickness(0, 0, 9, 0),
+                    Background = active ? emBd : borderBr,
+                    CornerRadius = new CornerRadius(99),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(6, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                logoBorder.Child = new System.Windows.Controls.Image
+                b.Child = new TextBlock
                 {
-                    Source = new System.Windows.Media.Imaging.BitmapImage(InternetProviderService.AssetUri($"{myIspId}.png")),
-                    Stretch = Stretch.Uniform,
-                    FlowDirection = System.Windows.FlowDirection.LeftToRight
+                    Text = fa ? UiDigitLocalizer.Digits(countBadge.Value.ToString()) : countBadge.Value.ToString(),
+                    Foreground = active ? txtPrim : txtMuted,
+                    FontSize = 10,
+                    FontWeight = FontWeights.Bold
                 };
-                Grid.SetColumn(logoBorder, 0);
-                heroTop.Children.Add(logoBorder);
+                row.Children.Add(b);
             }
-            catch { }
-        }
-
-        var heroHeadline = new TextBlock
-        {
-            Text = fa
-                ? $"شما از اینترنت «{myIspName}» استفاده می‌کنید"
-                : $"You are using \"{myIspName}\"",
-            Foreground = txtPrim,
-            FontSize = 13.4,
-            FontWeight = FontWeights.ExtraBold,
-            TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Grid.SetColumn(heroHeadline, 1);
-        heroTop.Children.Add(heroHeadline);
-
-        bool lightMode = _settings.IsLightTheme;
-        var emBg = (System.Windows.Media.Brush)FindResource("ThemeEmeraldBg");
-        var emBd = (System.Windows.Media.Brush)FindResource("ThemeEmeraldBorder");
-        var emFg = (System.Windows.Media.Brush)FindResource("ThemeEmeraldText");
-        var viBg = (System.Windows.Media.Brush)FindResource("ThemeVioletBg");
-        var viBd = (System.Windows.Media.Brush)FindResource("ThemeVioletBorder");
-        var viFg = (System.Windows.Media.Brush)FindResource("ThemeVioletText");
-
-        var totalPill = new Border
-        {
-            Background = emBg,
-            BorderBrush = emBd,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(99),
-            Padding = new Thickness(9, 3, 9, 3),
-            Margin = new Thickness(8, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        totalPill.Child = new TextBlock
-        {
-            Text = fa
-                ? UiDigitLocalizer.Digits($"● کل آنلاین: {data.TotalOnline}")
-                : $"● Total Live: {data.TotalOnline}",
-            Foreground = emFg,
-            FontSize = 10.6,
-            FontWeight = FontWeights.Bold
-        };
-        Grid.SetColumn(totalPill, 2);
-        heroTop.Children.Add(totalPill);
-        heroStack.Children.Add(heroTop);
-
-        // Top ISP Leader Highlight Banner (proportional width bar)
-        if (data.TotalOnline > 0 && !string.IsNullOrWhiteSpace(data.TopIspFa))
-        {
-            string topName = fa ? data.TopIspFa : data.TopIspEn;
-            var leaderBox = new Border
+            chip.Child = row;
+            chip.MouseLeftButtonUp += (_, _) =>
             {
-                Background = viBg,
-                BorderBrush = viBd,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(10, 8, 10, 8),
-                Margin = new Thickness(0, 10, 0, 0)
+                _selectedRadarOperatorFilter = filterKey;
+                RenderInternetStatusContent();
             };
-            var lStack = new StackPanel();
-            lStack.Children.Add(new TextBlock
-            {
-                Text = fa
-                    ? UiDigitLocalizer.Digits($"🏆 بیشترین اتصال الان روی «{topName}» است ({data.TopIspOnline} متصل • {data.TopIspSharePct:F0}%)")
-                    : $"🏆 Most active ISP right now: {topName} ({data.TopIspOnline} online • {data.TopIspSharePct:F0}%)",
-                Foreground = viFg,
-                FontSize = 11.6,
-                FontWeight = FontWeights.Bold,
-                TextWrapping = TextWrapping.Wrap
-            });
-            double leaderPct = Math.Clamp(data.TopIspSharePct, 4.0, 100.0);
-            var barTrack = new Border
-            {
-                Height = 6,
-                CornerRadius = new CornerRadius(3),
-                Background = BrushHex(lightMode ? "#CBD5E1" : "#28FFFFFF"),
-                Margin = new Thickness(0, 6, 0, 0),
-                ClipToBounds = true
-            };
-            var barGrid = new Grid { FlowDirection = System.Windows.FlowDirection.LeftToRight };
-            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(leaderPct, GridUnitType.Star) });
-            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.1, 100.0 - leaderPct), GridUnitType.Star) });
-            var barFill = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = accentGrad };
-            Grid.SetColumn(barFill, 0);
-            barGrid.Children.Add(barFill);
-            barTrack.Child = barGrid;
-            lStack.Children.Add(barTrack);
-            leaderBox.Child = lStack;
-            heroStack.Children.Add(leaderBox);
-        }
-        else
-        {
-            heroStack.Children.Add(new TextBlock
-            {
-                Text = fa ? "در حال حاضر اتصال زنده‌ای ثبت نشده است." : "No active connections reported right now.",
-                Foreground = txtMuted,
-                FontSize = 11.2,
-                Margin = new Thickness(0, 8, 0, 0)
-            });
+            filterWrap.Children.Add(chip);
         }
 
-        heroCard.Child = heroStack;
-        InternetStatusHost.Children.Add(heroCard);
+        int mobileOnlineSum = allIsps.Where(x => x.Category == "mobile").Sum(x => x.OnlineCount);
+        int broadbandOnlineSum = allIsps.Where(x => x.Category != "mobile").Sum(x => x.OnlineCount);
 
-        // Helper to build one compact ISP live connections Bento card
-        Border BuildIspBentoCard(RadarIspCardDto isp, bool isUserCurrent)
+        AddFilterChip("ALL", fa ? "همه بخش‌ها" : "All Operators", data.TotalOnline);
+        AddFilterChip("MOBILE", fa ? "اپراتورهای موبایل" : "Mobile Carriers", mobileOnlineSum);
+        AddFilterChip("BROADBAND", fa ? "اینترنت ثابت و خانگی" : "Home & Broadband", broadbandOnlineSum);
+
+        foreach (var op in visibleOperatorsForChips)
         {
-            var links = isp.ActiveLinks
+            bool isMine = string.Equals(op.IspId, myIspId, StringComparison.OrdinalIgnoreCase);
+            string opTitle = (isMine ? "★ " : "") + (fa ? op.NameFa : op.NameEn);
+            AddFilterChip(op.IspId, opTitle, op.OnlineCount);
+        }
+
+        filterCard.Child = filterWrap;
+        InternetStatusHost.Children.Add(filterCard);
+
+        // =========================================================================
+        // 3. BUILDER FOR EACH DEDICATED OPERATOR SECTION (بخش اختصاصی هر اپراتور)
+        // =========================================================================
+        Border BuildOperatorSectionCard(RadarIspCardDto isp, bool isUserCurrent)
+        {
+            var connectedLinks = isp.ActiveLinks
+                .Where(l => l.OnlineCount > 0)
                 .OrderByDescending(l => l.OnlineCount)
-                .ThenByDescending(l => l.SuccessRate)
+                .ThenByDescending(l => l.PassedBytes)
                 .ToList();
+            var offlineTrafficLinks = isp.ActiveLinks
+                .Where(l => l.OnlineCount <= 0 && l.PassedBytes > 0)
+                .OrderByDescending(l => l.PassedBytes)
+                .Take(6)
+                .ToList();
+
             bool isLeader = !string.IsNullOrWhiteSpace(data.TopIspId) &&
                             string.Equals(isp.IspId, data.TopIspId, StringComparison.OrdinalIgnoreCase) &&
                             isp.OnlineCount > 0;
-            double sharePct = data.TotalOnline > 0 && isp.OnlineCount > 0
-                ? (isp.OnlineCount * 100.0) / data.TotalOnline
-                : 0.0;
+            bool isCollapsed = _collapsedRadarIspSections.Contains(isp.IspId);
+            double sharePct = isp.SharePct > 0
+                ? isp.SharePct
+                : (data.TotalOnline > 0 && isp.OnlineCount > 0 ? (isp.OnlineCount * 100.0) / data.TotalOnline : 0.0);
 
-            var card = new Border
+            var sectionCard = new Border
             {
                 Background = cardBg,
-                BorderBrush = isUserCurrent ? BrushHex("#6638BDF8") : (isLeader ? BrushHex("#66818CF8") : borderBr),
-                BorderThickness = new Thickness(isUserCurrent || isLeader ? 1.2 : 1),
-                CornerRadius = new CornerRadius(15),
-                Padding = new Thickness(12, 10, 12, 10),
-                Margin = new Thickness(0, 0, 0, 10)
+                BorderBrush = isUserCurrent ? emBd : borderBr,
+                BorderThickness = new Thickness(isUserCurrent ? 1.5 : 1),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(16, 14, 16, 14),
+                Margin = new Thickness(0, 0, 0, 12)
             };
-            var st = new StackPanel();
 
-            var hdr = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var rootStack = new StackPanel();
+
+            // --- Operator Section Header ---
+            var hdrGrid = new Grid { Cursor = Cursors.Hand };
+            hdrGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            hdrGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            hdrGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             try
             {
-                var logoTile = new Border
+                var logoBox = new Border
                 {
-                    Width = 36,
-                    Height = 22,
-                    CornerRadius = new CornerRadius(5),
+                    Width = 46,
+                    Height = 30,
+                    CornerRadius = new CornerRadius(8),
                     Background = BrushHex("#F8FAFC"),
-                    Padding = new Thickness(2.5),
-                    Margin = new Thickness(0, 0, 8, 0),
+                    BorderBrush = BrushHex("#24000000"),
+                    BorderThickness = new Thickness(0.8),
+                    Padding = new Thickness(3.5),
+                    Margin = new Thickness(0, 0, 11, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 };
-                logoTile.Child = new System.Windows.Controls.Image
+                logoBox.Child = new System.Windows.Controls.Image
                 {
                     Source = new System.Windows.Media.Imaging.BitmapImage(InternetProviderService.AssetUri($"{isp.IspId}.png")),
                     Stretch = Stretch.Uniform,
                     FlowDirection = System.Windows.FlowDirection.LeftToRight
                 };
-                Grid.SetColumn(logoTile, 0);
-                hdr.Children.Add(logoTile);
+                Grid.SetColumn(logoBox, 0);
+                hdrGrid.Children.Add(logoBox);
             }
             catch { }
 
-            var nameStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            string titleLine = fa ? isp.NameFa : isp.NameEn;
-            if (isUserCurrent)
-                titleLine += fa ? " (اینترنت شما)" : " (Your ISP)";
-            else if (isLeader)
-                titleLine += fa ? " 🏆" : " 🏆";
-            nameStack.Children.Add(new TextBlock
+            var titleCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var titleLineWrap = new WrapPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleLineWrap.Children.Add(new TextBlock
             {
-                Text = titleLine,
+                Text = fa ? $"بخش اپراتور {isp.NameFa}" : $"{isp.NameEn} Section",
                 Foreground = txtPrim,
-                FontSize = 12.8,
-                FontWeight = FontWeights.ExtraBold
+                FontSize = 14.2,
+                FontWeight = FontWeights.ExtraBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
             });
-            if (sharePct > 0)
-            {
-                nameStack.Children.Add(new TextBlock
-                {
-                    Text = fa
-                        ? UiDigitLocalizer.Digits($"سهم از کل اتصالات زنده: {sharePct:F0}%")
-                        : $"Share of all live connections: {sharePct:F0}%",
-                    Foreground = txtMuted,
-                    FontSize = 10.3
-                });
-            }
-            Grid.SetColumn(nameStack, 1);
-            hdr.Children.Add(nameStack);
 
-            var cntPill = new Border
+            string catText = isp.Category == "mobile"
+                ? (fa ? "اپراتور موبایل" : "Mobile")
+                : (fa ? "اینترنت ثابت" : "Broadband");
+            var catBadge = new Border
+            {
+                Background = elevBg,
+                BorderBrush = borderBr,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(7, 1.5, 7, 1.5),
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            catBadge.Child = new TextBlock { Text = catText, Foreground = txtMuted, FontSize = 10, FontWeight = FontWeights.SemiBold };
+            titleLineWrap.Children.Add(catBadge);
+
+            if (isUserCurrent)
+            {
+                var mineBadge = new Border
+                {
+                    Background = emBg,
+                    BorderBrush = emBd,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(7, 1.5, 7, 1.5),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                mineBadge.Child = new TextBlock
+                {
+                    Text = fa ? "اینترنت فعلی شما" : "Your ISP",
+                    Foreground = emFg,
+                    FontSize = 10,
+                    FontWeight = FontWeights.Bold
+                };
+                titleLineWrap.Children.Add(mineBadge);
+            }
+            if (isLeader)
+            {
+                var leadBadge = new Border
+                {
+                    Background = amBg,
+                    BorderBrush = amBd,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(7, 1.5, 7, 1.5),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                leadBadge.Child = new TextBlock
+                {
+                    Text = fa ? "بیشترین اتصال" : "Top Active",
+                    Foreground = amFg,
+                    FontSize = 10,
+                    FontWeight = FontWeights.Bold
+                };
+                titleLineWrap.Children.Add(leadBadge);
+            }
+            titleCol.Children.Add(titleLineWrap);
+
+            string subSummary = fa
+                ? UiDigitLocalizer.Digits($"{connectedLinks.Count} سرور فعال متصل · سهم از کل ترافیک زنده: {sharePct:F1}٪")
+                : $"{connectedLinks.Count} active connected servers · {sharePct:F1}% of live connections";
+            if (isp.TotalDownBytes > 0 || isp.TotalUpBytes > 0)
+            {
+                subSummary += $"   |   \u200E↓ {FormatRadarBytes(isp.TotalDownBytes)}   ↑ {FormatRadarBytes(isp.TotalUpBytes)}\u200E";
+            }
+            titleCol.Children.Add(new TextBlock
+            {
+                Text = subSummary,
+                Foreground = txtMuted,
+                FontSize = 11,
+                Margin = new Thickness(0, 3, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            Grid.SetColumn(titleCol, 1);
+            hdrGrid.Children.Add(titleCol);
+
+            // Right/End Metric Pills: Total Passed Data + Live Connected Count + Chevron
+            var metricsRow = new StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var passedPill = new Border
+            {
+                Background = elevBg,
+                BorderBrush = borderBr,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 4.5, 10, 4.5),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            passedPill.Child = new TextBlock
+            {
+                Text = fa
+                    ? $"⇅ دیتای عبوری: {FormatRadarBytes(isp.TotalPassedBytes, true)}"
+                    : $"⇅ Passed: {FormatRadarBytes(isp.TotalPassedBytes, false)}",
+                Foreground = txtSec,
+                FontSize = 11,
+                FontWeight = FontWeights.Bold
+            };
+            metricsRow.Children.Add(passedPill);
+
+            var onlinePill = new Border
             {
                 Background = isp.OnlineCount > 0 ? emBg : elevBg,
                 BorderBrush = isp.OnlineCount > 0 ? emBd : borderBr,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(99),
-                Padding = new Thickness(9, 3, 9, 3),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 4.5, 10, 4.5),
+                Margin = new Thickness(6, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
-            cntPill.Child = new TextBlock
+            onlinePill.Child = new TextBlock
             {
                 Text = fa
-                    ? UiDigitLocalizer.Digits($"● {isp.OnlineCount} متصل")
-                    : $"● {isp.OnlineCount} online",
+                    ? UiDigitLocalizer.Digits($"● {isp.OnlineCount} نفر متصل")
+                    : $"● {isp.OnlineCount} Connected",
                 Foreground = isp.OnlineCount > 0 ? emFg : txtMuted,
-                FontSize = 10.8,
-                FontWeight = FontWeights.Bold
+                FontSize = 11.2,
+                FontWeight = FontWeights.ExtraBold
             };
-            Grid.SetColumn(cntPill, 2);
-            hdr.Children.Add(cntPill);
-            st.Children.Add(hdr);
+            metricsRow.Children.Add(onlinePill);
 
-            var activeOnly = links.Where(l => l.OnlineCount > 0).ToList();
-            if (activeOnly.Count == 0)
+            var chevBlock = new TextBlock
             {
-                st.Children.Add(new TextBlock
+                Text = isCollapsed ? "◂" : "▾",
+                Foreground = txtMuted,
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 2, 0)
+            };
+            metricsRow.Children.Add(chevBlock);
+
+            Grid.SetColumn(metricsRow, 2);
+            hdrGrid.Children.Add(metricsRow);
+
+            string secIspId = isp.IspId;
+            hdrGrid.MouseLeftButtonUp += (_, _) =>
+            {
+                if (!_collapsedRadarIspSections.Remove(secIspId))
+                    _collapsedRadarIspSections.Add(secIspId);
+                RenderInternetStatusContent();
+            };
+            rootStack.Children.Add(hdrGrid);
+
+            // Share Progress Bar
+            if (isp.OnlineCount > 0 && data.TotalOnline > 0)
+            {
+                double pctClamped = Math.Clamp(sharePct, 3.0, 100.0);
+                var shareTrack = new Border
                 {
-                    Text = isp.OnlineCount > 0
-                        ? (fa ? "کاربران روی این اپراتور آنلاین هستند (لینک‌ها به‌زودی تفکیک می‌شوند)." : "Users are online on this ISP.")
-                        : (fa ? "فعلاً لینک متصلی روی این اپراتور ثبت نشده." : "No connected links on this ISP yet."),
+                    Height = 5,
+                    CornerRadius = new CornerRadius(2.5),
+                    Background = BrushHex(lightMode ? "#E2E8F0" : "#1EFFFFFF"),
+                    Margin = new Thickness(0, 10, 0, isCollapsed ? 0 : 12),
+                    ClipToBounds = true
+                };
+                var sg = new Grid { FlowDirection = System.Windows.FlowDirection.LeftToRight };
+                sg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(pctClamped, GridUnitType.Star) });
+                sg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.1, 100.0 - pctClamped), GridUnitType.Star) });
+                var sf = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = accentGrad };
+                Grid.SetColumn(sf, 0);
+                sg.Children.Add(sf);
+                shareTrack.Child = sg;
+                rootStack.Children.Add(shareTrack);
+            }
+            else if (!isCollapsed)
+            {
+                rootStack.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = borderBr,
+                    Margin = new Thickness(0, 10, 0, 10)
+                });
+            }
+
+            if (isCollapsed)
+            {
+                sectionCard.Child = rootStack;
+                return sectionCard;
+            }
+
+            // --- Server Rows Builder inside Operator Section ---
+            Border BuildRadarServerRow(RadarActiveLinkDto link, int rowIdx, int maxOnlineInSection, bool isLiveConnected)
+            {
+                bool isFirst = isLiveConnected && rowIdx == 0;
+                var rowBox = new Border
+                {
+                    Background = isFirst ? rowSelBg : elevBg,
+                    BorderBrush = isFirst ? emBd : borderBr,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(11),
+                    Padding = new Thickness(12, 9, 12, 9),
+                    Margin = new Thickness(0, 0, 0, 6),
+                    Opacity = isLiveConnected ? 1.0 : 0.78
+                };
+
+                var outer = new StackPanel();
+                var g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Rank
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Flag
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Name + Proto + Mult
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Passed Data
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Ping
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Online Users
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Connect Btn
+
+                var rankLbl = new TextBlock
+                {
+                    Text = fa ? UiDigitLocalizer.Digits($"#{rowIdx + 1}") : $"#{rowIdx + 1}",
+                    Foreground = isFirst ? emFg : txtMuted,
+                    FontSize = 11,
+                    FontWeight = FontWeights.ExtraBold,
+                    Width = 24,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(rankLbl, 0);
+                g.Children.Add(rankLbl);
+
+                var flag = new WindRay.Controls.CountryFlagBadge
+                {
+                    CountryCode = string.IsNullOrWhiteSpace(link.CountryCode) ? "GL" : link.CountryCode,
+                    IsCircular = false,
+                    Width = 30,
+                    Height = 20,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 10, 0)
+                };
+                Grid.SetColumn(flag, 1);
+                g.Children.Add(flag);
+
+                // Server Title + Protocol & Multiplier Subtitle
+                var nameCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+                string srvTitle = ResolveRadarServerDisplayTitle(link, rowIdx, fa);
+                nameCol.Children.Add(new TextBlock
+                {
+                    Text = srvTitle,
+                    Foreground = txtPrim,
+                    FontSize = 12.6,
+                    FontWeight = FontWeights.Bold,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+
+                var metaWrap = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 0) };
+                string protoStr = string.IsNullOrWhiteSpace(link.Protocol) ? "VLESS" : link.Protocol.ToUpperInvariant();
+                metaWrap.Children.Add(new TextBlock
+                {
+                    Text = protoStr,
+                    FlowDirection = System.Windows.FlowDirection.LeftToRight,
                     Foreground = txtMuted,
-                    FontSize = 10.8,
-                    Margin = new Thickness(2, 0, 2, 2)
+                    FontSize = 10.4,
+                    FontWeight = FontWeights.Bold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0)
+                });
+                if (link.TrafficMultiplier > 0.01)
+                {
+                    var (mFg, _, _) = ResolveMultiplierGradeBrushes(link.TrafficMultiplier, lightMode);
+                    metaWrap.Children.Add(new TextBlock
+                    {
+                        Text = fa
+                            ? UiDigitLocalizer.Digits($"ضریب {link.TrafficMultiplier:F1}×")
+                            : $"{link.TrafficMultiplier:F1}× mult",
+                        Foreground = mFg,
+                        FontSize = 10.3,
+                        FontWeight = FontWeights.SemiBold,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                nameCol.Children.Add(metaWrap);
+                Grid.SetColumn(nameCol, 2);
+                g.Children.Add(nameCol);
+
+                // Passed Data Column (دیتای عبوری سرور روی این اپراتور)
+                long effPassed = link.PassedBytes > 0 ? link.PassedBytes : link.ServerTotalBytes;
+                var dataCol = new StackPanel
+                {
+                    FlowDirection = System.Windows.FlowDirection.LeftToRight,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
+                    Margin = new Thickness(8, 0, 8, 0),
+                    MinWidth = 108
+                };
+                dataCol.Children.Add(new TextBlock
+                {
+                    Text = $"⇅ {FormatRadarBytes(effPassed)}",
+                    Foreground = txtPrim,
+                    FontSize = 11.4,
+                    FontWeight = FontWeights.Bold,
+                    TextAlignment = TextAlignment.Right
+                });
+                string dlUlSub = (link.DownBytes > 0 || link.UpBytes > 0)
+                    ? $"↓ {FormatRadarBytes(link.DownBytes)} · ↑ {FormatRadarBytes(link.UpBytes)}"
+                    : (fa ? "دیتای عبوری" : "Passed data");
+                dataCol.Children.Add(new TextBlock
+                {
+                    Text = dlUlSub,
+                    Foreground = txtMuted,
+                    FontSize = 9.8,
+                    TextAlignment = TextAlignment.Right,
+                    Margin = new Thickness(0, 1, 0, 0)
+                });
+                Grid.SetColumn(dataCol, 3);
+                g.Children.Add(dataCol);
+
+                // Live Ping Column
+                if (link.AvgMs > 0)
+                {
+                    var pingBlock = new TextBlock
+                    {
+                        Text = $"{link.AvgMs} ms",
+                        FlowDirection = System.Windows.FlowDirection.LeftToRight,
+                        Foreground = link.AvgMs <= 185 ? emFg : amFg,
+                        FontSize = 11.3,
+                        FontWeight = FontWeights.Bold,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(6, 0, 8, 0),
+                        MinWidth = 54,
+                        TextAlignment = TextAlignment.Center
+                    };
+                    Grid.SetColumn(pingBlock, 4);
+                    g.Children.Add(pingBlock);
+                }
+
+                // Live Connected Users Pill
+                var cntBadge = new Border
+                {
+                    Background = isLiveConnected ? emBg : cardBg,
+                    BorderBrush = isLiveConnected ? emBd : borderBr,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(9, 3.5, 9, 3.5),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(4, 0, 6, 0)
+                };
+                cntBadge.Child = new TextBlock
+                {
+                    Text = isLiveConnected
+                        ? (fa ? UiDigitLocalizer.Digits($"{link.OnlineCount} متصل") : $"{link.OnlineCount} online")
+                        : (fa ? "ترافیک قبلی" : "Past traffic"),
+                    Foreground = isLiveConnected ? emFg : txtMuted,
+                    FontSize = 10.6,
+                    FontWeight = FontWeights.ExtraBold
+                };
+                Grid.SetColumn(cntBadge, 5);
+                g.Children.Add(cntBadge);
+
+                // Direct Theme-Matched Connect Button (always aligned on every server row)
+                var matchedProfile = FindMatchingProfileForRadarServer(link);
+                bool isAlreadyConn = matchedProfile != null && _isConnected && _connectedProfile?.Id == matchedProfile.Id;
+                var connBtn = new Button
+                {
+                    Content = isAlreadyConn
+                        ? (fa ? "متصل ✓" : "Connected")
+                        : (fa ? "اتصال" : "Connect"),
+                    Style = flatBtnStyle,
+                    Background = isFirst || isAlreadyConn ? emBg : cardBg,
+                    BorderBrush = isFirst || isAlreadyConn ? emBd : borderBr,
+                    Foreground = isFirst || isAlreadyConn ? emFg : txtPrim,
+                    FontWeight = FontWeights.Bold,
+                    Padding = new Thickness(12, 5, 12, 5),
+                    FontSize = 11,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Opacity = (matchedProfile != null || _allProfiles.Count == 0) ? 1.0 : 0.6,
+                    Cursor = Cursors.Hand
+                };
+                var capturedLink = link;
+                connBtn.Click += async (_, _) => await ConnectRadarServerDirectlyAsync(capturedLink);
+                Grid.SetColumn(connBtn, 6);
+                g.Children.Add(connBtn);
+
+                outer.Children.Add(g);
+
+                if (isLiveConnected && maxOnlineInSection > 0)
+                {
+                    double barRatio = Math.Clamp((link.OnlineCount * 100.0) / maxOnlineInSection, 6.0, 100.0);
+                    var barTr = new Border
+                    {
+                        Height = 3.5,
+                        CornerRadius = new CornerRadius(2),
+                        Background = BrushHex(lightMode ? "#E2E8F0" : "#18FFFFFF"),
+                        Margin = new Thickness(0, 7, 0, 0),
+                        ClipToBounds = true
+                    };
+                    var bg = new Grid { FlowDirection = System.Windows.FlowDirection.LeftToRight };
+                    bg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(barRatio, GridUnitType.Star) });
+                    bg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.1, 100.0 - barRatio), GridUnitType.Star) });
+                    var bf = new Border { Height = 3.5, CornerRadius = new CornerRadius(2), Background = isFirst ? accentGrad : emFg };
+                    Grid.SetColumn(bf, 0);
+                    bg.Children.Add(bf);
+                    barTr.Child = bg;
+                    outer.Children.Add(barTr);
+                }
+
+                rowBox.Child = outer;
+                return rowBox;
+            }
+
+            if (connectedLinks.Count == 0)
+            {
+                rootStack.Children.Add(new TextBlock
+                {
+                    Text = fa
+                        ? "در این لحظه کاربر متصلی روی این اپراتور فعال نیست."
+                        : "No active tunnel connections on this ISP right now.",
+                    Foreground = txtMuted,
+                    FontSize = 11.3,
+                    Margin = new Thickness(2, 2, 2, 6)
                 });
             }
             else
             {
-                int maxLinkOnline = Math.Max(1, activeOnly.Max(l => l.OnlineCount));
-                for (int idx = 0; idx < activeOnly.Count; idx++)
+                int maxOn = Math.Max(1, connectedLinks.Max(l => l.OnlineCount));
+                for (int i = 0; i < connectedLinks.Count; i++)
                 {
-                    var link = activeOnly[idx];
-                    bool isTopLink = idx == 0;
-                    var lRow = new Border
-                    {
-                        Background = elevBg,
-                        BorderBrush = isTopLink ? BrushHex("#55F59E0B") : borderBr,
-                        BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(11),
-                        Padding = new Thickness(9, 7, 9, 7),
-                        Margin = new Thickness(0, 0, 0, 5)
-                    };
-                    var lOuter = new StackPanel();
-                    var lg = new Grid();
-                    lg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    lg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    lg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    lg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    lg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                    var rankPill = new Border
-                    {
-                        Background = isTopLink ? (System.Windows.Media.Brush)FindResource("ThemeAmberBg") : viBg,
-                        BorderBrush = isTopLink ? (System.Windows.Media.Brush)FindResource("ThemeAmberBorder") : viBd,
-                        BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(7),
-                        Padding = new Thickness(6, 1.5, 6, 1.5),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(0, 0, 7, 0)
-                    };
-                    rankPill.Child = new TextBlock
-                    {
-                        Text = UiDigitLocalizer.Digits($"#{idx + 1}"),
-                        Foreground = isTopLink ? (System.Windows.Media.Brush)FindResource("ThemeAmberText") : viFg,
-                        FontSize = 10.2,
-                        FontWeight = FontWeights.ExtraBold
-                    };
-                    Grid.SetColumn(rankPill, 0);
-                    lg.Children.Add(rankPill);
-
-                    var flag = new WindRay.Controls.CountryFlagBadge
-                    {
-                        CountryCode = string.IsNullOrWhiteSpace(link.CountryCode) ? "GL" : link.CountryCode,
-                        IsCircular = false,
-                        Width = 26,
-                        Height = 17,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(0, 0, 8, 0)
-                    };
-                    Grid.SetColumn(flag, 1);
-                    lg.Children.Add(flag);
-
-                    string cName = fa
-                        ? (!string.IsNullOrWhiteSpace(link.NameFa) ? link.NameFa : CountryDetector.GetCountryName(link.CountryCode, "fa"))
-                        : (!string.IsNullOrWhiteSpace(link.NameEn) ? link.NameEn : CountryDetector.GetCountryName(link.CountryCode, "en"));
-                    var nameBlock = new TextBlock
-                    {
-                        Text = cName,
-                        Foreground = txtPrim,
-                        FontSize = 12,
-                        FontWeight = FontWeights.Bold,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        TextTrimming = TextTrimming.CharacterEllipsis
-                    };
-                    Grid.SetColumn(nameBlock, 2);
-                    lg.Children.Add(nameBlock);
-
-                    var linkCntPill = new Border
-                    {
-                        Background = emBg,
-                        BorderBrush = emBd,
-                        BorderThickness = new Thickness(1),
-                        CornerRadius = new CornerRadius(99),
-                        Padding = new Thickness(8, 2, 8, 2),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Margin = new Thickness(6, 0, 0, 0)
-                    };
-                    linkCntPill.Child = new TextBlock
-                    {
-                        Text = fa
-                            ? UiDigitLocalizer.Digits($"{link.OnlineCount} متصل")
-                            : $"{link.OnlineCount} online",
-                        Foreground = emFg,
-                        FontSize = 10.4,
-                        FontWeight = FontWeights.Bold
-                    };
-                    Grid.SetColumn(linkCntPill, 3);
-                    lg.Children.Add(linkCntPill);
-
-                    bool hasInSub = _allProfiles.Any(p =>
-                        (!string.IsNullOrWhiteSpace(link.ServerKey) && string.Equals(p.ServerKey, link.ServerKey, StringComparison.OrdinalIgnoreCase)) ||
-                        (!string.IsNullOrWhiteSpace(link.CountryCode) && string.Equals(p.CountryCode, link.CountryCode, StringComparison.OrdinalIgnoreCase)));
-                    if (hasInSub)
-                    {
-                        var tryLinkBtn = new Button
-                        {
-                            Content = fa ? "اتصال" : "Connect",
-                            IsEnabled = !_isTryingRadarRoute,
-                            Style = flatBtnStyle,
-                            Padding = new Thickness(9, 3.5, 9, 3.5),
-                            FontSize = 10.4,
-                            Margin = new Thickness(6, 0, 0, 0),
-                            VerticalAlignment = VerticalAlignment.Center
-                        };
-                        string sKey = link.ServerKey;
-                        string cc = link.CountryCode;
-                        tryLinkBtn.Click += async (_, _) => await TryRouteOrLinkWithSubscriptionAsync("ipv4_direct", sKey, cc);
-                        Grid.SetColumn(tryLinkBtn, 4);
-                        lg.Children.Add(tryLinkBtn);
-                    }
-
-                    lOuter.Children.Add(lg);
-
-                    // Proportional visual priority share bar for this link
-                    double ratioPct = Math.Clamp(((double)link.OnlineCount / maxLinkOnline) * 100.0, 5.0, 100.0);
-                    var linkTrack = new Border
-                    {
-                        Height = 4,
-                        CornerRadius = new CornerRadius(2),
-                        Background = BrushHex(lightMode ? "#E2E8F0" : "#1EFFFFFF"),
-                        Margin = new Thickness(0, 6, 0, 0),
-                        ClipToBounds = true
-                    };
-                    var ltGrid = new Grid { FlowDirection = System.Windows.FlowDirection.LeftToRight };
-                    ltGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratioPct, GridUnitType.Star) });
-                    ltGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.1, 100.0 - ratioPct), GridUnitType.Star) });
-                    var ltFill = new Border
-                    {
-                        Height = 4,
-                        CornerRadius = new CornerRadius(2),
-                        Background = isTopLink ? BrushHex(lightMode ? "#D97706" : "#F59E0B") : BrushHex(lightMode ? "#059669" : "#10B981")
-                    };
-                    Grid.SetColumn(ltFill, 0);
-                    ltGrid.Children.Add(ltFill);
-                    linkTrack.Child = ltGrid;
-                    lOuter.Children.Add(linkTrack);
-
-                    lRow.Child = lOuter;
-                    st.Children.Add(lRow);
+                    rootStack.Children.Add(BuildRadarServerRow(connectedLinks[i], i, maxOn, isLiveConnected: true));
                 }
             }
 
-            card.Child = st;
-            card.Margin = new Thickness(0);
-            return card;
+            // Optional expandable historical passed-traffic servers on this ISP
+            if (offlineTrafficLinks.Count > 0)
+            {
+                bool showOff = _expandedOfflineRadarIsps.Contains(isp.IspId) || connectedLinks.Count == 0;
+                if (connectedLinks.Count > 0)
+                {
+                    var toggleOffBtn = new Border
+                    {
+                        Background = Brushes.Transparent,
+                        Padding = new Thickness(4, 5, 4, 2),
+                        Cursor = Cursors.Hand,
+                        HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+                    };
+                    toggleOffBtn.Child = new TextBlock
+                    {
+                        Text = showOff
+                            ? (fa ? "▴ بستن سرورهای دارای ترافیک قبلی" : "▴ Hide past-traffic servers")
+                            : (fa ? UiDigitLocalizer.Digits($"▾ نمایش {offlineTrafficLinks.Count} سرور دیگر دارای دیتای عبوری روی {isp.NameFa}") : $"▾ Show {offlineTrafficLinks.Count} other servers with passed traffic"),
+                        Foreground = emFg,
+                        FontSize = 10.8,
+                        FontWeight = FontWeights.Bold
+                    };
+                    string capId = isp.IspId;
+                    toggleOffBtn.MouseLeftButtonUp += (_, _) =>
+                    {
+                        if (!_expandedOfflineRadarIsps.Remove(capId))
+                            _expandedOfflineRadarIsps.Add(capId);
+                        RenderInternetStatusContent();
+                    };
+                    rootStack.Children.Add(toggleOffBtn);
+                }
+
+                if (showOff)
+                {
+                    for (int j = 0; j < offlineTrafficLinks.Count; j++)
+                    {
+                        rootStack.Children.Add(BuildRadarServerRow(offlineTrafficLinks[j], connectedLinks.Count + j, 1, isLiveConnected: false));
+                    }
+                }
+            }
+
+            sectionCard.Child = rootStack;
+            return sectionCard;
         }
 
-        // Render all ISP cards in a crisp 2-Column Bento Grid
-        var bentoItems = new List<Border>();
-        if (currentCardDto != null)
-            bentoItems.Add(BuildIspBentoCard(currentCardDto, isUserCurrent: true));
-        foreach (var other in data.OtherIsps.Where(x => x.OnlineCount > 0 || x.ActiveLinks.Any(l => l.OnlineCount > 0)))
-            bentoItems.Add(BuildIspBentoCard(other, isUserCurrent: false));
-
-        if (bentoItems.Count > 0)
+        void AddSectionGroupHeading(string titleFa, string titleEn, int groupOnline, long groupPassed)
         {
-            InternetStatusHost.Children.Add(new TextBlock
+            var hdrRow = new Grid { Margin = new Thickness(4, 6, 4, 8) };
+            hdrRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            hdrRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var t = new TextBlock
             {
-                Text = fa ? "وضعیت زنده اپراتورها و پیشنهاد سرور" : "Live ISP Bento Breakdown",
-                Foreground = txtSec,
-                FontSize = 12.2,
+                Text = fa ? titleFa : titleEn,
+                Foreground = txtPrim,
+                FontSize = 13.2,
                 FontWeight = FontWeights.ExtraBold,
-                Margin = new Thickness(2, 2, 2, 8)
-            });
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(t, 0);
+            hdrRow.Children.Add(t);
 
-            var bentoGrid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-            bentoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            bentoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-            bentoGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            int rows = (bentoItems.Count + 1) / 2;
-            for (int r = 0; r < rows; r++)
-                bentoGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            for (int idx = 0; idx < bentoItems.Count; idx++)
+            var s = new TextBlock
             {
-                int r = idx / 2;
-                int c = (idx % 2 == 0) ? 0 : 2;
-                var cardEl = bentoItems[idx];
-                cardEl.Margin = new Thickness(0, 0, 0, 12);
-                Grid.SetRow(cardEl, r);
-                Grid.SetColumn(cardEl, c);
-                bentoGrid.Children.Add(cardEl);
+                Text = fa
+                    ? UiDigitLocalizer.Digits($"{groupOnline} متصل · {FormatRadarBytes(groupPassed, true)} دیتای عبوری")
+                    : $"{groupOnline} connected · {FormatRadarBytes(groupPassed, false)} passed",
+                Foreground = txtMuted,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(s, 1);
+            hdrRow.Children.Add(s);
+            InternetStatusHost.Children.Add(hdrRow);
+        }
+
+        // Filter & Segment Operators clearly into dedicated groups
+        bool MatchesFilter(RadarIspCardDto op)
+        {
+            if (_selectedRadarOperatorFilter == "ALL")
+                return string.Equals(op.IspId, myIspId, StringComparison.OrdinalIgnoreCase) || op.OnlineCount > 0 || op.TotalPassedBytes > 0;
+            if (_selectedRadarOperatorFilter == "MOBILE")
+                return op.Category == "mobile" && (op.OnlineCount > 0 || op.TotalPassedBytes > 0 || string.Equals(op.IspId, myIspId, StringComparison.OrdinalIgnoreCase));
+            if (_selectedRadarOperatorFilter == "BROADBAND")
+                return op.Category != "mobile" && (op.OnlineCount > 0 || op.TotalPassedBytes > 0 || string.Equals(op.IspId, myIspId, StringComparison.OrdinalIgnoreCase));
+            return string.Equals(op.IspId, _selectedRadarOperatorFilter, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var filteredOps = allIsps.Where(MatchesFilter).ToList();
+
+        if (_selectedRadarOperatorFilter == "ALL")
+        {
+            var myOp = filteredOps.FirstOrDefault(x => string.Equals(x.IspId, myIspId, StringComparison.OrdinalIgnoreCase));
+            if (myOp != null)
+            {
+                AddSectionGroupHeading("اپراتور اینترنت شما", "Your Current Internet Provider", myOp.OnlineCount, myOp.TotalPassedBytes);
+                InternetStatusHost.Children.Add(BuildOperatorSectionCard(myOp, isUserCurrent: true));
             }
-            InternetStatusHost.Children.Add(bentoGrid);
+
+            var mobileOps = filteredOps
+                .Where(x => !string.Equals(x.IspId, myIspId, StringComparison.OrdinalIgnoreCase) && x.Category == "mobile")
+                .OrderByDescending(x => x.OnlineCount)
+                .ThenByDescending(x => x.TotalPassedBytes)
+                .ToList();
+            if (mobileOps.Count > 0)
+            {
+                AddSectionGroupHeading(
+                    "بخش اپراتورهای موبایل (همراه اول، ایرانسل، رایتل، شاتل موبایل)",
+                    "Mobile Carriers Breakdown",
+                    mobileOps.Sum(x => x.OnlineCount),
+                    mobileOps.Sum(x => x.TotalPassedBytes));
+                foreach (var mop in mobileOps)
+                    InternetStatusHost.Children.Add(BuildOperatorSectionCard(mop, isUserCurrent: false));
+            }
+
+            var fixedOps = filteredOps
+                .Where(x => !string.Equals(x.IspId, myIspId, StringComparison.OrdinalIgnoreCase) && x.Category != "mobile")
+                .OrderByDescending(x => x.OnlineCount)
+                .ThenByDescending(x => x.TotalPassedBytes)
+                .ToList();
+            if (fixedOps.Count > 0)
+            {
+                AddSectionGroupHeading(
+                    "بخش اینترنت ثابت و خانگی (مخابرات، مبین‌نت، شاتل، آسیاتک و ...)",
+                    "Home & Fixed Broadband Breakdown",
+                    fixedOps.Sum(x => x.OnlineCount),
+                    fixedOps.Sum(x => x.TotalPassedBytes));
+                foreach (var fop in fixedOps)
+                    InternetStatusHost.Children.Add(BuildOperatorSectionCard(fop, isUserCurrent: false));
+            }
+        }
+        else
+        {
+            foreach (var op in filteredOps.OrderByDescending(x => string.Equals(x.IspId, myIspId, StringComparison.OrdinalIgnoreCase)).ThenByDescending(x => x.OnlineCount))
+            {
+                bool isMine = string.Equals(op.IspId, myIspId, StringComparison.OrdinalIgnoreCase);
+                InternetStatusHost.Children.Add(BuildOperatorSectionCard(op, isUserCurrent: isMine));
+            }
         }
 
         InternetStatusHost.Children.Add(new TextBlock
         {
             Text = fa
-                ? "حریم خصوصی: تنها نام اپراتور و سرور متصل بدون اطلاعات حساب یا لینک اشتراک به‌صورت ناشناس شمارش می‌شود."
-                : "Privacy: Only ISP and active server country are counted anonymously without credentials or subscription URLs.",
+                ? "حریم خصوصی: آمار اپراتورها، سرورهای متصل و دیتای عبوری به‌صورت کاملاً تجمیعی و ناشناس بدون ذخیره اطلاعات شخصی محاسبه می‌شود."
+                : "Privacy: ISP connection counts and passed tunnel traffic are aggregated anonymously without personal data.",
             Foreground = txtMuted,
-            FontSize = 10,
+            FontSize = 10.2,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(4, 6, 4, 0)
         });

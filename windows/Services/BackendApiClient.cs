@@ -187,11 +187,17 @@ public sealed class RadarActiveLinkDto
 {
     [JsonPropertyName("server_key")] public string ServerKey { get; set; } = "";
     [JsonPropertyName("country_code")] public string CountryCode { get; set; } = "";
+    [JsonPropertyName("protocol")] public string Protocol { get; set; } = "VLESS";
     [JsonPropertyName("name_fa")] public string NameFa { get; set; } = "";
     [JsonPropertyName("name_en")] public string NameEn { get; set; } = "";
     [JsonPropertyName("online_count")] public int OnlineCount { get; set; }
     [JsonPropertyName("success_rate")] public double SuccessRate { get; set; }
     [JsonPropertyName("avg_ms")] public int AvgMs { get; set; }
+    [JsonPropertyName("traffic_multiplier")] public double TrafficMultiplier { get; set; } = 1.0;
+    [JsonPropertyName("passed_bytes")] public long PassedBytes { get; set; }
+    [JsonPropertyName("down_bytes")] public long DownBytes { get; set; }
+    [JsonPropertyName("up_bytes")] public long UpBytes { get; set; }
+    [JsonPropertyName("server_total_bytes")] public long ServerTotalBytes { get; set; }
 }
 
 public sealed class RadarIspCardDto
@@ -199,7 +205,16 @@ public sealed class RadarIspCardDto
     [JsonPropertyName("isp_id")] public string IspId { get; set; } = "";
     [JsonPropertyName("name_fa")] public string NameFa { get; set; } = "";
     [JsonPropertyName("name_en")] public string NameEn { get; set; } = "";
+    [JsonPropertyName("category")] public string Category { get; set; } = "broadband";
+    [JsonPropertyName("status")] public string Status { get; set; } = "";
+    [JsonPropertyName("status_fa")] public string StatusFa { get; set; } = "";
+    [JsonPropertyName("status_en")] public string StatusEn { get; set; } = "";
     [JsonPropertyName("online_count")] public int OnlineCount { get; set; }
+    [JsonPropertyName("share_pct")] public double SharePct { get; set; }
+    [JsonPropertyName("connected_servers_count")] public int ConnectedServersCount { get; set; }
+    [JsonPropertyName("total_passed_bytes")] public long TotalPassedBytes { get; set; }
+    [JsonPropertyName("total_down_bytes")] public long TotalDownBytes { get; set; }
+    [JsonPropertyName("total_up_bytes")] public long TotalUpBytes { get; set; }
     [JsonPropertyName("active_links")] public List<RadarActiveLinkDto> ActiveLinks { get; set; } = [];
 }
 
@@ -210,6 +225,8 @@ public sealed class RouteRadarResponseDto
     [JsonPropertyName("verdict_fa")] public string VerdictFa { get; set; } = "";
     [JsonPropertyName("verdict_en")] public string VerdictEn { get; set; } = "";
     [JsonPropertyName("total_online")] public int TotalOnline { get; set; }
+    [JsonPropertyName("active_isps_count")] public int ActiveIspsCount { get; set; }
+    [JsonPropertyName("total_passed_bytes")] public long TotalPassedBytes { get; set; }
     [JsonPropertyName("top_isp_id")] public string TopIspId { get; set; } = "";
     [JsonPropertyName("top_isp_fa")] public string TopIspFa { get; set; } = "";
     [JsonPropertyName("top_isp_en")] public string TopIspEn { get; set; } = "";
@@ -1392,7 +1409,9 @@ public class BackendApiClient
             var payload = new
             {
                 isp_id = ispId.Trim().ToLowerInvariant(),
+                route_key = routeType.Trim().ToLowerInvariant(),
                 route_type = routeType.Trim().ToLowerInvariant(),
+                is_ok = success,
                 success,
                 server_key = serverKey.Trim(),
                 country_code = countryCode.Trim().ToUpperInvariant(),
@@ -1400,6 +1419,7 @@ public class BackendApiClient
                 country_name_en = countryNameEn.Trim(),
                 latency_ms = Math.Max(0, latencyMs),
                 connected_now = connectedNow,
+                disconnected = !connectedNow && !success,
                 reporter_hash = ComputeRadarReporterHash(deviceId)
             };
             string json = JsonSerializer.Serialize(payload, JsonOpts);
@@ -1431,8 +1451,10 @@ public class BackendApiClient
             string json = JsonSerializer.Serialize(new
             {
                 isp_id = _radarIspId,
+                route_key = _radarRouteType,
                 route_type = _radarRouteType,
                 server_key = _radarServerKey,
+                disconnected = true,
                 clear_active = true,
                 connected_now = false,
                 reporter_hash = rHash

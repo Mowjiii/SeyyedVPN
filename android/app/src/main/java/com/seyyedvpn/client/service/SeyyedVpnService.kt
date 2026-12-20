@@ -959,6 +959,12 @@ class SeyyedVpnService : VpnService() {
             )
 
             UsageAnalyticsManager.recordSessionConnected(this@SeyyedVpnService, profile)
+            BackendApi.setActiveRadarContext(
+                BackendApi.latestDetectedIspId,
+                profile.serverKey,
+                if (settings.warpMode != 0) "warp_chain" else "ipv4_direct",
+                settings.radarOptIn
+            )
             startTrafficStatsLoop(profile, settings.warpMode != 0, controller)
             if (vault.sessionToken.isNotBlank()) {
                 val devId = vault.boundDeviceId.ifBlank { settings.deviceId }
@@ -987,21 +993,19 @@ class SeyyedVpnService : VpnService() {
                             }
                             if (physNet != null) com.seyyedvpn.client.core.InternetProviderLookup(this@SeyyedVpnService).mobileProvider(physNet)?.id.orEmpty() else ""
                         }
-                        if (ispId.isNotBlank()) {
-                            BackendApi.setActiveRadarContext(ispId, profile.serverKey, routeKey, optIn)
-                            if (optIn) {
-                                delay(350L)
-                                val verifyMs = NetworkTester.measureWarmTunnelHttp204(10809, 4500)
-                                BackendApi.reportRouteRadar(
-                                    vault.sessionToken,
-                                    devId,
-                                    ispId,
-                                    routeKey,
-                                    isOk = verifyMs > 0,
-                                    latencyMs = verifyMs.coerceAtLeast(0),
-                                    serverKey = profile.serverKey
-                                )
-                            }
+                        BackendApi.setActiveRadarContext(ispId, profile.serverKey, routeKey, optIn)
+                        if (ispId.isNotBlank() && optIn) {
+                            delay(350L)
+                            val verifyMs = NetworkTester.measureWarmTunnelHttp204(10809, 4500)
+                            BackendApi.reportRouteRadar(
+                                vault.sessionToken,
+                                devId,
+                                ispId,
+                                routeKey,
+                                isOk = verifyMs > 0,
+                                latencyMs = verifyMs.coerceAtLeast(0),
+                                serverKey = profile.serverKey
+                            )
                         }
                     } catch (_: Exception) {
                     }
