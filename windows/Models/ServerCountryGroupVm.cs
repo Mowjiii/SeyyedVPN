@@ -34,6 +34,8 @@ public sealed class ServerNodeRowVm : INotifyPropertyChanged
     public bool IsTestingPing => LatencyMs == -2;
     public required string PingDisplayText { get; init; }
     public required Brush PingForeground { get; init; }
+    public Brush? SignalGoodBrush { get; init; }
+    public Brush? SignalUnlitBrush { get; init; }
 
     // Connect button styling (Primary Forest Green vs Clean Secondary Surface)
     public bool IsActiveConnected { get; init; }
@@ -62,6 +64,8 @@ public sealed class ServerCountryGroupVm : INotifyPropertyChanged
     public required string BestPingText { get; init; }
     public int BestLatencyMs { get; init; } = -1;
     public required Brush BestPingForeground { get; init; }
+    public Brush? SignalGoodBrush { get; init; }
+    public Brush? SignalUnlitBrush { get; init; }
     public bool IsLightForest { get; init; }
     public bool HasActiveConnection { get; init; }
 

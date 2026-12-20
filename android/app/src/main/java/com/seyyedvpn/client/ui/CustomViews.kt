@@ -882,6 +882,18 @@ class SignalBarsView(context: Context) : View(context) {
             invalidate()
         }
 
+    var healthyColorOverride: Int? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var unlitColorOverride: Int? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rect = RectF()
 
@@ -890,16 +902,17 @@ class SignalBarsView(context: Context) : View(context) {
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
+        val healthyCol = healthyColorOverride ?: com.seyyedvpn.client.ThemeRemap.pc("#4CD08A")
         val (litCount, activeCol) = when {
-            latencyMs == -2 -> 2 to com.seyyedvpn.client.ThemeRemap.pc("#818CF8")
-            latencyMs == -1 -> 0 to com.seyyedvpn.client.ThemeRemap.pc("#3364748B")
-            latencyMs == 0 -> 1 to com.seyyedvpn.client.ThemeRemap.pc("#EF4444")
-            latencyMs <= 150 -> 4 to com.seyyedvpn.client.ThemeRemap.pc("#4CD08A")
-            latencyMs <= 250 -> 3 to com.seyyedvpn.client.ThemeRemap.pc("#4CD08A")
-            latencyMs <= 380 -> 2 to com.seyyedvpn.client.ThemeRemap.pc("#F59E0B")
-            else -> 1 to com.seyyedvpn.client.ThemeRemap.pc("#EF4444")
+            latencyMs == -2 -> 2 to (healthyColorOverride ?: com.seyyedvpn.client.ThemeRemap.pc("#818CF8"))
+            latencyMs == -1 -> 0 to (unlitColorOverride ?: com.seyyedvpn.client.ThemeRemap.pc("#3364748B"))
+            latencyMs == 0 -> 1 to Color.parseColor("#EF4444")
+            latencyMs <= 150 -> 4 to healthyCol
+            latencyMs <= 250 -> 3 to healthyCol
+            latencyMs <= 380 -> 2 to Color.parseColor("#D97706")
+            else -> 1 to Color.parseColor("#EF4444")
         }
-        val mutedCol = Color.argb(65, 100, 116, 139)
+        val mutedCol = unlitColorOverride ?: Color.argb(65, 100, 116, 139)
 
         val barW = context.dpF(2.8f)
         val gap = max(context.dpF(1.2f), (w - barW * 4f) / 3f)
@@ -2057,6 +2070,405 @@ class BottomNavIconView(context: Context, private val iconKey: String) : View(co
                     canvas.drawRoundRect(rect, context.dpF(3f), context.dpF(3f), strokePaint)
                 }
                 canvas.drawLine(px(0.14f), base, px(0.86f), base, strokePaint)
+            }
+        }
+    }
+}
+
+/**
+ * Crisp vector Forest & layered Alpine mountain illustration matching SEYYED-3 Forest.svg
+ * across all 5 harmonized themes (Forest, Crimson, Obsidian, Gold, Ocean) in Light & Dark modes.
+ */
+class ForestIllustrationView(context: Context) : View(context) {
+    var isLightMode: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var themeKey: String = "forest"
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var topCornerDp: Float = 17f
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private data class LandscapePalette(
+        val skyTop: String,
+        val skyBottom: String,
+        val sunOuter: String,
+        val sunInnerDark: String,
+        val bird: String,
+        val farPeak1: String,
+        val farPeak2: String,
+        val snowLit: String,
+        val snowShade: String,
+        val hillBack: String,
+        val hillMid: String,
+        val pineBack: String,
+        val pineMid: String,
+        val pineFront: String
+    )
+
+    private fun resolvePalette(): LandscapePalette {
+        val key = com.seyyedvpn.client.ThemeRemap.normalizeKey(themeKey)
+        return when (key to isLightMode) {
+            "crimson" to true -> LandscapePalette(
+                "#FCE6EC", "#FDF2F5", "#FDE0C4", "#5E192D", "#6E1D35",
+                "#DDA0B2", "#CF899E", "#FFFBFD", "#F4D0DA",
+                "#E6B3C2", "#C97A92", "#AE4D6B", "#862947", "#4D1125"
+            )
+            "crimson" to false -> LandscapePalette(
+                "#260B14", "#33101C", "#591A2E", "#8F2D4B", "#E89BB1",
+                "#4D1829", "#5C1D31", "#C47E93", "#8A475C",
+                "#451525", "#3C1120", "#340E1B", "#260913", "#16040A"
+            )
+            "obsidian" to true -> LandscapePalette(
+                "#E8E6FC", "#F3F2FE", "#FBF0C9", "#30286B", "#33296E",
+                "#ACA5E8", "#9A91E0", "#FCFBFF", "#DCD8F8",
+                "#BEB9EE", "#968FDB", "#6E63C6", "#4D41A6", "#281F6B"
+            )
+            "obsidian" to false -> LandscapePalette(
+                "#11152C", "#181E3D", "#2E356B", "#525CA8", "#A7B0F5",
+                "#252D59", "#2D3669", "#8E97D6", "#5E67A6",
+                "#212852", "#1C2247", "#191E40", "#121630", "#0A0D1E"
+            )
+            "gold" to true -> LandscapePalette(
+                "#FAEDD4", "#FDF6E7", "#FFF3B0", "#5C4314", "#5C4012",
+                "#D8B97E", "#CCA866", "#FFFEFA", "#EFE0C2",
+                "#E2C792", "#C49E59", "#9E7630", "#785519", "#452E09"
+            )
+            "gold" to false -> LandscapePalette(
+                "#21190B", "#2E220F", "#574119", "#8C6927", "#E6C47E",
+                "#423216", "#4F3B1A", "#BFA167", "#876E3E",
+                "#3B2C13", "#33250F", "#2B1F0C", "#1F1608", "#120C04"
+            )
+            "ocean" to true -> LandscapePalette(
+                "#DCEFFB", "#ECF7FE", "#FAF0C8", "#133E63", "#16466E",
+                "#93C6E6", "#80B9DE", "#FAFDFF", "#CDE6F7",
+                "#A8D3EE", "#7AB4DA", "#488FBE", "#246B9B", "#0E3F63"
+            )
+            "ocean" to false -> LandscapePalette(
+                "#0A1C30", "#102844", "#1F4870", "#3874AD", "#8EC5F0",
+                "#193B5E", "#1F466E", "#7EB3DC", "#4E82AB",
+                "#163554", "#132E4A", "#102840", "#0B1D30", "#06111D"
+            )
+            "forest" to true -> LandscapePalette(
+                "#DCEEE8", "#EAF4F0", "#F5F0C6", "#28483E", "#204A3F",
+                "#90B8AA", "#83AE9F", "#F8FCFA", "#CFE3DC",
+                "#A3C7BB", "#76A495", "#4E8574", "#2E6756", "#143D32"
+            )
+            else -> LandscapePalette(
+                "#11241F", "#162E27", "#28483E", "#467566", "#8AB5A7",
+                "#1E3D34", "#22453B", "#7FA89B", "#4E786B",
+                "#1B3930", "#18362D", "#16382E", "#102C24", "#0A1D17"
+            )
+        }
+    }
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val birdPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = context.dpF(1.35f)
+    }
+    private val clipPath = Path()
+    private val workPath = Path()
+    private val clipRect = RectF()
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 4f || h <= 4f) return
+
+        val pal = resolvePalette()
+        val r = context.dpF(topCornerDp)
+
+        canvas.save()
+        clipPath.reset()
+        clipRect.set(0f, 0f, w, h)
+        clipPath.addRoundRect(
+            clipRect,
+            floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f),
+            Path.Direction.CW
+        )
+        canvas.clipPath(clipPath)
+
+        // 1. Sky gradient
+        fillPaint.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            Color.parseColor(pal.skyTop),
+            Color.parseColor(pal.skyBottom),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, h, fillPaint)
+        fillPaint.shader = null
+
+        // 2. Soft sun / moon
+        val sunR = h * 0.145f
+        val sunX = w * 0.63f
+        val sunY = h * 0.30f
+        fillPaint.color = Color.parseColor(pal.sunOuter)
+        canvas.drawCircle(sunX, sunY, sunR, fillPaint)
+        if (!isLightMode) {
+            fillPaint.color = Color.parseColor(pal.sunInnerDark)
+            canvas.drawCircle(sunX, sunY, sunR * 0.66f, fillPaint)
+        }
+
+        // 3. Three small flying birds
+        birdPaint.color = Color.parseColor(pal.bird)
+        drawBird(canvas, w * 0.45f, h * 0.19f, context.dpF(4.4f))
+        drawBird(canvas, w * 0.50f, h * 0.235f, context.dpF(5.0f))
+        drawBird(canvas, w * 0.475f, h * 0.29f, context.dpF(4.0f))
+
+        // 4. Snow-capped Alpine peaks
+        drawPoly(canvas, w, h, pal.farPeak1, 0.04f to 0.70f, 0.17f to 0.25f, 0.31f to 0.70f)
+        drawPoly(canvas, w, h, pal.snowLit, 0.17f to 0.25f, 0.125f to 0.40f, 0.155f to 0.38f, 0.17f to 0.42f)
+        drawPoly(canvas, w, h, pal.snowShade, 0.17f to 0.25f, 0.17f to 0.42f, 0.19f to 0.39f, 0.215f to 0.41f)
+
+        drawPoly(canvas, w, h, pal.farPeak2, 0.11f to 0.74f, 0.27f to 0.16f, 0.45f to 0.74f)
+        drawPoly(canvas, w, h, pal.snowLit, 0.27f to 0.16f, 0.21f to 0.35f, 0.242f to 0.325f, 0.27f to 0.37f)
+        drawPoly(canvas, w, h, pal.snowShade, 0.27f to 0.16f, 0.27f to 0.37f, 0.297f to 0.33f, 0.33f to 0.355f)
+
+        // 5. Rolling misty hills
+        drawRidge(
+            canvas, w, h, pal.hillBack,
+            0.0f to 0.57f, 0.14f to 0.49f, 0.32f to 0.54f, 0.48f to 0.45f,
+            0.64f to 0.48f, 0.78f to 0.39f, 0.91f to 0.47f, 1.0f to 0.53f
+        )
+        drawRidge(
+            canvas, w, h, pal.hillMid,
+            0.0f to 0.60f, 0.11f to 0.53f, 0.25f to 0.60f, 0.41f to 0.55f,
+            0.58f to 0.63f, 0.74f to 0.52f, 0.88f to 0.59f, 1.0f to 0.65f
+        )
+
+        // 6. Three layered evergreen pine silhouettes
+        drawPineLayer(canvas, w, h, pal.pineBack, 0.68f, 0.0f, 26, 0.16f)
+        drawPineLayer(canvas, w, h, pal.pineMid, 0.78f, 0.37f, 22, 0.19f)
+        drawPineLayer(canvas, w, h, pal.pineFront, 0.88f, 0.71f, 20, 0.22f)
+
+        canvas.restore()
+    }
+
+    private fun drawBird(canvas: Canvas, cx: Float, cy: Float, span: Float) {
+        workPath.reset()
+        workPath.moveTo(cx - span, cy - context.dpF(1.1f))
+        workPath.quadTo(cx - span * 0.45f, cy - context.dpF(3.2f), cx, cy)
+        workPath.quadTo(cx + span * 0.45f, cy - context.dpF(3.2f), cx + span, cy - context.dpF(1.1f))
+        canvas.drawPath(workPath, birdPaint)
+    }
+
+    private fun drawPoly(canvas: Canvas, w: Float, h: Float, hex: String, vararg pts: Pair<Float, Float>) {
+        if (pts.isEmpty()) return
+        workPath.reset()
+        workPath.moveTo(pts[0].first * w, pts[0].second * h)
+        for (i in 1 until pts.size) {
+            workPath.lineTo(pts[i].first * w, pts[i].second * h)
+        }
+        workPath.close()
+        fillPaint.color = Color.parseColor(hex)
+        canvas.drawPath(workPath, fillPaint)
+    }
+
+    private fun drawRidge(canvas: Canvas, w: Float, h: Float, hex: String, vararg pts: Pair<Float, Float>) {
+        workPath.reset()
+        workPath.moveTo(0f, h)
+        for ((px, py) in pts) {
+            workPath.lineTo(px * w, py * h)
+        }
+        workPath.lineTo(w, h)
+        workPath.close()
+        fillPaint.color = Color.parseColor(hex)
+        canvas.drawPath(workPath, fillPaint)
+    }
+
+    private fun drawPineLayer(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        hex: String,
+        baseTopRatio: Float,
+        seedOffset: Float,
+        treeCount: Int,
+        spireHeightRatio: Float
+    ) {
+        workPath.reset()
+        workPath.moveTo(-6f, h)
+        val step = (w + 12f) / treeCount
+        for (i in 0..treeCount) {
+            val xCenter = -6f + i * step
+            val t = i.toDouble() / treeCount
+            val slope = (0.08 * sin(t * PI * 1.35) - 0.05 * cos(t * PI * 2.1)).toFloat()
+            val wave = (0.35 + 0.65 * abs(sin((i + 1.7) * 2.37 + seedOffset * 5.0))).toFloat()
+            val spireH = h * spireHeightRatio * (0.58f + 0.52f * wave)
+            val valleyY = h * (baseTopRatio + slope)
+            val tipY = max(h * 0.35f, valleyY - spireH)
+            val halfW = step * 0.68f
+
+            workPath.lineTo(xCenter - halfW, valleyY + 4f)
+            workPath.lineTo(xCenter - halfW * 0.42f, tipY + spireH * 0.48f)
+            workPath.lineTo(xCenter - halfW * 0.62f, tipY + spireH * 0.52f)
+            workPath.lineTo(xCenter, tipY)
+            workPath.lineTo(xCenter + halfW * 0.62f, tipY + spireH * 0.52f)
+            workPath.lineTo(xCenter + halfW * 0.42f, tipY + spireH * 0.48f)
+            workPath.lineTo(xCenter + halfW, valleyY + 4f)
+        }
+        workPath.lineTo(w + 6f, h)
+        workPath.close()
+        fillPaint.color = Color.parseColor(hex)
+        canvas.drawPath(workPath, fillPaint)
+    }
+}
+
+/**
+ * Clean 1.8dp Lucide-style outline vector icons for the Mobile Forest Server List UI
+ * (zero emojis: shield_check, refresh, filter, search, power, zap, star, chevron_down, chevron_up, back, sparkles).
+ */
+class ForestVectorIconView(context: Context, initialIcon: String = "shield_check") : View(context) {
+    var iconName: String = initialIcon
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var tintColor: Int = Color.parseColor("#126A53")
+        set(value) {
+            field = value
+            strokePaint.color = value
+            fillPaint.color = value
+            invalidate()
+        }
+
+    var filled: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = context.dpF(1.75f)
+        color = tintColor
+    }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = tintColor
+    }
+    private val path = Path()
+    private val rect = RectF()
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 3f || h <= 3f) return
+        val s = min(w, h)
+        val ox = (w - s) * 0.5f
+        val oy = (h - s) * 0.5f
+        fun px(u: Float) = ox + u * s
+        fun py(v: Float) = oy + v * s
+
+        path.reset()
+        when (iconName) {
+            "shield_check" -> {
+                path.moveTo(px(0.50f), py(0.11f))
+                path.lineTo(px(0.84f), py(0.24f))
+                path.lineTo(px(0.84f), py(0.52f))
+                path.quadTo(px(0.84f), py(0.77f), px(0.50f), py(0.90f))
+                path.quadTo(px(0.16f), py(0.77f), px(0.16f), py(0.52f))
+                path.lineTo(px(0.16f), py(0.24f))
+                path.close()
+                canvas.drawPath(path, strokePaint)
+                canvas.drawLine(px(0.36f), py(0.51f), px(0.47f), py(0.62f), strokePaint)
+                canvas.drawLine(px(0.47f), py(0.62f), px(0.66f), py(0.41f), strokePaint)
+            }
+            "refresh" -> {
+                rect.set(px(0.18f), py(0.18f), px(0.82f), py(0.82f))
+                canvas.drawArc(rect, -35f, 290f, false, strokePaint)
+                canvas.drawLine(px(0.62f), py(0.16f), px(0.82f), py(0.24f), strokePaint)
+                canvas.drawLine(px(0.82f), py(0.24f), px(0.74f), py(0.44f), strokePaint)
+            }
+            "filter" -> {
+                canvas.drawLine(px(0.16f), py(0.28f), px(0.84f), py(0.28f), strokePaint)
+                canvas.drawLine(px(0.28f), py(0.50f), px(0.72f), py(0.50f), strokePaint)
+                canvas.drawLine(px(0.40f), py(0.72f), px(0.60f), py(0.72f), strokePaint)
+            }
+            "search" -> {
+                canvas.drawCircle(px(0.45f), py(0.45f), s * 0.26f, strokePaint)
+                canvas.drawLine(px(0.64f), py(0.64f), px(0.85f), py(0.85f), strokePaint)
+            }
+            "power" -> {
+                rect.set(px(0.20f), py(0.22f), px(0.80f), py(0.82f))
+                canvas.drawArc(rect, -52f, 284f, false, strokePaint)
+                canvas.drawLine(px(0.50f), py(0.14f), px(0.50f), py(0.50f), strokePaint)
+            }
+            "zap" -> {
+                path.moveTo(px(0.55f), py(0.12f))
+                path.lineTo(px(0.22f), py(0.54f))
+                path.lineTo(px(0.48f), py(0.54f))
+                path.lineTo(px(0.43f), py(0.88f))
+                path.lineTo(px(0.78f), py(0.44f))
+                path.lineTo(px(0.52f), py(0.44f))
+                path.close()
+                canvas.drawPath(path, strokePaint)
+            }
+            "star" -> {
+                val cx = px(0.50f)
+                val cy = py(0.52f)
+                val outerR = s * 0.38f
+                val innerR = s * 0.17f
+                for (i in 0 until 10) {
+                    val ang = -PI / 2.0 + i * (PI / 5.0)
+                    val r = if (i % 2 == 0) outerR else innerR
+                    val x = cx + (cos(ang) * r).toFloat()
+                    val y = cy + (sin(ang) * r).toFloat()
+                    if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+                if (filled) canvas.drawPath(path, fillPaint)
+                canvas.drawPath(path, strokePaint)
+            }
+            "chevron_up" -> {
+                canvas.drawLine(px(0.24f), py(0.62f), px(0.50f), py(0.36f), strokePaint)
+                canvas.drawLine(px(0.50f), py(0.36f), px(0.76f), py(0.62f), strokePaint)
+            }
+            "back_rtl" -> {
+                canvas.drawLine(px(0.22f), py(0.50f), px(0.78f), py(0.50f), strokePaint)
+                canvas.drawLine(px(0.56f), py(0.26f), px(0.80f), py(0.50f), strokePaint)
+                canvas.drawLine(px(0.56f), py(0.74f), px(0.80f), py(0.50f), strokePaint)
+            }
+            "back_ltr" -> {
+                canvas.drawLine(px(0.80f), py(0.50f), px(0.22f), py(0.50f), strokePaint)
+                canvas.drawLine(px(0.44f), py(0.26f), px(0.20f), py(0.50f), strokePaint)
+                canvas.drawLine(px(0.44f), py(0.74f), px(0.20f), py(0.50f), strokePaint)
+            }
+            "sparkles" -> {
+                path.moveTo(px(0.50f), py(0.14f))
+                path.quadTo(px(0.52f), py(0.48f), px(0.86f), py(0.50f))
+                path.quadTo(px(0.52f), py(0.52f), px(0.50f), py(0.86f))
+                path.quadTo(px(0.48f), py(0.52f), px(0.14f), py(0.50f))
+                path.quadTo(px(0.48f), py(0.48f), px(0.50f), py(0.14f))
+                path.close()
+                canvas.drawPath(path, strokePaint)
+            }
+            else -> { // chevron_down
+                canvas.drawLine(px(0.24f), py(0.38f), px(0.50f), py(0.64f), strokePaint)
+                canvas.drawLine(px(0.50f), py(0.64f), px(0.76f), py(0.38f), strokePaint)
             }
         }
     }

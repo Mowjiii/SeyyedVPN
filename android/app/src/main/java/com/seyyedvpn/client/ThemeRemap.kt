@@ -11,16 +11,25 @@ import android.graphics.Color
 object ThemeRemap {
     @Volatile var style: String = "obsidian"
 
+    fun normalizeKey(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "forest", "spatial", "emerald" -> "forest"
+        "gold", "royal" -> "gold"
+        "ocean", "chrome", "arctic" -> "ocean"
+        "crimson", "ruby", "red" -> "crimson"
+        else -> "obsidian"
+    }
+
     private class P(
         val pHue: Float, val sHue: Float, val tHue: Float,
         val pSat: Float, val sSat: Float, val tSat: Float,
         val bgHue: Float, val bgSatMul: Float, val bgSatCap: Float
     )
 
-    private fun params(): P? = when (style) {
-        "gold" -> P(42f, 48f, 46f, 1.0f, 1.0f, 0.9f, 38f, 0.65f, 0.40f)
-        "chrome" -> P(203f, 192f, 200f, 0.95f, 0.85f, 0.85f, 214f, 1.0f, 0.60f)
-        "spatial" -> P(243f, 138f, 199f, 0.70f, 0.95f, 0.85f, 232f, 0.22f, 0.12f)
+    private fun params(): P? = when (normalizeKey(style)) {
+        "forest" -> P(160f, 161f, 168f, 0.70f, 0.85f, 0.78f, 162f, 0.48f, 0.28f)
+        "gold" -> P(42f, 46f, 44f, 1.0f, 0.98f, 0.92f, 38f, 0.65f, 0.40f)
+        "ocean" -> P(201f, 194f, 203f, 0.96f, 0.90f, 0.88f, 210f, 0.88f, 0.52f)
+        "crimson" -> P(346f, 348f, 352f, 0.90f, 0.88f, 0.84f, 346f, 0.64f, 0.38f)
         else -> null
     }
 

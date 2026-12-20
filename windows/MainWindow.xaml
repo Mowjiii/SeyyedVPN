@@ -15,6 +15,7 @@
         Background="Transparent"
         AllowDrop="False"
         PreviewKeyDown="Window_PreviewKeyDown"
+        MouseLeave="Window_MouseLeave"
         ResizeMode="CanResizeWithGrip">
 
     <Grid Margin="12">
@@ -106,10 +107,10 @@
                                                 <LinearGradientBrush.RelativeTransform>
                                                     <RotateTransform x:Name="IspBorderRotate" Angle="0" CenterX="0.5" CenterY="0.5"/>
                                                 </LinearGradientBrush.RelativeTransform>
-                                                <GradientStop Color="#22D3EE" Offset="0.0"/>
-                                                <GradientStop Color="#10B981" Offset="0.32"/>
-                                                <GradientStop Color="#3322D3EE" Offset="0.65"/>
-                                                <GradientStop Color="#22D3EE" Offset="1.0"/>
+                                                <GradientStop x:Name="IspStop1" Color="#22D3EE" Offset="0.0"/>
+                                                <GradientStop x:Name="IspStop2" Color="#10B981" Offset="0.32"/>
+                                                <GradientStop x:Name="IspStop3" Color="#3322D3EE" Offset="0.65"/>
+                                                <GradientStop x:Name="IspStop4" Color="#22D3EE" Offset="1.0"/>
                                             </LinearGradientBrush>
                                         </Border.BorderBrush>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" FlowDirection="RightToLeft">
@@ -209,21 +210,18 @@
                             </Grid>
                         </Border>
 
-                        <!-- BODY: SLIDING HOVER-EXPAND ICON RAIL (RIGHT IN FA / LEFT IN EN) + MAIN VIEW STAGE -->
+                        <!-- BODY: NON-OVERLAPPING SLIDING ICON RAIL (RIGHT IN FA / LEFT IN EN) + MAIN VIEW STAGE -->
                         <Grid Grid.Row="1">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition x:Name="RailPlaceholderColLeft" Width="0"/>
+                                <ColumnDefinition x:Name="RailPlaceholderColLeft" Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition x:Name="RailPlaceholderColRight" Width="68"/>
+                                <ColumnDefinition x:Name="RailPlaceholderColRight" Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
-                            <!-- SLIDING HOVER-EXPAND VERTICAL NAVIGATION RAIL -->
+                            <!-- SLIDING HOVER-EXPAND VERTICAL NAVIGATION RAIL (NEVER OVERLAPS PAGE CONTENT!) -->
                             <Border x:Name="AppLeftNavRail"
-                                    Grid.Column="0"
-                                    Grid.ColumnSpan="3"
-                                    Panel.ZIndex="48"
+                                    Grid.Column="2"
                                     Width="68"
-                                    HorizontalAlignment="Right"
                                     FlowDirection="RightToLeft"
                                     Background="{DynamicResource ThemeRailBg}"
                                     BorderBrush="{DynamicResource ThemeBorder}"
@@ -233,7 +231,7 @@
                                     MouseEnter="NavRail_MouseEnter"
                                     MouseLeave="NavRail_MouseLeave">
                                 <Border.Effect>
-                                    <DropShadowEffect x:Name="NavRailDrawerShadow" Color="#000000" BlurRadius="22" ShadowDepth="0" Opacity="0"/>
+                                    <DropShadowEffect x:Name="NavRailDrawerShadow" Color="#000000" BlurRadius="0" ShadowDepth="0" Opacity="0"/>
                                 </Border.Effect>
                                 <Grid>
                                     <Grid.RowDefinitions>
@@ -250,16 +248,11 @@
                                             Margin="-12,0,0,0"
                                             HorizontalAlignment="Left"
                                             VerticalAlignment="Top"
+                                            Background="{DynamicResource BrandAccentGradient}"
                                             IsHitTestVisible="False">
                                         <Border.RenderTransform>
                                             <TranslateTransform x:Name="RailActiveSliderTransform" Y="74"/>
                                         </Border.RenderTransform>
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                <GradientStop Color="#22D3EE" Offset="0"/>
-                                                <GradientStop Color="#10B981" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Border.Background>
                                     </Border>
 
                                     <!-- Top S Emblem Button (Opens Main Menu Drawer: Right in FA, Left in EN) -->
@@ -576,7 +569,7 @@
                             </Border>
 
                             <!-- STAGE CONTENT HOST (11 SCREENS) -->
-                            <Grid x:Name="StageContentFlowHost" Grid.Column="1" FlowDirection="RightToLeft">
+                            <Grid x:Name="StageContentFlowHost" Grid.Column="1" FlowDirection="RightToLeft" MouseEnter="StageHost_MouseEnter">
 
                                 <!-- Collapsed Legacy Navigation Stubs (Zero code-behind regression) -->
                                 <StackPanel Visibility="Collapsed">
@@ -1844,6 +1837,8 @@
                                                                             <controls:SignalBarsBadge LatencyMs="{Binding BestLatencyMs}"
                                                                                                       IsObsidian="True"
                                                                                                       IsLightForest="{Binding IsLightForest}"
+                                                                                                      AccentBrush="{Binding SignalGoodBrush}"
+                                                                                                      UnlitBrush="{Binding SignalUnlitBrush}"
                                                                                                       Width="16" Height="14"
                                                                                                       Margin="8,0,0,0"
                                                                                                       VerticalAlignment="Center"/>
@@ -2018,6 +2013,8 @@
                                                                                                 <controls:SignalBarsBadge LatencyMs="{Binding LatencyMs}"
                                                                                                                           IsObsidian="True"
                                                                                                                           IsLightForest="{Binding IsLightForest}"
+                                                                                                                          AccentBrush="{Binding SignalGoodBrush}"
+                                                                                                                          UnlitBrush="{Binding SignalUnlitBrush}"
                                                                                                                           Width="16" Height="14"
                                                                                                                           Margin="7,0,0,0"
                                                                                                                           VerticalAlignment="Center"/>

@@ -32,6 +32,20 @@ public class SignalBarsBadge : FrameworkElement
             typeof(SignalBarsBadge),
             new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty AccentBrushProperty =
+        DependencyProperty.Register(
+            nameof(AccentBrush),
+            typeof(Brush),
+            typeof(SignalBarsBadge),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty UnlitBrushProperty =
+        DependencyProperty.Register(
+            nameof(UnlitBrush),
+            typeof(Brush),
+            typeof(SignalBarsBadge),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public int LatencyMs
     {
         get => (int)GetValue(LatencyMsProperty);
@@ -48,6 +62,18 @@ public class SignalBarsBadge : FrameworkElement
     {
         get => (bool)GetValue(IsLightForestProperty);
         set => SetValue(IsLightForestProperty, value);
+    }
+
+    public Brush? AccentBrush
+    {
+        get => (Brush?)GetValue(AccentBrushProperty);
+        set => SetValue(AccentBrushProperty, value);
+    }
+
+    public Brush? UnlitBrush
+    {
+        get => (Brush?)GetValue(UnlitBrushProperty);
+        set => SetValue(UnlitBrushProperty, value);
     }
 
     private static readonly Brush ObsMutedBrush = FreezeRawBrush("#29453C");
@@ -99,11 +125,11 @@ public class SignalBarsBadge : FrameworkElement
         if (IsObsidian)
         {
             bool lf = IsLightForest;
-            Brush unlit = lf ? ForestLightMutedBrush : ObsMutedBrush;
-            Brush goodB = lf ? ForestLightGreenBrush : ObsEmeraldBrush;
+            Brush unlit = UnlitBrush ?? (lf ? ForestLightMutedBrush : ObsMutedBrush);
+            Brush goodB = AccentBrush ?? (lf ? ForestLightGreenBrush : ObsEmeraldBrush);
             Brush slowB = lf ? ForestLightAmberBrush : ObsAmberBrush;
             Brush badB = lf ? ForestLightRedBrush : ObsRedBrush;
-            Brush testB = lf ? ForestLightGreenBrush : ObsSkyBrush;
+            Brush testB = AccentBrush ?? (lf ? ForestLightGreenBrush : ObsSkyBrush);
 
             var (obsLit, obsBrush) = ms switch
             {
@@ -127,13 +153,15 @@ public class SignalBarsBadge : FrameworkElement
             }
             return;
         }
+        Brush dynGood = AccentBrush ?? FreezeBrush("#22C55E");
+        Brush dynMuted = UnlitBrush ?? MutedBrush;
         var (litCount, activeBrush) = ms switch
         {
-            -2 => (2, VioletBrush),
-            -1 => (0, MutedBrush),
+            -2 => (2, dynGood),
+            -1 => (0, dynMuted),
             0 => (1, RedBrush),
-            <= 150 => (4, EmeraldBrush),
-            <= 250 => (3, EmeraldBrush),
+            <= 150 => (4, dynGood),
+            <= 250 => (3, dynGood),
             <= 380 => (2, AmberBrush),
             _ => (1, RedBrush)
         };
@@ -147,7 +175,7 @@ public class SignalBarsBadge : FrameworkElement
             double bh = Math.Max(3, h * ratios[i]);
             double bx = i * (barW + Math.Max(1.2, gap));
             double by = h - bh;
-            Brush fill = i < litCount ? activeBrush : MutedBrush;
+            Brush fill = i < litCount ? activeBrush : dynMuted;
             dc.DrawRoundedRectangle(fill, null, new Rect(bx, by, barW, bh), 1.3, 1.3);
         }
     }
