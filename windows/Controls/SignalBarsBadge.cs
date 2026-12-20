@@ -18,10 +18,36 @@ public class SignalBarsBadge : FrameworkElement
             typeof(SignalBarsBadge),
             new FrameworkPropertyMetadata(-1, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty IsObsidianProperty =
+        DependencyProperty.Register(
+            nameof(IsObsidian),
+            typeof(bool),
+            typeof(SignalBarsBadge),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public int LatencyMs
     {
         get => (int)GetValue(LatencyMsProperty);
         set => SetValue(LatencyMsProperty, value);
+    }
+
+    public bool IsObsidian
+    {
+        get => (bool)GetValue(IsObsidianProperty);
+        set => SetValue(IsObsidianProperty, value);
+    }
+
+    private static readonly Brush ObsMutedBrush = FreezeRawBrush("#24FFFFFF");
+    private static readonly Brush ObsEmeraldBrush = FreezeRawBrush("#10B981");
+    private static readonly Brush ObsAmberBrush = FreezeRawBrush("#FBBF24");
+    private static readonly Brush ObsRedBrush = FreezeRawBrush("#F43F5E");
+    private static readonly Brush ObsSkyBrush = FreezeRawBrush("#38BDF8");
+
+    private static SolidColorBrush FreezeRawBrush(string hex)
+    {
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        b.Freeze();
+        return b;
     }
 
     private static readonly Brush MutedBrush = FreezeBrush("#33475569");
@@ -52,6 +78,30 @@ public class SignalBarsBadge : FrameworkElement
         if (w <= 0 || h <= 0) return;
 
         int ms = LatencyMs;
+        if (IsObsidian)
+        {
+            var (obsLit, obsBrush) = ms switch
+            {
+                -2 => (2, ObsSkyBrush),
+                -1 => (0, ObsMutedBrush),
+                0 => (1, ObsRedBrush),
+                <= 160 => (4, ObsEmeraldBrush),
+                <= 220 => (3, ObsEmeraldBrush),
+                <= 380 => (2, ObsAmberBrush),
+                _ => (1, ObsRedBrush)
+            };
+            double obW = 2.5;
+            double obGap = Math.Max(1.2, (w - obW * 4) / 3.0);
+            double[] obRatios = [0.28, 0.50, 0.74, 0.96];
+            for (int i = 0; i < 4; i++)
+            {
+                double bh = Math.Max(3.2, h * obRatios[i]);
+                double bx = i * (obW + obGap);
+                double by = h - bh;
+                dc.DrawRoundedRectangle(i < obsLit ? obsBrush : ObsMutedBrush, null, new Rect(bx, by, obW, bh), 0.85, 0.85);
+            }
+            return;
+        }
         var (litCount, activeBrush) = ms switch
         {
             -2 => (2, VioletBrush),

@@ -1,6 +1,7 @@
 <Window x:Class="WindRay.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:WindRay"
         xmlns:controls="clr-namespace:WindRay.Controls"
         Title="Seyyed"
         Width="1120"
@@ -1164,766 +1165,1118 @@
                     </Grid>
 
                     <!-- ===================================================================== -->
-                    <!-- SCREEN 2: FULL-SCREEN SERVER LIST VIEW (Animated Bottom-Sheet Slide)  -->
+                    <!-- SCREEN 2: OBSIDIAN COMMAND SPLIT — COUNTRY EXPLORER + LIVE INSPECTOR  -->
                     <!-- ===================================================================== -->
                     <Grid x:Name="LocationsPanel"
                           Visibility="Collapsed"
-                          Background="{DynamicResource ThemeBgCanvas}"
+                          local:ThemeRemap.PreserveNeon="True"
+                          Background="#0D1117"
                           RenderTransformOrigin="0.5,0.5">
-                        <Grid MaxWidth="940" HorizontalAlignment="Stretch" Margin="10,0">
+                        <Grid.Resources>
+                            <Style TargetType="{x:Type ScrollBar}">
+                                <Setter Property="Width" Value="4"/>
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="{x:Type ScrollBar}">
+                                            <Grid Background="Transparent" Width="4">
+                                                <Track x:Name="PART_Track" IsDirectionReversed="true">
+                                                    <Track.Thumb>
+                                                        <Thumb>
+                                                            <Thumb.Template>
+                                                                <ControlTemplate TargetType="{x:Type Thumb}">
+                                                                    <Border Background="#3864748B" CornerRadius="2" Margin="0.5,0"/>
+                                                                </ControlTemplate>
+                                                            </Thumb.Template>
+                                                        </Thumb>
+                                                    </Track.Thumb>
+                                                </Track>
+                                            </Grid>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </Grid.Resources>
                         <Grid.RenderTransform>
                             <TransformGroup>
                                 <ScaleTransform x:Name="LocationsPanelScale" ScaleX="1" ScaleY="1"/>
                                 <TranslateTransform x:Name="LocationsPanelTranslate" Y="0"/>
                             </TransformGroup>
                         </Grid.RenderTransform>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
 
-                        <!-- Row 0: Sleek Command Header Bar + Server Count + Sync / Fav / Settings -->
-                        <StackPanel Grid.Row="0"
-                                    Background="Transparent"
-                                    MouseLeftButtonDown="LocationsHeader_MouseLeftButtonDown"
-                                    MouseMove="LocationsHeader_MouseMove"
-                                    MouseLeftButtonUp="LocationsHeader_MouseLeftButtonUp">
-                            <Border Width="38" Height="3.5"
-                                    CornerRadius="2"
-                                    Background="#55818CF8"
-                                    HorizontalAlignment="Center"
-                                    Margin="0,7,0,0"
-                                    Cursor="SizeNS"
-                                    ToolTip="بکشید به پایین برای بستن / Pull down to close"/>
-                            <Grid FlowDirection="LeftToRight"
-                                  Margin="14,7,14,8"
-                                  Background="Transparent">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="346"/>
+                        </Grid.ColumnDefinitions>
 
-                                <Button Grid.Column="0"
-                                        Width="34" Height="34"
-                                        Style="{StaticResource FlatActionButton}"
-                                        Padding="0"
-                                        HorizontalAlignment="Left"
-                                        ToolTip="Back / بازگشت"
-                                        Click="BackToHome_Click">
-                                    <TextBlock Text="←" FontSize="14.5" FontWeight="Bold"/>
-                                </Button>
-
-                                <StackPanel Grid.Column="1"
-                                            Orientation="Horizontal"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center">
-                                    <StackPanel x:Name="AllLocTitleStack" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock x:Name="AllLocTitle1" Text="لیست " Foreground="{DynamicResource ThemeTextPrimary}" FontSize="15.5" FontWeight="ExtraBold"/>
-                                        <TextBlock x:Name="AllLocTitle2" Text="سرورها" Foreground="#818CF8" FontSize="15.5" FontWeight="ExtraBold"/>
-                                    </StackPanel>
-                                    <Border Background="{DynamicResource ThemeVioletBg}"
-                                            BorderBrush="{DynamicResource ThemeVioletBorder}"
-                                            BorderThickness="1"
-                                            CornerRadius="9"
-                                            Padding="8,2"
-                                            Margin="8,0,0,0"
-                                            VerticalAlignment="Center">
-                                        <TextBlock x:Name="ServersCountBadgeText"
-                                                   Text="۰ سرور"
-                                                   Foreground="#818CF8"
-                                                   FontSize="10.2"
-                                                   FontWeight="ExtraBold"/>
-                                    </Border>
+                        <!-- Hidden Compatibility Container for Legacy Named Controls (Zero C# Regressions) -->
+                        <Grid Visibility="Collapsed" IsHitTestVisible="False">
+                            <StackPanel x:Name="AllLocTitleStack">
+                                <TextBlock x:Name="AllLocTitle1"/>
+                                <TextBlock x:Name="AllLocTitle2"/>
+                            </StackPanel>
+                            <TextBlock x:Name="ServersCountBadgeText"/>
+                            <Button x:Name="TabAllBtn"/>
+                            <Button x:Name="SyncServersBtn" Click="SyncServersToolbar_Click"/>
+                            <Button x:Name="TabFavBtn" Click="ToggleFavFilter_Click"/>
+                            <Border x:Name="ConnectedServerHeroCard"/>
+                            <Border x:Name="ConnHeroPingBtn">
+                                <StackPanel>
+                                    <controls:SignalBarsBadge x:Name="ConnHeroSignal"/>
+                                    <TextBlock x:Name="ConnHeroPingText"/>
                                 </StackPanel>
-
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Button x:Name="TabAllBtn" Visibility="Collapsed"/>
-                                    <Button x:Name="SyncServersBtn"
-                                            Content="↻ بروزرسانی لینک‌ها"
-                                            Style="{StaticResource FlatActionButton}"
-                                            Background="{DynamicResource ThemeVioletBg}"
-                                            BorderBrush="#66818CF8"
-                                            Foreground="#818CF8"
-                                            Height="34"
-                                            Padding="11,0"
-                                            Margin="0,0,6,0"
-                                            FontSize="11"
-                                            FontWeight="ExtraBold"
-                                            ToolTip="همگام‌سازی و دریافت آخرین لیست سرورها از پنل"
-                                            Click="SyncServersToolbar_Click"/>
-                                    <Button x:Name="TabFavBtn"
-                                            Content="★"
-                                            Width="34" Height="34"
-                                            Style="{StaticResource FlatActionButton}"
-                                            Padding="0"
-                                            Margin="0,0,6,0"
-                                            FontSize="13.5"
-                                            ToolTip="فیلتر سرورهای منتخب / Favorites"
-                                            Click="ToggleFavFilter_Click"/>
-                                    <Button Content="⚙"
-                                            Width="34" Height="34"
-                                            Style="{StaticResource FlatActionButton}"
-                                            Padding="0"
-                                            ToolTip="تنظیمات / Preferences"
-                                            Click="OpenSettings_Click"/>
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
-
-                        <!-- Row 1: COMPACT SINGLE-ROW LIVE CONNECTION HUD (Saves ~120px of vertical height!) -->
-                        <Border x:Name="ConnectedServerHeroCard"
-                                Grid.Row="1"
-                                Margin="14,0,14,7"
-                                CornerRadius="16"
-                                Background="{DynamicResource ThemeBgCardElevated}"
-                                BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                BorderThickness="1.2"
-                                Padding="12,8"
-                                Visibility="Collapsed">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-
-                                <controls:CountryFlagBadge x:Name="ConnHeroFlag"
-                                                           Grid.Column="0"
-                                                           CountryCode="GL"
-                                                           IsCircular="False"
-                                                           Width="39" Height="26"
-                                                           VerticalAlignment="Center"
-                                                           Margin="0,0,10,0"/>
-
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock x:Name="ConnHeroNameText"
-                                                   Text="Server"
-                                                   Foreground="{DynamicResource ThemeTextPrimary}"
-                                                   FontSize="13.2"
-                                                   FontWeight="ExtraBold"
-                                                   VerticalAlignment="Center"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                        <Border Background="{DynamicResource ThemeEmeraldBg}"
-                                                BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                                BorderThickness="1"
-                                                CornerRadius="7"
-                                                Padding="6,1.5"
-                                                Margin="7,0,0,0"
-                                                VerticalAlignment="Center">
-                                            <TextBlock Text="● متصل" Foreground="{DynamicResource ThemeEmeraldText}" FontSize="9.2" FontWeight="ExtraBold"/>
-                                        </Border>
-                                    </StackPanel>
-                                    <TextBlock x:Name="ConnHeroIpText"
-                                               Text="🌐 Secured Node"
-                                               FlowDirection="LeftToRight"
-                                               HorizontalAlignment="Left"
-                                               Foreground="{DynamicResource ThemeTextMuted}"
-                                               FontSize="10.4"
-                                               Margin="0,2,0,0"/>
-                                </StackPanel>
-
-                                <!-- Compact Live Download / Upload Pill -->
-                                <Border Grid.Column="2"
-                                        Background="{DynamicResource ThemeBgInput}"
-                                        BorderBrush="{DynamicResource ThemeBorder}"
-                                        BorderThickness="1"
-                                        CornerRadius="11"
-                                        Padding="9,5"
-                                        Margin="0,0,7,0"
-                                        VerticalAlignment="Center"
-                                        FlowDirection="LeftToRight">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="↙ " Foreground="{DynamicResource ThemeEmeraldText}" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="ConnHeroDownText" Text="0.0 KB/s" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="11" FontWeight="ExtraBold" VerticalAlignment="Center"/>
-                                        <Border Width="1" Height="13" Background="{DynamicResource ThemeBorder}" Margin="8,0"/>
-                                        <TextBlock Text="↗ " Foreground="#818CF8" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="ConnHeroUpText" Text="0.0 KB/s" Foreground="{DynamicResource ThemeTextPrimary}" FontSize="11" FontWeight="ExtraBold" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- Clickable Live Ping Capsule -->
-                                <Border x:Name="ConnHeroPingBtn"
-                                        Grid.Column="3"
-                                        CornerRadius="11"
-                                        Background="{DynamicResource ThemeVioletBg}"
-                                        BorderBrush="{DynamicResource ThemeVioletBorder}"
-                                        BorderThickness="1"
-                                        Padding="10,5"
-                                        Margin="0,0,8,0"
-                                        VerticalAlignment="Center"
-                                        Cursor="Hand"
-                                        FlowDirection="LeftToRight"
-                                        ToolTip="کلیک برای تست پینگ همین سرور متصل"
-                                        MouseLeftButtonUp="ManualTestPing_Click">
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <controls:SignalBarsBadge x:Name="ConnHeroSignal" LatencyMs="120" Width="13" Height="10" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="ConnHeroPingText" Text="تست پینگ" Foreground="{DynamicResource ThemeEmeraldText}" FontSize="11.2" FontWeight="ExtraBold" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Border>
-
-                                <!-- Compact Slide-to-Disconnect -->
-                                <controls:SlideToDisconnectControl x:Name="HeroSlideDisconnect"
-                                                                   Grid.Column="4"
-                                                                   Width="172"
-                                                                   Height="34"
-                                                                   VerticalAlignment="Center"
-                                                                   LabelText="بکشید برای قطع"
-                                                                   SlideCompleted="HeroSlideDisconnect_SlideCompleted"/>
-                            </Grid>
-                        </Border>
-
-                        <!-- Row 2: Unified Single-Row Smart Auto-Best + Quick Best-Ping Strip -->
-                        <Grid Grid.Row="2" Margin="14,0,14,7">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="8"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-
-                            <Border x:Name="SmartAutoBestCard"
-                                    Grid.Column="0"
-                                    CornerRadius="14"
-                                    Background="{DynamicResource ThemeBgCardElevated}"
-                                    BorderBrush="#44818CF8"
-                                    BorderThickness="1.1"
-                                    Padding="11,7"
-                                    Cursor="Hand"
-                                    MouseLeftButtonDown="SmartAutoBestCard_MouseLeftButtonDown"
-                                    MouseLeftButtonUp="SmartAutoBestCard_Click">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-
-                                    <Border x:Name="SmartAutoIconOrb"
-                                            Grid.Column="0"
-                                            Width="32" Height="32"
-                                            CornerRadius="10"
-                                            Background="{DynamicResource ThemeEmeraldBg}"
-                                            BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                            BorderThickness="1"
-                                            VerticalAlignment="Center"
-                                            Margin="0,0,9,0">
-                                        <TextBlock Text="⚡"
-                                                   FontSize="14"
-                                                   Foreground="{DynamicResource ThemeEmeraldText}"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center"/>
-                                    </Border>
-
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                        <TextBlock x:Name="SmartAutoTitleText"
-                                                   Text="اتصال هوشمند بهترین لینک (پینگ + سرعت)"
-                                                   Foreground="{DynamicResource ThemeTextPrimary}"
-                                                   FontSize="11.2"
-                                                   FontWeight="ExtraBold"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock x:Name="SmartAutoSubText"
-                                                   Text="سوییچ خودکار هنگام قطعی یا یافتن لینک سریع‌تر"
-                                                   Foreground="{DynamicResource ThemeTextMuted}"
-                                                   FontSize="9.4"
-                                                   FontWeight="SemiBold"
-                                                   Margin="0,1,0,0"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-
-                                    <Border x:Name="SmartAutoTogglePill"
-                                            Grid.Column="2"
-                                            CornerRadius="9"
-                                            Background="{DynamicResource ThemeBgInput}"
-                                            BorderBrush="{DynamicResource ThemeBorder}"
-                                            BorderThickness="1"
-                                            Padding="8,4"
-                                            VerticalAlignment="Center"
-                                            Cursor="Hand"
-                                            MouseLeftButtonUp="SmartAutoToggleSwitch_Click">
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock x:Name="SmartAutoToggleText"
-                                                       Text="انتخاب"
-                                                       Foreground="{DynamicResource ThemeTextSecondary}"
-                                                       FontSize="10"
-                                                       FontWeight="ExtraBold"
-                                                       VerticalAlignment="Center"
-                                                       Margin="0,0,6,0"/>
-                                            <Border x:Name="SmartAutoSwitchTrack"
-                                                    Width="28" Height="15"
-                                                    CornerRadius="7.5"
-                                                    Background="#223354"
-                                                    FlowDirection="LeftToRight"
-                                                    Padding="2">
-                                                <Ellipse x:Name="SmartAutoSwitchKnob"
-                                                         Width="11" Height="11"
-                                                         Fill="#CBD5E1"
-                                                         HorizontalAlignment="Left"/>
-                                            </Border>
-                                        </StackPanel>
-                                    </Border>
-                                </Grid>
                             </Border>
-
-                            <Grid x:Name="ServersBestConnectRow" Grid.Column="2">
-                                <Button x:Name="BestPingBtn"
-                                        Content="⚡ اتصال بهترین پینگ"
-                                        Style="{StaticResource FlatActionButton}"
-                                        Background="{DynamicResource ThemeEmeraldBg}"
-                                        BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                        Foreground="{DynamicResource ThemeEmeraldText}"
-                                        Padding="14,0"
-                                        FontSize="11.4"
-                                        FontWeight="ExtraBold"
-                                        VerticalAlignment="Stretch"
-                                        Click="ConnectBestPing_Click"/>
-                                <Button x:Name="BestSpeedBtn"
-                                        Visibility="Collapsed"
-                                        Content="🚀 اتصال بهترین سرعت"
-                                        Click="ConnectBestSpeed_Click"/>
+                            <controls:SlideToDisconnectControl x:Name="HeroSlideDisconnect" SlideCompleted="HeroSlideDisconnect_SlideCompleted"/>
+                            <Border x:Name="SmartAutoIconOrb"/>
+                            <TextBlock x:Name="SmartAutoToggleText"/>
+                            <Grid x:Name="ServersBestConnectRow">
+                                <Button x:Name="BestPingBtn" Click="ConnectBestPing_Click"/>
+                                <Button x:Name="BestSpeedBtn" Click="ConnectBestSpeed_Click"/>
                             </Grid>
+                            <StackPanel x:Name="ServersSearchToolbar">
+                                <Button x:Name="SyncServersQuickBtn" Click="SyncServersToolbar_Click"/>
+                                <Button x:Name="PingAllBtn" Click="PingAll_Click"/>
+                                <Button x:Name="SpeedTestBtn" Click="ToggleHideTimeout_Click"/>
+                                <Button x:Name="AiRadarToolbarBtn" Click="OpenAiRadarScreen_Click"/>
+                            </StackPanel>
+                            <ListBox x:Name="ServersListBox" VirtualizingPanel.IsVirtualizing="False">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="2"/>
+                                    </ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                                <ListBox.RenderTransform>
+                                    <TranslateTransform x:Name="ServersListTranslate" Y="0"/>
+                                </ListBox.RenderTransform>
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Border MouseLeftButtonDown="ServerItemCard_MouseLeftButtonDown"
+                                                            MouseLeftButtonUp="ServerItemCard_MouseLeftButtonUp">
+                                                        <ContentPresenter/>
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                            </ListBox>
                         </Grid>
 
-                        <!-- Row 3: Unified Search & Action Toolbar -->
-                        <StackPanel x:Name="ServersSearchToolbar" Grid.Row="3" Margin="14,0,14,6">
+                        <!-- =============================================================== -->
+                        <!-- CENTER/RIGHT COUNTRY-GROUPED SERVER EXPLORER (1fr, #0D1117)     -->
+                        <!-- =============================================================== -->
+                        <Grid Grid.Column="0" Margin="22,18">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Header Row: Title + Subtitle Count (Right) | Secondary Actions (Left) -->
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="ObsidianLocHeaderTitle"
+                                                   Text="موقعیت سرورها"
+                                                   Foreground="#F8FAFC"
+                                                   FontSize="17.5"
+                                                   FontWeight="ExtraBold"
+                                                   VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ObsidianLocHeaderSub"
+                                                   Text="گروه‌بندی بر اساس کشور"
+                                                   Foreground="#64748B"
+                                                   FontSize="11.5"
+                                                   FontWeight="Medium"
+                                                   Typography.NumeralAlignment="Tabular"
+                                                   Margin="8,2,0,0"
+                                                   VerticalAlignment="Center"/>
+                                    </StackPanel>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="ObsidianPingAllBtn"
+                                            Style="{StaticResource ObsidianSecondaryBtn}"
+                                            Margin="0,0,8,0"
+                                            ToolTip="تست پینگ تازه همه سرورها"
+                                            Click="PingAll_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="15" Height="15" FlowDirection="LeftToRight" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="M 13,2 L 3,14 L 12,14 L 11,22 L 21,10 L 12,10 Z"
+                                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                          StrokeThickness="2"
+                                                          StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                            </Viewbox>
+                                            <TextBlock x:Name="ObsidianPingAllBtnText" Text="تست پینگ همه" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+
+                                    <Button x:Name="ObsidianSyncSubsBtn"
+                                            Style="{StaticResource ObsidianSecondaryBtn}"
+                                            ToolTip="همگام‌سازی و بروزرسانی اشتراک"
+                                            Click="SyncServersToolbar_Click">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="15" Height="15" FlowDirection="LeftToRight" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="M 21,12 A 9,9 0 0 0 12,3 A 9.75,9.75 0 0 0 5.26,5.74 L 3,8 M 3,3 L 3,8 L 8,8 M 3,12 A 9,9 0 0 0 12,21 A 9.75,9.75 0 0 0 18.74,18.26 L 21,16 M 16,16 L 21,16 L 21,21"
+                                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                          StrokeThickness="2"
+                                                          StrokeStartLineCap="Round"
+                                                          StrokeEndLineCap="Round"
+                                                          StrokeLineJoin="Round"/>
+                                                </Canvas>
+                                            </Viewbox>
+                                            <TextBlock x:Name="ObsidianSyncSubsBtnText" Text="بروزرسانی اشتراک" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Optional Inline Progress Strip -->
                             <Border x:Name="InlineSpeedBanner"
-                                    CornerRadius="11"
-                                    Background="#224F46E5"
-                                    BorderBrush="#6D4AFF"
+                                    Grid.Row="1"
+                                    CornerRadius="10"
+                                    Background="#121822"
+                                    BorderBrush="#4010B981"
                                     BorderThickness="1"
-                                    Padding="10,6"
-                                    Margin="0,0,0,6"
+                                    Padding="12,8"
+                                    Margin="0,12,0,0"
                                     Visibility="Collapsed">
                                 <StackPanel>
                                     <TextBlock x:Name="InlineSpeedStatusText"
-                                               Text="در حال تست سرعت..."
-                                               Foreground="#A78BFA"
-                                               FontSize="11"
-                                               FontWeight="Bold"
-                                               Margin="0,0,0,4"/>
+                                               Text="در حال تست..."
+                                               Foreground="#34D399"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Margin="0,0,0,5"/>
                                     <ProgressBar x:Name="InlineSpeedProgressBar"
                                                  Minimum="0" Maximum="100" Value="25"
-                                                 Height="4"
-                                                 Background="{DynamicResource ThemeBgInput}"
-                                                 Foreground="#8B5CF6"
+                                                 Height="3.5"
+                                                 Background="#0C1017"
+                                                 Foreground="#10B981"
                                                  BorderThickness="0"/>
                                 </StackPanel>
                             </Border>
 
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="6"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="6"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="6"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="6"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
+                            <!-- Unified Search & Segmented Filter Bar (#131820, rx=10) -->
+                            <Border x:Name="ObsidianSearchBarBorder"
+                                    Grid.Row="2"
+                                    Background="#131820"
+                                    BorderBrush="#14FFFFFF"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="13,7.5"
+                                    Margin="0,14,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="10"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
 
-                                <Grid Grid.Column="0">
-                                    <TextBox x:Name="SearchBox"
-                                             Style="{StaticResource DarkInputBox}"
-                                             TextChanged="SearchBox_TextChanged"/>
-                                    <TextBlock x:Name="SearchPlaceholder"
-                                               Text="🔍 جستجوی نام کشور یا پروتکل..."
-                                               Foreground="{DynamicResource ThemeTextMuted}"
-                                               FontSize="11.2"
-                                               Margin="11,0,11,0"
-                                               VerticalAlignment="Center"
-                                               IsHitTestVisible="False"/>
-                                </Grid>
+                                    <Grid Grid.Column="0" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
 
-                                <Button x:Name="SyncServersQuickBtn"
-                                        Grid.Column="2"
-                                        Content="↻ بروزرسانی"
-                                        Style="{StaticResource FlatActionButton}"
-                                        BorderBrush="#55818CF8"
-                                        Foreground="#818CF8"
-                                        Padding="10,7"
-                                        FontSize="10.8"
-                                        FontWeight="Bold"
-                                        ToolTip="دریافت آخرین لینک‌ها و نام‌های سرور از پنل"
-                                        Click="SyncServersToolbar_Click"/>
+                                        <Viewbox Grid.Column="0" Width="15" Height="15" FlowDirection="LeftToRight" Margin="0,0,9,0" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Ellipse Canvas.Left="3" Canvas.Top="3" Width="16" Height="16" Stroke="#64748B" StrokeThickness="2"/>
+                                                <Path Data="M 21,21 L 16.65,16.65" Stroke="#64748B" StrokeThickness="2" StrokeStartLineCap="Round"/>
+                                            </Canvas>
+                                        </Viewbox>
 
-                                <Button x:Name="PingAllBtn"
-                                        Grid.Column="4"
-                                        Content="📡 پینگ"
-                                        Style="{StaticResource FlatActionButton}"
-                                        Padding="10,7"
-                                        FontSize="10.8"
-                                        Click="PingAll_Click"/>
-
-                                <Button x:Name="SpeedTestBtn"
-                                        Grid.Column="6"
-                                        Content="👁 مخفی‌سازی قطع‌ها"
-                                        Style="{StaticResource FlatActionButton}"
-                                        Padding="10,7"
-                                        FontSize="10.5"
-                                        ToolTip="مخفی کردن سرورهای Timeout"
-                                        Click="ToggleHideTimeout_Click"/>
-
-                                <Button x:Name="AiRadarToolbarBtn"
-                                        Grid.Column="8"
-                                        Content="✨ هوش مصنوعی"
-                                        Style="{StaticResource FlatActionButton}"
-                                        BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                        Foreground="{DynamicResource ThemeEmeraldText}"
-                                        Padding="10,7"
-                                        FontSize="10.8"
-                                        ToolTip="سیستم پایش هوش مصنوعی / AI Compatibility Radar"
-                                        Click="OpenAiRadarScreen_Click"/>
-                            </Grid>
-                        </StackPanel>
-
-                        <!-- Row 4: Spacious 2-Row Bento Server Cards (100% Unclipped Names & Badges!) -->
-                        <ListBox x:Name="ServersListBox"
-                                 Grid.Row="4"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 Padding="0,2,0,6"
-                                 Margin="10,0,10,12"
-                                 ClipToBounds="True"
-                                 HorizontalContentAlignment="Stretch"
-                                 VirtualizingPanel.IsVirtualizing="False"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                            <ListBox.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <UniformGrid Columns="2" VerticalAlignment="Top"/>
-                                </ItemsPanelTemplate>
-                            </ListBox.ItemsPanel>
-                            <ListBox.RenderTransform>
-                                <TranslateTransform x:Name="ServersListTranslate" Y="0"/>
-                            </ListBox.RenderTransform>
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem">
-                                    <Setter Property="Padding" Value="0"/>
-                                    <Setter Property="Margin" Value="5,4"/>
-                                    <Setter Property="Background" Value="Transparent"/>
-                                    <Setter Property="Template">
-                                        <Setter.Value>
-                                            <ControlTemplate TargetType="ListBoxItem">
-                                                <Border x:Name="ItemBd"
-                                                        Background="{DynamicResource ThemeBgRow}"
-                                                        BorderBrush="{DynamicResource ThemeBorder}"
-                                                        BorderThickness="1.1"
-                                                        CornerRadius="16"
-                                                        Padding="13,10"
-                                                        Cursor="Hand"
-                                                        RenderTransformOrigin="0.5,0.5"
-                                                        MouseLeftButtonDown="ServerItemCard_MouseLeftButtonDown"
-                                                        MouseLeftButtonUp="ServerItemCard_MouseLeftButtonUp">
-                                                    <Border.RenderTransform>
-                                                        <TransformGroup>
-                                                            <ScaleTransform x:Name="RowScale" ScaleX="1" ScaleY="1"/>
-                                                            <TranslateTransform x:Name="RowLift" Y="0"/>
-                                                        </TransformGroup>
-                                                    </Border.RenderTransform>
-                                                    <ContentPresenter/>
-                                                </Border>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ItemBd" Property="Background" Value="{DynamicResource ThemeBgRowHover}"/>
-                                                        <Setter TargetName="ItemBd" Property="BorderBrush" Value="#7C5CFC"/>
-                                                        <Trigger.EnterActions>
-                                                            <BeginStoryboard>
-                                                                <Storyboard>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.006" Duration="0:0:0.14"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.006" Duration="0:0:0.14"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="-1.5" Duration="0:0:0.14"/>
-                                                                </Storyboard>
-                                                            </BeginStoryboard>
-                                                        </Trigger.EnterActions>
-                                                        <Trigger.ExitActions>
-                                                            <BeginStoryboard>
-                                                                <Storyboard>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.15"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.15"/>
-                                                                    <DoubleAnimation Storyboard.TargetName="RowLift" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.15"/>
-                                                                </Storyboard>
-                                                            </BeginStoryboard>
-                                                        </Trigger.ExitActions>
-                                                    </Trigger>
-                                                    <Trigger Property="IsSelected" Value="True">
-                                                        <Setter TargetName="ItemBd" Property="Background" Value="{DynamicResource ThemeBgRowSelected}"/>
-                                                        <Setter TargetName="ItemBd" Property="BorderBrush" Value="#818CF8"/>
-                                                        <Setter TargetName="ItemBd" Property="BorderThickness" Value="1.5"/>
-                                                    </Trigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </Style>
-                            </ListBox.ItemContainerStyle>
-
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid>
-                                        <Grid.RowDefinitions>
-                                            <RowDefinition Height="Auto"/>
-                                            <RowDefinition Height="Auto"/>
-                                        </Grid.RowDefinitions>
-
-                                        <!-- CARD TOP ROW: Circular Flag + FULL Unclipped Server Name + Ping Pill + Active Check -->
-                                        <Grid Grid.Row="0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-
-                                            <controls:CountryFlagBadge Grid.Column="0"
-                                                                       CountryCode="{Binding CountryCode}"
-                                                                       TrafficMultiplier="{Binding TrafficMultiplier}"
-                                                                       IsCircular="True"
-                                                                       Width="36" Height="36"
-                                                                       VerticalAlignment="Center"
-                                                                       Margin="0,0,10,0"/>
-
-                                            <TextBlock Grid.Column="1"
-                                                       Text="{Binding Name}"
-                                                       ToolTip="{Binding Name}"
-                                                       Foreground="{DynamicResource ThemeTextPrimary}"
-                                                       FontSize="13.2"
-                                                       FontWeight="ExtraBold"
+                                        <Grid Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBox x:Name="SearchBox"
+                                                     Background="Transparent"
+                                                     BorderThickness="0"
+                                                     Foreground="#F8FAFC"
+                                                     CaretBrush="#10B981"
+                                                     FontSize="12.5"
+                                                     Padding="0,1"
+                                                     VerticalContentAlignment="Center"
+                                                     GotKeyboardFocus="ObsidianSearchBox_GotFocus"
+                                                     LostKeyboardFocus="ObsidianSearchBox_LostFocus"
+                                                     TextChanged="SearchBox_TextChanged"/>
+                                            <TextBlock x:Name="SearchPlaceholder"
+                                                       Text="جستجوی کشور، شهر یا پروتکل (Ctrl+K)..."
+                                                       Foreground="#64748B"
+                                                       FontSize="12.5"
                                                        VerticalAlignment="Center"
-                                                       Margin="0,0,8,0"
-                                                       TextTrimming="CharacterEllipsis"/>
-
-                                            <!-- High-Contrast Theme-Aware Ping Pill -->
-                                            <Border Grid.Column="2"
-                                                    CornerRadius="10"
-                                                    BorderThickness="1"
-                                                    Padding="9,4"
-                                                    VerticalAlignment="Center"
-                                                    Margin="0,0,6,0"
-                                                    FlowDirection="LeftToRight">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Setter Property="Background" Value="{DynamicResource ThemeVioletBg}"/>
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource ThemeVioletBorder}"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding LatencyCategory}" Value="Good">
-                                                                <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding LatencyCategory}" Value="Medium">
-                                                                <Setter Property="Background" Value="{DynamicResource ThemeAmberBg}"/>
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeAmberBorder}"/>
-                                                            </DataTrigger>
-                                                            <DataTrigger Binding="{Binding LatencyCategory}" Value="Bad">
-                                                                <Setter Property="Background" Value="{DynamicResource ThemeCrimsonBg}"/>
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeCrimsonBorder}"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <controls:SignalBarsBadge LatencyMs="{Binding LatencyMs}" Width="13" Height="10" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                                    <TextBlock Text="{Binding PingPillText}" FontSize="11.2" FontWeight="ExtraBold" VerticalAlignment="Center">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource ThemeTextSecondary}"/>
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding LatencyCategory}" Value="Good"><Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/></DataTrigger>
-                                                                    <DataTrigger Binding="{Binding LatencyCategory}" Value="Medium"><Setter Property="Foreground" Value="{DynamicResource ThemeAmberText}"/></DataTrigger>
-                                                                    <DataTrigger Binding="{Binding LatencyCategory}" Value="Bad"><Setter Property="Foreground" Value="{DynamicResource ThemeCrimsonText}"/></DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </StackPanel>
-                                            </Border>
-
-                                            <!-- Active / Select Indicator Circle -->
-                                            <Border Grid.Column="3"
-                                                    Width="23" Height="23"
-                                                    CornerRadius="11.5"
-                                                    VerticalAlignment="Center">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Setter Property="Background" Value="{DynamicResource ThemeBgInput}"/>
-                                                        <Setter Property="BorderBrush" Value="{DynamicResource ThemeBorder}"/>
-                                                        <Setter Property="BorderThickness" Value="1"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                                <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
-                                                                <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <TextBlock HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           FontWeight="ExtraBold"
-                                                           FontSize="11">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Text" Value="›"/>
-                                                            <Setter Property="Foreground" Value="{DynamicResource ThemeTextMuted}"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                                    <Setter Property="Text" Value="✓"/>
-                                                                    <Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                            </Border>
-                                        </Grid>
-
-                                        <!-- CARD BOTTOM ROW: Protocol Chip + Full Multiplier Pill + ISP Health Pill + Favorite & AI Actions -->
-                                        <Grid Grid.Row="1" Margin="0,7,0,0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-
-                                            <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <!-- Protocol Chip -->
-                                                <Border CornerRadius="6"
-                                                        Background="{DynamicResource ThemeBgInput}"
-                                                        BorderBrush="{DynamicResource ThemeBorder}"
-                                                        BorderThickness="1"
-                                                        Padding="6,1.5"
-                                                        Margin="0,0,5,2"
-                                                        VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding ProtocolBadge}"
-                                                               FlowDirection="LeftToRight"
-                                                               FontFamily="Consolas"
-                                                               FontSize="9.4"
-                                                               FontWeight="ExtraBold"
-                                                               Foreground="{DynamicResource ThemeTextSecondary}"/>
-                                                </Border>
-
-                                                <!-- Full Unclipped Neon Multiplier Capsule -->
-                                                <Border Height="20"
-                                                        CornerRadius="10"
-                                                        BorderThickness="1.15"
-                                                        Padding="8,0,8,0"
-                                                        Margin="0,0,5,2"
-                                                        VerticalAlignment="Center">
-                                                    <Border.Style>
-                                                        <Style TargetType="Border">
-                                                            <Setter Property="Background" Value="#2200E599"/>
-                                                            <Setter Property="BorderBrush" Value="#8800E599"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding MultiplierKind}" Value="discount">
-                                                                    <Setter Property="Background" Value="#2600F5A0"/>
-                                                                    <Setter Property="BorderBrush" Value="#B800E5A3"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding MultiplierKind}" Value="medium">
-                                                                    <Setter Property="Background" Value="#28FF9500"/>
-                                                                    <Setter Property="BorderBrush" Value="#BBFFA500"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding MultiplierKind}" Value="high">
-                                                                    <Setter Property="Background" Value="#28FF2E63"/>
-                                                                    <Setter Property="BorderBrush" Value="#BBFF3D71"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Border.Style>
-                                                    <TextBlock Text="{Binding MultiplierTagText}" FontSize="9.3" FontWeight="ExtraBold" VerticalAlignment="Center">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="#00B87C"/>
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="discount"><Setter Property="Foreground" Value="#00C48C"/></DataTrigger>
-                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="medium"><Setter Property="Foreground" Value="#F59E0B"/></DataTrigger>
-                                                                    <DataTrigger Binding="{Binding MultiplierKind}" Value="high"><Setter Property="Foreground" Value="#F43F5E"/></DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </Border>
-
-                                                <!-- Full Unclipped ISP Health Pill -->
-                                                <Border CornerRadius="7"
-                                                        BorderThickness="1"
-                                                        Padding="7,1.5"
-                                                        Margin="0,0,4,2"
-                                                        VerticalAlignment="Center">
-                                                    <Border.Style>
-                                                        <Style TargetType="Border">
-                                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                                            <Setter Property="Background" Value="{DynamicResource ThemeEmeraldBg}"/>
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource ThemeEmeraldBorder}"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding HasIspHealth}" Value="True">
-                                                                    <Setter Property="Visibility" Value="Visible"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding IspHealthStatus}" Value="good">
-                                                                    <Setter Property="Background" Value="{DynamicResource ThemeCyanBg}"/>
-                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeCyanBorder}"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding IspHealthStatus}" Value="degraded">
-                                                                    <Setter Property="Background" Value="{DynamicResource ThemeAmberBg}"/>
-                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeAmberBorder}"/>
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding IspHealthStatus}" Value="outage">
-                                                                    <Setter Property="Background" Value="{DynamicResource ThemeCrimsonBg}"/>
-                                                                    <Setter Property="BorderBrush" Value="{DynamicResource ThemeCrimsonBorder}"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Border.Style>
-                                                    <TextBlock Text="{Binding IspHealthBadgeText}" FontSize="9.4" FontWeight="Bold">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{DynamicResource ThemeEmeraldText}"/>
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding IspHealthStatus}" Value="good"><Setter Property="Foreground" Value="{DynamicResource ThemeCyanText}"/></DataTrigger>
-                                                                    <DataTrigger Binding="{Binding IspHealthStatus}" Value="degraded"><Setter Property="Foreground" Value="{DynamicResource ThemeAmberText}"/></DataTrigger>
-                                                                    <DataTrigger Binding="{Binding IspHealthStatus}" Value="outage"><Setter Property="Foreground" Value="{DynamicResource ThemeCrimsonText}"/></DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </Border>
-                                            </WrapPanel>
-
-                                            <!-- Right/Left Quick Action Cluster: Favorite Star + AI Compatibility Test -->
-                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Button Content="{Binding FavoriteStar}"
-                                                        Tag="{Binding}"
-                                                        ToolTip="افزودن به سرورهای منتخب / Favorite"
-                                                        Click="ToggleFavorite_Click"
-                                                        Style="{StaticResource FlatActionButton}"
-                                                        Foreground="#F59E0B"
-                                                        Width="24" Height="23"
-                                                        Padding="0"
-                                                        Margin="4,0,4,0"
-                                                        FontSize="12.5"/>
-                                                <Button Content="✦ AI"
-                                                        Tag="{Binding}"
-                                                        ToolTip="پایش هوش مصنوعی این لینک / Test AI Compatibility"
-                                                        Click="RowAiRadarTest_Click"
-                                                        Style="{StaticResource FlatActionButton}"
-                                                        Background="{DynamicResource ThemeEmeraldBg}"
-                                                        BorderBrush="{DynamicResource ThemeEmeraldBorder}"
-                                                        Foreground="{DynamicResource ThemeEmeraldText}"
-                                                        FontFamily="Consolas"
-                                                        FontWeight="ExtraBold"
-                                                        Height="23"
-                                                        VerticalAlignment="Center"
-                                                        Padding="7,0"
-                                                        FontSize="9.6"/>
-                                            </StackPanel>
+                                                       IsHitTestVisible="False"/>
                                         </Grid>
                                     </Grid>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
+
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="FilterTabAllBtn"
+                                                Tag="all"
+                                                Content="همه"
+                                                Style="{StaticResource ObsidianFilterTabBtn}"
+                                                Background="#1E293B"
+                                                Foreground="#F8FAFC"
+                                                Margin="0,0,5,0"
+                                                Click="ObsidianFilterTab_Click"/>
+                                        <Button x:Name="FilterTabIspBtn"
+                                                Tag="isp"
+                                                Content="بهینه اپراتور"
+                                                Style="{StaticResource ObsidianFilterTabBtn}"
+                                                Margin="0,0,5,0"
+                                                Click="ObsidianFilterTab_Click"/>
+                                        <Button x:Name="FilterTabLowRateBtn"
+                                                Tag="low_mult"
+                                                Content="کم‌مصرف ۰.۷×"
+                                                Style="{StaticResource ObsidianFilterTabBtn}"
+                                                Margin="0,0,5,0"
+                                                Click="ObsidianFilterTab_Click"/>
+                                        <Button x:Name="FilterTabNoDropBtn"
+                                                Tag="reachable"
+                                                Content="بدون قطعی"
+                                                Style="{StaticResource ObsidianFilterTabBtn}"
+                                                Click="ObsidianFilterTab_Click"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Country-Grouped Accordion List -->
+                            <Grid Grid.Row="3" Margin="0,14,0,0">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              PanningMode="VerticalOnly">
+                                    <ItemsControl x:Name="CountryGroupsItemsControl">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border CornerRadius="12"
+                                                        BorderThickness="1"
+                                                        Margin="0,0,0,9"
+                                                        ClipToBounds="True">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="#121720"/>
+                                                            <Setter Property="BorderBrush" Value="#14FFFFFF"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding HasActiveConnection}" Value="True">
+                                                                    <Setter Property="BorderBrush" Value="#5910B981"/>
+                                                                </DataTrigger>
+                                                                <MultiDataTrigger>
+                                                                    <MultiDataTrigger.Conditions>
+                                                                        <Condition Binding="{Binding HasActiveConnection}" Value="True"/>
+                                                                        <Condition Binding="{Binding IsCollapsedView}" Value="True"/>
+                                                                    </MultiDataTrigger.Conditions>
+                                                                    <Setter Property="Background">
+                                                                        <Setter.Value>
+                                                                            <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                                                                                <GradientStop Color="#121720" Offset="0"/>
+                                                                                <GradientStop Color="#1A10B981" Offset="1"/>
+                                                                            </LinearGradientBrush>
+                                                                        </Setter.Value>
+                                                                    </Setter>
+                                                                </MultiDataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+
+                                                    <StackPanel>
+                                                        <Border Padding="15,11.5"
+                                                                Cursor="Hand"
+                                                                MouseLeftButtonUp="CountryGroupHeader_Click">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="Transparent"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+                                                                            <Setter Property="Background" Value="#161C27"/>
+                                                                        </DataTrigger>
+                                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                                            <Setter Property="Background" Value="#1A2230"/>
+                                                                        </Trigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+
+                                                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                    <controls:CountryFlagBadge CountryCode="{Binding CountryCode}"
+                                                                                               IsCircular="False"
+                                                                                               CornerRadius="7"
+                                                                                               Width="28" Height="28"
+                                                                                               VerticalAlignment="Center"
+                                                                                               Margin="0,0,12,0"/>
+                                                                    <StackPanel VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding DisplayTitle}"
+                                                                                   FontSize="14.5"
+                                                                                   FontWeight="Bold">
+                                                                            <TextBlock.Style>
+                                                                                <Style TargetType="TextBlock">
+                                                                                    <Setter Property="Foreground" Value="#F8FAFC"/>
+                                                                                    <Style.Triggers>
+                                                                                        <DataTrigger Binding="{Binding HasActiveConnection}" Value="True">
+                                                                                            <Setter Property="Foreground" Value="#34D399"/>
+                                                                                        </DataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </TextBlock.Style>
+                                                                        </TextBlock>
+                                                                        <TextBlock Text="{Binding SummaryText}"
+                                                                                   FontSize="11.8"
+                                                                                   Foreground="#94A3B8"
+                                                                                   Typography.NumeralAlignment="Tabular"
+                                                                                   Margin="0,1.5,0,0"
+                                                                                   TextTrimming="CharacterEllipsis"/>
+                                                                    </StackPanel>
+                                                                </StackPanel>
+
+                                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding ExpandedBestPingPrefix}"
+                                                                               Foreground="#94A3B8"
+                                                                               FontSize="12"
+                                                                               VerticalAlignment="Center">
+                                                                        <TextBlock.Style>
+                                                                            <Style TargetType="TextBlock">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                <Style.Triggers>
+                                                                                    <MultiDataTrigger>
+                                                                                        <MultiDataTrigger.Conditions>
+                                                                                            <Condition Binding="{Binding IsExpanded}" Value="True"/>
+                                                                                            <Condition Binding="{Binding HasReachablePing}" Value="True"/>
+                                                                                        </MultiDataTrigger.Conditions>
+                                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                                    </MultiDataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </TextBlock.Style>
+                                                                    </TextBlock>
+
+                                                                    <TextBlock Text="{Binding BestPingValueText}"
+                                                                               FlowDirection="LeftToRight"
+                                                                               FontSize="12.2"
+                                                                               FontWeight="Bold"
+                                                                               Typography.NumeralAlignment="Tabular"
+                                                                               VerticalAlignment="Center">
+                                                                        <TextBlock.Style>
+                                                                            <Style TargetType="TextBlock">
+                                                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding HasReachablePing}" Value="True">
+                                                                                        <Setter Property="Foreground" Value="#34D399"/>
+                                                                                    </DataTrigger>
+                                                                                    <DataTrigger Binding="{Binding AllNodesDown}" Value="True">
+                                                                                        <Setter Property="Foreground" Value="#F87171"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </TextBlock.Style>
+                                                                    </TextBlock>
+
+                                                                    <Button Content="{Binding QuickConnectText}"
+                                                                            Tag="{Binding BestConnectTarget}"
+                                                                            Margin="13,0,0,0"
+                                                                            Click="ObsidianConnectServer_Click">
+                                                                        <Button.Style>
+                                                                            <Style TargetType="Button" BasedOn="{StaticResource ObsidianNodeConnectBtn}">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding CanQuickConnectCollapsed}" Value="True">
+                                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </Button.Style>
+                                                                    </Button>
+
+                                                                    <TextBlock Text="{Binding ActiveInUseText}"
+                                                                               Foreground="#34D399"
+                                                                               FontSize="11.8"
+                                                                               FontWeight="Bold"
+                                                                               Margin="13,0,0,0"
+                                                                               VerticalAlignment="Center">
+                                                                        <TextBlock.Style>
+                                                                            <Style TargetType="TextBlock">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding ShowActiveInUseLabel}" Value="True">
+                                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </TextBlock.Style>
+                                                                    </TextBlock>
+
+                                                                    <TextBlock Text="{Binding ChevronGlyph}"
+                                                                               Foreground="#94A3B8"
+                                                                               FontSize="12"
+                                                                               Margin="13,0,0,0"
+                                                                               VerticalAlignment="Center"/>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </Border>
+
+                                                        <!-- Expanded Node Sub-Rows -->
+                                                        <Border BorderBrush="#0FFFFFFF" BorderThickness="0,1,0,0">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsExpanded}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+
+                                                            <ItemsControl ItemsSource="{Binding Nodes}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <Border Padding="15,8.5,14,8.5"
+                                                                                BorderBrush="#0AFFFFFF"
+                                                                                MouseLeftButtonUp="ObsidianNodeRow_Click">
+                                                                            <Border.Style>
+                                                                                <Style TargetType="Border">
+                                                                                    <Setter Property="Background" Value="Transparent"/>
+                                                                                    <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                                                                    <Setter Property="Opacity" Value="1.0"/>
+                                                                                    <Setter Property="Cursor" Value="Hand"/>
+                                                                                    <Style.Triggers>
+                                                                                        <DataTrigger Binding="{Binding IsLastInGroup}" Value="True">
+                                                                                            <Setter Property="BorderThickness" Value="0"/>
+                                                                                        </DataTrigger>
+                                                                                        <DataTrigger Binding="{Binding IsRowBestHighlight}" Value="True">
+                                                                                            <Setter Property="Background" Value="#0F10B981"/>
+                                                                                        </DataTrigger>
+                                                                                        <DataTrigger Binding="{Binding IsActiveConnected}" Value="True">
+                                                                                            <Setter Property="Background" Value="#1810B981"/>
+                                                                                        </DataTrigger>
+                                                                                        <MultiDataTrigger>
+                                                                                            <MultiDataTrigger.Conditions>
+                                                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                                                                                <Condition Binding="{Binding IsTimeoutDown}" Value="False"/>
+                                                                                            </MultiDataTrigger.Conditions>
+                                                                                            <Setter Property="Background" Value="#171E2B"/>
+                                                                                        </MultiDataTrigger>
+                                                                                        <DataTrigger Binding="{Binding IsTimeoutDown}" Value="True">
+                                                                                            <Setter Property="Opacity" Value="0.42"/>
+                                                                                            <Setter Property="Cursor" Value="Arrow"/>
+                                                                                        </DataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </Border.Style>
+
+                                                                            <Grid>
+                                                                                <Grid.ColumnDefinitions>
+                                                                                    <ColumnDefinition Width="*"/>
+                                                                                    <ColumnDefinition Width="Auto"/>
+                                                                                </Grid.ColumnDefinitions>
+
+                                                                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                                    <Border Width="10" Height="10"
+                                                                                            FlowDirection="LeftToRight"
+                                                                                            BorderBrush="#334155"
+                                                                                            BorderThickness="0,0,1.5,1.5"
+                                                                                            Margin="5,0,9,5"
+                                                                                            VerticalAlignment="Center"/>
+
+                                                                                    <TextBlock Text="{Binding NodeTitle}"
+                                                                                               Foreground="#E2E8F0"
+                                                                                               FontSize="12.5"
+                                                                                               FontWeight="SemiBold"
+                                                                                               MinWidth="82"
+                                                                                               Margin="0,0,8,0"
+                                                                                               TextTrimming="CharacterEllipsis"
+                                                                                               VerticalAlignment="Center"/>
+
+                                                                                    <Border Background="#2410B981"
+                                                                                            CornerRadius="4"
+                                                                                            Padding="6,1.5"
+                                                                                            Margin="0,0,8,0"
+                                                                                            VerticalAlignment="Center">
+                                                                                        <Border.Style>
+                                                                                            <Style TargetType="Border">
+                                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                                <Style.Triggers>
+                                                                                                    <DataTrigger Binding="{Binding IsGroupBestPing}" Value="True">
+                                                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                                                    </DataTrigger>
+                                                                                                </Style.Triggers>
+                                                                                            </Style>
+                                                                                        </Border.Style>
+                                                                                        <TextBlock Text="بهترین پینگ"
+                                                                                                   Foreground="#34D399"
+                                                                                                   FontSize="11"
+                                                                                                   FontWeight="SemiBold"/>
+                                                                                    </Border>
+
+                                                                                    <TextBlock Text="{Binding IspCompatText}"
+                                                                                               FontSize="11.8"
+                                                                                               VerticalAlignment="Center"
+                                                                                               TextTrimming="CharacterEllipsis">
+                                                                                        <TextBlock.Style>
+                                                                                            <Style TargetType="TextBlock">
+                                                                                                <Setter Property="Foreground" Value="#64748B"/>
+                                                                                                <Style.Triggers>
+                                                                                                    <DataTrigger Binding="{Binding IsIspWarn}" Value="True">
+                                                                                                        <Setter Property="Foreground" Value="#FBBF24"/>
+                                                                                                    </DataTrigger>
+                                                                                                </Style.Triggers>
+                                                                                            </Style>
+                                                                                        </TextBlock.Style>
+                                                                                    </TextBlock>
+                                                                                </StackPanel>
+
+                                                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                                    <TextBlock Text="{Binding ProtocolText}"
+                                                                                               FlowDirection="LeftToRight"
+                                                                                               FontFamily="{StaticResource MonoTechFont}"
+                                                                                               FontSize="11"
+                                                                                               Foreground="#64748B"
+                                                                                               Width="48"
+                                                                                               TextAlignment="Center"
+                                                                                               Margin="6,0,8,0"
+                                                                                               VerticalAlignment="Center"/>
+
+                                                                                    <TextBlock Text="{Binding MultiplierText}"
+                                                                                               FlowDirection="LeftToRight"
+                                                                                               FontSize="12"
+                                                                                               Typography.NumeralAlignment="Tabular"
+                                                                                               Width="38"
+                                                                                               TextAlignment="Center"
+                                                                                               Margin="0,0,10,0"
+                                                                                               VerticalAlignment="Center">
+                                                                                        <TextBlock.Style>
+                                                                                            <Style TargetType="TextBlock">
+                                                                                                <Setter Property="Foreground" Value="#94A3B8"/>
+                                                                                                <Setter Property="FontWeight" Value="Normal"/>
+                                                                                                <Style.Triggers>
+                                                                                                    <DataTrigger Binding="{Binding IsLowMultiplier}" Value="True">
+                                                                                                        <Setter Property="Foreground" Value="#34D399"/>
+                                                                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                                                    </DataTrigger>
+                                                                                                </Style.Triggers>
+                                                                                            </Style>
+                                                                                        </TextBlock.Style>
+                                                                                    </TextBlock>
+
+                                                                                    <Grid Width="82" Margin="0,0,14,0" FlowDirection="LeftToRight" VerticalAlignment="Center">
+                                                                                        <TextBlock Text="عدم پاسخ"
+                                                                                                   FlowDirection="RightToLeft"
+                                                                                                   Foreground="#F87171"
+                                                                                                   FontSize="11.8"
+                                                                                                   FontWeight="SemiBold"
+                                                                                                   HorizontalAlignment="Right"
+                                                                                                   VerticalAlignment="Center">
+                                                                                            <TextBlock.Style>
+                                                                                                <Style TargetType="TextBlock">
+                                                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                                    <Style.Triggers>
+                                                                                                        <DataTrigger Binding="{Binding IsTimeoutDown}" Value="True">
+                                                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                                                        </DataTrigger>
+                                                                                                    </Style.Triggers>
+                                                                                                </Style>
+                                                                                            </TextBlock.Style>
+                                                                                        </TextBlock>
+
+                                                                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                                                            <StackPanel.Style>
+                                                                                                <Style TargetType="StackPanel">
+                                                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                                                    <Style.Triggers>
+                                                                                                        <DataTrigger Binding="{Binding IsTimeoutDown}" Value="True">
+                                                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                                        </DataTrigger>
+                                                                                                    </Style.Triggers>
+                                                                                                </Style>
+                                                                                            </StackPanel.Style>
+
+                                                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                                                <TextBlock Text="{Binding PingNumberText}"
+                                                                                                           Foreground="#F8FAFC"
+                                                                                                           FontSize="12.8"
+                                                                                                           FontWeight="Bold"
+                                                                                                           Typography.NumeralAlignment="Tabular"
+                                                                                                           VerticalAlignment="Bottom"/>
+                                                                                                <TextBlock Text=" ms"
+                                                                                                           Foreground="#64748B"
+                                                                                                           FontSize="11"
+                                                                                                           FontWeight="Normal"
+                                                                                                           Margin="0,0,0,1"
+                                                                                                           VerticalAlignment="Bottom">
+                                                                                                    <TextBlock.Style>
+                                                                                                        <Style TargetType="TextBlock">
+                                                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                                            <Style.Triggers>
+                                                                                                                <DataTrigger Binding="{Binding ShowPingMsUnit}" Value="True">
+                                                                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                                                                </DataTrigger>
+                                                                                                            </Style.Triggers>
+                                                                                                        </Style>
+                                                                                                    </TextBlock.Style>
+                                                                                                </TextBlock>
+                                                                                            </StackPanel>
+
+                                                                                            <controls:SignalBarsBadge LatencyMs="{Binding LatencyMs}"
+                                                                                                                      IsObsidian="True"
+                                                                                                                      Width="16" Height="14"
+                                                                                                                      Margin="6,0,0,0"
+                                                                                                                      VerticalAlignment="Center"/>
+                                                                                        </StackPanel>
+                                                                                    </Grid>
+
+                                                                                    <Grid Width="64" VerticalAlignment="Center">
+                                                                                        <TextBlock Text="—"
+                                                                                                   Foreground="#475569"
+                                                                                                   FontSize="13"
+                                                                                                   HorizontalAlignment="Center"
+                                                                                                   VerticalAlignment="Center">
+                                                                                            <TextBlock.Style>
+                                                                                                <Style TargetType="TextBlock">
+                                                                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                                    <Style.Triggers>
+                                                                                                        <DataTrigger Binding="{Binding IsTimeoutDown}" Value="True">
+                                                                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                                                                        </DataTrigger>
+                                                                                                    </Style.Triggers>
+                                                                                                </Style>
+                                                                                            </TextBlock.Style>
+                                                                                        </TextBlock>
+
+                                                                                        <Button Content="{Binding ActionButtonText}"
+                                                                                                Tag="{Binding Profile}"
+                                                                                                Click="ObsidianConnectServer_Click">
+                                                                                            <Button.Style>
+                                                                                                <Style TargetType="Button" BasedOn="{StaticResource ObsidianNodeConnectBtn}">
+                                                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                                                    <Style.Triggers>
+                                                                                                        <DataTrigger Binding="{Binding IsTimeoutDown}" Value="True">
+                                                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                                        </DataTrigger>
+                                                                                                        <DataTrigger Binding="{Binding IsPrimaryAction}" Value="True">
+                                                                                                            <Setter Property="Background" Value="#10B981"/>
+                                                                                                            <Setter Property="BorderBrush" Value="#10B981"/>
+                                                                                                            <Setter Property="Foreground" Value="#052E16"/>
+                                                                                                            <Setter Property="FontWeight" Value="Bold"/>
+                                                                                                        </DataTrigger>
+                                                                                                        <DataTrigger Binding="{Binding IsActiveConnected}" Value="True">
+                                                                                                            <Setter Property="Background" Value="#1F10B981"/>
+                                                                                                            <Setter Property="BorderBrush" Value="#4010B981"/>
+                                                                                                            <Setter Property="Foreground" Value="#34D399"/>
+                                                                                                            <Setter Property="FontWeight" Value="Bold"/>
+                                                                                                        </DataTrigger>
+                                                                                                    </Style.Triggers>
+                                                                                                </Style>
+                                                                                            </Button.Style>
+                                                                                        </Button>
+                                                                                    </Grid>
+                                                                                </StackPanel>
+                                                                            </Grid>
+                                                                        </Border>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+
+                                <Border x:Name="ObsidianEmptySearchPanel"
+                                        Visibility="Collapsed"
+                                        Background="#121720"
+                                        BorderBrush="#14FFFFFF"
+                                        BorderThickness="1"
+                                        CornerRadius="12"
+                                        Padding="28"
+                                        VerticalAlignment="Top">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <TextBlock x:Name="ObsidianEmptySearchText"
+                                                   Text="سروری مطابق با فیلتر یا عبارت جستجو یافت نشد."
+                                                   Foreground="#94A3B8"
+                                                   FontSize="13"
+                                                   HorizontalAlignment="Center"/>
+                                        <Button Content="نمایش همه سرورها"
+                                                Style="{StaticResource ObsidianSecondaryBtn}"
+                                                Margin="0,12,0,0"
+                                                HorizontalAlignment="Center"
+                                                Click="ObsidianResetFilter_Click"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
                         </Grid>
+
+                        <!-- =============================================================== -->
+                        <!-- LEFT DEDICATED LIVE CONNECTION & SMART ROUTING INSPECTOR        -->
+                        <!-- =============================================================== -->
+                        <Border Grid.Column="1"
+                                Background="#0A0E14"
+                                BorderBrush="#12FFFFFF"
+                                BorderThickness="1,0,0,0"
+                                Padding="20">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <!-- Top Active Session Card (#121822) -->
+                                <Border x:Name="ObsidianInspectorCard"
+                                        Grid.Row="0"
+                                        Background="#121822"
+                                        BorderBrush="#4710B981"
+                                        BorderThickness="1"
+                                        CornerRadius="14"
+                                        Padding="17">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,13">
+                                            <Ellipse x:Name="InspectorStatusDot" Width="7" Height="7" Fill="#10B981" VerticalAlignment="Center" Margin="0,0,7,0">
+                                                <Ellipse.Effect>
+                                                    <DropShadowEffect x:Name="InspectorStatusGlow" Color="#10B981" BlurRadius="8" ShadowDepth="0" Opacity="0.9"/>
+                                                </Ellipse.Effect>
+                                            </Ellipse>
+                                            <TextBlock x:Name="InspectorStatusTimerText"
+                                                       Text="اتصال ایمن برقرار است · ۰۰:۰۰:۰۰"
+                                                       Foreground="#34D399"
+                                                       FontSize="12"
+                                                       FontWeight="Bold"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       VerticalAlignment="Center"/>
+                                        </StackPanel>
+
+                                        <Grid Margin="0,0,0,15">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <controls:CountryFlagBadge x:Name="ConnHeroFlag"
+                                                                       Grid.Column="0"
+                                                                       CountryCode="GL"
+                                                                       IsCircular="False"
+                                                                       CornerRadius="11"
+                                                                       Width="42" Height="42"
+                                                                       VerticalAlignment="Center"
+                                                                       Margin="0,0,13,0"/>
+
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock x:Name="ConnHeroNameText"
+                                                           Text="سرور انتخابی"
+                                                           Foreground="#F8FAFC"
+                                                           FontSize="17.5"
+                                                           FontWeight="ExtraBold"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock x:Name="ConnHeroIpText"
+                                                           Text="— · VLESS"
+                                                           FlowDirection="LeftToRight"
+                                                           HorizontalAlignment="Stretch"
+                                                           TextAlignment="Right"
+                                                           FontFamily="{StaticResource MonoTechFont}"
+                                                           Foreground="#94A3B8"
+                                                           FontSize="12.2"
+                                                           Typography.NumeralAlignment="Tabular"
+                                                           Margin="0,2,0,0"
+                                                           Cursor="Hand"
+                                                           ToolTip="کلیک برای مخفی/نمایش IP"
+                                                           MouseLeftButtonUp="IpBadge_Click"/>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <!-- Route Topology Box (#0C1017) -->
+                                        <Border Background="#0C1017"
+                                                BorderBrush="#0FFFFFFF"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="13,11"
+                                                Margin="0,0,0,14"
+                                                Cursor="Hand"
+                                                ToolTip="کلیک برای تست پینگ زنده مسیر"
+                                                MouseLeftButtonUp="ManualTestPing_Click">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="InspectorHopIspLabel" Text="سرویس‌دهنده شما" Foreground="#64748B" FontSize="11"/>
+                                                    <TextBlock x:Name="InspectorHopIspText" Text="اینترنت شما" Foreground="#E2E8F0" FontSize="12" FontWeight="Bold" Margin="0,2,0,0"/>
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="InspectorHopPingText"
+                                                               Text="— ms"
+                                                               FlowDirection="LeftToRight"
+                                                               Foreground="#34D399"
+                                                               FontSize="11"
+                                                               FontWeight="Bold"
+                                                               Typography.NumeralAlignment="Tabular"
+                                                               HorizontalAlignment="Center"
+                                                               Margin="0,0,0,5"/>
+                                                    <Grid FlowDirection="LeftToRight" Height="8">
+                                                        <Border Height="1.5" VerticalAlignment="Center" Margin="2,0,0,0">
+                                                            <Border.Background>
+                                                                <LinearGradientBrush StartPoint="1,0" EndPoint="0,0">
+                                                                    <GradientStop Color="#10B981" Offset="0"/>
+                                                                    <GradientStop Color="#38BDF8" Offset="1"/>
+                                                                </LinearGradientBrush>
+                                                            </Border.Background>
+                                                        </Border>
+                                                        <Path Data="M 5,0.5 L 0.5,4 L 5,7.5"
+                                                              Stroke="#38BDF8"
+                                                              StrokeThickness="1.5"
+                                                              StrokeStartLineCap="Round"
+                                                              StrokeEndLineCap="Round"
+                                                              StrokeLineJoin="Round"
+                                                              HorizontalAlignment="Left"
+                                                              VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="InspectorHopExitLabel" Text="خروجی تونل" Foreground="#64748B" FontSize="11" HorizontalAlignment="Left"/>
+                                                    <TextBlock x:Name="InspectorHopExitText" Text="—" Foreground="#E2E8F0" FontSize="12" FontWeight="Bold" Margin="0,2,0,0" HorizontalAlignment="Left"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- Live Throughput Card (#0C1017) -->
+                                        <Border Background="#0C1017"
+                                                BorderBrush="#0FFFFFFF"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="13,12"
+                                                Margin="0,0,0,14">
+                                            <StackPanel>
+                                                <Grid Margin="0,0,0,9">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock x:Name="InspectorDownLabel" Text="سرعت دریافت" Foreground="#64748B" FontSize="11"/>
+                                                        <TextBlock x:Name="ConnHeroDownText"
+                                                                   Text="۰ B/s ↓"
+                                                                   FlowDirection="LeftToRight"
+                                                                   HorizontalAlignment="Stretch"
+                                                                   TextAlignment="Right"
+                                                                   Foreground="#34D399"
+                                                                   FontSize="13.5"
+                                                                   FontWeight="Bold"
+                                                                   Typography.NumeralAlignment="Tabular"
+                                                                   Margin="0,2,0,0"/>
+                                                    </StackPanel>
+
+                                                    <StackPanel Grid.Column="2">
+                                                        <TextBlock x:Name="InspectorUpLabel" Text="سرعت ارسال" Foreground="#64748B" FontSize="11" HorizontalAlignment="Left"/>
+                                                        <TextBlock x:Name="ConnHeroUpText"
+                                                                   Text="۰ B/s ↑"
+                                                                   FlowDirection="LeftToRight"
+                                                                   HorizontalAlignment="Stretch"
+                                                                   TextAlignment="Left"
+                                                                   Foreground="#38BDF8"
+                                                                   FontSize="13.5"
+                                                                   FontWeight="Bold"
+                                                                   Typography.NumeralAlignment="Tabular"
+                                                                   Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <Canvas x:Name="InspectorSparkCanvas"
+                                                        Height="44"
+                                                        FlowDirection="LeftToRight"
+                                                        ClipToBounds="True"
+                                                        SizeChanged="InspectorSparkCanvas_SizeChanged">
+                                                    <Polygon x:Name="InspectorSparkArea">
+                                                        <Polygon.Fill>
+                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                                <GradientStop Color="#5910B981" Offset="0"/>
+                                                                <GradientStop Color="#0010B981" Offset="1"/>
+                                                            </LinearGradientBrush>
+                                                        </Polygon.Fill>
+                                                    </Polygon>
+                                                    <Polyline x:Name="InspectorSparkLine"
+                                                              Stroke="#10B981"
+                                                              StrokeThickness="2"
+                                                              StrokeLineJoin="Round"
+                                                              StrokeStartLineCap="Round"
+                                                              StrokeEndLineCap="Round"/>
+                                                </Canvas>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Desktop Tactile Disconnect / Connect Action Button -->
+                                        <Button x:Name="InspectorConnectKillBtn"
+                                                Background="#24F43F5E"
+                                                BorderBrush="#59F43F5E"
+                                                BorderThickness="1"
+                                                Foreground="#FDA4AF"
+                                                FontSize="13"
+                                                FontWeight="Bold"
+                                                Padding="12,10"
+                                                Cursor="Hand"
+                                                Click="InspectorConnectKill_Click">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="ActBd"
+                                                            Background="{TemplateBinding Background}"
+                                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                                            CornerRadius="10"
+                                                            Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="ActBd" Property="Opacity" Value="0.90"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                                            <Setter TargetName="ActBd" Property="BorderBrush" Value="#F8FAFC"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="ActBd" Property="Opacity" Value="0.76"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Viewbox Width="15" Height="15" FlowDirection="LeftToRight" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="M 12,2 L 12,12 M 18.36,6.64 A 9,9 0 1 1 5.64,6.64"
+                                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                              StrokeThickness="2.1"
+                                                              StrokeStartLineCap="Round"
+                                                              StrokeEndLineCap="Round"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock x:Name="InspectorConnectKillText" Text="قطع اتصال فعلی" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Bottom Smart Failover Card (#121720) -->
+                                <Border x:Name="SmartAutoBestCard"
+                                        Grid.Row="2"
+                                        Background="#121720"
+                                        BorderBrush="#12FFFFFF"
+                                        BorderThickness="1"
+                                        CornerRadius="13"
+                                        Padding="15"
+                                        MouseLeftButtonDown="SmartAutoBestCard_MouseLeftButtonDown"
+                                        MouseLeftButtonUp="SmartAutoBestCard_Click">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Viewbox Width="15" Height="15" FlowDirection="LeftToRight" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="M 13,2 L 3,14 L 12,14 L 11,22 L 21,10 L 12,10 Z"
+                                                              Stroke="#38BDF8"
+                                                              StrokeThickness="2"
+                                                              StrokeLineJoin="Round"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock x:Name="SmartAutoTitleText"
+                                                           Text="اتصال هوشمند پویا"
+                                                           Foreground="#F8FAFC"
+                                                           FontSize="13.2"
+                                                           FontWeight="Bold"
+                                                           VerticalAlignment="Center"/>
+                                            </StackPanel>
+
+                                            <Border x:Name="SmartAutoTogglePill"
+                                                    Grid.Column="1"
+                                                    Background="Transparent"
+                                                    Padding="2"
+                                                    Cursor="Hand"
+                                                    MouseLeftButtonUp="SmartAutoToggleSwitch_Click">
+                                                <Border x:Name="SmartAutoSwitchTrack"
+                                                        Width="34" Height="19"
+                                                        CornerRadius="9.5"
+                                                        Background="#10B981"
+                                                        Padding="3,2.5"
+                                                        FlowDirection="LeftToRight">
+                                                    <Ellipse x:Name="SmartAutoSwitchKnob"
+                                                             Width="14" Height="14"
+                                                             Fill="#052E16"
+                                                             HorizontalAlignment="Left"/>
+                                                </Border>
+                                            </Border>
+                                        </Grid>
+
+                                        <TextBlock x:Name="SmartAutoSubText"
+                                                   Text="سوییچ خودکار به سریع‌ترین سرور سازگار با اینترنت شما در صورت قطعی یا افزایش پینگ بالای ۲۲۰ms."
+                                                   Foreground="#94A3B8"
+                                                   FontSize="11.8"
+                                                   LineHeight="18.5"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,0,0,11"/>
+
+                                        <Button x:Name="ObsidianFastSwitchBtn"
+                                                Background="#1E293B"
+                                                BorderBrush="#1AFFFFFF"
+                                                BorderThickness="1"
+                                                Foreground="#38BDF8"
+                                                FontSize="12.2"
+                                                FontWeight="Bold"
+                                                Padding="10,8.5"
+                                                Cursor="Hand"
+                                                Click="ConnectBestPing_Click">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="FastBd"
+                                                            Background="{TemplateBinding Background}"
+                                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                                            CornerRadius="8"
+                                                            Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="FastBd" Property="Background" Value="#253348"/>
+                                                            <Setter TargetName="FastBd" Property="BorderBrush" Value="#4038BDF8"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                                            <Setter TargetName="FastBd" Property="BorderBrush" Value="#38BDF8"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="FastBd" Property="Opacity" Value="0.80"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsEnabled" Value="False">
+                                                            <Setter TargetName="FastBd" Property="Opacity" Value="0.50"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                            <TextBlock x:Name="ObsidianFastSwitchBtnText"
+                                                       Text="سوییچ فوری به سریع‌ترین سرور"
+                                                       Typography.NumeralAlignment="Tabular"/>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
                     </Grid>
 
                     <!-- ===================================================================== -->

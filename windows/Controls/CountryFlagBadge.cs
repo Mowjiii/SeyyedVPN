@@ -37,6 +37,13 @@ public class CountryFlagBadge : FrameworkElement
             typeof(CountryFlagBadge),
             new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty CornerRadiusProperty =
+        DependencyProperty.Register(
+            nameof(CornerRadius),
+            typeof(double),
+            typeof(CountryFlagBadge),
+            new FrameworkPropertyMetadata(-1.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public string CountryCode
     {
         get => (string)GetValue(CountryCodeProperty);
@@ -53,6 +60,12 @@ public class CountryFlagBadge : FrameworkElement
     {
         get => (double)GetValue(TrafficMultiplierProperty);
         set => SetValue(TrafficMultiplierProperty, value);
+    }
+
+    public double CornerRadius
+    {
+        get => (double)GetValue(CornerRadiusProperty);
+        set => SetValue(CornerRadiusProperty, value);
     }
 
     public CountryFlagBadge()
@@ -102,7 +115,8 @@ public class CountryFlagBadge : FrameworkElement
         var center = new Point(w / 2.0, h / 2.0);
         double rx = rect.Width / 2.0;
         double ry = rect.Height / 2.0;
-        double corner = Math.Min(6.5, Math.Min(w, h) * 0.22);
+        bool customCorner = CornerRadius >= 0.0;
+        double corner = customCorner ? CornerRadius : Math.Min(6.5, Math.Min(w, h) * 0.22);
 
         Geometry clipGeo = IsCircular
             ? new EllipseGeometry(center, rx, ry)
@@ -115,7 +129,8 @@ public class CountryFlagBadge : FrameworkElement
 
         if (flagBmp != null && flagBmp.PixelWidth > 0 && flagBmp.PixelHeight > 0)
         {
-            if (!IsCircular)
+            bool isSquareTile = customCorner && !IsCircular && Math.Abs(w - h) <= 3.0;
+            if (!IsCircular && !isSquareTile)
             {
                 // Draw full 3:2 flag uncropped so stars, emblems, and crescents are 100% visible
                 dc.DrawImage(flagBmp, rect);
@@ -125,18 +140,33 @@ public class CountryFlagBadge : FrameworkElement
                 double scale = Math.Max(rect.Width / flagBmp.PixelWidth, rect.Height / flagBmp.PixelHeight);
                 double dw = flagBmp.PixelWidth * scale;
                 double dh = flagBmp.PixelHeight * scale;
-                double dx = rect.X + (rect.Width - dw) / 2.0;
+                double xAnchor = (isSquareTile && code is "US" or "ES" or "AE" or "CZ" or "GR" or "AU" or "PT") ? 0.20 : 0.5;
+                double dx = rect.X + (rect.Width - dw) * xAnchor;
                 double dy = rect.Y + (rect.Height - dh) / 2.0;
                 dc.DrawImage(flagBmp, new Rect(dx, dy, dw, dh));
             }
 
             // Subtle top specular glass sheen (cc_ui_lab tactile surface finish)
             var sheen = new LinearGradientBrush(
-                Color.FromArgb(36, 255, 255, 255),
+                Color.FromArgb((byte)(customCorner ? 24 : 36), 255, 255, 255),
                 Color.FromArgb(0, 255, 255, 255),
                 new Point(0, 0),
                 new Point(0, 0.55));
             dc.DrawRectangle(sheen, null, rect);
+        }
+        else if (customCorner)
+        {
+            var grad = new LinearGradientBrush(
+                (Color)ColorConverter.ConvertFromString("#1E293B"),
+                (Color)ColorConverter.ConvertFromString("#0F172A"),
+                45);
+            dc.DrawRectangle(grad, null, rect);
+
+            double gr = Math.Min(w, h) * 0.34;
+            var accentPen = new Pen(new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399")), 1.3);
+            dc.DrawEllipse(null, accentPen, center, gr, gr);
+            dc.DrawEllipse(null, accentPen, center, gr * 0.48, gr);
+            dc.DrawLine(accentPen, new Point(center.X - gr, center.Y), new Point(center.X + gr, center.Y));
         }
         else
         {
@@ -155,7 +185,7 @@ public class CountryFlagBadge : FrameworkElement
 
         dc.Pop();
 
-        var borderPen = new Pen(new SolidColorBrush(Color.FromArgb(78, 255, 255, 255)), 1.0);
+        var borderPen = new Pen(new SolidColorBrush(Color.FromArgb((byte)(customCorner ? 36 : 78), 255, 255, 255)), 1.0);
         if (IsCircular)
             dc.DrawEllipse(null, borderPen, center, rx, ry);
         else

@@ -43,6 +43,11 @@ public partial class MainWindow : Window
 
     private readonly List<ServerProfile> _allProfiles = [];
     private readonly ObservableCollection<ServerProfile> _visibleProfiles = [];
+    private readonly ObservableCollection<ServerCountryGroupVm> _countryGroups = [];
+    private readonly Dictionary<string, bool> _countryGroupExpanded = new(StringComparer.OrdinalIgnoreCase);
+    private string _obsidianServerFilter = "all";
+    private DispatcherTimer? _countryGroupRefreshDebounce;
+    private string? _previewOverrideIspNameFa;
     private readonly ObservableCollection<ServerProfile> _speedTestProfiles = [];
     private readonly ObservableCollection<SubscriptionItem> _externalSubs = [];
     private readonly Dictionary<(string Uri, string State), System.Windows.Media.ImageSource> _recoloredArtCache = new();
@@ -212,6 +217,7 @@ public partial class MainWindow : Window
         AdminBadge.Visibility = AdminHelper.IsAdministrator() ? Visibility.Visible : Visibility.Collapsed;
 
         ServersListBox.ItemsSource = _visibleProfiles;
+        if (CountryGroupsItemsControl != null) CountryGroupsItemsControl.ItemsSource = _countryGroups;
         if (SideServersListBox != null) SideServersListBox.ItemsSource = _visibleProfiles;
         if (SpeedTestListBox != null) SpeedTestListBox.ItemsSource = _speedTestProfiles;
         SubsListBox.ItemsSource = _externalSubs;
@@ -644,7 +650,17 @@ public partial class MainWindow : Window
         PingAllBtn.Content = T("PingAllShort");
         UpdateHideTimeoutButtonUi();
         AiRadarToolbarBtn.Content = T("AiRadarShort");
-        SearchPlaceholder.Text = T("SearchHint");
+        if (ObsidianLocHeaderTitle != null) ObsidianLocHeaderTitle.Text = isFa ? "موقعیت سرورها" : "Server Locations";
+        if (ObsidianPingAllBtnText != null) ObsidianPingAllBtnText.Text = isFa ? "تست پینگ همه" : "Ping All";
+        if (ObsidianSyncSubsBtnText != null) ObsidianSyncSubsBtnText.Text = isFa ? "بروزرسانی اشتراک" : "Update Sub";
+        if (InspectorHopIspLabel != null) InspectorHopIspLabel.Text = isFa ? "سرویس‌دهنده شما" : "Your ISP";
+        if (InspectorHopExitLabel != null) InspectorHopExitLabel.Text = isFa ? "خروجی تونل" : "Tunnel Exit";
+        if (InspectorDownLabel != null) InspectorDownLabel.Text = isFa ? "سرعت دریافت" : "Download";
+        if (InspectorUpLabel != null) InspectorUpLabel.Text = isFa ? "سرعت ارسال" : "Upload";
+        SearchPlaceholder.Text = isFa ? "جستجوی کشور، شهر یا پروتکل (Ctrl+K)..." : "Search country, city or protocol (Ctrl+K)...";
+        UpdateObsidianFilterTabsUi();
+        RefreshServerList();
+        UpdateConnectedServerCardUi();
         UpdateAllSubsBtn.Content = T("UpdateExtSubs");
         AddExtSubBtn.Content = T("AddExtSub");
 
@@ -1209,6 +1225,8 @@ public partial class MainWindow : Window
             SyncServersQuickBtn.IsEnabled = false;
             SyncServersQuickBtn.Content = "⏳";
         }
+        if (ObsidianSyncSubsBtn != null) ObsidianSyncSubsBtn.IsEnabled = false;
+        if (ObsidianSyncSubsBtnText != null) ObsidianSyncSubsBtnText.Text = isFa ? "در حال بروزرسانی..." : "Syncing...";
 
         try
         {
@@ -1233,6 +1251,8 @@ public partial class MainWindow : Window
                 SyncServersQuickBtn.IsEnabled = true;
                 SyncServersQuickBtn.Content = isFa ? "↻ بروزرسانی" : "↻ Refresh";
             }
+            if (ObsidianSyncSubsBtn != null) ObsidianSyncSubsBtn.IsEnabled = true;
+            if (ObsidianSyncSubsBtnText != null) ObsidianSyncSubsBtnText.Text = isFa ? "بروزرسانی اشتراک" : "Update Sub";
         }
     }
 
@@ -4296,29 +4316,106 @@ public partial class MainWindow : Window
 
     private void UpdateConnectedServerCardUi()
     {
+        bool isFa = _settings.Language == "fa";
         var activeConn = _connectedProfile ?? (_isConnected ? _selectedProfile : null);
-        if (!_isConnected || activeConn == null)
+        var target = activeConn ?? _selectedProfile ?? _allProfiles.FirstOrDefault();
+
+        ConnectedServerHeroCard.Visibility = (_isConnected && activeConn != null) ? Visibility.Visible : Visibility.Collapsed;
+
+        if (ObsidianInspectorCard != null)
         {
-            ConnectedServerHeroCard.Visibility = Visibility.Collapsed;
-            return;
+            if (_isConnected && activeConn != null)
+            {
+                ObsidianInspectorCard.BorderBrush = BrushHex("#4710B981");
+                if (InspectorStatusDot != null) InspectorStatusDot.Fill = BrushHex("#10B981");
+                if (InspectorStatusGlow != null) { InspectorStatusGlow.Color = Color.FromRgb(0x10, 0xB9, 0x81); InspectorStatusGlow.Opacity = 0.9; }
+                if (InspectorStatusTimerText != null)
+                {
+                    string tStr = string.IsNullOrWhiteSpace(TimerText?.Text) ? UiDigitLocalizer.Digits("00:00:00") : TimerText.Text;
+                    InspectorStatusTimerText.Foreground = BrushHex("#34D399");
+                    InspectorStatusTimerText.Text = isFa
+                        ? $"اتصال ایمن برقرار است · {tStr}"
+                        : $"Secure tunnel active · {tStr}";
+                }
+                if (InspectorConnectKillBtn != null)
+                {
+                    InspectorConnectKillBtn.Background = BrushHex("#24F43F5E");
+                    InspectorConnectKillBtn.BorderBrush = BrushHex("#59F43F5E");
+                    InspectorConnectKillBtn.Foreground = BrushHex("#FDA4AF");
+                }
+                if (InspectorConnectKillText != null)
+                    InspectorConnectKillText.Text = isFa ? "قطع اتصال فعلی" : "Disconnect Current Session";
+            }
+            else if (_isConnecting)
+            {
+                ObsidianInspectorCard.BorderBrush = BrushHex("#4738BDF8");
+                if (InspectorStatusDot != null) InspectorStatusDot.Fill = BrushHex("#38BDF8");
+                if (InspectorStatusGlow != null) { InspectorStatusGlow.Color = Color.FromRgb(0x38, 0xBD, 0xF8); InspectorStatusGlow.Opacity = 0.85; }
+                if (InspectorStatusTimerText != null)
+                {
+                    InspectorStatusTimerText.Foreground = BrushHex("#38BDF8");
+                    InspectorStatusTimerText.Text = isFa ? "در حال برقراری اتصال ایمن..." : "Establishing secure tunnel...";
+                }
+                if (InspectorConnectKillBtn != null)
+                {
+                    InspectorConnectKillBtn.Background = BrushHex("#24F43F5E");
+                    InspectorConnectKillBtn.BorderBrush = BrushHex("#59F43F5E");
+                    InspectorConnectKillBtn.Foreground = BrushHex("#FDA4AF");
+                }
+                if (InspectorConnectKillText != null)
+                    InspectorConnectKillText.Text = isFa ? "لغو اتصال در حال انجام" : "Cancel Connecting";
+            }
+            else
+            {
+                ObsidianInspectorCard.BorderBrush = BrushHex("#14FFFFFF");
+                if (InspectorStatusDot != null) InspectorStatusDot.Fill = BrushHex("#64748B");
+                if (InspectorStatusGlow != null) InspectorStatusGlow.Opacity = 0.0;
+                if (InspectorStatusTimerText != null)
+                {
+                    InspectorStatusTimerText.Foreground = BrushHex("#94A3B8");
+                    InspectorStatusTimerText.Text = isFa ? "اتصال فعال نیست · آماده اتصال" : "Disconnected · Ready to connect";
+                }
+                if (InspectorConnectKillBtn != null)
+                {
+                    InspectorConnectKillBtn.Background = BrushHex("#1F10B981");
+                    InspectorConnectKillBtn.BorderBrush = BrushHex("#4710B981");
+                    InspectorConnectKillBtn.Foreground = BrushHex("#34D399");
+                }
+                if (InspectorConnectKillText != null)
+                    InspectorConnectKillText.Text = isFa ? "اتصال به سرور انتخابی" : "Connect Selected Server";
+            }
         }
 
-        ConnectedServerHeroCard.Visibility = Visibility.Visible;
-        ConnHeroFlag.CountryCode = activeConn.CountryCode;
-        ConnHeroFlag.TrafficMultiplier = activeConn.TrafficMultiplier;
-        ConnHeroNameText.Text = activeConn.Name;
-        string shownIp = _ipMasked ? "•••.•••.•••.•••" : _currentPublicIp;
-        string warpTag = _settings.WarpMode switch
+        ConnHeroFlag.CountryCode = target?.CountryCode ?? "GL";
+        ConnHeroFlag.TrafficMultiplier = target?.TrafficMultiplier ?? 1.0;
+        ConnHeroNameText.Text = FormatInspectorLocationTitle(target, isFa);
+        ConnHeroIpText.Text = FormatInspectorIpProtoLine(target);
+
+        if (InspectorHopIspText != null)
+            InspectorHopIspText.Text = GetShortDetectedIspName(isFa);
+        if (InspectorHopPingText != null)
         {
-            WarpRoutingMode.Smart => " • WARP Smart",
-            WarpRoutingMode.Full => " • WARP Full",
-            _ => ""
-        };
-        string autoTag = _settings.SmartAutoBestEnabled ? " • ⚡ AUTO" : "";
-        ConnHeroIpText.Text = $"🌐 {shownIp}{warpTag}{autoTag}";
-        ApplyLivePingCapsuleStyle(ConnHeroPingBtn, ConnHeroPingText, ConnHeroSignal, activeConn.LatencyMs);
-        ConnHeroDownText.Text = DownSpeedText.Text;
-        ConnHeroUpText.Text = UpSpeedText.Text;
+            InspectorHopPingText.Text = target == null
+                ? "— ms"
+                : target.LatencyMs > 0
+                    ? $"{target.LatencyMs} ms"
+                    : target.LatencyMs == -2
+                        ? "..."
+                        : target.LatencyMs == 0
+                            ? "Timeout"
+                            : "— ms";
+            InspectorHopPingText.Foreground = BrushHex(target?.LatencyMs == 0 ? "#F87171" : "#34D399");
+        }
+        if (InspectorHopExitText != null)
+            InspectorHopExitText.Text = FormatTunnelExitHop(target, isFa);
+
+        if (target != null)
+            ApplyLivePingCapsuleStyle(ConnHeroPingBtn, ConnHeroPingText, ConnHeroSignal, target.LatencyMs);
+
+        ConnHeroDownText.Text = FormatObsidianSpeed(_isConnected ? (DownSpeedText?.Text ?? "0 B/s") : "0 B/s", isDown: true);
+        ConnHeroUpText.Text = FormatObsidianSpeed(_isConnected ? (UpSpeedText?.Text ?? "0 B/s") : "0 B/s", isDown: false);
+        RenderInspectorSparkline();
+        ScheduleCountryGroupsRefresh();
     }
 
     private void ApplyLivePingCapsuleStyle(Border pill, TextBlock label, Controls.SignalBarsBadge signal, int latencyMs)
@@ -5134,6 +5231,9 @@ public partial class MainWindow : Window
             UpdateRadarContextHeaders();
             _ = RefreshInternetStatusAsync(silent: true);
         }
+        UpdateObsidianFilterTabsUi();
+        UpdateSmartAutoBestUi();
+        UpdateConnectedServerCardUi();
     }
 
     private Dictionary<string, IspHealthBadgeDto> _ispHealthByServerKey = new(StringComparer.OrdinalIgnoreCase);
@@ -5310,8 +5410,8 @@ public partial class MainWindow : Window
             DownSpeedText.Text = $"{SubscriptionItem.FormatBytes(downBps)}/s";
             UpSpeedText.Text = $"{SubscriptionItem.FormatBytes(upBps)}/s";
             TotalTrafficText.Text = SubscriptionItem.FormatBytes(_sessionTotalBytes);
-            ConnHeroDownText.Text = DownSpeedText.Text;
-            ConnHeroUpText.Text = UpSpeedText.Text;
+            ConnHeroDownText.Text = FormatObsidianSpeed(DownSpeedText.Text, isDown: true);
+            ConnHeroUpText.Text = FormatObsidianSpeed(UpSpeedText.Text, isDown: false);
 
             _speedHistory.Enqueue(downBps);
             while (_speedHistory.Count > MaxSparklinePoints) _speedHistory.Dequeue();
@@ -5332,6 +5432,7 @@ public partial class MainWindow : Window
     {
         RenderSingleSparkCanvas(_speedHistory.ToArray(), DownSparkCanvas, DownSparkLine, DownSparkArea);
         RenderSingleSparkCanvas(_uploadSpeedHistory.ToArray(), UpSparkCanvas, UpSparkLine, UpSparkArea);
+        RenderInspectorSparkline();
 
         double w = SparklineCanvas.ActualWidth > 10 ? SparklineCanvas.ActualWidth : 400;
         double h = SparklineCanvas.ActualHeight > 10 ? SparklineCanvas.ActualHeight : 46;
@@ -5396,6 +5497,13 @@ public partial class MainWindow : Window
         if (!_isConnected) return;
         var el = DateTime.Now - _connectedSince;
         TimerText.Text = UiDigitLocalizer.Digits($"{(int)el.TotalHours:D2}:{el.Minutes:D2}:{el.Seconds:D2}");
+        if (InspectorStatusTimerText != null)
+        {
+            bool isFa = _settings.Language == "fa";
+            InspectorStatusTimerText.Text = isFa
+                ? $"اتصال ایمن برقرار است · {TimerText.Text}"
+                : $"Secure tunnel active · {TimerText.Text}";
+        }
     }
 
     private void OnCoreLogReceived(string line) => Dispatcher.BeginInvoke(() => AppendLog(line));
@@ -5444,6 +5552,10 @@ public partial class MainWindow : Window
         if (_selectedProfile != null && _visibleProfiles.Contains(_selectedProfile))
             ServersListBox.SelectedItem = _selectedProfile;
         if (SideServersListBox != null) SideServersListBox.SelectedItem = _selectedProfile;
+
+        HookProfilePropertyUpdates(_allProfiles);
+        RebuildObsidianCountryGroups();
+        UpdateObsidianFastSwitchBtnText();
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshServerList();
@@ -6842,7 +6954,9 @@ public partial class MainWindow : Window
         bool isFa = _settings.Language == "fa";
         BestPingBtn.IsEnabled = false;
         BestSpeedBtn.IsEnabled = false;
+        if (ObsidianFastSwitchBtn != null) ObsidianFastSwitchBtn.IsEnabled = false;
         BestPingBtn.Content = isFa ? "⏳ تست پینگ جدید..." : "⏳ Fresh Ping...";
+        if (ObsidianFastSwitchBtnText != null) ObsidianFastSwitchBtnText.Text = isFa ? "در حال یافتن سریع‌ترین سرور..." : "Probing fastest server...";
 
         try
         {
@@ -6882,14 +6996,15 @@ public partial class MainWindow : Window
             ShowToast(isFa
                 ? $"⚡ بهترین پینگ جدید: {bestPing.Name} ({bestPing.LatencyMs} ms)"
                 : $"⚡ New Best Ping: {bestPing.Name} ({bestPing.LatencyMs} ms)");
-            CloseServerListAnimated();
-            await ConnectAsync(bestPing);
+            await ConnectAsync(bestPing, allowInterruptConnecting: true);
         }
         finally
         {
             BestPingBtn.Content = T("BestPingConnectBtn");
             BestPingBtn.IsEnabled = true;
             BestSpeedBtn.IsEnabled = true;
+            if (ObsidianFastSwitchBtn != null) ObsidianFastSwitchBtn.IsEnabled = true;
+            UpdateObsidianFastSwitchBtnText();
         }
     }
 
@@ -7307,8 +7422,14 @@ public partial class MainWindow : Window
     private async void PingAll_Click(object sender, RoutedEventArgs e)
     {
         if (_allProfiles.Count == 0) return;
+        bool isFa = _settings.Language == "fa";
         PingAllBtn.IsEnabled = false;
-        ShowToast(_settings.Language == "fa" ? "در حال تست پینگ سرورها..." : "Testing server latency...");
+        if (ObsidianPingAllBtn != null) ObsidianPingAllBtn.IsEnabled = false;
+        if (ObsidianPingAllBtnText != null) ObsidianPingAllBtnText.Text = isFa ? "در حال تست پینگ..." : "Testing...";
+        foreach (var p in _allProfiles)
+            p.LatencyMs = -2;
+        RefreshServerList();
+        ShowToast(isFa ? "در حال تست پینگ سرورها..." : "Testing server latency...");
         try
         {
             if (!string.IsNullOrWhiteSpace(_vault.SessionToken) &&
@@ -7326,11 +7447,14 @@ public partial class MainWindow : Window
             });
             RefreshServerList();
             UpdateActiveServerHeroUi();
-            ShowToast(_settings.Language == "fa" ? "سریع‌ترین سرورها مرتب شدند" : "Sorted fastest first");
+            UpdateConnectedServerCardUi();
+            ShowToast(isFa ? "سریع‌ترین سرورها مرتب شدند" : "Sorted fastest first");
         }
         finally
         {
             PingAllBtn.IsEnabled = true;
+            if (ObsidianPingAllBtn != null) ObsidianPingAllBtn.IsEnabled = true;
+            if (ObsidianPingAllBtnText != null) ObsidianPingAllBtnText.Text = isFa ? "تست پینگ همه" : "Ping All";
         }
     }
 
@@ -7579,28 +7703,61 @@ public partial class MainWindow : Window
         };
         UpdateAccountQuotaUi();
 
-        var demo = new[]
-        {
-            new ServerProfile { Name = "TR-1", CountryCode = "TR", Protocol = "vless", Network = "tcp", Security = "reality", LatencyMs = 64, JitterMs = 4, DownMBps = 14.8, UpMBps = 6.2, IsActive = true, IsFavorite = true },
-            new ServerProfile { Name = "DE-1", CountryCode = "DE", Protocol = "vless", Network = "tcp-http", Security = "none", LatencyMs = 158, JitterMs = 7, DownMBps = 11.4, UpMBps = 4.9, IsFavorite = true },
-            new ServerProfile { Name = "DE-2", CountryCode = "DE", Protocol = "vless", Network = "tcp-http", Security = "none", LatencyMs = 172, JitterMs = 8 },
-            new ServerProfile { Name = "ES-1", CountryCode = "ES", Protocol = "vless", Network = "tcp", Security = "reality", LatencyMs = 189 },
-            new ServerProfile { Name = "US-1", CountryCode = "US", Protocol = "vless", Network = "tcp", Security = "reality", LatencyMs = 235 },
-            new ServerProfile { Name = "IR-1", CountryCode = "IR", Protocol = "vless", Network = "ws", Security = "tls", LatencyMs = 148 }
-        };
+        var demo = viewMode.StartsWith("servers", StringComparison.OrdinalIgnoreCase)
+            ? new[]
+            {
+                new ServerProfile { Name = "فرانکفورت #۴", CustomNameFa = "فرانکفورت #۴", CountryCode = "DE", Protocol = "vless", TrafficMultiplier = 0.7, LatencyMs = 93, IspHealthStatus = "optimal", IspHealthBadgeText = "بهینه پیشگامان" },
+                new ServerProfile { Name = "فرانکفورت #۱", CustomNameFa = "فرانکفورت #۱", CountryCode = "DE", Protocol = "vless", TrafficMultiplier = 0.7, LatencyMs = 97, IspHealthStatus = "optimal", IspHealthBadgeText = "بهینه پیشگامان" },
+                new ServerProfile { Name = "مونیخ #۵", CustomNameFa = "مونیخ #۵", CountryCode = "DE", Protocol = "vless", TrafficMultiplier = 1.5, LatencyMs = 97, IspHealthStatus = "optimal", IspHealthBadgeText = "بهینه پیشگامان" },
+                new ServerProfile { Name = "برلین #۲", CustomNameFa = "برلین #۲", CountryCode = "DE", Protocol = "vless", TrafficMultiplier = 0.7, LatencyMs = 100, IspHealthStatus = "good", IspHealthBadgeText = "پایدار روی پیشگامان" },
+                new ServerProfile { Name = "فرانکفورت #۳", CustomNameFa = "فرانکفورت #۳", CountryCode = "DE", Protocol = "vless", TrafficMultiplier = 2.0, LatencyMs = 246, IspHealthStatus = "degraded", IspHealthBadgeText = "بار ترافیکی بالا" },
+                new ServerProfile { Name = "فرانکفورت IPv6", CustomNameFa = "فرانکفورت IPv6", CountryCode = "DE", Protocol = "vless", TrafficMultiplier = 0.7, LatencyMs = 0, IspHealthStatus = "outage", IspHealthBadgeText = "اختلال موقت IPv6" },
+                new ServerProfile { Name = "هلسینکی #۱", CustomNameFa = "هلسینکی #۱", CountryCode = "FI", Protocol = "vless", TrafficMultiplier = 0.7, LatencyMs = 109, IspHealthStatus = "optimal", IspHealthBadgeText = "بهینه پیشگامان" },
+                new ServerProfile { Name = "هلسینکی #۲", CustomNameFa = "هلسینکی #۲", CountryCode = "FI", Protocol = "vless", TrafficMultiplier = 0.7, LatencyMs = 118, IspHealthStatus = "optimal", IspHealthBadgeText = "بهینه پیشگامان" },
+                new ServerProfile { Name = "استانبول #۱", CustomNameFa = "استانبول #۱", CountryCode = "TR", Protocol = "vless", TrafficMultiplier = 1.0, LatencyMs = 115, IspHealthStatus = "good", IspHealthBadgeText = "پایدار برای تماس و بازی" },
+                new ServerProfile { Name = "استانبول #۲", CustomNameFa = "استانبول #۲", CountryCode = "TR", Protocol = "vless", TrafficMultiplier = 1.0, LatencyMs = 124 },
+                new ServerProfile { Name = "استانبول #۳", CustomNameFa = "استانبول #۳", CountryCode = "TR", Protocol = "vless", TrafficMultiplier = 1.0, LatencyMs = 131 },
+                new ServerProfile { Name = "زوریخ", CustomNameFa = "زوریخ", CountryCode = "CH", Protocol = "vless", TrafficMultiplier = 1.0, LatencyMs = 134, IsActive = true, IsFavorite = true }
+            }
+            : new[]
+            {
+                new ServerProfile { Name = "TR-1", CountryCode = "TR", Protocol = "vless", Network = "tcp", Security = "reality", LatencyMs = 64, JitterMs = 4, DownMBps = 14.8, UpMBps = 6.2, IsActive = true, IsFavorite = true },
+                new ServerProfile { Name = "DE-1", CountryCode = "DE", Protocol = "vless", Network = "tcp-http", Security = "none", LatencyMs = 158, JitterMs = 7, DownMBps = 11.4, UpMBps = 4.9, IsFavorite = true },
+                new ServerProfile { Name = "DE-2", CountryCode = "DE", Protocol = "vless", Network = "tcp-http", Security = "none", LatencyMs = 172, JitterMs = 8 },
+                new ServerProfile { Name = "ES-1", CountryCode = "ES", Protocol = "vless", Network = "tcp", Security = "reality", LatencyMs = 189 },
+                new ServerProfile { Name = "US-1", CountryCode = "US", Protocol = "vless", Network = "tcp", Security = "reality", LatencyMs = 235 },
+                new ServerProfile { Name = "IR-1", CountryCode = "IR", Protocol = "vless", Network = "ws", Security = "tls", LatencyMs = 148 }
+            };
         _allProfiles.Clear();
         _allProfiles.AddRange(demo);
         CountryDetector.ApplyCleanCountryNames(_allProfiles, _settings.Language);
-        _selectedProfile = demo[0];
-        _connectedProfile = demo[0];
+        var activeSample = demo.FirstOrDefault(p => p.IsActive) ?? demo[0];
+        _selectedProfile = activeSample;
+        _connectedProfile = activeSample;
         _isConnected = true;
         _settings.KillSwitchEnabled = true;
         _settings.Mode = ConnectionMode.Tun;
-        _settings.WarpMode = WarpRoutingMode.Smart;
-        _currentPublicIp = "185.220.101.48";
-        TimerText.Text = UiDigitLocalizer.Digits("00:24:15");
-        DownSpeedText.Text = UiDigitLocalizer.Digits("19.4 MB/s");
-        UpSpeedText.Text = UiDigitLocalizer.Digits("3.2 MB/s");
+        if (viewMode.StartsWith("servers", StringComparison.OrdinalIgnoreCase))
+        {
+            _previewOverrideIspNameFa = "پیشگامان";
+            _settings.WarpMode = WarpRoutingMode.Full;
+            _settings.SmartAutoBestEnabled = true;
+            _currentPublicIp = "79.142.79.109";
+            TimerText.Text = UiDigitLocalizer.Digits("01:42:18");
+            DownSpeedText.Text = "4.8 KB/s";
+            UpSpeedText.Text = "0 B/s";
+            _countryGroupExpanded.Clear();
+            _countryGroupExpanded["DE"] = true;
+            UpdateObsidianFilterTabsUi();
+        }
+        else
+        {
+            _settings.WarpMode = WarpRoutingMode.Smart;
+            _currentPublicIp = "185.220.101.48";
+            TimerText.Text = UiDigitLocalizer.Digits("00:24:15");
+            DownSpeedText.Text = UiDigitLocalizer.Digits("19.4 MB/s");
+            UpSpeedText.Text = UiDigitLocalizer.Digits("3.2 MB/s");
+        }
         TotalTrafficText.Text = UiDigitLocalizer.Digits("612.8 MB");
 
         _speedHistory.Clear();
@@ -8135,41 +8292,36 @@ public partial class MainWindow : Window
     {
         if (SmartAutoBestCard == null || HomeAutoBestBadge == null) return;
         bool on = _settings.SmartAutoBestEnabled;
-        bool isLight = _settings.IsLightTheme;
+        bool isFa = _settings.Language == "fa";
+        string ispName = GetShortDetectedIspName(isFa);
 
         HomeAutoBestBadge.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         HomeAutoBestBadgeText.Text = T("SmartAutoBadge");
 
-        SmartAutoTitleText.Text = T("SmartAutoTitle");
-        SmartAutoSubText.Text = T("SmartAutoSub");
-        SmartAutoToggleText.Text = on ? T("SmartAutoActivePill") : T("SmartAutoOffPill");
+        SmartAutoTitleText.Text = isFa ? "اتصال هوشمند پویا" : "Dynamic Smart Failover";
+        SmartAutoSubText.Text = isFa
+            ? UiDigitLocalizer.Digits($"سوییچ خودکار به سریع‌ترین سرور سازگار با {ispName} در صورت قطعی یا افزایش پینگ بالای 220ms.")
+            : $"Automatic failover to the fastest {ispName}-compatible server on drop or ping above 220ms.";
+        if (SmartAutoToggleText != null)
+            SmartAutoToggleText.Text = on ? T("SmartAutoActivePill") : T("SmartAutoOffPill");
+
+        SmartAutoBestCard.Background = BrushHex("#121720");
+        SmartAutoBestCard.BorderBrush = BrushHex(on ? "#3810B981" : "#12FFFFFF");
 
         if (on)
         {
-            SmartAutoBestCard.BorderBrush = BrushHex("#4CD08A");
-            SmartAutoBestCard.Background = BrushHex(isLight ? "#ECFDF5" : "#1610B981");
-            SmartAutoIconOrb.Background = BrushHex("#2810B981");
-            SmartAutoIconOrb.BorderBrush = BrushHex("#8810B981");
-            SmartAutoTogglePill.Background = BrushHex("#2210B981");
-            SmartAutoTogglePill.BorderBrush = BrushHex("#6610B981");
-            SmartAutoToggleText.Foreground = BrushHex(isLight ? "#059669" : "#4CD08A");
-            SmartAutoSwitchTrack.Background = BrushHex("#22C55E");
-            SmartAutoSwitchKnob.Fill = Brushes.White;
-            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+            SmartAutoSwitchTrack.Background = BrushHex("#10B981");
+            SmartAutoSwitchKnob.Fill = BrushHex("#052E16");
+            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
         }
         else
         {
-            SmartAutoBestCard.BorderBrush = BrushHex("#55818CF8");
-            SmartAutoBestCard.Background = (SolidColorBrush)FindResource("ThemeBgCardElevated");
-            SmartAutoIconOrb.Background = BrushHex("#1F818CF8");
-            SmartAutoIconOrb.BorderBrush = BrushHex("#55818CF8");
-            SmartAutoTogglePill.Background = (SolidColorBrush)FindResource("ThemeBgInput");
-            SmartAutoTogglePill.BorderBrush = (SolidColorBrush)FindResource("ThemeBorder");
-            SmartAutoToggleText.Foreground = (SolidColorBrush)FindResource("ThemeTextSecondary");
-            SmartAutoSwitchTrack.Background = BrushHex("#223354");
-            SmartAutoSwitchKnob.Fill = BrushHex("#CBD5E1");
-            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+            SmartAutoSwitchTrack.Background = BrushHex("#1E293B");
+            SmartAutoSwitchKnob.Fill = BrushHex("#94A3B8");
+            SmartAutoSwitchKnob.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
         }
+
+        UpdateObsidianFastSwitchBtnText();
     }
 
     private void HomeAutoBestBadge_Click(object sender, MouseButtonEventArgs e)
@@ -8238,8 +8390,6 @@ public partial class MainWindow : Window
         _storage.SaveSettings(_settings);
         UpdateSmartAutoBestUi();
         UpdateActiveServerHeroUi();
-
-        CloseServerListAnimated();
 
         if (_isConnected)
         {
@@ -12716,6 +12866,16 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (e.Key == Key.K && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            if (LocationsPanel.Visibility == Visibility.Visible)
+            {
+                SearchBox?.Focus();
+                SearchBox?.SelectAll();
+                e.Handled = true;
+                return;
+            }
+        }
         if (e.Key != Key.Escape) return;
         if (ShieldModalOverlay?.Visibility == Visibility.Visible) { CloseShieldModal_Click(sender, e); e.Handled = true; return; }
         if (WarpModalOverlay?.Visibility == Visibility.Visible) { CloseWarpModal_Click(sender, e); e.Handled = true; return; }
@@ -13170,6 +13330,634 @@ public partial class MainWindow : Window
     private void ProfileOpenLanShare_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); HighlightActiveTab("LanShare"); }
     private void ProfileOpenLogs_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); HighlightActiveTab("Logs"); }
     private void ProfileLogout_Click(object sender, RoutedEventArgs e) { CloseProfileModal_Click(sender, e); Logout_Click(sender, e); }
+
+    #endregion
+
+    #region Obsidian Command Split — Server List (LocationsPanel) Country-Grouped Explorer & Live Inspector
+
+    private void HookProfilePropertyUpdates(IEnumerable<ServerProfile> profiles)
+    {
+        foreach (var p in profiles)
+        {
+            p.PropertyChanged -= OnServerProfilePropertyChanged;
+            p.PropertyChanged += OnServerProfilePropertyChanged;
+        }
+    }
+
+    private void OnServerProfilePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ServerProfile.LatencyMs) or nameof(ServerProfile.IsActive) or nameof(ServerProfile.IspHealthBadgeText))
+        {
+            ScheduleCountryGroupsRefresh();
+        }
+    }
+
+    private void ScheduleCountryGroupsRefresh()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(ScheduleCountryGroupsRefresh);
+            return;
+        }
+        if (_countryGroupRefreshDebounce == null)
+        {
+            _countryGroupRefreshDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(110) };
+            _countryGroupRefreshDebounce.Tick += (_, _) =>
+            {
+                _countryGroupRefreshDebounce.Stop();
+                RebuildObsidianCountryGroups();
+                UpdateObsidianFastSwitchBtnText();
+            };
+        }
+        _countryGroupRefreshDebounce.Stop();
+        _countryGroupRefreshDebounce.Start();
+    }
+
+    private string GetShortDetectedIspName(bool isFa)
+    {
+        if (isFa && !string.IsNullOrWhiteSpace(_previewOverrideIspNameFa))
+            return _previewOverrideIspNameFa;
+        if (_internetProvider != null)
+        {
+            string raw = _internetProvider.Name(isFa ? "fa" : "en").Trim();
+            if (isFa)
+                raw = raw.Replace("اینترنت ", "").Replace("شرکت ", "").Trim();
+            if (!string.IsNullOrWhiteSpace(raw))
+                return raw;
+        }
+        return isFa ? "اینترنت شما" : "Your ISP";
+    }
+
+    private void UpdateObsidianFilterTabsUi()
+    {
+        if (FilterTabAllBtn == null || FilterTabIspBtn == null || FilterTabLowRateBtn == null || FilterTabNoDropBtn == null)
+            return;
+
+        bool isFa = _settings.Language == "fa";
+        string isp = GetShortDetectedIspName(isFa);
+        bool hasKnownIsp = _internetProvider != null || !string.IsNullOrWhiteSpace(_previewOverrideIspNameFa);
+
+        var lowestDiscount = _allProfiles
+            .Where(p => p.TrafficMultiplier > 0.001 && p.TrafficMultiplier < 0.99)
+            .Select(p => p.TrafficMultiplier)
+            .DefaultIfEmpty(0.7)
+            .Min();
+        string multStr = FormatPlainMultiplier(lowestDiscount, isFa);
+
+        FilterTabAllBtn.Content = isFa ? "همه" : "All";
+        FilterTabIspBtn.Content = isFa
+            ? (hasKnownIsp ? $"بهینه {isp}" : "بهینه اپراتور")
+            : (hasKnownIsp ? $"Optimal {isp}" : "ISP Optimal");
+        FilterTabLowRateBtn.Content = isFa ? $"کم‌مصرف \u2066{multStr}\u2069" : $"Low Rate {multStr}";
+        FilterTabNoDropBtn.Content = isFa ? "بدون قطعی" : "Reachable";
+
+        void StyleTab(Button btn, bool active)
+        {
+            btn.Background = active ? BrushHex("#1E293B") : Brushes.Transparent;
+            btn.Foreground = active ? BrushHex("#F8FAFC") : BrushHex("#94A3B8");
+            btn.FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold;
+        }
+
+        StyleTab(FilterTabAllBtn, _obsidianServerFilter == "all");
+        StyleTab(FilterTabIspBtn, _obsidianServerFilter == "isp");
+        StyleTab(FilterTabLowRateBtn, _obsidianServerFilter == "low_mult");
+        StyleTab(FilterTabNoDropBtn, _obsidianServerFilter == "reachable");
+    }
+
+    private void ObsidianFilterTab_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string tag) return;
+        _obsidianServerFilter = tag;
+        UpdateObsidianFilterTabsUi();
+        RebuildObsidianCountryGroups();
+    }
+
+    private void ObsidianResetFilter_Click(object sender, RoutedEventArgs e)
+    {
+        _obsidianServerFilter = "all";
+        if (SearchBox != null) SearchBox.Text = "";
+        UpdateObsidianFilterTabsUi();
+        RefreshServerList();
+    }
+
+    private void ObsidianSearchBox_GotFocus(object sender, RoutedEventArgs e)
+    {
+        if (ObsidianSearchBarBorder != null)
+            ObsidianSearchBarBorder.BorderBrush = BrushHex("#5910B981");
+    }
+
+    private void ObsidianSearchBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (ObsidianSearchBarBorder != null)
+            ObsidianSearchBarBorder.BorderBrush = BrushHex("#14FFFFFF");
+    }
+
+    private static string FormatPlainMultiplier(double mult, bool isFa)
+    {
+        if (mult <= 0.001)
+            return isFa ? "۰×" : "0×";
+        string raw = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{mult:F1}×");
+        return isFa ? UiDigitLocalizer.Digits(raw) : raw;
+    }
+
+    private static string StripRedundantCountryPrefix(string rawName, string countryName, int fallbackIndex, bool isFa)
+    {
+        string clean = (rawName ?? "").Trim();
+        if (string.IsNullOrEmpty(clean))
+            return isFa ? UiDigitLocalizer.Digits($"سرور #{fallbackIndex}") : $"Node #{fallbackIndex}";
+
+        if (clean.StartsWith('[') && clean.IndexOf(']') is > 1 and <= 5)
+            clean = clean[(clean.IndexOf(']') + 1)..].Trim(' ', '•', '·', '-', '|');
+
+        if (!string.IsNullOrWhiteSpace(countryName) &&
+            clean.StartsWith(countryName, StringComparison.OrdinalIgnoreCase))
+        {
+            string rest = clean[countryName.Length..].Trim(' ', '•', '·', '-', '_', '|');
+            if (string.IsNullOrEmpty(rest))
+                return isFa ? UiDigitLocalizer.Digits($"سرور #{fallbackIndex}") : $"Node #{fallbackIndex}";
+            if (rest.Equals("IPV6", StringComparison.OrdinalIgnoreCase))
+                return isFa ? "سرور IPv6" : "IPv6 Node";
+            if (rest.All(ch => char.IsDigit(ch) || (ch >= '۰' && ch <= '۹') || ch == '#'))
+            {
+                string numPart = rest.TrimStart('#');
+                return isFa ? UiDigitLocalizer.Digits($"سرور #{numPart}") : $"Node #{numPart}";
+            }
+            return rest;
+        }
+        return clean;
+    }
+
+    private static string StripLeadingEmojis(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        int idx = 0;
+        while (idx < text.Length && (char.IsSurrogate(text[idx]) || char.GetUnicodeCategory(text[idx]) == System.Globalization.UnicodeCategory.OtherSymbol || text[idx] is ' ' or '•' or '✓' or '⚡' or '✦'))
+            idx++;
+        return text[idx..].Trim();
+    }
+
+    private void RebuildObsidianCountryGroups()
+    {
+        if (CountryGroupsItemsControl == null) return;
+
+        bool isFa = _settings.Language == "fa";
+        string q = (SearchBox?.Text ?? "").Trim();
+        bool isSearching = !string.IsNullOrEmpty(q);
+        string ispName = GetShortDetectedIspName(isFa);
+        bool hasKnownIsp = _internetProvider != null || !string.IsNullOrWhiteSpace(_previewOverrideIspNameFa);
+        var activeConn = _isConnected ? (_connectedProfile ?? _selectedProfile) : null;
+
+        IEnumerable<ServerProfile> filtered = _visibleProfiles;
+        filtered = _obsidianServerFilter switch
+        {
+            "isp" => filtered.Where(p =>
+                p.LatencyMs != 0 &&
+                (p.IspHealthStatus is "optimal" or "good" ||
+                 (string.IsNullOrEmpty(p.IspHealthStatus) && (p.LatencyMs <= 170 || p.LatencyMs < 0)))),
+            "low_mult" => filtered.Where(p => p.TrafficMultiplier < 0.99),
+            "reachable" => filtered.Where(p => p.LatencyMs != 0 && !string.Equals(p.IspHealthStatus, "outage", StringComparison.OrdinalIgnoreCase)),
+            _ => filtered
+        };
+
+        var filteredList = filtered.ToList();
+
+        if (ObsidianEmptySearchPanel != null)
+            ObsidianEmptySearchPanel.Visibility = (_allProfiles.Count > 0 && filteredList.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+
+        var rawGroups = filteredList
+            .GroupBy(p => string.IsNullOrWhiteSpace(p.CountryCode) ? "GL" : p.CountryCode.Trim().ToUpperInvariant(), StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var orderedNodes = g
+                    .OrderBy(p => p.LatencyMs > 0 ? 0 : (p.LatencyMs < 0 ? 1 : 2))
+                    .ThenBy(p => p.LatencyMs > 0 ? p.LatencyMs : int.MaxValue)
+                    .ToList();
+                int bestMs = orderedNodes.Where(p => p.LatencyMs > 0).Select(p => p.LatencyMs).DefaultIfEmpty(int.MaxValue).Min();
+                return (Code: g.Key, Nodes: orderedNodes, BestMs: bestMs);
+            })
+            .OrderBy(g => g.BestMs)
+            .ToList();
+
+        if (ObsidianLocHeaderSub != null)
+        {
+            ObsidianLocHeaderSub.Text = isFa
+                ? UiDigitLocalizer.Digits($"گروه‌بندی بر اساس کشور ({rawGroups.Count} کشور · {filteredList.Count} نود)")
+                : $"Grouped by country ({rawGroups.Count} countries · {filteredList.Count} nodes)";
+        }
+
+        if (_countryGroupExpanded.Count == 0 && rawGroups.Count > 0)
+        {
+            string autoDefaultExpandCode = rawGroups.FirstOrDefault(g => g.Nodes.Count > 1).Code ?? rawGroups[0].Code;
+            _countryGroupExpanded[autoDefaultExpandCode] = true;
+        }
+
+        var builtGroups = new List<ServerCountryGroupVm>(rawGroups.Count);
+        foreach (var grp in rawGroups)
+        {
+            string cc = grp.Code;
+            string cName = CountryDetector.GetCountryName(cc, isFa ? "fa" : "en");
+            var nodes = grp.Nodes;
+            bool hasActive = activeConn != null && nodes.Any(p => p.Id == activeConn.Id);
+            var activeNodeInGroup = hasActive ? nodes.First(p => p.Id == activeConn!.Id) : null;
+
+            int disruptedCount = nodes.Count(p => p.LatencyMs == 0 || string.Equals(p.IspHealthStatus, "outage", StringComparison.OrdinalIgnoreCase));
+            int localTimeoutCount = nodes.Count(p => p.LatencyMs == 0);
+            int activeCount = Math.Max(0, nodes.Count - disruptedCount);
+            bool hasPing = grp.BestMs < int.MaxValue;
+            bool allDown = nodes.Count > 0 && localTimeoutCount == nodes.Count;
+            bool anyTesting = nodes.Any(p => p.LatencyMs == -2);
+
+            string bestPingVal = hasPing
+                ? (isFa ? UiDigitLocalizer.Digits($"{grp.BestMs} ms") : $"{grp.BestMs} ms")
+                : allDown
+                    ? (isFa ? "عدم پاسخ" : "Timeout")
+                    : anyTesting
+                        ? "..."
+                        : (isFa ? "آماده" : "Ready");
+
+            var bestReachableNode = nodes.FirstOrDefault(p => p.LatencyMs > 0)
+                                    ?? nodes.FirstOrDefault(p => p.LatencyMs != 0 && !string.Equals(p.IspHealthStatus, "outage", StringComparison.OrdinalIgnoreCase))
+                                    ?? nodes.FirstOrDefault(p => p.LatencyMs != 0);
+
+            string expandedSummary = isFa
+                ? (disruptedCount > 0
+                    ? UiDigitLocalizer.Digits($"{activeCount} سرور فعال · {disruptedCount} سرور دارای اختلال")
+                    : UiDigitLocalizer.Digits($"{activeCount} سرور فعال"))
+                : (disruptedCount > 0
+                    ? $"{activeCount} active · {disruptedCount} disrupted"
+                    : $"{activeCount} active servers");
+
+            string firstNodeCity = nodes.Count > 0 ? StripRedundantCountryPrefix(nodes[0].Name, cName, 1, isFa) : "";
+            bool hasDistinctCity = !string.IsNullOrWhiteSpace(firstNodeCity) &&
+                                   !firstNodeCity.StartsWith("سرور ", StringComparison.Ordinal) &&
+                                   !firstNodeCity.StartsWith("Node ", StringComparison.Ordinal) &&
+                                   !firstNodeCity.Contains("IPv6", StringComparison.OrdinalIgnoreCase) &&
+                                   firstNodeCity.Length <= 18;
+            string cleanCity = hasDistinctCity ? firstNodeCity.Split('#')[0].Trim() : "";
+
+            string expandedTitle = hasActive
+                ? (isFa ? $"{cName} (متصل)" : $"{cName} (Connected)")
+                : cName;
+
+            string collapsedTitle = hasActive
+                ? (!string.IsNullOrWhiteSpace(cleanCity)
+                    ? (isFa ? $"{cName} · {cleanCity} (متصل)" : $"{cName} · {cleanCity} (Active)")
+                    : (isFa ? $"{cName} (متصل)" : $"{cName} (Active)"))
+                : (!string.IsNullOrWhiteSpace(cleanCity) ? $"{cName} · {cleanCity}" : cName);
+
+            string collapsedSummary;
+            if (hasActive && activeNodeInGroup != null)
+            {
+                string protoOrWarp = _settings.WarpMode switch
+                {
+                    WarpRoutingMode.Full => "WARP Full",
+                    WarpRoutingMode.Smart => "WARP Smart",
+                    _ => activeNodeInGroup.ProtocolBadge
+                };
+                string ipDisp = _ipMasked ? "•••.•••.•••.•••" : _currentPublicIp;
+                collapsedSummary = $"{protoOrWarp} · {ipDisp}";
+            }
+            else
+            {
+                string mainProto = (bestReachableNode ?? nodes[0]).ProtocolBadge;
+                double minMult = nodes.Min(p => p.TrafficMultiplier);
+                if (hasKnownIsp && nodes.Any(p => p.IspHealthStatus == "optimal" || (p.LatencyMs > 0 && p.LatencyMs <= 145)))
+                {
+                    collapsedSummary = isFa
+                        ? UiDigitLocalizer.Digits($"{nodes.Count} سرور · بهینه روی اینترنت {ispName} · {mainProto}")
+                        : $"{nodes.Count} nodes · Optimal on {ispName} · {mainProto}";
+                }
+                else if (minMult < 0.99)
+                {
+                    collapsedSummary = isFa
+                        ? UiDigitLocalizer.Digits($"{nodes.Count} سرور · کم‌مصرف {FormatPlainMultiplier(minMult, true)} · {mainProto}")
+                        : $"{nodes.Count} nodes · Low rate {FormatPlainMultiplier(minMult, false)} · {mainProto}";
+                }
+                else
+                {
+                    collapsedSummary = isFa
+                        ? UiDigitLocalizer.Digits($"{nodes.Count} سرور · بدون ضریب ۱.۰× · پایدار · {mainProto}")
+                        : $"{nodes.Count} nodes · Standard 1.0× · Stable · {mainProto}";
+                }
+            }
+
+            var rawTitles = nodes.Select((p, idx) => StripRedundantCountryPrefix(p.Name, cName, idx + 1, isFa)).ToList();
+            var titleCounts = rawTitles.GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+                                       .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+            var titleSeen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+            var nodeRows = new List<ServerNodeRowVm>(nodes.Count);
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                var p = nodes[i];
+                string baseNodeTitle = rawTitles[i];
+                if (titleCounts.GetValueOrDefault(baseNodeTitle) > 1)
+                {
+                    int dupIdx = titleSeen.GetValueOrDefault(baseNodeTitle) + 1;
+                    titleSeen[baseNodeTitle] = dupIdx;
+                    baseNodeTitle = isFa ? UiDigitLocalizer.Digits($"{baseNodeTitle} #{dupIdx}") : $"{baseNodeTitle} #{dupIdx}";
+                }
+
+                bool isDown = p.LatencyMs == 0;
+                bool isBestInGroup = !isDown && hasPing && bestReachableNode != null && p.Id == bestReachableNode.Id;
+                bool isNodeConn = activeConn != null && p.Id == activeConn.Id;
+
+                string ispText = "";
+                bool ispWarn = false;
+                if (p.HasIspHealth)
+                {
+                    ispText = StripLeadingEmojis(p.IspHealthBadgeText);
+                    ispWarn = p.IspHealthStatus is "degraded" or "outage" || (!isDown && p.LatencyMs > 225);
+                }
+                else if (isDown)
+                {
+                    ispText = isFa ? "اختلال موقت ارتباط" : "Temporary unreachable";
+                }
+                else if (p.LatencyMs > 225)
+                {
+                    ispText = isFa ? "بار ترافیکی بالا" : "High traffic load";
+                    ispWarn = true;
+                }
+                else if (hasKnownIsp && p.LatencyMs > 0)
+                {
+                    ispText = p.LatencyMs <= 145
+                        ? (isFa ? $"بهینه {ispName}" : $"Optimal {ispName}")
+                        : (isFa ? $"پایدار روی {ispName}" : $"Stable on {ispName}");
+                }
+
+                string pingNum = p.LatencyMs switch
+                {
+                    > 0 => isFa ? UiDigitLocalizer.Digits(p.LatencyMs.ToString()) : p.LatencyMs.ToString(),
+                    -2 => "...",
+                    -1 => isFa ? "آماده" : "Ready",
+                    _ => "—"
+                };
+
+                nodeRows.Add(new ServerNodeRowVm
+                {
+                    Profile = p,
+                    NodeTitle = baseNodeTitle,
+                    IsGroupBestPing = isBestInGroup && nodes.Count > 1,
+                    IsRowBestHighlight = isBestInGroup && !isNodeConn,
+                    IspCompatText = ispText,
+                    IsIspWarn = ispWarn,
+                    ProtocolText = p.ProtocolBadge,
+                    MultiplierText = FormatPlainMultiplier(p.TrafficMultiplier, isFa),
+                    IsLowMultiplier = p.TrafficMultiplier < 0.99,
+                    IsTimeoutDown = isDown,
+                    LatencyMs = p.LatencyMs,
+                    PingNumberText = pingNum,
+                    ShowPingMsUnit = !isDown && p.LatencyMs > 0,
+                    IsActiveConnected = isNodeConn,
+                    IsPrimaryAction = isBestInGroup && !isNodeConn && !isDown,
+                    ActionButtonText = isNodeConn
+                        ? (isFa ? "متصل" : "Active")
+                        : (isFa ? "اتصال" : "Connect"),
+                    IsLastInGroup = i == nodes.Count - 1
+                });
+            }
+
+            bool expanded = isSearching || (_countryGroupExpanded.TryGetValue(cc, out bool savedExp) && savedExp);
+
+            builtGroups.Add(new ServerCountryGroupVm
+            {
+                CountryCode = cc,
+                CountryName = cName,
+                ExpandedTitle = expandedTitle,
+                CollapsedTitle = collapsedTitle,
+                ExpandedSummaryText = expandedSummary,
+                CollapsedSummaryText = collapsedSummary,
+                BestPingValueText = bestPingVal,
+                ExpandedBestPingPrefix = isFa ? "بهترین پینگ: " : "Best ping: ",
+                HasReachablePing = hasPing,
+                AllNodesDown = allDown,
+                HasActiveConnection = hasActive,
+                ActiveInUseText = isFa ? "در حال استفاده" : "In Use",
+                QuickConnectText = isFa ? "اتصال" : "Connect",
+                BestConnectTarget = bestReachableNode,
+                Nodes = nodeRows,
+                IsExpanded = expanded
+            });
+        }
+
+        _countryGroups.Clear();
+        foreach (var vm in builtGroups)
+            _countryGroups.Add(vm);
+    }
+
+    private void CountryGroupHeader_Click(object sender, MouseButtonEventArgs e)
+    {
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep != null && !ReferenceEquals(dep, sender))
+        {
+            if (dep is ButtonBase) return;
+            dep = VisualTreeHelper.GetParent(dep);
+        }
+
+        if ((sender as FrameworkElement)?.DataContext is not ServerCountryGroupVm grp) return;
+        bool next = !grp.IsExpanded;
+        grp.IsExpanded = next;
+        _countryGroupExpanded[grp.CountryCode] = next;
+    }
+
+    private async void ObsidianConnectServer_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not ServerProfile target) return;
+
+        if (_settings.SmartAutoBestEnabled)
+        {
+            _settings.SmartAutoBestEnabled = false;
+            UpdateSmartAutoBestUi();
+        }
+
+        _selectedProfile = target;
+        _settings.SelectedServerId = target.Id;
+        _storage.SaveSettings(_settings);
+        ServersListBox.SelectedItem = target;
+        if (SideServersListBox != null) SideServersListBox.SelectedItem = target;
+        UpdateActiveServerHeroUi();
+        UpdateConnectedServerCardUi();
+
+        if (_isConnected && _connectedProfile?.Id == target.Id)
+            return;
+
+        await ConnectAsync(target, allowInterruptConnecting: true);
+    }
+
+    private async void ObsidianNodeRow_Click(object sender, MouseButtonEventArgs e)
+    {
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep != null && !ReferenceEquals(dep, sender))
+        {
+            if (dep is ButtonBase) return;
+            dep = VisualTreeHelper.GetParent(dep);
+        }
+
+        if ((sender as FrameworkElement)?.DataContext is not ServerNodeRowVm row || row.IsTimeoutDown)
+            return;
+
+        var target = row.Profile;
+        _selectedProfile = target;
+        _settings.SelectedServerId = target.Id;
+        _storage.SaveSettings(_settings);
+        ServersListBox.SelectedItem = target;
+        if (SideServersListBox != null) SideServersListBox.SelectedItem = target;
+        UpdateActiveServerHeroUi();
+        UpdateConnectedServerCardUi();
+
+        if (e.ClickCount >= 2 && (!_isConnected || _connectedProfile?.Id != target.Id))
+        {
+            if (_settings.SmartAutoBestEnabled)
+            {
+                _settings.SmartAutoBestEnabled = false;
+                UpdateSmartAutoBestUi();
+            }
+            await ConnectAsync(target, allowInterruptConnecting: true);
+        }
+    }
+
+    private async void InspectorConnectKill_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isConnected || _isConnecting)
+        {
+            await DisconnectAsync(userInitiated: true);
+            UpdateConnectedServerCardUi();
+            return;
+        }
+
+        var target = _selectedProfile
+                     ?? _allProfiles.FirstOrDefault(p => p.LatencyMs > 0)
+                     ?? _allProfiles.FirstOrDefault();
+        if (target == null)
+        {
+            ShowToast(T("NoLocation"));
+            return;
+        }
+        await ConnectAsync(target, allowInterruptConnecting: true);
+    }
+
+    private void InspectorSparkCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        RenderInspectorSparkline();
+    }
+
+    private void RenderInspectorSparkline()
+    {
+        if (InspectorSparkCanvas == null || InspectorSparkLine == null || InspectorSparkArea == null)
+            return;
+
+        double w = InspectorSparkCanvas.ActualWidth > 10 ? InspectorSparkCanvas.ActualWidth : 302;
+        double h = InspectorSparkCanvas.ActualHeight > 10 ? InspectorSparkCanvas.ActualHeight : 44;
+        double baseY = h - 2;
+        var vals = _speedHistory.ToArray();
+
+        if (!_isConnected || vals.Length < 2 || vals.Max() <= 0)
+        {
+            InspectorSparkLine.Points = new PointCollection { new Point(0, baseY - 2), new Point(w, baseY - 2) };
+            InspectorSparkArea.Points = new PointCollection
+            {
+                new Point(0, baseY),
+                new Point(0, baseY - 2),
+                new Point(w, baseY - 2),
+                new Point(w, baseY)
+            };
+            return;
+        }
+
+        double maxV = Math.Max(4 * 1024, vals.Max());
+        var linePts = new PointCollection(vals.Length);
+        var areaPts = new PointCollection(vals.Length + 2) { new Point(0, baseY) };
+        double stepX = w / (vals.Length - 1);
+        for (int i = 0; i < vals.Length; i++)
+        {
+            double r = Math.Clamp(vals[i] / maxV, 0.04, 1.0);
+            var pt = new Point(i * stepX, baseY - r * (h - 8));
+            linePts.Add(pt);
+            areaPts.Add(pt);
+        }
+        areaPts.Add(new Point(w, baseY));
+        InspectorSparkLine.Points = linePts;
+        InspectorSparkArea.Points = areaPts;
+    }
+
+    private void UpdateObsidianFastSwitchBtnText()
+    {
+        if (ObsidianFastSwitchBtnText == null) return;
+        bool isFa = _settings.Language == "fa";
+        var best = _allProfiles
+            .Where(p => p.LatencyMs > 0)
+            .OrderBy(p => p.LatencyMs)
+            .FirstOrDefault();
+
+        if (best != null)
+        {
+            string cName = CountryDetector.GetCountryName(best.CountryCode, isFa ? "fa" : "en");
+            string sub = StripRedundantCountryPrefix(best.Name, cName, 1, isFa);
+            string label = sub.Contains('#') && !sub.StartsWith("سرور", StringComparison.Ordinal)
+                ? $"{cName} #{sub.Split('#').Last().Trim()}"
+                : best.Name;
+            ObsidianFastSwitchBtnText.Text = isFa
+                ? UiDigitLocalizer.Digits($"سوییچ فوری به {label} ({best.LatencyMs} ms)")
+                : $"Quick switch to {label} ({best.LatencyMs} ms)";
+        }
+        else
+        {
+            ObsidianFastSwitchBtnText.Text = isFa
+                ? "سوییچ فوری به سریع‌ترین سرور"
+                : "Quick Switch to Fastest Server";
+        }
+    }
+
+    private static string FormatObsidianSpeed(string rawSpeed, bool isDown)
+    {
+        string clean = (rawSpeed ?? "0 B/s").Trim();
+        if (clean.StartsWith("0.0 ", StringComparison.Ordinal))
+            clean = "0 B/s";
+        string arrow = isDown ? "↓" : "↑";
+        string localized = UiDigitLocalizer.IsPersianUi ? UiDigitLocalizer.Digits(clean) : clean;
+        return $"{localized} {arrow}";
+    }
+
+    private static string FormatInspectorLocationTitle(ServerProfile? p, bool isFa)
+    {
+        if (p == null)
+            return isFa ? "بدون سرور انتخابی" : "No Server Selected";
+        string cName = CountryDetector.GetCountryName(p.CountryCode, isFa ? "fa" : "en");
+        string sub = StripRedundantCountryPrefix(p.Name, cName, 1, isFa);
+        if (string.IsNullOrWhiteSpace(sub) || string.Equals(sub, cName, StringComparison.OrdinalIgnoreCase))
+            return cName;
+        return $"{cName} · {sub}";
+    }
+
+    private string FormatInspectorIpProtoLine(ServerProfile? p)
+    {
+        string protoOrWarp = _isConnected
+            ? (_settings.WarpMode switch
+            {
+                WarpRoutingMode.Full => "WARP Full",
+                WarpRoutingMode.Smart => "WARP Smart",
+                _ => p?.ProtocolBadge ?? "VLESS"
+            })
+            : (p?.ProtocolBadge ?? "VLESS");
+
+        string ipPart = _isConnected
+            ? (_ipMasked ? "•••.•••.•••.•••" : _currentPublicIp)
+            : (_settings.Language == "fa" ? "آماده اتصال" : "Standby");
+        return $"{ipPart} · {protoOrWarp}";
+    }
+
+    private static string FormatTunnelExitHop(ServerProfile? p, bool isFa)
+    {
+        if (p == null) return "—";
+        string cc = string.IsNullOrWhiteSpace(p.CountryCode) ? "GL" : p.CountryCode.Trim().ToUpperInvariant();
+        string cName = CountryDetector.GetCountryName(cc, isFa ? "fa" : "en");
+        string sub = StripRedundantCountryPrefix(p.Name, cName, 1, isFa).Split('#')[0].Trim();
+        string cityOrCountry = (!string.IsNullOrWhiteSpace(sub) && !sub.StartsWith("سرور", StringComparison.Ordinal) && !sub.StartsWith("Node", StringComparison.Ordinal) && sub.Length <= 14)
+            ? sub
+            : cName;
+        return cc == "GL" ? cityOrCountry : $"{cityOrCountry} {cc}";
+    }
 
     #endregion
 }
