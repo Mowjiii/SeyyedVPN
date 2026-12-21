@@ -11827,9 +11827,9 @@ class MainActivity : Activity() {
                         background = if (isNodeConnected) {
                             makeRawRoundedBox(tk.primaryBtn, tk.primaryBtn, 99f)
                         } else if (isSelectedNow) {
-                            makeRawRoundedBox("transparent", tk.primaryBtn, 99f, 2f)
+                            makeRawRoundedBox("#00000000", tk.primaryBtn, 99f, 2f)
                         } else {
-                            makeRawRoundedBox("transparent", tk.border, 99f, 1.5f)
+                            makeRawRoundedBox("#00000000", tk.border, 99f, 1.5f)
                         }
                         layoutParams = LinearLayout.LayoutParams(dp(22f), dp(22f)).apply {
                             marginEnd = dp(10f)
