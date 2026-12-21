@@ -2306,11 +2306,11 @@ public partial class MainWindow : Window
                   "با یک کلیک روی دکمه پاور، تونل رمزنگاری‌شده به کشور انتخابی متصل می‌شود. رنگ حلقه وضعیت اتصال را نشان می‌دهد (نقره‌ای: قطع، بنفش چرخان: در حال اتصال، سبز زمردی: متصل).",
                   "One-Tap Smart Power Ring",
                   "Click the central power ring to connect or disconnect your encrypted tunnel. The ring glows silver when idle, spins violet while connecting, and shines emerald when secure."),
-            3 => ("#38BDF8", "#240284C7", "🛡",
-                  "حالت شبکه (TUN / Proxy) و کیل‌سوئیچ",
-                  "حالت TUN تمام برنامه‌ها و بازی‌ها را از تونل عبور می‌دهد و حالت Proxy مخصوص مرورگر است. با فعال کردن «کیل‌سوئیچ»، در صورت قطع ناگهانی VPN، اینترنت قفل می‌شود تا آی‌پی واقعی شما لو نرود.",
-                  "TUN / Proxy Mode & Kill Switch",
-                  "TUN Mode routes all apps and games through the VPN, while System Proxy covers browsers. Enable Kill Switch to lock traffic if the VPN drops so your real IP never leaks."),
+            3 => ("#38BDF8", "#240284C7", "⚡",
+                  "حالت شبکه (TUN / Proxy) و اتصال هوشمند",
+                  "حالت TUN تمام برنامه‌ها و بازی‌ها را از تونل عبور می‌دهد. با فعال کردن «اتصال هوشمند»، برنامه به‌صورت خودکار سریع‌ترین سرور را انتخاب کرده و در صورت قطعی یا افت سرعت، بی‌وقفه به بهترین سرور سوییچ می‌کند.",
+                  "TUN / Proxy Mode & Smart Connection",
+                  "TUN Mode routes all apps and games through the VPN. Enable 'Smart Connection' to automatically pick the fastest server and seamlessly fail over if latency spikes or drops."),
             4 => ("#FBBF24", "#26F59E0B", "☁",
                   "سپر ضدتحریم Cloudflare WARP",
                   "اگر سایتی (مثل ChatGPT، جمینای، اسپاتیفای یا دیسکورد) با آی‌پی سرور مشکل داشت، حالت «هوشمند» را روشن کنید تا سایت‌های حساس با آی‌پی تمیز کلودفلر باز شوند، یا «وارپ کامل» را برای عبور کل ترافیک بزنید.",
@@ -8901,6 +8901,18 @@ public partial class MainWindow : Window
         }
 
         UpdateObsidianFastSwitchBtnText();
+
+        if (SmartQuickLabelText != null)
+            SmartQuickLabelText.Text = isFa ? "اتصال هوشمند" : "Smart Connect";
+        if (CompactSmartValueText != null)
+        {
+            CompactSmartValueText.Text = on ? (isFa ? "روشن" : "On") : (isFa ? "خاموش" : "Off");
+            CompactSmartValueText.Foreground = on ? BrushHex("#34D399") : (System.Windows.Media.Brush)FindResource("ThemeTextMuted");
+        }
+        if (SmartQuickBoltPath != null)
+            SmartQuickBoltPath.Stroke = on ? BrushHex("#34D399") : BrushHex("#A78BFA");
+        if (SmartConnectQuickHomePill != null)
+            SmartConnectQuickHomePill.SetResourceReference(Border.BorderBrushProperty, on ? "ThemeCyanBorder" : "ThemeBorder");
     }
 
     private void HomeAutoBestBadge_Click(object sender, MouseButtonEventArgs e)
