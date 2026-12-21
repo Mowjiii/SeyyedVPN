@@ -112,7 +112,7 @@ class ShopSheetManager(
     private var activeOrderCode = ""
     private var activeOrderObj: JSONObject? = null
     private var receiptImageB64 = ""
-    private var currentManualUnlockSec = 300
+    private var currentManualUnlockSec = 45
     private var lastCheckoutManualUnlocked = false
 
     private var countdownTextView: TextView? = null
@@ -122,6 +122,7 @@ class ShopSheetManager(
     private fun dp(v: Float): Int = (v * activity.resources.displayMetrics.density).toInt()
     private fun d(s: String): String = UiDigitLocalizer.digits(s)
     private fun fmtNum(n: Int): String = d(NumberFormat.getInstance(Locale.US).format(n))
+    private fun fmtNum(n: Long): String = d(NumberFormat.getInstance(Locale.US).format(n))
     private fun fmtLong(n: Long): String = d(NumberFormat.getInstance(Locale.US).format(n))
 
     private fun formatCardGroups(raw: String): String {
@@ -790,20 +791,24 @@ class ShopSheetManager(
                 gravity = Gravity.CENTER_VERTICAL
             }
             val finalToman = if (isSel && discountToman > 0) (plan.priceToman - discountToman).coerceAtLeast(1000) else plan.priceToman
+            val finalRial = finalToman.toLong() * 10L
+            val finalUsdt = if (isSel && discountToman > 0 && plan.priceToman > 0) {
+                (plan.priceUsdt * (finalToman.toDouble() / plan.priceToman.toDouble())).coerceAtLeast(0.1)
+            } else plan.priceUsdt
             val leftPrice = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            leftPrice.addView(lbl("${fmtNum(finalToman)} تومان", 16.5f, if (isLight) "#059669" else "#4FE4BD", true))
+            leftPrice.addView(lbl("${fmtNum(finalRial)} ریال", 15.5f, if (isLight) "#059669" else "#4FE4BD", true))
             if (isSel && discountToman > 0) {
-                leftPrice.addView(lbl(" ${fmtNum(plan.priceToman)}", 11.5f, "#94A3B8").apply {
+                leftPrice.addView(lbl(" ${fmtNum(plan.priceToman.toLong() * 10L)}", 11f, "#94A3B8").apply {
                     paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
                     setPadding(dp(6f), 0, 0, 0)
                 })
             }
             priceRow.addView(leftPrice)
-            priceRow.addView(lbl("≈ ${d(String.format(Locale.US, "%.2f", plan.priceUsdt))} USDT", 11f, "#A78BFA", true).apply {
+            priceRow.addView(lbl("≈ ${d(String.format(Locale.US, "%.2f", finalUsdt))} USDT", 11f, "#A78BFA", true).apply {
                 background = box("#1E8B5CF6", "#55A78BFA", 99f)
                 setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
             })
@@ -920,10 +925,14 @@ class ShopSheetManager(
         // Pulsing Gradient CTA Button with Dynamic Price
         val selPlan = plans.firstOrNull { it.id == selectedPlanId } ?: plans.first()
         val payToman = (selPlan.priceToman - discountToman).coerceAtLeast(1000)
+        val payRial = payToman.toLong() * 10L
+        val payUsdt = if (discountToman > 0 && selPlan.priceToman > 0) {
+            (selPlan.priceUsdt * (payToman.toDouble() / selPlan.priceToman.toDouble())).coerceAtLeast(0.1)
+        } else selPlan.priceUsdt
         val ctaLabel = if (selectedMethod == "bep20") {
-            "⚡ ادامه و پرداخت ${d(String.format(Locale.US, "%.2f", selPlan.priceUsdt))} USDT"
+            "⚡ ادامه و پرداخت ${d(String.format(Locale.US, "%.2f", payUsdt))} USDT"
         } else {
-            "⚡ پرداخت ${fmtNum(payToman)} تومان و فعال‌سازی آنی"
+            "⚡ پرداخت ${fmtNum(payRial)} ریال و فعال‌سازی آنی"
         }
         val cta = lbl(ctaLabel, 14.5f, "#FFFFFF", true).apply {
             gravity = Gravity.CENTER
@@ -1029,10 +1038,10 @@ class ShopSheetManager(
                 val obj = JSONObject(resp).getJSONObject("order")
                 activeOrderCode = obj.optString("order_code")
                 activeOrderObj = obj
-                currentManualUnlockSec = 300
+                currentManualUnlockSec = 45
                 lastCheckoutManualUnlocked = false
                 main.post {
-                    renderCheckoutUi(obj, manualUnlockSec = 300, animate = true)
+                    renderCheckoutUi(obj, manualUnlockSec = 45, animate = true)
                     startOrderPolling()
                     startLocalCountdown()
                 }
@@ -1068,7 +1077,7 @@ class ShopSheetManager(
         val mins = currentManualUnlockSec / 60
         val secs = currentManualUnlockSec % 60
         countdownTextView?.text = "⏳ انتظار تایید خودکار: ${d(String.format(Locale.US, "%02d:%02d", mins, secs))} تا باز شدن ارسال رسید دستی"
-        val pct = ((300 - currentManualUnlockSec).coerceIn(0, 300)) / 300f
+        val pct = ((45 - currentManualUnlockSec).coerceIn(0, 45)) / 45f
         countdownBarFill?.let { bar ->
             val lp = bar.layoutParams as? LinearLayout.LayoutParams
             if (lp != null) {
@@ -1329,13 +1338,26 @@ class ShopSheetManager(
             attachSpringPress(vBtn)
             statusBox.addView(vBtn)
         } else {
+            val checkNowBtn = lbl("⚡ واریز کردم — بررسی آنی پرداخت", 13f, "#FFFFFF", true).apply {
+                gravity = Gravity.CENTER
+                background = gradBox("#10B981", "#0EA5E9", 12f)
+                setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(10f)
+                    bottomMargin = dp(8f)
+                }
+                setOnClickListener { submitManualOrTx("", "") }
+            }
+            attachSpringPress(checkNowBtn)
+            statusBox.addView(checkNowBtn)
+
             if (manualUnlockSec > 0) {
                 val mins = manualUnlockSec / 60
                 val secs = manualUnlockSec % 60
                 val cdTv = lbl(
                     "⏳ انتظار تایید خودکار: ${d(String.format(Locale.US, "%02d:%02d", mins, secs))} تا باز شدن ارسال رسید دستی",
                     11.5f, "#E2E8F0", true
-                ).apply { setPadding(0, dp(8f), 0, dp(8f)) }
+                ).apply { setPadding(0, dp(4f), 0, dp(8f)) }
                 countdownTextView = cdTv
                 statusBox.addView(cdTv)
 
@@ -1344,7 +1366,7 @@ class ShopSheetManager(
                     background = box("#33000000", "#44FFFFFF", 99f, 0.8f)
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8f))
                 }
-                val pct = ((300 - manualUnlockSec).coerceIn(0, 300)) / 300f
+                val pct = ((45 - manualUnlockSec).coerceIn(0, 45)) / 45f
                 val barFill = View(activity).apply {
                     background = gradBox("#8B5CF6", "#4FE4BD", 99f)
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, pct.coerceAtLeast(0.03f))
@@ -1475,10 +1497,8 @@ class ShopSheetManager(
     }
 
     private fun httpGet(urlStr: String): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        val conn = com.seyyedvpn.client.core.ResilientDnsHttps.openConnection(urlStr, 12000, 12000).apply {
             requestMethod = "GET"
-            connectTimeout = 12000
-            readTimeout = 12000
         }
         val code = conn.responseCode
         val txt = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
@@ -1491,10 +1511,8 @@ class ShopSheetManager(
     }
 
     private fun httpPost(urlStr: String, jsonBody: String, bearer: String = ""): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        val conn = com.seyyedvpn.client.core.ResilientDnsHttps.openConnection(urlStr, 15000, 15000).apply {
             requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 15000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (bearer.isNotBlank()) setRequestProperty("Authorization", "Bearer $bearer")

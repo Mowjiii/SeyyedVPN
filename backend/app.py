@@ -11,6 +11,7 @@ import base64
 import secrets
 import hashlib
 import sqlite3
+import socket
 import threading
 import urllib.parse
 import urllib.request
@@ -64,7 +65,11 @@ def get_db():
     conn = sqlite3.connect(str(DB_PATH), timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA foreign_keys=ON;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    conn.execute("PRAGMA temp_store=MEMORY;")
+    conn.execute("PRAGMA cache_size=-32000;")
     return conn
 
 def init_db():
@@ -240,12 +245,19 @@ def init_db():
             if col_def[0] not in dev_cols:
                 db.execute(f"ALTER TABLE devices ADD COLUMN {col_def[0]} {col_def[1]}")
 
-        # Non-destructive traffic_multiplier & traffic telemetry column migrations for server tables
+        # Non-destructive traffic_multiplier, GeoIP city & traffic telemetry column migrations for server tables
         for tbl_name in ("server_catalog", "global_extra_links", "ssh_servers"):
             try:
                 t_cols = {r["name"] for r in db.execute(f"PRAGMA table_info({tbl_name})").fetchall()}
-                if t_cols and "traffic_multiplier" not in t_cols:
-                    db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN traffic_multiplier REAL NOT NULL DEFAULT 1.0")
+                if t_cols:
+                    if "traffic_multiplier" not in t_cols:
+                        db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN traffic_multiplier REAL NOT NULL DEFAULT 1.0")
+                    if "city_fa" not in t_cols:
+                        db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN city_fa TEXT NOT NULL DEFAULT ''")
+                    if "city_en" not in t_cols:
+                        db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN city_en TEXT NOT NULL DEFAULT ''")
+                    if "resolved_ip" not in t_cols:
+                        db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN resolved_ip TEXT NOT NULL DEFAULT ''")
             except Exception:
                 pass
 
@@ -460,6 +472,29 @@ def init_db():
             updated_at INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (day_key, isp_id, server_key)
         );
+
+        CREATE TABLE IF NOT EXISTS ip_geo_cache (
+            ip TEXT PRIMARY KEY,
+            country_code TEXT NOT NULL DEFAULT '',
+            city_en TEXT NOT NULL DEFAULT '',
+            city_fa TEXT NOT NULL DEFAULT '',
+            isp_org TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_accounts_lower_app_user ON accounts(LOWER(app_username));
+        CREATE INDEX IF NOT EXISTS idx_accounts_lower_pg_user ON accounts(LOWER(pg_username));
+        CREATE INDEX IF NOT EXISTS idx_accounts_upper_code ON accounts(UPPER(access_code));
+        CREATE INDEX IF NOT EXISTS idx_accounts_parent ON accounts(parent_account_id);
+        CREATE INDEX IF NOT EXISTS idx_devices_account_seen ON devices(account_id, last_seen_at);
+        CREATE INDEX IF NOT EXISTS idx_devices_seen ON devices(last_seen_at);
+        CREATE INDEX IF NOT EXISTS idx_devices_upper_code ON devices(account_id, UPPER(device_code));
+        CREATE INDEX IF NOT EXISTS idx_shop_orders_upper_code ON shop_orders(UPPER(order_code));
+        CREATE INDEX IF NOT EXISTS idx_shop_orders_status_exp ON shop_orders(status, payment_method, expires_at);
+        CREATE INDEX IF NOT EXISTS idx_shop_orders_account ON shop_orders(account_id, id);
+        CREATE INDEX IF NOT EXISTS idx_shop_orders_created_acc ON shop_orders(created_account_id, id);
+        CREATE INDEX IF NOT EXISTS idx_shop_sms_received ON shop_sms_logs(received_at, status);
+        CREATE INDEX IF NOT EXISTS idx_server_catalog_enabled ON server_catalog(is_enabled, sort_order, id);
         """)
 
         # Clean up empty disconnected radar entries and one-time seed isp_server_traffic from historical server totals
@@ -1858,13 +1893,707 @@ async def discover_pasarguard_servers(prune_stale: bool = True) -> tuple[int, in
             db.execute("UPDATE accounts SET cached_at = 0")
             db.commit()
 
-        return added, removed
+    try:
+        await refresh_all_server_geo_cities()
+    except Exception:
+        pass
+    return added, removed
+
+
+# ==================== REAL IP-TO-CITY GEOIP & PASARGUARD UPSTREAM NODE TRACER ====================
+
+CITY_FA_TRANSLATIONS: dict[str, str] = {
+    "falkenstein": "فالکنشتاین",
+    "frankfurt am main": "فرانکفورت",
+    "frankfurt": "فرانکفورت",
+    "nuremberg": "نورنبرگ",
+    "nürnberg": "نورنبرگ",
+    "nurnberg": "نورنبرگ",
+    "berlin": "برلین",
+    "munich": "مونیخ",
+    "münchen": "مونیخ",
+    "munchen": "مونیخ",
+    "düsseldorf": "دوسلدورف",
+    "dusseldorf": "دوسلدورف",
+    "hamburg": "هامبورگ",
+    "limburg an der lahn": "لیمبورگ",
+    "limburg": "لیمبورگ",
+    "karlsruhe": "کارلسروهه",
+    "stuttgart": "اشتوتگارت",
+    "cologne": "کلن",
+    "köln": "کلن",
+    "hanover": "هانوفر",
+    "hannover": "هانوفر",
+    "gunzenhausen": "گونتسن‌هاوزن",
+    "helsinki": "هلسینکی",
+    "tuusula": "توسولا",
+    "espoo": "اسپو",
+    "vantaa": "وانتا",
+    "tampere": "تامپره",
+    "amsterdam": "آمستردام",
+    "haarlem": "هارلم",
+    "rotterdam": "روتردام",
+    "dronten": "درونتن",
+    "meppel": "مپل",
+    "naaldwijk": "نالدوایک",
+    "schiphol": "اسخیپول",
+    "the hague": "لاهه",
+    "eygelshoven": "آیگلزهوون",
+    "lelystad": "لیلی‌استاد",
+    "capelle aan den ijssel": "کاپله",
+    "paris": "پاریس",
+    "gravelines": "گراولین",
+    "roubaix": "روبه",
+    "strasbourg": "استراسبورگ",
+    "marseille": "مارسی",
+    "lyon": "لیون",
+    "vitry-sur-seine": "پاریس",
+    "pantins": "پاریس",
+    "pantin": "پاریس",
+    "london": "لندن",
+    "slough": "اسلاو",
+    "manchester": "منچستر",
+    "erith": "اریت",
+    "coventry": "کاونتری",
+    "maidenhead": "میدنهد",
+    "madrid": "مادرید",
+    "barcelona": "بارسلون",
+    "valencia": "والنسیا",
+    "seville": "سویل",
+    "istanbul": "استانبول",
+    "ankara": "آنکارا",
+    "izmir": "ازمیر",
+    "bursa": "بورسا",
+    "ashburn": "اشبرن",
+    "new york": "نیویورک",
+    "new york city": "نیویورک",
+    "manhattan": "نیویورک",
+    "secaucus": "سیکاکوس",
+    "clifton": "کلیفتون",
+    "newark": "نیوآرک",
+    "piscataway": "پیسکاتاوی",
+    "los angeles": "لس‌آنجلس",
+    "san jose": "سن‌خوزه",
+    "san francisco": "سان‌فرانسیسکو",
+    "santa clara": "سانتاکلارا",
+    "dallas": "دالاس",
+    "chicago": "شیکاگو",
+    "miami": "میامی",
+    "seattle": "سیاتل",
+    "atlanta": "آتلانتا",
+    "hillsboro": "هیلزبورو",
+    "phoenix": "فینیکس",
+    "kansas city": "کانزاس‌سیتی",
+    "buffalo": "بوفالو",
+    "reston": "رستون",
+    "manassas": "ماناساس",
+    "salt lake city": "سالت‌لیک‌سیتی",
+    "denver": "دنور",
+    "boston": "بوستون",
+    "zurich": "زوریخ",
+    "zürich": "زوریخ",
+    "geneva": "ژنو",
+    "basel": "بازل",
+    "vienna": "وین",
+    "stockholm": "استکهلم",
+    "kista": "استکهلم",
+    "oslo": "اسلو",
+    "sandefjord": "ساندفیورد",
+    "copenhagen": "کپنهاگ",
+    "warsaw": "ورشو",
+    "prague": "پراگ",
+    "bucharest": "بخارست",
+    "sofia": "صوفیه",
+    "milan": "میلان",
+    "milano": "میلان",
+    "rome": "رم",
+    "arezzo": "آرتزو",
+    "ponte san pietro": "برگامو",
+    "brussels": "بروکسل",
+    "dublin": "دابلین",
+    "tallinn": "تالین",
+    "riga": "ریگا",
+    "vilnius": "ویلنیوس",
+    "siauliai": "شولیای",
+    "šiauliai": "شولیای",
+    "budapest": "بوداپست",
+    "athens": "آتن",
+    "lisbon": "لیسبون",
+    "moscow": "مسکو",
+    "saint petersburg": "سن‌پترزبورگ",
+    "st petersburg": "سن‌پترزبورگ",
+    "novosibirsk": "نووسیبیرسک",
+    "kyiv": "کی‌یف",
+    "kiev": "کی‌یف",
+    "toronto": "تورنتو",
+    "montreal": "مونترال",
+    "beauharnois": "مونترال",
+    "vancouver": "ونکوور",
+    "tokyo": "توکیو",
+    "osaka": "اوساکا",
+    "seoul": "سئول",
+    "singapore": "سنگاپور",
+    "hong kong": "هنگ‌کنگ",
+    "sydney": "سیدنی",
+    "melbourne": "ملبورن",
+    "dubai": "دبی",
+    "fujairah": "فجیره",
+    "abu dhabi": "ابوظبی",
+    "mumbai": "بمبئی",
+    "bengaluru": "بنگلور",
+    "new delhi": "دهلی نو",
+    "almaty": "آلماتی",
+    "astana": "آستانه",
+    "yerevan": "ایروان",
+    "baku": "باکو",
+    "baghdad": "بغداد",
+    "doha": "دوحه",
+    "manama": "منامه",
+    "muscat": "مسقط",
+    "riyadh": "ریاض",
+    "limassol": "لیماسول",
+    "nicosia": "نیکوزیا",
+    "tel aviv": "تل‌آویو",
+    "sao paulo": "سائوپائولو",
+    "são paulo": "سائوپائولو",
+    "tehran": "تهران",
+    "tabriz": "تبریز",
+    "isfahan": "اصفهان",
+    "shiraz": "شیراز",
+    "mashhad": "مشهد",
+    "karaj": "کرج",
+}
+
+ANYCAST_COUNTRY_EXIT_HUB: dict[str, tuple[str, str]] = {
+    "DE": ("فالکنشتاین", "Falkenstein"),
+    "NL": ("آمستردام", "Amsterdam"),
+    "FI": ("هلسینکی", "Helsinki"),
+    "TR": ("استانبول", "Istanbul"),
+    "US": ("اشبرن", "Ashburn"),
+    "GB": ("لندن", "London"),
+    "FR": ("پاریس", "Paris"),
+    "ES": ("مادرید", "Madrid"),
+    "NO": ("اسلو", "Oslo"),
+    "AT": ("وین", "Vienna"),
+    "CH": ("زوریخ", "Zurich"),
+    "SE": ("استکهلم", "Stockholm"),
+    "DK": ("کپنهاگ", "Copenhagen"),
+    "IT": ("میلان", "Milan"),
+    "PL": ("ورشو", "Warsaw"),
+    "CA": ("تورنتو", "Toronto"),
+    "JP": ("توکیو", "Tokyo"),
+    "SG": ("سنگاپور", "Singapore"),
+    "AE": ("دبی", "Dubai"),
+    "AU": ("سیدنی", "Sydney"),
+    "IE": ("دابلین", "Dublin"),
+    "BE": ("بروکسل", "Brussels"),
+    "CZ": ("پراگ", "Prague"),
+    "RO": ("بخارست", "Bucharest"),
+    "BG": ("صوفیه", "Sofia"),
+    "HK": ("هنگ‌کنگ", "Hong Kong"),
+    "KR": ("سئول", "Seoul"),
+    "IN": ("بمبئی", "Mumbai"),
+}
+
+_CDN_ANYCAST_KEYWORDS = ("cloudflare", "fastly", "akamai", "gcore", "arvan", "cloudfront", "incapsula", "sucuri")
+
+
+def normalize_city_en_fa(raw_city: str, country_code: str = "") -> tuple[str, str]:
+    c_en = re.sub(r"\s+", " ", (raw_city or "").strip())
+    if not c_en:
+        cc = (country_code or "").strip().upper()
+        if cc in ANYCAST_COUNTRY_EXIT_HUB:
+            return ANYCAST_COUNTRY_EXIT_HUB[cc][1], ANYCAST_COUNTRY_EXIT_HUB[cc][0]
+        return "", ""
+    low = c_en.lower()
+    if low == "frankfurt am main":
+        c_en = "Frankfurt"
+        low = "frankfurt"
+    elif low == "new york city":
+        c_en = "New York"
+        low = "new york"
+    c_fa = CITY_FA_TRANSLATIONS.get(low)
+    if not c_fa:
+        # Strip district suffixes like " (Altstadt)" or "-Mitte"
+        base_low = re.split(r"[\(\-,/]", low)[0].strip()
+        c_fa = CITY_FA_TRANSLATIONS.get(base_low, c_en)
+    return c_en, c_fa
+
+
+def _is_cdn_or_anycast_isp(isp_org: str, ip_str: str = "") -> bool:
+    low = (isp_org or "").lower()
+    if any(k in low for k in _CDN_ANYCAST_KEYWORDS):
+        return True
+    ip_s = (ip_str or "").strip()
+    if ip_s.startswith(("162.159.", "188.114.", "104.16.", "104.17.", "104.18.", "104.19.", "104.20.", "104.21.", "172.64.", "172.67.", "151.101.")):
+        return True
+    return False
+
+
+def _resolve_host_all_ips_sync(host: str) -> list[str]:
+    h = (host or "").strip().strip("[]")
+    if not h:
+        return []
+    try:
+        ipaddress.ip_address(h)
+        return [h]
+    except ValueError:
+        pass
+    out: list[str] = []
+    try:
+        infos = socket.getaddrinfo(h, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+        for fam, _, _, _, sockaddr in infos:
+            if sockaddr and sockaddr[0]:
+                ip_s = str(sockaddr[0]).split("%", 1)[0].strip()
+                try:
+                    ip_obj = ipaddress.ip_address(ip_s)
+                    if ip_obj.is_global and ip_s not in out:
+                        out.append(ip_s)
+                except ValueError:
+                    continue
+    except Exception:
+        pass
+    return out
+
+
+async def batch_lookup_ip_geo(ips: list[str]) -> dict[str, dict]:
+    """Resolves GeoIP (country_code, city_en, city_fa, isp_org) for a batch of IPv4/IPv6 addresses with 7-day SQLite caching."""
+    clean_ips: list[str] = []
+    for raw in ips:
+        s = (raw or "").strip().strip("[]").split("%", 1)[0]
+        if not s:
+            continue
+        try:
+            if ipaddress.ip_address(s).is_global and s not in clean_ips:
+                clean_ips.append(s)
+        except ValueError:
+            continue
+    if not clean_ips:
+        return {}
+
+    now_ts = int(time.time())
+    ttl_cutoff = now_ts - (7 * 86400)
+    result: dict[str, dict] = {}
+    missing: list[str] = []
+
+    with get_db() as db:
+        placeholders = ",".join("?" for _ in clean_ips)
+        rows = db.execute(
+            f"SELECT * FROM ip_geo_cache WHERE ip IN ({placeholders}) AND updated_at >= ?",
+            (*clean_ips, ttl_cutoff),
+        ).fetchall()
+        cached_map = {r["ip"]: r for r in rows}
+        for ip_s in clean_ips:
+            r = cached_map.get(ip_s)
+            if r and (r["city_en"] or r["country_code"]):
+                result[ip_s] = {
+                    "ip": ip_s,
+                    "country_code": (r["country_code"] or "").upper(),
+                    "city_en": r["city_en"] or "",
+                    "city_fa": r["city_fa"] or "",
+                    "isp_org": r["isp_org"] or "",
+                }
+            else:
+                missing.append(ip_s)
+
+    if missing:
+        fetched_rows: list[tuple[str, str, str, str, str, int]] = []
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                for start in range(0, len(missing), 90):
+                    chunk = missing[start:start + 90]
+                    payload = [{"query": ip_s, "fields": "status,query,countryCode,city,isp,org"} for ip_s in chunk]
+                    resp = await client.post("http://ip-api.com/batch", json=payload)
+                    if resp.status_code == 200 and isinstance(resp.json(), list):
+                        for item in resp.json():
+                            if not isinstance(item, dict) or item.get("status") != "success":
+                                continue
+                            q_ip = str(item.get("query") or "").strip()
+                            cc = str(item.get("countryCode") or "").strip().upper()
+                            raw_city = str(item.get("city") or "").strip()
+                            isp_org = f"{item.get('isp') or ''} {item.get('org') or ''}".strip()[:160]
+                            c_en, c_fa = normalize_city_en_fa(raw_city, cc)
+                            if q_ip:
+                                result[q_ip] = {
+                                    "ip": q_ip,
+                                    "country_code": cc,
+                                    "city_en": c_en,
+                                    "city_fa": c_fa,
+                                    "isp_org": isp_org,
+                                }
+                                fetched_rows.append((q_ip, cc, c_en, c_fa, isp_org, now_ts))
+        except Exception:
+            pass
+
+        if fetched_rows:
+            with get_db() as db:
+                db.executemany(
+                    """INSERT INTO ip_geo_cache (ip, country_code, city_en, city_fa, isp_org, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(ip) DO UPDATE SET
+                           country_code = excluded.country_code,
+                           city_en = excluded.city_en,
+                           city_fa = excluded.city_fa,
+                           isp_org = excluded.isp_org,
+                           updated_at = excluded.updated_at""",
+                    fetched_rows,
+                )
+                db.commit()
+
+    return result
+
+
+async def _fetch_pg_inbound_upstream_ips() -> tuple[list[dict], dict[str, list[dict]]]:
+    """
+    Queries PasarGuard /api/hosts, /api/cores, and /api/nodes to trace every host entry (including Cloudflare CDN,
+    Fastly CDN, Iranian relay tunnels, and bridge domains) back to its real upstream exit node IP(s).
+    """
+    pg_hosts: list[dict] = []
+    inbound_to_nodes: dict[str, list[dict]] = {}
+    try:
+        tok = await pg.get_token()
+        headers = {"Authorization": f"Bearer {tok}"}
+        c = pg._client()
+        r_nodes, r_cores, r_hosts = await asyncio.gather(
+            c.get(f"{PG_BASE_URL}/api/nodes", headers=headers),
+            c.get(f"{PG_BASE_URL}/api/cores", headers=headers),
+            c.get(f"{PG_BASE_URL}/api/hosts", headers=headers),
+            return_exceptions=True,
+        )
+        nodes_raw = (
+            (r_nodes.json().get("nodes") if isinstance(r_nodes.json(), dict) else r_nodes.json())
+            if not isinstance(r_nodes, Exception) and r_nodes.status_code == 200 else []
+        ) or []
+        cores_raw = (
+            (r_cores.json().get("cores") if isinstance(r_cores.json(), dict) else r_cores.json())
+            if not isinstance(r_cores, Exception) and r_cores.status_code == 200 else []
+        ) or []
+
+        core_inbounds: dict[int, list[str]] = {}
+        for cr in cores_raw:
+            if not isinstance(cr, dict) or not cr.get("id"):
+                continue
+            cid = int(cr["id"])
+            try:
+                r_cd = await c.get(f"{PG_BASE_URL}/api/core/{cid}", headers=headers)
+                if r_cd.status_code == 200:
+                    cfg = (r_cd.json() or {}).get("config") or {}
+                    tags = [str(ib.get("tag") or "").strip() for ib in (cfg.get("inbounds") or []) if isinstance(ib, dict) and ib.get("tag")]
+                    core_inbounds[cid] = tags
+            except Exception:
+                continue
+
+        # Also map main panel server's own public IP for local inbounds not bound to a remote node
+        panel_host = (urllib.parse.urlparse(PG_BASE_URL).hostname or "").strip()
+        panel_ips = await asyncio.to_thread(_resolve_host_all_ips_sync, panel_host) if panel_host else []
+
+        for nd in nodes_raw:
+            if not isinstance(nd, dict):
+                continue
+            st = str(nd.get("status") or "").lower()
+            if st == "disabled":
+                continue
+            cid = safe_int(nd.get("core_config_id"))
+            proxy_u = str(nd.get("proxy_url") or "").strip()
+            target_host = ""
+            if proxy_u:
+                try:
+                    target_host = (urllib.parse.urlparse(proxy_u).hostname or "").strip()
+                except Exception:
+                    target_host = ""
+            if not target_host:
+                target_host = str(nd.get("address") or "").strip()
+            if not target_host:
+                continue
+            resolved = await asyncio.to_thread(_resolve_host_all_ips_sync, target_host)
+            if not resolved:
+                continue
+            nd_entry = {
+                "node_name": str(nd.get("name") or ""),
+                "ip": resolved[0],
+                "all_ips": resolved,
+            }
+            for ib_tag in core_inbounds.get(cid, []):
+                inbound_to_nodes.setdefault(ib_tag, []).append(nd_entry)
+
+        if not isinstance(r_hosts, Exception) and r_hosts.status_code == 200:
+            raw_h = r_hosts.json()
+            if isinstance(raw_h, dict):
+                for ib_tag, hlist in raw_h.items():
+                    if isinstance(hlist, list):
+                        for hobj in hlist:
+                            if isinstance(hobj, dict):
+                                item = dict(hobj)
+                                item.setdefault("inbound_tag", ib_tag)
+                                pg_hosts.append(item)
+                    if ib_tag not in inbound_to_nodes and panel_ips:
+                        inbound_to_nodes[ib_tag] = [{"node_name": "panel-master", "ip": panel_ips[0], "all_ips": panel_ips}]
+    except Exception:
+        pass
+    return pg_hosts, inbound_to_nodes
+
+
+_geo_refresh_lock = asyncio.Lock()
+
+
+async def refresh_all_server_geo_cities() -> int:
+    """
+    Resolves and caches real city_fa, city_en, and resolved_ip for every row in server_catalog,
+    global_extra_links, and ssh_servers using direct IPv4/IPv6 DNS + PasarGuard upstream node tracing.
+    """
+    if _geo_refresh_lock.locked():
+        return 0
+    async with _geo_refresh_lock:
+        with get_db() as db:
+            cat_rows = [dict(r) for r in db.execute("SELECT * FROM server_catalog").fetchall()]
+            glob_rows = [dict(r) for r in db.execute("SELECT * FROM global_extra_links").fetchall()]
+            ssh_rows = [dict(r) for r in db.execute("SELECT * FROM ssh_servers").fetchall()]
+
+        pg_hosts, inbound_to_nodes = await _fetch_pg_inbound_upstream_ips()
+
+        # Collect all hostnames across server_catalog, global_extra_links, and ssh_servers
+        hosts_to_resolve: set[str] = set()
+        for r in cat_rows:
+            if (r.get("host") or "").strip():
+                hosts_to_resolve.add(r["host"].strip())
+        glob_parsed_hosts: dict[int, tuple[str, str]] = {}
+        for gr in glob_rows:
+            uri = (gr.get("raw_uri") or "").strip()
+            proto = uri.split("://", 1)[0].lower() if "://" in uri else ""
+            g_host = ""
+            info = parse_share_link_info(uri)
+            if info and info.get("host"):
+                g_host = info["host"].strip()
+            elif "://" in uri:
+                try:
+                    g_host = (urllib.parse.urlparse(uri).hostname or "").strip()
+                except Exception:
+                    g_host = ""
+            glob_parsed_hosts[int(gr["id"])] = (proto, g_host)
+            if g_host:
+                hosts_to_resolve.add(g_host)
+        for sr in ssh_rows:
+            if (sr.get("host") or "").strip():
+                hosts_to_resolve.add(sr["host"].strip())
+
+        host_ips_map: dict[str, list[str]] = {}
+        if hosts_to_resolve:
+            host_list = sorted(hosts_to_resolve)
+            resolved_lists = await asyncio.gather(
+                *(asyncio.to_thread(_resolve_host_all_ips_sync, h) for h in host_list),
+                return_exceptions=True,
+            )
+            for h, r_ips in zip(host_list, resolved_lists):
+                if isinstance(r_ips, list) and r_ips:
+                    host_ips_map[h.lower()] = r_ips
+
+        all_candidate_ips: list[str] = []
+        for ips in host_ips_map.values():
+            all_candidate_ips.extend(ips)
+        for nlist in inbound_to_nodes.values():
+            for nd in nlist:
+                all_candidate_ips.extend(nd.get("all_ips") or [])
+
+        geo_map = await batch_lookup_ip_geo(all_candidate_ips)
+        updated_count = 0
+
+        with get_db() as db:
+            # 1) Update server_catalog
+            for r in cat_rows:
+                rid = int(r["id"])
+                host_low = (r.get("host") or "").strip().lower()
+                port = int(r.get("port") or 0)
+                cc = (r.get("country_code") or "GL").strip().upper()
+                remark_low = (r.get("raw_remark") or "").strip().lower()
+
+                chosen_ip = ""
+                chosen_city_en = ""
+                chosen_city_fa = ""
+                chosen_cc = cc
+
+                # Check direct IP(s) first if NOT CDN/Anycast and NOT an intermediate relay country mismatch
+                direct_ips = host_ips_map.get(host_low, [])
+                for dip in direct_ips:
+                    g = geo_map.get(dip)
+                    if not g:
+                        continue
+                    if _is_cdn_or_anycast_isp(g.get("isp_org", ""), dip):
+                        continue
+                    g_cc = (g.get("country_code") or "").upper()
+                    if cc in ("", "GL") or g_cc == cc:
+                        chosen_ip = dip
+                        chosen_city_en = g.get("city_en") or ""
+                        chosen_city_fa = g.get("city_fa") or ""
+                        if cc in ("", "GL") and g_cc in _COUNTRY_BY_CODE:
+                            chosen_cc = g_cc
+                        break
+
+                # If behind CDN (Cloudflare/Fastly) or Iranian/Bridge tunnel, trace via PasarGuard inbound -> node IP!
+                if not chosen_city_fa and pg_hosts:
+                    matched_ib_tags: list[str] = []
+                    for ph in pg_hosts:
+                        ph_addr = str(ph.get("address") or "").strip().lower()
+                        ph_port = safe_int(ph.get("port"))
+                        ph_rem = str(ph.get("remark") or "").strip().lower()
+                        ib_t = str(ph.get("inbound_tag") or "").strip()
+                        if not ib_t:
+                            continue
+                        if ph_addr == host_low and (ph_port == port or ph_port == 0 or port == 0):
+                            matched_ib_tags.insert(0, ib_t)
+                        elif ph_addr == host_low or (remark_low and ph_rem and remark_low == ph_rem):
+                            matched_ib_tags.append(ib_t)
+
+                    candidate_nodes: list[tuple[str, dict]] = []
+                    for ib_t in matched_ib_tags:
+                        for nd in inbound_to_nodes.get(ib_t, []):
+                            nip = nd.get("ip") or ""
+                            if nip and nip in geo_map:
+                                g = geo_map[nip]
+                                if not _is_cdn_or_anycast_isp(g.get("isp_org", ""), nip):
+                                    candidate_nodes.append((nip, g))
+
+                    if candidate_nodes:
+                        # Prefer upstream node matching the catalog row's target country_code
+                        cc_matches = [(nip, g) for (nip, g) in candidate_nodes if (g.get("country_code") or "").upper() == cc]
+                        pool = cc_matches if cc_matches else [(nip, g) for (nip, g) in candidate_nodes if (g.get("country_code") or "").upper() != "IR"] or candidate_nodes
+                        pick_ip, pick_g = pool[rid % len(pool)] if len(pool) > 1 else pool[0]
+                        chosen_ip = pick_ip
+                        chosen_city_en = pick_g.get("city_en") or ""
+                        chosen_city_fa = pick_g.get("city_fa") or ""
+                        g_cc = (pick_g.get("country_code") or "").upper()
+                        if cc in ("", "GL") and g_cc in _COUNTRY_BY_CODE:
+                            chosen_cc = g_cc
+
+                # Final fallback: ONLY use direct IP's city if its GeoIP country actually matches the server's target country_code!
+                # Otherwise (Iranian relay tunnel / multi-hop bridge / Anycast CDN), use the real exit hub for that country.
+                if not chosen_city_fa and direct_ips:
+                    g0 = geo_map.get(direct_ips[0])
+                    g0_cc = (g0.get("country_code") or "").upper() if g0 else ""
+                    if g0 and not _is_cdn_or_anycast_isp(g0.get("isp_org", ""), direct_ips[0]) and (cc in ("", "GL") or g0_cc == cc):
+                        chosen_ip = direct_ips[0]
+                        chosen_city_en = g0.get("city_en") or ""
+                        chosen_city_fa = g0.get("city_fa") or ""
+                    elif cc in ANYCAST_COUNTRY_EXIT_HUB:
+                        chosen_ip = direct_ips[0]
+                        chosen_city_fa, chosen_city_en = ANYCAST_COUNTRY_EXIT_HUB[cc]
+                elif not chosen_city_fa and cc in ANYCAST_COUNTRY_EXIT_HUB:
+                    chosen_city_fa, chosen_city_en = ANYCAST_COUNTRY_EXIT_HUB[cc]
+
+                if chosen_city_fa and (
+                    chosen_city_fa != (r.get("city_fa") or "") or
+                    chosen_city_en != (r.get("city_en") or "") or
+                    chosen_ip != (r.get("resolved_ip") or "") or
+                    chosen_cc != cc
+                ):
+                    db.execute(
+                        "UPDATE server_catalog SET city_fa = ?, city_en = ?, resolved_ip = ?, country_code = ? WHERE id = ?",
+                        (chosen_city_fa, chosen_city_en, chosen_ip, chosen_cc, rid),
+                    )
+                    updated_count += 1
+
+            # 2) Update global_extra_links (Aether MASQUE / external VLESS / Sudoku)
+            for gr in glob_rows:
+                gid = int(gr["id"])
+                cc = (gr.get("country_code") or "GL").strip().upper()
+                proto, g_host = glob_parsed_hosts.get(gid, ("", ""))
+                d_ips = host_ips_map.get(g_host.lower(), []) if g_host else []
+                c_ip = d_ips[0] if d_ips else ""
+                c_fa, c_en = "", ""
+                if c_ip and c_ip in geo_map and proto != "aether" and not _is_cdn_or_anycast_isp(geo_map[c_ip].get("isp_org", ""), c_ip):
+                    g = geo_map[c_ip]
+                    if cc in ("", "GL") or (g.get("country_code") or "").upper() == cc:
+                        c_en = g.get("city_en") or ""
+                        c_fa = g.get("city_fa") or ""
+                if not c_fa and cc in ANYCAST_COUNTRY_EXIT_HUB:
+                    c_fa, c_en = ANYCAST_COUNTRY_EXIT_HUB[cc]
+                if c_fa and (c_fa != (gr.get("city_fa") or "") or c_en != (gr.get("city_en") or "")):
+                    db.execute(
+                        "UPDATE global_extra_links SET city_fa = ?, city_en = ?, resolved_ip = ? WHERE id = ?",
+                        (c_fa, c_en, c_ip, gid),
+                    )
+                    updated_count += 1
+
+            # 3) Update ssh_servers
+            for sr in ssh_rows:
+                sid = int(sr["id"])
+                cc = (sr.get("country_code") or "GL").strip().upper()
+                s_host = (sr.get("host") or "").strip().lower()
+                d_ips = host_ips_map.get(s_host, [])
+                c_ip = d_ips[0] if d_ips else ""
+                c_fa, c_en = "", ""
+                if c_ip and c_ip in geo_map and not _is_cdn_or_anycast_isp(geo_map[c_ip].get("isp_org", ""), c_ip):
+                    c_en = geo_map[c_ip].get("city_en") or ""
+                    c_fa = geo_map[c_ip].get("city_fa") or ""
+                if not c_fa and cc in ANYCAST_COUNTRY_EXIT_HUB:
+                    c_fa, c_en = ANYCAST_COUNTRY_EXIT_HUB[cc]
+                if c_fa and (c_fa != (sr.get("city_fa") or "") or c_en != (sr.get("city_en") or "")):
+                    db.execute(
+                        "UPDATE ssh_servers SET city_fa = ?, city_en = ?, resolved_ip = ? WHERE id = ?",
+                        (c_fa, c_en, c_ip, sid),
+                    )
+                    updated_count += 1
+
+            if updated_count > 0:
+                bump_global_servers_rev()
+                db.commit()
+
+        return updated_count
+
+
+class ClientGeoIpBatchReq(BaseModel):
+    hosts: list[str] = []
+
+
+@app.post("/api/v1/client/geoip-cities")
+async def client_lookup_geoip_cities(req: ClientGeoIpBatchReq):
+    """Allows Windows & Android clients to resolve real IP cities for custom/external links via cached server GeoIP."""
+    clean_hosts: list[str] = []
+    for h in (req.hosts or [])[:50]:
+        s = (h or "").strip().strip("[]").lower()
+        if s and len(s) <= 180 and s not in clean_hosts:
+            clean_hosts.append(s)
+    if not clean_hosts:
+        return {"ok": True, "cities": {}}
+
+    resolved_lists = await asyncio.gather(
+        *(asyncio.to_thread(_resolve_host_all_ips_sync, h) for h in clean_hosts),
+        return_exceptions=True,
+    )
+    host_to_ip: dict[str, str] = {}
+    ips_batch: list[str] = []
+    for h, r_ips in zip(clean_hosts, resolved_lists):
+        if isinstance(r_ips, list) and r_ips:
+            host_to_ip[h] = r_ips[0]
+            ips_batch.append(r_ips[0])
+
+    geo_map = await batch_lookup_ip_geo(ips_batch)
+    out: dict[str, dict] = {}
+    for h, ip_s in host_to_ip.items():
+        g = geo_map.get(ip_s)
+        if g and (g.get("city_fa") or g.get("city_en")):
+            out[h] = {
+                "ip": ip_s,
+                "country_code": g.get("country_code") or "",
+                "city_fa": g.get("city_fa") or "",
+                "city_en": g.get("city_en") or "",
+            }
+    return {"ok": True, "cities": out}
 
 async def _fetch_live_pg_and_cache(account_id: int, pg_username: str, sub_url: str) -> tuple[Optional[dict], list[str]]:
-    pg_user = await pg.get_user(pg_username)
-    if not pg_user:
-        return None, []
-    links = await pg.fetch_links_for_pg_user(pg_user, sub_url)
+    if sub_url and (sub_url.startswith("http://") or sub_url.startswith("https://") or sub_url.startswith("/sub/")):
+        pg_user, pre_links = await asyncio.gather(
+            pg.get_user(pg_username),
+            pg.fetch_links_for_pg_user({}, sub_url),
+        )
+        if not pg_user:
+            return None, []
+        links = pre_links or await pg.fetch_links_for_pg_user(pg_user, sub_url)
+    else:
+        pg_user = await pg.get_user(pg_username)
+        if not pg_user:
+            return None, []
+        links = await pg.fetch_links_for_pg_user(pg_user, sub_url)
+
     if links:
         now = int(time.time())
         pg_summary = {
@@ -1925,7 +2654,13 @@ def compute_owner_quota_breakdown(db: sqlite3.Connection, owner_row: sqlite3.Row
         "raw_plan_total": effective_pg_total,
     }
 
-async def build_sync_response(account: sqlite3.Row, session_token: str, device_id: str, force_fresh: bool = False) -> dict:
+async def build_sync_response(
+    account: sqlite3.Row,
+    session_token: str,
+    device_id: str,
+    force_fresh: bool = False,
+    prefer_fast_cache: bool = False,
+) -> dict:
     now = int(time.time())
     is_sub = bool(account["parent_account_id"])
     root_acc = account
@@ -1948,12 +2683,14 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
 
     pg_user: Optional[dict] = None
     raw_links: list[str] = []
+    cache_ttl = 1800 if prefer_fast_cache else 25
 
-    # Fast path (< 20ms!): serve local cache if updated within 15s UNLESS client requested live refresh on app open/reopen
-    if not force_fresh and cached_links and cached_pg and (now - cached_at) < 15:
+    # Instant path (< 25ms!): serve local cache immediately for login or warm sync, refreshing PasarGuard in background
+    if not force_fresh and cached_links and cached_pg and (now - cached_at) < cache_ttl:
         pg_user = cached_pg
         raw_links = cached_links
-        asyncio.create_task(_refresh_account_cache_bg(root_acc["id"], root_acc["pg_username"], root_acc["sub_url"]))
+        if (now - cached_at) >= 8:
+            asyncio.create_task(_refresh_account_cache_bg(root_acc["id"], root_acc["pg_username"], root_acc["sub_url"]))
     else:
         try:
             live_user, live_links = await asyncio.wait_for(
@@ -2002,8 +2739,11 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 cc = "GL"
             name_fa = (cat_row["custom_name_fa"] or "").strip()
             name_en = (cat_row["custom_name_en"] or "").strip()
+            city_fa = (cat_row["city_fa"] or "").strip() if "city_fa" in cat_row.keys() else ""
+            city_en = (cat_row["city_en"] or "").strip() if "city_en" in cat_row.keys() else ""
+            resolved_ip = (cat_row["resolved_ip"] or "").strip() if "resolved_ip" in cat_row.keys() else ""
 
-            fallback_label = name_fa or name_en or _COUNTRY_BY_CODE[cc]["fa"]
+            fallback_label = name_fa or city_fa or name_en or city_en or _COUNTRY_BY_CODE[cc]["fa"]
             rewritten = rewrite_share_link_remark(lnk, f"{iso_to_flag_emoji(cc)} {fallback_label}")
 
             cat_mult = round(float(cat_row["traffic_multiplier"] or 1.0), 2) if "traffic_multiplier" in cat_row.keys() else 1.0
@@ -2015,6 +2755,9 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                 "country_code": cc,
                 "name_fa": name_fa,
                 "name_en": name_en,
+                "city_fa": city_fa,
+                "city_en": city_en,
+                "resolved_ip": resolved_ip,
                 "traffic_multiplier": cat_mult,
             }
             ordered_entries.append((int(cat_row["sort_order"] or 100), int(cat_row["id"]), idx, rewritten, meta))
@@ -2025,7 +2768,7 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
 
         # Append admin-managed Global Extra Links (e.g. sudoku://, external vless://) ONLY if account is active & has quota left
         pg_st_low = str(pg_user.get("status") or "active").strip().lower()
-        ext_used_chk = max(0, int(account["ext_used_bytes"] or 0)) if "ext_used_bytes" in account.keys() else 0
+        ext_used_chk = max(0, int(root_acc["ext_used_bytes"] or 0)) if "ext_used_bytes" in root_acc.keys() else 0
         pg_lim_chk = safe_int(pg_user.get("data_limit"))
         pg_used_chk = safe_int(pg_user.get("used_traffic"))
         pg_exp_chk = parse_pg_expire_unix(pg_user.get("expire"))
@@ -2044,7 +2787,12 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                     g_cc = "GL"
                 g_fa = (gr["custom_name_fa"] or "").strip()
                 g_en = (gr["custom_name_en"] or "").strip()
-                g_label = g_fa or g_en or _COUNTRY_BY_CODE[g_cc]["fa"]
+                g_city_fa = (gr["city_fa"] or "").strip() if "city_fa" in gr.keys() else ""
+                g_city_en = (gr["city_en"] or "").strip() if "city_en" in gr.keys() else ""
+                g_res_ip = (gr["resolved_ip"] or "").strip() if "resolved_ip" in gr.keys() else ""
+                if not g_city_fa and g_cc in ANYCAST_COUNTRY_EXIT_HUB:
+                    g_city_fa, g_city_en = ANYCAST_COUNTRY_EXIT_HUB[g_cc]
+                g_label = g_fa or g_city_fa or g_en or g_city_en or _COUNTRY_BY_CODE[g_cc]["fa"]
                 g_proto = g_uri.split("://", 1)[0].lower() if "://" in g_uri else "custom"
                 g_rewritten = rewrite_share_link_remark(g_uri, f"{iso_to_flag_emoji(g_cc)} {g_label}")
                 final_links.append(g_rewritten)
@@ -2057,6 +2805,9 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                     "country_code": g_cc,
                     "name_fa": g_fa,
                     "name_en": g_en,
+                    "city_fa": g_city_fa,
+                    "city_en": g_city_en,
+                    "resolved_ip": g_res_ip,
                     "traffic_multiplier": g_mult,
                 })
 
@@ -2073,18 +2824,24 @@ async def build_sync_response(account: sqlite3.Row, session_token: str, device_i
                     s_cc = "GL"
                 s_fa = (sr["name_fa"] or "").strip()
                 s_en = (sr["name_en"] or "").strip()
-                s_label = s_fa or s_en or f"SSH {_COUNTRY_BY_CODE[s_cc]['fa']}"
+                s_city_fa = (sr["city_fa"] or "").strip() if "city_fa" in sr.keys() else ""
+                s_city_en = (sr["city_en"] or "").strip() if "city_en" in sr.keys() else ""
+                s_res_ip = (sr["resolved_ip"] or "").strip() if "resolved_ip" in sr.keys() else ""
+                s_label = s_fa or s_city_fa or s_en or s_city_en or f"SSH {_COUNTRY_BY_CODE[s_cc]['fa']}"
                 s_uri = build_ssh_share_uri(sr, int(account["id"]), s_label, s_cc)
                 final_links.append(s_uri)
                 s_mult = round(float(sr["traffic_multiplier"] or 1.0), 2) if "traffic_multiplier" in sr.keys() else 1.0
                 final_meta.append({
                     "server_key": f"ssh_{sr['id']}",
-                    "host": "",
-                    "port": 0,
+                    "host": s_host,
+                    "port": int(sr["port"] or 2222),
                     "protocol": "ssh",
                     "country_code": s_cc,
-                    "name_fa": s_fa or s_label,
-                    "name_en": s_en or s_label,
+                    "name_fa": s_fa,
+                    "name_en": s_en,
+                    "city_fa": s_city_fa,
+                    "city_en": s_city_en,
+                    "resolved_ip": s_res_ip,
                     "traffic_multiplier": s_mult,
                 })
 
@@ -2198,15 +2955,20 @@ async def auth_login(req: LoginRequest, request: Request):
     cip = extract_client_ip(request)
     with get_db() as db:
         acc = db.execute("SELECT * FROM accounts WHERE LOWER(app_username) = ?", (uname,)).fetchone()
-        if not acc or not verify_password(req.password, acc["password_hash"]):
-            raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است / Invalid username or password")
+    if not acc:
+        raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است / Invalid username or password")
+    pw_ok = await asyncio.to_thread(verify_password, req.password, acc["password_hash"])
+    if not pw_ok:
+        raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است / Invalid username or password")
+    with get_db() as db:
+        acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["id"],)).fetchone() or acc
         token = issue_device_session(
             db, acc, req.device_id, req.device_name, req.platform,
             device_code=req.device_code, device_model=req.device_model,
             os_version=req.os_version, app_version=req.app_version,
             app_version_code=req.app_version_code, client_ip=cip
         )
-    return await build_sync_response(acc, token, req.device_id)
+    return await build_sync_response(acc, token, req.device_id, prefer_fast_cache=True)
 
 class CheckUsernameRequest(BaseModel):
     username: str
@@ -2397,7 +3159,7 @@ async def auth_code(req: CodeAuthRequest, request: Request):
             app_version_code=req.app_version_code, client_ip=cip
         )
 
-    return await build_sync_response(acc, token, req.device_id)
+    return await build_sync_response(acc, token, req.device_id, prefer_fast_cache=True)
 
 def _refresh_device_telemetry_row(
     db: sqlite3.Connection,
@@ -4721,6 +5483,9 @@ MOBILE_ISP_IDS = {"mci", "irancell", "rightel", "shatelmobile"}
 def _build_radar_server_directory(db: sqlite3.Connection) -> tuple[dict[str, dict], dict[str, str]]:
     srv_by_key: dict[str, dict] = {}
     legacy_alias: dict[str, str] = {}
+    city_counts_fa: dict[tuple[str, str], int] = {}
+    city_seen_fa: dict[tuple[str, str], int] = {}
+    raw_items: list[tuple[str, dict, str, str]] = []
 
     for s in db.execute(
         "SELECT * FROM server_catalog ORDER BY is_enabled DESC, sort_order ASC, id ASC"
@@ -4735,15 +5500,20 @@ def _build_radar_server_directory(db: sqlite3.Connection) -> tuple[dict[str, dic
         td = max(0, int((s["total_down_bytes"] if "total_down_bytes" in s.keys() else 0) or 0))
         tu = max(0, int((s["total_up_bytes"] if "total_up_bytes" in s.keys() else 0) or 0))
         mult = float((s["traffic_multiplier"] if "traffic_multiplier" in s.keys() and s["traffic_multiplier"] is not None else 1.0))
-        srv_by_key[ck] = {
+        city_fa = (s["city_fa"] if "city_fa" in s.keys() else "") or ""
+        city_en = (s["city_en"] if "city_en" in s.keys() else "") or ""
+        base_fa = (s["custom_name_fa"] or "").strip() or city_fa.strip() or fa_def
+        base_en = (s["custom_name_en"] or "").strip() or city_en.strip() or en_def
+        raw_items.append((ck, {
             "server_key": ck,
             "country_code": cc,
             "protocol": proto,
-            "name_fa": (s["custom_name_fa"] or "").strip() or fa_def,
-            "name_en": (s["custom_name_en"] or "").strip() or en_def,
+            "city_fa": city_fa.strip(),
+            "city_en": city_en.strip(),
             "traffic_multiplier": round(mult, 2),
             "server_total_bytes": td + tu,
-        }
+        }, base_fa, base_en))
+        city_counts_fa[(cc, base_fa.lower())] = city_counts_fa.get((cc, base_fa.lower()), 0) + 1
         base_k = ck.split("?", 1)[0].strip().lower()
         if base_k and base_k not in legacy_alias:
             legacy_alias[base_k] = ck
@@ -4765,15 +5535,20 @@ def _build_radar_server_directory(db: sqlite3.Connection) -> tuple[dict[str, dic
         td = max(0, int((g["total_down_bytes"] if "total_down_bytes" in g.keys() else 0) or 0))
         tu = max(0, int((g["total_up_bytes"] if "total_up_bytes" in g.keys() else 0) or 0))
         mult = float((g["traffic_multiplier"] if "traffic_multiplier" in g.keys() and g["traffic_multiplier"] is not None else 1.0))
-        srv_by_key[ck] = {
+        city_fa = (g["city_fa"] if "city_fa" in g.keys() else "") or ""
+        city_en = (g["city_en"] if "city_en" in g.keys() else "") or ""
+        base_fa = (g["custom_name_fa"] or "").strip() or city_fa.strip() or fa_def
+        base_en = (g["custom_name_en"] or "").strip() or city_en.strip() or en_def
+        raw_items.append((ck, {
             "server_key": ck,
             "country_code": cc,
             "protocol": proto,
-            "name_fa": (g["custom_name_fa"] or "").strip() or fa_def,
-            "name_en": (g["custom_name_en"] or "").strip() or en_def,
+            "city_fa": city_fa.strip(),
+            "city_en": city_en.strip(),
             "traffic_multiplier": round(mult, 2),
             "server_total_bytes": td + tu,
-        }
+        }, base_fa, base_en))
+        city_counts_fa[(cc, base_fa.lower())] = city_counts_fa.get((cc, base_fa.lower()), 0) + 1
 
     for sh in db.execute(
         "SELECT * FROM ssh_servers ORDER BY is_enabled DESC, sort_order ASC, id ASC"
@@ -4785,15 +5560,32 @@ def _build_radar_server_directory(db: sqlite3.Connection) -> tuple[dict[str, dic
         td = max(0, int((sh["total_down_bytes"] if "total_down_bytes" in sh.keys() else 0) or 0))
         tu = max(0, int((sh["total_up_bytes"] if "total_up_bytes" in sh.keys() else 0) or 0))
         mult = float((sh["traffic_multiplier"] if "traffic_multiplier" in sh.keys() and sh["traffic_multiplier"] is not None else 1.0))
-        srv_by_key[ck] = {
+        city_fa = (sh["city_fa"] if "city_fa" in sh.keys() else "") or ""
+        city_en = (sh["city_en"] if "city_en" in sh.keys() else "") or ""
+        base_fa = (sh["name_fa"] or "").strip() or city_fa.strip() or fa_def
+        base_en = (sh["name_en"] or "").strip() or city_en.strip() or en_def
+        raw_items.append((ck, {
             "server_key": ck,
             "country_code": cc,
             "protocol": "SSH",
-            "name_fa": (sh["name_fa"] or "").strip() or fa_def,
-            "name_en": (sh["name_en"] or "").strip() or en_def,
+            "city_fa": city_fa.strip(),
+            "city_en": city_en.strip(),
             "traffic_multiplier": round(mult, 2),
             "server_total_bytes": td + tu,
-        }
+        }, base_fa, base_en))
+        city_counts_fa[(cc, base_fa.lower())] = city_counts_fa.get((cc, base_fa.lower()), 0) + 1
+
+    for ck, obj, base_fa, base_en in raw_items:
+        k_freq = (obj["country_code"], base_fa.lower())
+        if city_counts_fa.get(k_freq, 0) > 1 and not re.search(r"\d+$", base_fa):
+            seq = city_seen_fa.get(k_freq, 0) + 1
+            city_seen_fa[k_freq] = seq
+            obj["name_fa"] = f"{base_fa} {seq}"
+            obj["name_en"] = f"{base_en} {seq}" if not re.search(r"\d+$", base_en) else base_en
+        else:
+            obj["name_fa"] = base_fa
+            obj["name_en"] = base_en
+        srv_by_key[ck] = obj
 
     return srv_by_key, legacy_alias
 
@@ -7091,6 +7883,48 @@ def _resolve_live_usdt_rate(db: sqlite3.Connection, stored_fallback: int, force_
         if not force_refresh and cached_rate >= 20_000 and (now_ts - cached_ts) < 180:
             return cached_rate, str(_NOBITEX_RATE_CACHE.get("source") or "nobitex"), cached_ts
 
+_nobitex_bg_inflight = False
+
+
+def _refresh_nobitex_rate_bg():
+    global _nobitex_bg_inflight
+    try:
+        live_toman = _fetch_nobitex_usdt_toman()
+        if live_toman and live_toman >= 20_000:
+            now_ts = int(time.time())
+            with _NOBITEX_RATE_LOCK:
+                _NOBITEX_RATE_CACHE["rate_toman"] = live_toman
+                _NOBITEX_RATE_CACHE["updated_at"] = now_ts
+                _NOBITEX_RATE_CACHE["source"] = "nobitex"
+            try:
+                with get_db() as db:
+                    _set_shop_cfg_kv(db, "usdt_rate_toman", str(live_toman))
+                    _set_shop_cfg_kv(db, "usdt_rate_updated_at", str(now_ts))
+                    db.commit()
+            except Exception:
+                pass
+    finally:
+        _nobitex_bg_inflight = False
+
+
+def _resolve_live_usdt_rate(db: sqlite3.Connection, stored_fallback: int = 290_000, force_refresh: bool = False) -> tuple[int, str, int]:
+    """Returns (rate_toman, source, updated_at) without blocking client HTTP requests when a stored/cached rate exists."""
+    global _nobitex_bg_inflight
+    now_ts = int(time.time())
+    with _NOBITEX_RATE_LOCK:
+        cached_rate = int(_NOBITEX_RATE_CACHE.get("rate_toman") or 0)
+        cached_ts = int(_NOBITEX_RATE_CACHE.get("updated_at") or 0)
+        if not force_refresh and cached_rate >= 20_000 and (now_ts - cached_ts) < 180:
+            return cached_rate, str(_NOBITEX_RATE_CACHE.get("source") or "nobitex"), cached_ts
+
+    if not force_refresh:
+        fb = cached_rate if cached_rate >= 20_000 else max(20_000, int(stored_fallback or 290_000))
+        if not _nobitex_bg_inflight:
+            _nobitex_bg_inflight = True
+            import threading
+            threading.Thread(target=_refresh_nobitex_rate_bg, daemon=True).start()
+        return fb, ("nobitex" if cached_rate >= 20_000 else "cached"), (cached_ts or now_ts)
+
     live_toman = _fetch_nobitex_usdt_toman()
     if live_toman and live_toman >= 20_000:
         with _NOBITEX_RATE_LOCK:
@@ -7212,8 +8046,8 @@ def _allocate_unique_toman(db: sqlite3.Connection, base_toman: int, now_ts: int)
     active = {
         int(r["exact_toman"])
         for r in db.execute(
-            "SELECT exact_toman FROM shop_orders WHERE status = 'pending' AND payment_method = 'card' AND expires_at > ?",
-            (now_ts,),
+            "SELECT exact_toman FROM shop_orders WHERE status IN ('pending', 'expired') AND payment_method = 'card' AND expires_at > ?",
+            (now_ts - 3600,),
         ).fetchall()
     }
     # Add a unique 3-digit Toman suffix (111..989) so every pending card order has an unmistakable amount
@@ -7229,8 +8063,8 @@ def _allocate_unique_usdt(db: sqlite3.Connection, base_usdt: float, now_ts: int)
     active = {
         round(float(r["exact_usdt"]), 3)
         for r in db.execute(
-            "SELECT exact_usdt FROM shop_orders WHERE status = 'pending' AND payment_method = 'bep20' AND expires_at > ?",
-            (now_ts,),
+            "SELECT exact_usdt FROM shop_orders WHERE status IN ('pending', 'expired') AND payment_method = 'bep20' AND expires_at > ?",
+            (now_ts - 3600,),
         ).fetchall()
     }
     base_clean = max(0.05, round(float(base_usdt), 2))
@@ -7413,6 +8247,22 @@ async def fulfill_shop_order(order_id: int, verified_by: str, tx_ref: str = "") 
             except Exception:
                 pass
 
+            # Clear any leftover un-deducted external bytes from an already-exhausted old package
+            # so they NEVER subtract from or falsely exhaust the newly purchased package!
+            with get_db() as db:
+                rt_chk = db.execute("SELECT ext_used_bytes, ssh_pg_pending_bytes FROM accounts WHERE id = ?", (root_id,)).fetchone()
+                rem_ext = max(0, int((rt_chk["ext_used_bytes"] if rt_chk else 0) or 0))
+                if rem_ext > 0:
+                    db.execute(
+                        """UPDATE accounts
+                           SET ext_used_bytes = 0,
+                               ssh_pg_pending_bytes = 0,
+                               ssh_pg_deducted_bytes = COALESCE(ssh_pg_deducted_bytes, 0) + ?
+                           WHERE id = ?""",
+                        (rem_ext, root_id),
+                    )
+                    db.commit()
+
             await pg.extend_shop_user(
                 pg_username=pg_uname,
                 data_gb=float(order_dict["data_gb"]),
@@ -7524,14 +8374,16 @@ async def _bsc_rpc_call(method: str, params: list) -> Optional[dict]:
 
 
 async def poll_bep20_pending_orders() -> int:
-    """Checks BSC USDT Transfer logs to admin wallet and auto-fulfills matching pending BEP20 orders."""
+    """Checks BSC USDT Transfer logs to admin wallet and auto-fulfills matching pending (or 60m grace expired) BEP20 orders."""
     now_ts = int(time.time())
     with get_db() as db:
         db.execute("UPDATE shop_orders SET status = 'expired' WHERE status = 'pending' AND expires_at > 0 AND expires_at < ?", (now_ts,))
         db.commit()
         pending = db.execute(
-            "SELECT * FROM shop_orders WHERE status = 'pending' AND payment_method = 'bep20' AND expires_at >= ?",
-            (now_ts,),
+            """SELECT * FROM shop_orders
+               WHERE status IN ('pending', 'expired') AND payment_method = 'bep20' AND expires_at >= ?
+               ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC, id DESC""",
+            (now_ts - 3600,),
         ).fetchall()
         if not pending:
             return 0
@@ -7627,9 +8479,27 @@ async def verify_single_bep20_tx(order_row: dict, wallet_raw: str, tx_hash_raw: 
 
 @app.on_event("startup")
 async def _start_bep20_shop_poller():
-    async def _bep20_loop():
-        await asyncio.sleep(20)
+    async def _geo_startup_and_periodic():
+        await asyncio.sleep(2)
+        try:
+            await refresh_all_server_geo_cities()
+        except Exception:
+            pass
         while True:
+            await asyncio.sleep(1800)
+            try:
+                await refresh_all_server_geo_cities()
+            except Exception:
+                pass
+
+    async def _bep20_loop():
+        await asyncio.to_thread(_refresh_nobitex_rate_bg)
+        await asyncio.sleep(15)
+        tick = 0
+        while True:
+            tick += 1
+            if tick % 7 == 0:
+                asyncio.create_task(asyncio.to_thread(_refresh_nobitex_rate_bg))
             try:
                 await poll_bep20_pending_orders()
             except Exception:
@@ -7639,6 +8509,8 @@ async def _start_bep20_shop_poller():
             except Exception:
                 pass
             await asyncio.sleep(18)
+
+    asyncio.create_task(_geo_startup_and_periodic())
     asyncio.create_task(_bep20_loop())
 
 
@@ -8147,7 +9019,7 @@ def client_get_shop_order(order_code: str):
         "has_app_credentials": renewed_has_creds,
         "expires_at": int(row["expires_at"]),
         "expires_in_sec": max(0, int(row["expires_at"]) - now_ts),
-        "manual_unlock_in_sec": max(0, (int(row["created_at"]) + 300) - now_ts),
+        "manual_unlock_in_sec": max(0, (int(row["created_at"]) + 45) - now_ts),
         "has_receipt": bool((row["receipt_file"] or "").strip()) if "receipt_file" in row.keys() else False,
         "receipt_note": row["receipt_note"] or "",
         "card_number": cfg["card_number"] if row["payment_method"] == "card" else "",
@@ -8180,8 +9052,44 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq):
         ok_v, msg = await verify_single_bep20_tx(row_d, cfg["bep20_wallet"], req.tx_hash)
         return {"ok": ok_v, "status": "paid" if ok_v else "pending", "message": msg}
     else:
+        now_ts = int(time.time())
+        exact_toman = int(row_d.get("exact_toman") or 0)
+        # First check if an unmatched bank deposit SMS with this exact amount arrived recently!
+        matched_sms_id = 0
+        matched_sms_sender = ""
+        if exact_toman > 0:
+            with get_db() as db:
+                sms_hit = db.execute(
+                    """SELECT id, sender FROM shop_sms_logs
+                       WHERE status = 'unmatched' AND is_deposit = 1 AND parsed_toman = ? AND received_at >= ?
+                       ORDER BY id DESC LIMIT 1""",
+                    (exact_toman, max(0, int(row_d.get("created_at") or now_ts) - 180)),
+                ).fetchone()
+                if sms_hit:
+                    matched_sms_id = int(sms_hit["id"])
+                    matched_sms_sender = str(sms_hit["sender"] or "")[:30]
+                    db.execute(
+                        "UPDATE shop_sms_logs SET status = 'matched', matched_order_code = ? WHERE id = ?",
+                        (row_d["order_code"], matched_sms_id),
+                    )
+                    db.commit()
+        if matched_sms_id > 0:
+            await fulfill_shop_order_with_retry(
+                int(row_d["id"]),
+                verified_by="auto_sms",
+                tx_ref=f"SMS:{matched_sms_sender}#{matched_sms_id}",
+                attempts=3,
+            )
+            return {"ok": True, "status": "paid", "message": "واریز بانکی شما تایید و اشتراک به‌صورت خودکار فعال شد ✅"}
+
         note = (req.receipt_note or req.tx_hash or "").strip()[:240]
         img_b64 = (req.receipt_image_b64 or "").strip()
+        if not note and not img_b64:
+            return {
+                "ok": False,
+                "status": row_d["status"],
+                "message": "هنوز پیامک واریز از بانک دریافت نشده است؛ در صورت کسر وجه، عکس رسید یا شماره پیگیری را ارسال کنید.",
+            }
         saved_rel = ""
         if img_b64:
             if "," in img_b64[:60]:
@@ -8200,11 +9108,18 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq):
                 raise
             except Exception:
                 raise HTTPException(status_code=400, detail="تصویر رسید معتبر نیست")
+        new_exp = max(int(row_d.get("expires_at") or 0), now_ts + 1800)
         with get_db() as db:
             if saved_rel:
-                db.execute("UPDATE shop_orders SET receipt_note = ?, receipt_file = ? WHERE id = ?", (note, saved_rel, row_d["id"]))
-            elif note:
-                db.execute("UPDATE shop_orders SET receipt_note = ? WHERE id = ?", (note, row_d["id"]))
+                db.execute(
+                    "UPDATE shop_orders SET status = 'pending', expires_at = ?, receipt_note = ?, receipt_file = ? WHERE id = ?",
+                    (new_exp, note, saved_rel, row_d["id"]),
+                )
+            else:
+                db.execute(
+                    "UPDATE shop_orders SET status = 'pending', expires_at = ?, receipt_note = ? WHERE id = ?",
+                    (new_exp, note, row_d["id"]),
+                )
             u_lbl = row_d.get("desired_username") or ""
             if not u_lbl and row_d.get("account_id"):
                 ar_r = db.execute("SELECT app_username, pg_username FROM accounts WHERE id = ?", (int(row_d["account_id"]),)).fetchone()
@@ -8365,12 +9280,12 @@ async def internal_incoming_bank_sms(
                 "reason_fa": "پیامک واریزی تشخیص داده نشد (برداشت یا پیام اطلاع‌رسانی)",
             }
 
-        # Match against active pending card orders (plus 15-min grace window after expiry)
+        # Match against active pending card orders FIRST, plus 60-min grace window for late SMS on expired orders
         pending_orders = db.execute(
-            """SELECT id, order_code, exact_toman FROM shop_orders
-               WHERE status = 'pending' AND payment_method = 'card' AND expires_at >= ?
-               ORDER BY id DESC""",
-            (now_ts - 900,),
+            """SELECT id, order_code, exact_toman, status FROM shop_orders
+               WHERE status IN ('pending', 'expired') AND payment_method = 'card' AND expires_at >= ?
+               ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC, id DESC""",
+            (now_ts - 3600,),
         ).fetchall()
 
         matched_ord = None
@@ -8595,7 +9510,7 @@ async def admin_approve_shop_order(order_id: int, authorization: Optional[str] =
 def admin_reject_shop_order(order_id: int, authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
     with get_db() as db:
-        db.execute("UPDATE shop_orders SET status = 'rejected', verified_by = 'admin' WHERE id = ? AND status = 'pending'", (int(order_id),))
+        db.execute("UPDATE shop_orders SET status = 'rejected', verified_by = 'admin' WHERE id = ? AND status != 'paid'", (int(order_id),))
         db.commit()
     return {"ok": True}
 

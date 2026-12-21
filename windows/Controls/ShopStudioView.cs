@@ -820,7 +820,7 @@ public sealed class ShopStudioView : Grid
         _lookupBusy = true;
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+            using var http = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(12), useProxy: true);
             var payload = JsonSerializer.Serialize(new { identifier = ident });
             var res = await http.PostAsync(
                 $"{BackendApiClient.ApiBaseUrl}/api/v1/shop/lookup-account",
@@ -891,7 +891,7 @@ public sealed class ShopStudioView : Grid
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+            using var http = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(12), useProxy: true);
             string json = await http.GetStringAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/shop/catalog");
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
@@ -1358,11 +1358,12 @@ public sealed class ShopStudioView : Grid
         sp.Children.Add(div);
 
         int payToman = Math.Max(1000, selPlan.PriceToman - _discountToman);
+        long payRial = (long)payToman * 10L;
         double payUsdt = Math.Max(0.1, selPlan.PriceUsdt * (payToman / Math.Max(1.0, selPlan.PriceToman)));
         AddRow("مبلغ نهایی قابل پرداخت:",
             _selectedMethod == "bep20"
                 ? UiDigitLocalizer.Digits(string.Create(CultureInfo.InvariantCulture, $"{payUsdt:F2} USDT"))
-                : $"{Fmt(payToman)} تومان",
+                : $"{Fmt((int)Math.Min(int.MaxValue, payRial))} ریال",
             "ThemeEmeraldText");
 
         var cta = MakeActionButton(
@@ -1391,7 +1392,7 @@ public sealed class ShopStudioView : Grid
         if (string.IsNullOrWhiteSpace(code)) return;
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            using var http = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(10), useProxy: true);
             var payload = JsonSerializer.Serialize(new { plan_id = _selectedPlanId, coupon_code = code });
             var res = await http.PostAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/shop/validate-coupon", new StringContent(payload, Encoding.UTF8, "application/json"));
             string txt = await res.Content.ReadAsStringAsync();
@@ -1430,7 +1431,7 @@ public sealed class ShopStudioView : Grid
                 if (!found || _lookedUpAccount == null) return;
             }
 
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            using var http = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(15), useProxy: true);
             if (!string.IsNullOrWhiteSpace(_sessionToken))
                 http.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", $"Bearer {_sessionToken}");
             var payload = JsonSerializer.Serialize(new
@@ -1455,11 +1456,11 @@ public sealed class ShopStudioView : Grid
             var ord = doc.RootElement.GetProperty("order").Clone();
             _activeOrderCode = ord.GetProperty("order_code").GetString() ?? "";
             _activeOrder = ord;
-            _currentManualUnlockSec = 300;
+            _currentManualUnlockSec = 45;
             _lastCheckoutManualUnlocked = false;
             _manualDrawerOpen = false;
             _feedbackBanner.Visibility = Visibility.Collapsed;
-            RenderCheckout(ord, 300, animate: true);
+            RenderCheckout(ord, 45, animate: true);
             _pollTimer.Start();
             _countdownTimer.Start();
         }
@@ -1499,7 +1500,7 @@ public sealed class ShopStudioView : Grid
         }
         if (_countdownFill != null && _countdownFill.Parent is Grid g && g.ActualWidth > 0)
         {
-            double pct = Math.Clamp(_currentManualUnlockSec / 300.0, 0.04, 1.0);
+            double pct = Math.Clamp(_currentManualUnlockSec / 45.0, 0.04, 1.0);
             _countdownFill.Width = g.ActualWidth * pct;
         }
     }
@@ -1509,7 +1510,7 @@ public sealed class ShopStudioView : Grid
         if (string.IsNullOrWhiteSpace(_activeOrderCode)) return;
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            using var http = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(10), useProxy: true);
             string txt = await http.GetStringAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/shop/orders/{_activeOrderCode}");
             using var doc = JsonDocument.Parse(txt);
             var ord = doc.RootElement.Clone();
@@ -1994,6 +1995,18 @@ public sealed class ShopStudioView : Grid
         }
         else
         {
+            var instantChkBtn = MakeActionButton(
+                "⚡ واریز کردم — بررسی آنی پرداخت",
+                GradBrush("#10B981", "#0EA5E9", 0),
+                Brushes.White,
+                async () => await SubmitTxOrReceiptAsync("", ""),
+                null,
+                12.0,
+                new Thickness(12, 8, 12, 8),
+                10);
+            instantChkBtn.Margin = new Thickness(0, 0, 0, 8);
+            rSp.Children.Add(instantChkBtn);
+
             var toggleDrawerBtn = MakeActionButton(
                 _manualDrawerOpen ? "▲ بستن بخش ارسال دستی رسید" : "📎 ارسال دستی رسید (در صورت تاخیر پیامک)",
                 BrushHex("#1A8B5CF6"),
@@ -2242,7 +2255,7 @@ public sealed class ShopStudioView : Grid
     {
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            using var http = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(15), useProxy: true);
             var payload = JsonSerializer.Serialize(new { tx_hash = txHash, receipt_note = note, receipt_image_b64 = _receiptB64 });
             var res = await http.PostAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/shop/orders/{_activeOrderCode}/verify-tx", new StringContent(payload, Encoding.UTF8, "application/json"));
             string txt = await res.Content.ReadAsStringAsync();

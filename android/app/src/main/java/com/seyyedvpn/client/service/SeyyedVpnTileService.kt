@@ -9,6 +9,7 @@ import android.net.VpnService
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import androidx.annotation.RequiresApi
 import com.seyyedvpn.client.MainActivity
 import com.seyyedvpn.client.R
 import com.seyyedvpn.client.core.CountryDetector
@@ -21,10 +22,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
+@RequiresApi(Build.VERSION_CODES.N)
 class SeyyedVpnTileService : TileService() {
 
     companion object {
         fun requestTileSync(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
             try {
                 requestListeningState(
                     context.applicationContext,

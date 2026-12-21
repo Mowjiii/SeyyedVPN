@@ -397,10 +397,14 @@ jobs:
           fi
           chmod +x android/app/src/main/jniLibs/arm64-v8a/libsudoku.so
 
-          # Cross-compile Seyyed SSH Bridge (Direct + WS/WSS) for Android arm64-v8a
+          # Cross-compile Seyyed SSH Bridge (Direct + WS/WSS) for ALL Android ABIs (arm64-v8a, armeabi-v7a, x86_64)
           if [ -d ssh-gateway ]; then
-            (cd ssh-gateway && go mod tidy && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o ../android/app/src/main/jniLibs/arm64-v8a/libsshbridge.so ./cmd/client)
-            chmod +x android/app/src/main/jniLibs/arm64-v8a/libsshbridge.so
+            mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/jniLibs/armeabi-v7a android/app/src/main/jniLibs/x86_64
+            (cd ssh-gateway && go mod tidy && \
+              GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o ../android/app/src/main/jniLibs/arm64-v8a/libsshbridge.so ./cmd/client && \
+              GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -ldflags="-s -w" -o ../android/app/src/main/jniLibs/armeabi-v7a/libsshbridge.so ./cmd/client && \
+              GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o ../android/app/src/main/jniLibs/x86_64/libsshbridge.so ./cmd/client)
+            chmod +x android/app/src/main/jniLibs/arm64-v8a/libsshbridge.so android/app/src/main/jniLibs/armeabi-v7a/libsshbridge.so android/app/src/main/jniLibs/x86_64/libsshbridge.so
           fi
 
           # Fetch official patterniha/Aether (WARP MASQUE + Psiphon + Lyrebird) for Android ABIs & signed Psiphon server list
@@ -468,7 +472,7 @@ jobs:
           # Check the public signing certificate used by the existing published app.
           expected_signer="07956ee393ace2ad70e72de6a383fd9237daf2419d61e95325ab618f0e0937a7"
           apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          for variant in arm64-v8a universal; do
+          for variant in arm64-v8a armeabi-v7a x86_64 universal; do
             apk="app/build/outputs/apk/release/app-${variant}-release.apk"
             signing_info=$("$apksigner" verify --print-certs "$apk")
             if ! grep -Fxq "Signer #1 certificate SHA-256 digest: $expected_signer" <<< "$signing_info"; then
@@ -479,6 +483,8 @@ jobs:
 
           mkdir -p ../dist-android
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk "../dist-android/SeyyedVPN-Android-arm64-v${VER_NAME}-code${VER_CODE}.apk"
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk "../dist-android/SeyyedVPN-Android-armeabi-v7a-v${VER_NAME}-code${VER_CODE}.apk"
+          cp app/build/outputs/apk/release/app-x86_64-release.apk "../dist-android/SeyyedVPN-Android-x86_64-v${VER_NAME}-code${VER_CODE}.apk"
           cp app/build/outputs/apk/release/app-universal-release.apk "../dist-android/SeyyedVPN-Android-universal-v${VER_NAME}-code${VER_CODE}.apk"
 
       - uses: actions/upload-artifact@v4

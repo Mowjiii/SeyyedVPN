@@ -245,6 +245,9 @@ data class ServerProfile(
     var groupName: String = "SeyyedVPN",
     var customNameFa: String = "",
     var customNameEn: String = "",
+    var cityFa: String = "",
+    var cityEn: String = "",
+    var resolvedIp: String = "",
     var adminCountryCode: String = "",
     var serverKey: String = "",
     var trafficMultiplier: Double = 1.0,
@@ -323,6 +326,9 @@ data class ServerProfile(
                     p.jitterMs = match.jitterMs
                     p.downMBps = match.downMBps
                     p.upMBps = match.upMBps
+                    if (p.cityFa.isBlank() && match.cityFa.isNotBlank()) p.cityFa = match.cityFa
+                    if (p.cityEn.isBlank() && match.cityEn.isNotBlank()) p.cityEn = match.cityEn
+                    if (p.resolvedIp.isBlank() && match.resolvedIp.isNotBlank()) p.resolvedIp = match.resolvedIp
                 } else {
                     val cur = p.id.trim()
                     if (cur.isEmpty() || !reservedIds.add(cur)) {

@@ -95,6 +95,12 @@ public class ServerProfile : INotifyPropertyChanged
                 p.JitterMs = match.JitterMs;
                 p.DownMBps = match.DownMBps;
                 p.UpMBps = match.UpMBps;
+                if (string.IsNullOrWhiteSpace(p.CityFa) && !string.IsNullOrWhiteSpace(match.CityFa))
+                    p.CityFa = match.CityFa;
+                if (string.IsNullOrWhiteSpace(p.CityEn) && !string.IsNullOrWhiteSpace(match.CityEn))
+                    p.CityEn = match.CityEn;
+                if (string.IsNullOrWhiteSpace(p.ResolvedIp) && !string.IsNullOrWhiteSpace(match.ResolvedIp))
+                    p.ResolvedIp = match.ResolvedIp;
             }
             else
             {
@@ -162,6 +168,9 @@ public class ServerProfile : INotifyPropertyChanged
     public bool IsLocked { get; set; } = true;
     public string CustomNameFa { get; set; } = "";
     public string CustomNameEn { get; set; } = "";
+    public string CityFa { get; set; } = "";
+    public string CityEn { get; set; } = "";
+    public string ResolvedIp { get; set; } = "";
     public string AdminCountryCode { get; set; } = "";
 
     private double _trafficMultiplier = 1.0;

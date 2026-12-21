@@ -362,6 +362,20 @@ public class BackendApiClient
         return true;
     }
 
+    public static Task PrewarmApiDnsAsync()
+    {
+        return Task.Run(async () =>
+        {
+            try
+            {
+                string host = new Uri(ApiBaseUrl).Host;
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3.5));
+                await ResolveHostResilientAsync(host, cts.Token);
+            }
+            catch { }
+        });
+    }
+
     private static async Task<IPAddress> ResolveHostResilientAsync(string host, CancellationToken ct)
     {
         if (IPAddress.TryParse(host, out var literal))
@@ -370,29 +384,46 @@ public class BackendApiClient
         if (DnsCache.TryGetValue(host, out var cached) && cached.ExpiresUtc > DateTime.UtcNow)
             return cached.Ip;
 
-        // 1) Fast OS DNS check (accept only non-poisoned public IPs)
-        try
+        // 1) Race fast OS DNS + parallel direct UDP DNS (8.8.8.8, 1.1.1.1, anti-sanction) so poisoned ISP DNS NEVER stalls login!
+        using var raceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var osTask = Task.Run<IPAddress?>(async () =>
         {
-            var osAddrs = await Dns.GetHostAddressesAsync(host, ct).WaitAsync(TimeSpan.FromSeconds(2.5), ct);
-            IPAddress? clean = osAddrs.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && IsValidPublicIp(a))
-                               ?? osAddrs.FirstOrDefault(IsValidPublicIp);
-            if (clean is not null)
+            try
             {
-                DnsCache[host] = (clean, DateTime.UtcNow.AddMinutes(10));
-                return clean;
+                var osAddrs = await Dns.GetHostAddressesAsync(host, raceCts.Token).WaitAsync(TimeSpan.FromMilliseconds(900), raceCts.Token);
+                return osAddrs.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && IsValidPublicIp(a))
+                       ?? osAddrs.FirstOrDefault(IsValidPublicIp);
             }
-        }
-        catch { }
+            catch { return null; }
+        }, raceCts.Token);
 
-        // 2) Direct UDP DNS queries to reliable anti-sanction & global resolvers (bypasses broken ISP/router DNS)
-        foreach (string resolver in new[] { "8.8.8.8", "1.1.1.1", "85.208.254.239", "178.22.122.100" })
+        var udpResolvers = new[] { "8.8.8.8", "1.1.1.1", "85.208.254.239", "178.22.122.100" };
+        var raceTasks = new List<Task<IPAddress?>>(udpResolvers.Length + 1) { osTask };
+        foreach (string resolver in udpResolvers)
         {
-            var udpIp = await QueryUdpDnsARecordAsync(host, resolver, ct);
-            if (udpIp != null && IsValidPublicIp(udpIp))
+            string r = resolver;
+            raceTasks.Add(Task.Run<IPAddress?>(async () =>
             {
-                DnsCache[host] = (udpIp, DateTime.UtcNow.AddMinutes(10));
-                return udpIp;
+                var ip = await QueryUdpDnsARecordAsync(host, r, raceCts.Token);
+                return (ip != null && IsValidPublicIp(ip)) ? ip : null;
+            }, raceCts.Token));
+        }
+
+        while (raceTasks.Count > 0)
+        {
+            var finished = await Task.WhenAny(raceTasks);
+            raceTasks.Remove(finished);
+            try
+            {
+                var winner = await finished;
+                if (winner != null && IsValidPublicIp(winner))
+                {
+                    raceCts.Cancel();
+                    DnsCache[host] = (winner, DateTime.UtcNow.AddMinutes(12));
+                    return winner;
+                }
             }
+            catch { }
         }
 
         // 3) DNS-over-HTTPS (DoH JSON over direct IP 1.1.1.1 / 8.8.8.8)
@@ -1287,6 +1318,12 @@ public class BackendApiClient
                         p.CustomNameFa = (faEl.GetString() ?? "").Trim();
                     if (m.TryGetProperty("name_en", out var enEl))
                         p.CustomNameEn = (enEl.GetString() ?? "").Trim();
+                    if (m.TryGetProperty("city_fa", out var cfaEl))
+                        p.CityFa = (cfaEl.GetString() ?? "").Trim();
+                    if (m.TryGetProperty("city_en", out var cenEl))
+                        p.CityEn = (cenEl.GetString() ?? "").Trim();
+                    if (m.TryGetProperty("resolved_ip", out var ripEl))
+                        p.ResolvedIp = (ripEl.GetString() ?? "").Trim();
                     if (m.TryGetProperty("traffic_multiplier", out var tmEl) && tmEl.ValueKind == JsonValueKind.Number && tmEl.TryGetDouble(out var tmVal) && tmVal >= 0)
                         p.TrafficMultiplier = Math.Round(tmVal, 2);
                 }
@@ -1298,6 +1335,41 @@ public class BackendApiClient
             }
         }
         return profiles;
+    }
+
+    public async Task<Dictionary<string, (string CityFa, string CityEn, string Ip)>> LookupGeoIpCitiesAsync(IEnumerable<string> hosts)
+    {
+        var outMap = new Dictionary<string, (string, string, string)>(StringComparer.OrdinalIgnoreCase);
+        var distinct = hosts
+            .Select(h => (h ?? "").Trim().Trim('[', ']').ToLowerInvariant())
+            .Where(h => !string.IsNullOrWhiteSpace(h) && h.Length <= 180)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(50)
+            .ToArray();
+        if (distinct.Length == 0) return outMap;
+        try
+        {
+            string json = JsonSerializer.Serialize(new { hosts = distinct }, JsonOpts);
+            string body = await SendWithFallbackAsync(() => new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/v1/client/geoip-cities")
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("cities", out var citiesEl) && citiesEl.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in citiesEl.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                    string cfa = prop.Value.TryGetProperty("city_fa", out var cf) ? (cf.GetString() ?? "").Trim() : "";
+                    string cen = prop.Value.TryGetProperty("city_en", out var ce) ? (ce.GetString() ?? "").Trim() : "";
+                    string ip = prop.Value.TryGetProperty("ip", out var ipEl) ? (ipEl.GetString() ?? "").Trim() : "";
+                    if (!string.IsNullOrWhiteSpace(cfa) || !string.IsNullOrWhiteSpace(cen))
+                        outMap[prop.Name] = (cfa, cen, ip);
+                }
+            }
+        }
+        catch { }
+        return outMap;
     }
 
     public static SyncResultDto DeserializeSync(string rawJson)

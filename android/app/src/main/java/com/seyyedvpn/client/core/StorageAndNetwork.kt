@@ -430,6 +430,9 @@ class StorageManager(private val context: Context) {
                     .put("groupName", p.groupName)
                     .put("customNameFa", p.customNameFa)
                     .put("customNameEn", p.customNameEn)
+                    .put("cityFa", p.cityFa)
+                    .put("cityEn", p.cityEn)
+                    .put("resolvedIp", p.resolvedIp)
                     .put("adminCountryCode", p.adminCountryCode)
                     .put("serverKey", p.serverKey)
                     .put("trafficMultiplier", p.trafficMultiplier)
@@ -476,6 +479,9 @@ class StorageManager(private val context: Context) {
                     groupName = o.optString("groupName", "SeyyedVPN"),
                     customNameFa = o.optString("customNameFa"),
                     customNameEn = o.optString("customNameEn"),
+                    cityFa = o.optString("cityFa"),
+                    cityEn = o.optString("cityEn"),
+                    resolvedIp = o.optString("resolvedIp"),
                     adminCountryCode = o.optString("adminCountryCode"),
                     serverKey = o.optString("serverKey"),
                     trafficMultiplier = o.optDouble("trafficMultiplier", 1.0).takeIf { !it.isNaN() && it >= 0.0 } ?: 1.0,
@@ -652,8 +658,15 @@ object ResilientDnsHttps {
         private fun prepareAndVerify(sock: Socket): Socket {
             if (sock is SSLSocket) {
                 sock.soTimeout = handshakeTimeoutMs
-                sock.sslParameters = sock.sslParameters.apply {
-                    serverNames = listOf(SNIHostName(sniHost))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    sock.sslParameters = sock.sslParameters.apply {
+                        serverNames = listOf(SNIHostName(sniHost))
+                    }
+                } else {
+                    try {
+                        sock.javaClass.getMethod("setHostname", String::class.java).invoke(sock, sniHost)
+                    } catch (_: Exception) {
+                    }
                 }
                 sock.startHandshake()
                 if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(sniHost, sock.session)) {
@@ -727,6 +740,17 @@ object ResilientDnsHttps {
     }
 
     private val serverBootstrapCache = java.util.concurrent.ConcurrentHashMap<String, CachedIp>()
+
+    fun prewarmHost(host: String) {
+        Thread {
+            try {
+                if (tryResolveCleanOsDns(host) == null) {
+                    resolveFallbackIp(host)
+                }
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
 
     fun resolveHostIps(host: String): List<String> =
         listOfNotNull(tryResolveCleanOsDns(host) ?: resolveFallbackIp(host))
@@ -994,8 +1018,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 442
-    const val CURRENT_VERSION_NAME = "4.4.2"
+    const val CURRENT_VERSION_CODE = 443
+    const val CURRENT_VERSION_NAME = "4.4.3"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -2242,6 +2266,9 @@ object BackendApi {
                     }
                     p.customNameFa = meta.optString("name_fa").trim()
                     p.customNameEn = meta.optString("name_en").trim()
+                    p.cityFa = meta.optString("city_fa").trim()
+                    p.cityEn = meta.optString("city_en").trim()
+                    p.resolvedIp = meta.optString("resolved_ip").trim()
                     val tm = meta.optDouble("traffic_multiplier", 1.0)
                     p.trafficMultiplier = if (!tm.isNaN() && tm >= 0.0) tm else 1.0
                 }
@@ -2250,6 +2277,32 @@ object BackendApi {
             }
         }
         return outList
+    }
+
+    suspend fun lookupGeoIpCities(hosts: List<String>): Map<String, Triple<String, String, String>> = withContext(Dispatchers.IO) {
+        val clean = hosts.map { it.trim().trim('[', ']').lowercase() }.filter { it.isNotEmpty() && it.length <= 180 }.distinct().take(50)
+        if (clean.isEmpty()) return@withContext emptyMap()
+        try {
+            val arr = JSONArray()
+            clean.forEach { arr.put(it) }
+            val resp = postJson("/api/v1/client/geoip-cities", JSONObject().put("hosts", arr))
+            val citiesObj = resp.optJSONObject("cities") ?: return@withContext emptyMap()
+            val out = HashMap<String, Triple<String, String, String>>()
+            val it = citiesObj.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                val o = citiesObj.optJSONObject(k) ?: continue
+                val cfa = o.optString("city_fa").trim()
+                val cen = o.optString("city_en").trim()
+                val ip = o.optString("ip").trim()
+                if (cfa.isNotEmpty() || cen.isNotEmpty()) {
+                    out[k.lowercase()] = Triple(cfa, cen, ip)
+                }
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
     }
 
     private fun parseAnnouncements(arr: JSONArray?): List<AnnouncementItem> {

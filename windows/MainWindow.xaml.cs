@@ -167,6 +167,7 @@ public partial class MainWindow : Window
         _subService = new SubscriptionService();
         _coreService = new CoreProcessService(_storage.BaseDataDir);
         _apiClient = new BackendApiClient();
+        _ = BackendApiClient.PrewarmApiDnsAsync();
         _usageService = new UsageAnalyticsService(_storage.BaseDataDir);
 
         _settings = _storage.LoadSettings();
@@ -1543,8 +1544,14 @@ public partial class MainWindow : Window
 
     private async void LoginSubmit_Click(object sender, RoutedEventArgs e)
     {
+        if (!LoginSubmitBtn.IsEnabled) return;
+        bool isFa = _settings.Language == "fa";
         LoginErrorText.Visibility = Visibility.Collapsed;
         LoginSubmitBtn.IsEnabled = false;
+        LoginSubmitBtn.Opacity = 0.88;
+        LoginUsernameBox.IsEnabled = false;
+        LoginPasswordBox.IsEnabled = false;
+        if (LoginSubUrlBox != null) LoginSubUrlBox.IsEnabled = false;
 
         try
         {
@@ -1553,8 +1560,9 @@ public partial class MainWindow : Window
                 string u = LoginUsernameBox.Text.Trim();
                 string p = LoginPasswordBox.Password;
                 if (string.IsNullOrWhiteSpace(u) || string.IsNullOrWhiteSpace(p))
-                    throw new InvalidOperationException(_settings.Language == "fa" ? "نام کاربری و رمز عبور را وارد کنید" : "Enter username and password");
+                    throw new InvalidOperationException(isFa ? "نام کاربری و رمز عبور را وارد کنید" : "Enter username and password");
 
+                LoginSubmitBtn.Content = isFa ? "⏳ در حال ورود و دریافت سرورها..." : "⏳ Signing in...";
                 var sync = await _apiClient.LoginAsync(u, p, _settings.DeviceId);
                 CompleteLoginSuccess(sync);
             }
@@ -1563,22 +1571,24 @@ public partial class MainWindow : Window
                 string u = LoginUsernameBox.Text.Trim();
                 string p = LoginPasswordBox.Password;
                 if (u.Length < 3)
-                    throw new InvalidOperationException(_settings.Language == "fa" ? "نام کاربری باید حداقل ۳ کاراکتر باشد" : "Username must be at least 3 characters");
+                    throw new InvalidOperationException(isFa ? "نام کاربری باید حداقل ۳ کاراکتر باشد" : "Username must be at least 3 characters");
                 if (p.Length < 4)
-                    throw new InvalidOperationException(_settings.Language == "fa" ? "رمز عبور باید حداقل ۴ کاراکتر باشد" : "Password must be at least 4 characters");
+                    throw new InvalidOperationException(isFa ? "رمز عبور باید حداقل ۴ کاراکتر باشد" : "Password must be at least 4 characters");
 
+                LoginSubmitBtn.Content = isFa ? "⏳ در حال بررسی نام کاربری..." : "⏳ Checking username...";
                 await _apiClient.CheckUsernameAvailableAsync(u);
                 SetLoginTabUi("signup", 2);
-                LoginSubUrlBox.Focus();
+                LoginSubUrlBox?.Focus();
             }
             else
             {
                 string u = LoginUsernameBox.Text.Trim();
                 string p = LoginPasswordBox.Password;
-                string subUrl = LoginSubUrlBox.Text.Trim();
+                string subUrl = (LoginSubUrlBox?.Text ?? "").Trim();
                 if (string.IsNullOrWhiteSpace(subUrl))
-                    throw new InvalidOperationException(_settings.Language == "fa" ? "لطفاً لینک اشتراک (ساب) خود را وارد کنید" : "Please enter your subscription URL");
+                    throw new InvalidOperationException(isFa ? "لطفاً لینک اشتراک (ساب) خود را وارد کنید" : "Please enter your subscription URL");
 
+                LoginSubmitBtn.Content = isFa ? "⏳ در حال ثبت و رمزگشایی سرورها..." : "⏳ Registering & loading servers...";
                 var sync = await _apiClient.CompleteSubAuthAsync(subUrl, "register", u, p, _settings.DeviceId);
                 CompleteLoginSuccess(sync);
             }
@@ -1587,10 +1597,28 @@ public partial class MainWindow : Window
         {
             LoginErrorText.Text = ex.Message;
             LoginErrorText.Visibility = Visibility.Visible;
+            if (!_suppressAnimations)
+            {
+                var tr = new TranslateTransform(0, 0);
+                LoginErrorText.RenderTransform = tr;
+                var shake = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(280) };
+                shake.KeyFrames.Add(new LinearDoubleKeyFrame(-7, KeyTime.FromPercent(0.2)));
+                shake.KeyFrames.Add(new LinearDoubleKeyFrame(7, KeyTime.FromPercent(0.5)));
+                shake.KeyFrames.Add(new LinearDoubleKeyFrame(-4, KeyTime.FromPercent(0.8)));
+                shake.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(1.0)));
+                tr.BeginAnimation(TranslateTransform.XProperty, shake);
+            }
         }
         finally
         {
             LoginSubmitBtn.IsEnabled = true;
+            LoginSubmitBtn.Opacity = 1.0;
+            LoginUsernameBox.IsEnabled = true;
+            LoginPasswordBox.IsEnabled = true;
+            if (LoginSubUrlBox != null) LoginSubUrlBox.IsEnabled = true;
+            LoginSubmitBtn.Content = _loginMode == "signin"
+                ? T("BtnLogin")
+                : (_signUpStep == 1 ? T("BtnNextStep") : T("BtnCompleteSignUp"));
         }
     }
 
@@ -1633,6 +1661,7 @@ public partial class MainWindow : Window
 
         ShowToast(_settings.Language == "fa" ? "خوش آمدید! سرورهای شما رمزگشایی و بارگذاری شدند." : "Welcome! Encrypted servers loaded.");
         _ = FetchIspHealthForCurrentProviderAsync();
+        _ = ResolveMissingProfileCitiesAsync();
         _ = Task.Run(async () =>
         {
             var untested = _allProfiles.Where(p => p.LatencyMs == -1).ToList();
@@ -15024,14 +15053,14 @@ public partial class MainWindow : Window
 
     private static string PickCountryHubCity(string? countryCode, int zeroBasedSlot, bool isFa)
     {
+        // Never invent fake round-robin cities — only return the primary hub city when GeoIP is unavailable
         string cc = (countryCode ?? "GL").Trim().ToUpperInvariant();
         if (CountryDatacenterCities.TryGetValue(cc, out var hubs) && hubs.Length > 0)
         {
-            var picked = hubs[Math.Abs(zeroBasedSlot) % hubs.Length];
+            var picked = hubs[0];
             return isFa ? picked.Fa : picked.En;
         }
-        string fallbackCountry = CountryDetector.GetCountryName(cc, isFa ? "fa" : "en");
-        return fallbackCountry;
+        return CountryDetector.GetCountryName(cc, isFa ? "fa" : "en");
     }
 
     private static string ResolveServerCityTitle(ServerProfile? p, string countryName, int zeroBasedSlot, bool isFa)
@@ -15039,8 +15068,17 @@ public partial class MainWindow : Window
         string cc = p?.CountryCode ?? "GL";
         string raw = (p?.Name ?? "").Trim();
         string hay = $"{raw} {p?.CustomNameFa} {p?.CustomNameEn} {p?.Address}".ToLowerInvariant();
-        bool isIpv6 = hay.Contains("ipv6", StringComparison.OrdinalIgnoreCase);
+        bool isIpv6 = hay.Contains("ipv6", StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(p?.ResolvedIp) && p.ResolvedIp.Contains(':'));
 
+        // 1) Real GeoIP city resolved from the server's actual IP (backend or client GeoIP cache)
+        string geoCity = isFa
+            ? (!string.IsNullOrWhiteSpace(p?.CityFa) ? p!.CityFa.Trim() : (p?.CityEn ?? "").Trim())
+            : (!string.IsNullOrWhiteSpace(p?.CityEn) ? p!.CityEn.Trim() : (p?.CityFa ?? "").Trim());
+        if (!string.IsNullOrWhiteSpace(geoCity))
+            return isIpv6 && !geoCity.Contains("IPv6", StringComparison.OrdinalIgnoreCase) ? $"{geoCity} · IPv6" : geoCity;
+
+        // 2) Explicit city keyword in custom/external link name
         foreach (var (kw, faCity, enCity) in ExplicitCityKeywords)
         {
             if (hay.Contains(kw, StringComparison.OrdinalIgnoreCase))
@@ -15071,17 +15109,53 @@ public partial class MainWindow : Window
             clean.StartsWith("server", StringComparison.OrdinalIgnoreCase) ||
             clean.StartsWith("node", StringComparison.OrdinalIgnoreCase))
         {
-            return PickCountryHubCity(cc, zeroBasedSlot, isFa);
+            string fallback = PickCountryHubCity(cc, 0, isFa);
+            return isIpv6 ? $"{fallback} · IPv6" : fallback;
         }
 
         if (clean.Equals("IPV6", StringComparison.OrdinalIgnoreCase) ||
             clean.StartsWith("IPV6", StringComparison.OrdinalIgnoreCase))
         {
-            string city = PickCountryHubCity(cc, zeroBasedSlot, isFa);
+            string city = PickCountryHubCity(cc, 0, isFa);
             return $"{city} · IPv6";
         }
 
         return clean;
+    }
+
+    private bool _geoCityLookupBusy;
+    private async Task ResolveMissingProfileCitiesAsync()
+    {
+        if (_geoCityLookupBusy) return;
+        var missing = _allProfiles
+            .Where(p => string.IsNullOrWhiteSpace(p.CityFa) && string.IsNullOrWhiteSpace(p.CityEn) && !string.IsNullOrWhiteSpace(p.Address))
+            .ToList();
+        if (missing.Count == 0) return;
+
+        _geoCityLookupBusy = true;
+        try
+        {
+            var hostMap = await _apiClient.LookupGeoIpCitiesAsync(missing.Select(p => p.Address));
+            if (hostMap.Count == 0) return;
+            bool changed = false;
+            foreach (var p in missing)
+            {
+                string hKey = (p.Address ?? "").Trim().Trim('[', ']').ToLowerInvariant();
+                if (hostMap.TryGetValue(hKey, out var geo))
+                {
+                    if (!string.IsNullOrWhiteSpace(geo.CityFa)) { p.CityFa = geo.CityFa; changed = true; }
+                    if (!string.IsNullOrWhiteSpace(geo.CityEn)) { p.CityEn = geo.CityEn; changed = true; }
+                    if (!string.IsNullOrWhiteSpace(geo.Ip)) p.ResolvedIp = geo.Ip;
+                }
+            }
+            if (changed)
+                _ = Dispatcher.BeginInvoke(() => RefreshServerList());
+        }
+        catch { }
+        finally
+        {
+            _geoCityLookupBusy = false;
+        }
     }
 
     private string ResolveActiveTargetCityLabel(ServerProfile target, string countryTitle, bool isFa)
@@ -15255,8 +15329,7 @@ public partial class MainWindow : Window
                 {
                     int dupIdx = titleSeen.GetValueOrDefault(baseNodeTitle) + 1;
                     titleSeen[baseNodeTitle] = dupIdx;
-                    if (dupIdx > 1)
-                        baseNodeTitle = isFa ? UiDigitLocalizer.Digits($"{baseNodeTitle} {dupIdx}") : $"{baseNodeTitle} {dupIdx}";
+                    baseNodeTitle = isFa ? UiDigitLocalizer.Digits($"{baseNodeTitle} {dupIdx}") : $"{baseNodeTitle} {dupIdx}";
                 }
 
                 bool isDown = p.LatencyMs == 0;
