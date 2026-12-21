@@ -3000,10 +3000,223 @@ class MainActivity : Activity() {
         dlg.show()
     }
 
+    private var serverListSortMode: String = "default" // default | ping | multiplier | fav | country
+    private var serverListProtocolFilter: String = "all" // all | vless | aether | vmess | trojan | ssh
+    private var serverListCompactMode: Boolean = false
+    private var serverListSearchExpanded: Boolean = false
+    private var savedExpandedBeforeSearch: Map<String, Boolean>? = null
+    private var serverSearchDebounceRunnable: Runnable? = null
+    private lateinit var serverListEmptyStateBox: LinearLayout
+    private lateinit var serverListEmptyStateText: TextView
+    private var serverListFilterChipStylers: (() -> Unit)? = null
+
+    private fun showServerListOverflowMenu() {
+        val isFa = settings.language == "fa"
+        val tk = com.seyyedvpn.client.ui.ServerListTokens.forTheme(settings.isLightTheme)
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRawRoundedBox(tk.elevatedSurface, tk.activeBorder, 18f, 1.15f)
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+        }
+        card.addView(TextView(this).apply {
+            text = if (isFa) "گزینه‌های لیست سرورها" else "Server List Actions"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor(tk.textPrimary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        })
+        val actions = listOf(
+            (if (isFa) "تست پینگ همه" else "Test Ping All") to { pingAllAndSort() },
+            (if (isFa) "به‌روزرسانی سرورها" else "Refresh Servers") to {
+                uiScope.launch {
+                    if (vault.sessionToken.isNotBlank()) syncAccountSilent(notifyUser = true, forceFresh = true)
+                    if (vault.externalSubs.isNotEmpty()) refreshExternalSubsSilent(notifyUser = false)
+                    refreshVisibleServers()
+                }
+                Unit
+            },
+            (if (isFa) "مرتب‌سازی" else "Sort Servers") to { showServerSortSheet() },
+            (if (isFa) "فیلتر پروتکل" else "Filter by Protocol") to { showProtocolFilterSheet() },
+            (if (isFa) "تنظیمات سرورها" else "Server Settings") to { navigateToScreenAnimated("Settings") }
+        )
+        for ((title, act) in actions) {
+            card.addView(TextView(this).apply {
+                text = title
+                typeface = AppFonts.bold(this@MainActivity)
+                setTextColor(Color.parseColor(tk.textPrimary))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                background = makeRawRoundedBox(tk.primarySurface, tk.defaultBorder, 12f)
+                setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7f)
+                }
+                setOnClickListener {
+                    dlg.dismiss()
+                    act()
+                }
+            })
+        }
+        dlg.setContentView(card)
+        dlg.window?.setLayout((resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dlg.show()
+    }
+
+    private fun showServerSortSheet() {
+        val isFa = settings.language == "fa"
+        val tk = com.seyyedvpn.client.ui.ServerListTokens.forTheme(settings.isLightTheme)
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRawRoundedBox(tk.elevatedSurface, tk.activeBorder, 18f, 1.15f)
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+        }
+        card.addView(TextView(this).apply {
+            text = if (isFa) "مرتب‌سازی سرورها" else "Sort Servers"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor(tk.textPrimary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        })
+        val opts = listOf(
+            "default" to (if (isFa) "پیش‌فرض" else "Default"),
+            "ping" to (if (isFa) "کمترین پینگ" else "Lowest Ping"),
+            "multiplier" to (if (isFa) "کمترین ضریب مصرف" else "Lowest Multiplier"),
+            "fav" to (if (isFa) "علاقه‌مندی‌ها" else "Favorites First"),
+            "country" to (if (isFa) "نام کشور" else "Country Name")
+        )
+        for ((k, label) in opts) {
+            val active = serverListSortMode == k
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRawRoundedBox(
+                    if (active) tk.selectedServerSurface else tk.primarySurface,
+                    if (active) tk.activeBorder else tk.defaultBorder,
+                    12f,
+                    if (active) 1.25f else 1f
+                )
+                setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7f)
+                }
+                setOnClickListener {
+                    serverListSortMode = k
+                    refreshVisibleServers()
+                    dlg.dismiss()
+                }
+            }
+            row.addView(TextView(this).apply {
+                text = label
+                typeface = if (active) AppFonts.bold(this@MainActivity) else AppFonts.regular(this@MainActivity)
+                setTextColor(Color.parseColor(if (active) tk.secondaryAccent else tk.textPrimary))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (active) {
+                row.addView(TextView(this).apply {
+                    text = "✓"
+                    typeface = AppFonts.bold(this@MainActivity)
+                    setTextColor(Color.parseColor(tk.primaryAccent))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                })
+            }
+            card.addView(row)
+        }
+        dlg.setContentView(card)
+        dlg.window?.setLayout((resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dlg.show()
+    }
+
+    private fun showProtocolFilterSheet() {
+        val isFa = settings.language == "fa"
+        val tk = com.seyyedvpn.client.ui.ServerListTokens.forTheme(settings.isLightTheme)
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRawRoundedBox(tk.elevatedSurface, tk.activeBorder, 18f, 1.15f)
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+        }
+        card.addView(TextView(this).apply {
+            text = if (isFa) "فیلتر پروتکل" else "Filter by Protocol"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor(tk.textPrimary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        })
+        val protos = listOf(
+            "all" to (if (isFa) "همه پروتکل‌ها" else "All Protocols"),
+            "vless" to "VLESS",
+            "aether" to "AETHER",
+            "vmess" to "VMess",
+            "trojan" to "Trojan",
+            "ssh" to "SSH"
+        )
+        for ((k, label) in protos) {
+            val active = serverListProtocolFilter == k
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRawRoundedBox(
+                    if (active) tk.selectedServerSurface else tk.primarySurface,
+                    if (active) tk.activeBorder else tk.defaultBorder,
+                    12f,
+                    if (active) 1.25f else 1f
+                )
+                setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(7f)
+                }
+                setOnClickListener {
+                    serverListProtocolFilter = k
+                    refreshVisibleServers()
+                    dlg.dismiss()
+                }
+            }
+            row.addView(TextView(this).apply {
+                text = label
+                typeface = if (active) AppFonts.bold(this@MainActivity) else AppFonts.regular(this@MainActivity)
+                setTextColor(Color.parseColor(if (active) tk.secondaryAccent else tk.textPrimary))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (active) {
+                row.addView(TextView(this).apply {
+                    text = "✓"
+                    typeface = AppFonts.bold(this@MainActivity)
+                    setTextColor(Color.parseColor(tk.primaryAccent))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                })
+            }
+            card.addView(row)
+        }
+        dlg.setContentView(card)
+        dlg.window?.setLayout((resources.displayMetrics.widthPixels * 0.86f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        dlg.show()
+    }
+
     private fun buildLocationsScreen(): LinearLayout {
         val isFa = settings.language == "fa"
         val isLight = settings.isLightTheme
-        val tk = currentMobileForestTokens()
+        val tk = com.seyyedvpn.client.ui.ServerListTokens.forTheme(isLight)
         val dir = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
 
         val root = LinearLayout(this).apply {
@@ -3013,7 +3226,7 @@ class MainActivity : Activity() {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
-        // Hidden compatibility holder so legacy references & tutorial never throw UninitializedPropertyAccessException
+        // Hidden compatibility views kept bound so all existing updaters & tutorial hooks remain 100% safe
         val compatHidden = LinearLayout(this).apply { visibility = View.GONE }
         favFilterBtn = TextView(this)
         connectedHeroCard = LinearLayout(this)
@@ -3031,9 +3244,7 @@ class MainActivity : Activity() {
         smartAutoTogglePill = LinearLayout(this)
         smartAutoToggleText = TextView(this)
         smartAutoSwitchTrack = FrameLayout(this)
-        smartAutoSwitchKnob = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(12f), dp(12f))
-        }
+        smartAutoSwitchKnob = View(this).apply { layoutParams = FrameLayout.LayoutParams(dp(12f), dp(12f)) }
         smartAutoSwitchTrack.addView(smartAutoSwitchKnob)
         bestPingBtn = TextView(this)
         bestSpeedBtn = TextView(this)
@@ -3041,161 +3252,85 @@ class MainActivity : Activity() {
         inlineSpeedBanner = LinearLayout(this)
         inlineSpeedText = TextView(this)
         inlineSpeedBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        forestFilterBtnBox = LinearLayout(this)
+        forestFilterBtnIcon = ForestVectorIconView(this, "filter")
+        forestFilterBtnText = TextView(this)
+        forestLastSyncText = TextView(this)
+        pingAllBtn = TextView(this)
+        forestArtworkView = ForestIllustrationView(this)
+        forestCollapseIcon = ForestVectorIconView(this, "chevron_up")
+        forestPanelBodyBox = LinearLayout(this)
+        forestActiveFlag = CountryFlagView(this)
+        forestStatusShieldIcon = ForestVectorIconView(this, "shield_check")
+        forestStatusText = TextView(this)
+        forestActiveCountryText = TextView(this)
+        forestActiveCityText = TextView(this)
+        forestConnTimerVal = TextView(this)
+        forestConnPingVal = TextView(this)
+        forestConnProtoVal = TextView(this)
+        forestConnIpVal = TextView(this)
+        forestConnSpeedRow = LinearLayout(this)
+        forestConnSpeedVal = TextView(this)
+        forestMainActionBtn = LinearLayout(this)
+        forestMainActionIcon = ForestVectorIconView(this, "power")
+        forestMainActionText = TextView(this)
         compatHidden.addView(favFilterBtn)
         compatHidden.addView(connectedHeroCard)
         compatHidden.addView(smartAutoBestCard)
         compatHidden.addView(inlineSpeedBanner)
         root.addView(compatHidden)
 
-        // ── STICKY HEADER + 44dp FOREST TOOLBAR (locationsHeaderSection supports pull-down sheet gesture) ──
+        // ── 1. MAIN HEADER (58dp, padding 16dp): Title «سرورها» + Inline Search + Search Icon + Overflow Menu + Seyyed S Logo ──
         val headerWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.parseColor(tk.mainBg))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         locationsHeaderSection = headerWrap
 
-        // Subtle sheet pull-down grabber bar
-        val pullDownHandle = View(this).apply {
-            background = makeRawRoundedBox(tk.border, null, 3f)
-            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(4f)).apply {
-                topMargin = dp(8f)
-            }
-        }
-        headerWrap.addView(pullDownHandle)
-
-        // Heading Row: Back Button + "کشورها" (24sp/700) + "۳۸ سرور" (muted) | Refresh icon + "آخرین بررسی، چند لحظه پیش"
-        val headingRow = LinearLayout(this).apply {
+        val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = dir
-            setPadding(dp(16f), dp(10f), dp(16f), dp(10f))
+            minimumHeight = dp(58f)
+            setPadding(dp(16f), dp(8f), dp(16f), dp(6f))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
+        tourServersSearchRow = headerRow
 
-        val backBtnBox = FrameLayout(this).apply {
-            background = makeRawRoundedBox(tk.panelBg, tk.border, 10f)
-            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(36f)).apply {
-                marginEnd = dp(10f)
-            }
-            setOnClickListener { closeServersSheetAnimated() }
-        }
-        backBtnBox.addView(ForestVectorIconView(this, if (isFa) "back_rtl" else "back_ltr").apply {
-            tintColor = Color.parseColor(tk.textPrimary)
-            layoutParams = FrameLayout.LayoutParams(dp(17f), dp(17f), Gravity.CENTER)
-        })
-        headingRow.addView(backBtnBox)
-
-        headingRow.addView(TextView(this).apply {
-            text = if (isFa) "کشورها" else "Countries"
+        val titleView = TextView(this).apply {
+            text = if (isFa) "سرورها" else "Servers"
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.parseColor(tk.textPrimary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
             includeFontPadding = false
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(8f)
-            }
-        })
-
-        forestServerCountText = TextView(this).apply {
-            text = if (isFa) com.seyyedvpn.client.model.UiDigitLocalizer.digits("${allProfiles.size} سرور") else "${allProfiles.size} servers"
-            typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textSecondary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        headingRow.addView(forestServerCountText)
+        headerRow.addView(titleView)
 
-        headingRow.addView(View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-        })
-
-        val syncStatusBox = LinearLayout(this).apply {
+        // Inline Search Box (hidden until Search icon is tapped; restores expansion state on close)
+        val inlineSearchBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = dir
-            setPadding(dp(6f), dp(6f), dp(4f), dp(6f))
-        }
-        val syncIconView = ForestVectorIconView(this, "refresh").apply {
-            tintColor = Color.parseColor(tk.textSecondary)
-            layoutParams = LinearLayout.LayoutParams(dp(13.5f), dp(13.5f)).apply {
-                marginEnd = dp(5f)
-            }
-        }
-        if (forestLastCheckedLabel.isBlank()) {
-            forestLastCheckedLabel = if (isFa) "آخرین بررسی، چند لحظه پیش" else "Checked moments ago"
-        }
-        forestLastSyncText = TextView(this).apply {
-            text = forestLastCheckedLabel
-            typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textSecondary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        syncStatusBox.addView(syncIconView)
-        syncStatusBox.addView(forestLastSyncText)
-        syncStatusBox.setOnClickListener {
-            val isFaNow = settings.language == "fa"
-            syncStatusBox.isEnabled = false
-            forestLastSyncText.text = if (isFaNow) "در حال بروزرسانی..." else "Updating..."
-            uiScope.launch {
-                try {
-                    if (vault.sessionToken.isNotBlank()) {
-                        syncAccountSilent(notifyUser = false, forceFresh = true)
-                    }
-                    if (vault.externalSubs.isNotEmpty()) {
-                        refreshExternalSubsSilent(notifyUser = false)
-                    }
-                    forestLastCheckedLabel = if (isFaNow) "آخرین بررسی، همین الان" else "Checked just now"
-                    toast(
-                        if (isFaNow) com.seyyedvpn.client.model.UiDigitLocalizer.digits("لیست سرورها بروزرسانی شد (${allProfiles.size} سرور)")
-                        else "Server list updated (${allProfiles.size} servers)"
-                    )
-                } finally {
-                    forestLastSyncText.text = forestLastCheckedLabel
-                    syncStatusBox.isEnabled = true
-                    refreshVisibleServers()
-                }
-            }
-        }
-        headingRow.addView(syncStatusBox)
-        headerWrap.addView(headingRow)
-
-        // 44dp Forest Toolbar: Search Input + فیلتر + تست پینگ
-        val toolbarRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = dir
-            setPadding(dp(16f), 0, dp(16f), dp(10f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        tourServersSearchRow = toolbarRow
-
-        val searchContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = dir
-            background = makeRawRoundedBox(tk.inputBg, tk.border, 10f)
-            setPadding(dp(11f), 0, dp(10f), 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(44f), 1f).apply {
+            visibility = if (serverListSearchExpanded || searchQuery.isNotBlank()) View.VISIBLE else View.GONE
+            background = makeRawRoundedBox(tk.primarySurface, tk.activeBorder, 12f, 1.1f)
+            setPadding(dp(10f), 0, dp(8f), 0)
+            layoutParams = LinearLayout.LayoutParams(0, dp(42f), 1f).apply {
                 marginEnd = dp(8f)
             }
         }
-        searchContainer.addView(ForestVectorIconView(this, "search").apply {
-            tintColor = Color.parseColor(tk.textSecondary)
-            layoutParams = LinearLayout.LayoutParams(dp(15f), dp(15f)).apply {
-                marginEnd = dp(7f)
-            }
+        inlineSearchBox.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(this, "search").apply {
+            tintColor = Color.parseColor(tk.secondaryAccent)
+            layoutParams = LinearLayout.LayoutParams(dp(18f), dp(18f)).apply { marginEnd = dp(8f) }
         })
         searchBox = EditText(this).apply {
-            hint = if (isFa) "جستجوی کشور یا پروتکل" else "Search country or protocol"
+            hint = if (isFa) "جستجوی کشور، سرور یا پروتکل" else "Search country, server or protocol"
             setText(searchQuery)
             typeface = AppFonts.regular(this@MainActivity)
-            setHintTextColor(Color.parseColor(tk.textSecondary))
+            setHintTextColor(Color.parseColor(tk.textMuted))
             setTextColor(Color.parseColor(tk.textPrimary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             isSingleLine = true
             background = null
             setPadding(0, 0, 0, 0)
@@ -3204,361 +3339,402 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) {
-                    searchQuery = s?.toString()?.trim().orEmpty()
-                    refreshVisibleServers()
+                    val nextQ = s?.toString()?.trim().orEmpty()
+                    serverSearchDebounceRunnable?.let { searchBox.removeCallbacks(it) }
+                    val r = Runnable {
+                        searchQuery = nextQ
+                        refreshVisibleServers()
+                    }
+                    serverSearchDebounceRunnable = r
+                    searchBox.postDelayed(r, 175L)
                 }
             })
         }
-        searchContainer.addView(searchBox)
-        toolbarRow.addView(searchContainer)
-
-        // Filter Button (44dp height, 10dp radius)
-        forestFilterBtnBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutDirection = dir
-            background = makeRawRoundedBox(tk.panelBg, tk.border, 10f)
-            setPadding(dp(11f), 0, dp(11f), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44f)).apply {
-                marginEnd = dp(8f)
-            }
-            setOnClickListener { showForestFilterSheet() }
+        inlineSearchBox.addView(searchBox)
+        val closeSearchBtn = FrameLayout(this).apply {
+            contentDescription = if (isFa) "بستن جستجو" else "Close search"
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
         }
-        forestFilterBtnIcon = ForestVectorIconView(this, "filter").apply {
+        closeSearchBtn.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(this, "close").apply {
+            tintColor = Color.parseColor(tk.textSecondary)
+            layoutParams = FrameLayout.LayoutParams(dp(16f), dp(16f), Gravity.CENTER)
+        })
+        inlineSearchBox.addView(closeSearchBtn)
+        headerRow.addView(inlineSearchBox)
+
+        // Search Trigger Icon (44dp touch target)
+        val searchIconBtn = FrameLayout(this).apply {
+            contentDescription = if (isFa) "جستجو" else "Search"
+            visibility = if (inlineSearchBox.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f))
+        }
+        searchIconBtn.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(this, "search").apply {
             tintColor = Color.parseColor(tk.textPrimary)
-            layoutParams = LinearLayout.LayoutParams(dp(14f), dp(14f)).apply {
-                marginEnd = dp(5f)
+            layoutParams = FrameLayout.LayoutParams(dp(22f), dp(22f), Gravity.CENTER)
+        })
+        searchIconBtn.setOnClickListener {
+            if (savedExpandedBeforeSearch == null) {
+                savedExpandedBeforeSearch = HashMap(mobileExpandedCountries)
+            }
+            serverListSearchExpanded = true
+            titleView.visibility = View.GONE
+            searchIconBtn.visibility = View.GONE
+            inlineSearchBox.visibility = View.VISIBLE
+            searchBox.requestFocus()
+            try {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                imm?.showSoftInput(searchBox, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+            } catch (_: Exception) {}
+        }
+        closeSearchBtn.setOnClickListener {
+            if (searchBox.text.isNotEmpty()) {
+                searchBox.setText("")
+            } else {
+                serverListSearchExpanded = false
+                inlineSearchBox.visibility = View.GONE
+                titleView.visibility = View.VISIBLE
+                searchIconBtn.visibility = View.VISIBLE
+                savedExpandedBeforeSearch?.let { prev ->
+                    mobileExpandedCountries.clear()
+                    mobileExpandedCountries.putAll(prev)
+                    savedExpandedBeforeSearch = null
+                }
+                try {
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                    imm?.hideSoftInputFromWindow(searchBox.windowToken, 0)
+                } catch (_: Exception) {}
+                refreshVisibleServers()
             }
         }
-        forestFilterBtnText = TextView(this).apply {
-            text = if (isFa) "فیلتر" else "Filter"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textPrimary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            includeFontPadding = false
-        }
-        forestFilterBtnBox.addView(forestFilterBtnIcon)
-        forestFilterBtnBox.addView(forestFilterBtnText)
-        toolbarRow.addView(forestFilterBtnBox)
+        headerRow.addView(searchIconBtn)
 
-        // Test Ping Button (44dp height, 10dp radius)
-        val pingBtnWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutDirection = dir
-            background = makeRawRoundedBox(tk.panelBg, tk.border, 10f)
-            setPadding(dp(12f), 0, dp(12f), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44f))
-            setOnClickListener { pingAllAndSort() }
+        // 3-Dot Overflow Menu Button (44dp touch target)
+        val overflowBtn = FrameLayout(this).apply {
+            contentDescription = if (isFa) "گزینه‌های بیشتر" else "More options"
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(44f)).apply {
+                marginEnd = dp(4f)
+            }
+            setOnClickListener { showServerListOverflowMenu() }
         }
-        pingAllBtn = TextView(this).apply {
-            text = if (isFa) "تست پینگ" else "Test Ping"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textPrimary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            includeFontPadding = false
+        overflowBtn.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(this, "more_vert").apply {
+            tintColor = Color.parseColor(tk.textPrimary)
+            layoutParams = FrameLayout.LayoutParams(dp(22f), dp(22f), Gravity.CENTER)
+        })
+        headerRow.addView(overflowBtn)
+
+        // Existing Seyyed S Brand Logo on far left (34dp, subtle purple frame, returns home on tap)
+        val brandLogoBox = FrameLayout(this).apply {
+            contentDescription = "SEYYED"
+            background = makeRawRoundedBox(tk.elevatedSurface, tk.activeBorder, 10f, 1.1f)
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
+            setOnClickListener { closeServersSheetAnimated() }
         }
-        pingBtnWrap.addView(pingAllBtn)
-        toolbarRow.addView(pingBtnWrap)
+        brandLogoBox.addView(ImageView(this).apply {
+            setImageResource(R.drawable.seyyed_logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = FrameLayout.LayoutParams(dp(26f), dp(26f), Gravity.CENTER)
+        })
+        headerRow.addView(brandLogoBox)
 
-        headerWrap.addView(toolbarRow)
+        headerWrap.addView(headerRow)
 
-        // Instant Horizontal Filter Chips Bar (همه | ⚡ سریع‌ترین | ★ علاقه‌مندی | 🟢 کم‌مصرف | Aether | VLESS)
-        val chipScroll = android.widget.HorizontalScrollView(this).apply {
+        // ── 2. HORIZONTAL FILTER TABS (38dp, radius 20dp, gap 8dp, RTL: همه | محبوب | سریع‌ترین | پینگ پایین | کم‌مصرف) ──
+        val filterScroll = android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             layoutDirection = dir
-            setPadding(dp(14f), 0, dp(14f), dp(10f))
+            setPadding(dp(16f), dp(4f), dp(16f), dp(10f))
             clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        val chipRow = LinearLayout(this).apply {
+        val filterRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = dir
         }
-        val filterChips = listOf(
-            "all" to (if (isFa) "همه" else "All"),
-            "isp" to (if (isFa) "⚡ سریع‌ترین‌ها" else "⚡ Fastest"),
-            "fav" to (if (isFa) "★ علاقه‌مندی" else "★ Favorites"),
-            "low_mult" to (if (isFa) "🟢 کم‌مصرف" else "🟢 Low 1×"),
-            "aether" to "Aether",
-            "vless" to "VLESS"
+        data class FilterTabSpec(val key: String, val label: String, val iconKey: String?)
+        val filterTabs = listOf(
+            FilterTabSpec("all", if (isFa) "همه" else "All", null),
+            FilterTabSpec("fav", if (isFa) "محبوب" else "Favorites", "star"),
+            FilterTabSpec("fastest", if (isFa) "سریع‌ترین" else "Fastest", "bolt"),
+            FilterTabSpec("low_ping", if (isFa) "پینگ پایین" else "Low Ping", "signal"),
+            FilterTabSpec("low_mult", if (isFa) "کم‌مصرف" else "Eco", "eco")
         )
-        val chipViews = mutableListOf<Pair<String, TextView>>()
-        fun styleChips() {
-            for ((key, tv) in chipViews) {
-                val active = serverListFilterMode == key
-                tv.setTextColor(if (active) Color.WHITE else Color.parseColor(tk.textSecondary))
-                tv.background = if (active) {
-                    makeRawRoundedBox(tk.primaryBtn, tk.primaryBtn, 99f)
+        val tabHolders = mutableListOf<Triple<String, LinearLayout, Pair<TextView, com.seyyedvpn.client.ui.ServerListVectorIconView?>>>()
+        fun refreshFilterTabsVisual() {
+            val activeKey = when (serverListFilterMode) {
+                "isp" -> "fastest"
+                else -> serverListFilterMode
+            }
+            for ((key, box, pair) in tabHolders) {
+                val active = activeKey == key
+                val (tv, ic) = pair
+                box.background = if (active) {
+                    makeRawRoundedBox(tk.primaryAccent, tk.primaryAccent, 20f)
                 } else {
-                    makeRawRoundedBox(tk.panelBg, tk.border, 99f)
+                    makeRawRoundedBox(tk.primarySurface, tk.defaultBorder, 20f, 1f)
                 }
+                val fg = if (active) Color.WHITE else Color.parseColor(tk.textSecondary)
+                tv.setTextColor(fg)
+                ic?.tintColor = fg
             }
         }
-        for ((key, label) in filterChips) {
-            val chip = TextView(this).apply {
-                text = label
-                typeface = AppFonts.bold(this@MainActivity)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                includeFontPadding = false
-                setPadding(dp(13f), dp(7f), dp(13f), dp(7f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(7f)
-                }
-                setOnClickListener {
-                    serverListFilterMode = key
-                    favFilterOnly = (key == "fav")
-                    styleChips()
-                    updateFavFilterButtonUi()
-                    refreshVisibleServers()
-                }
-            }
-            chipViews.add(key to chip)
-            chipRow.addView(chip)
-        }
-        styleChips()
-        chipScroll.addView(chipRow)
-        headerWrap.addView(chipScroll)
+        serverListFilterChipStylers = { refreshFilterTabsVisual() }
 
-        // Hairline divider under sticky toolbar
-        headerWrap.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor(tk.border))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
-        })
+        for (spec in filterTabs) {
+            val pill = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                layoutDirection = dir
+                minimumHeight = dp(38f)
+                setPadding(dp(14f), dp(6f), dp(14f), dp(6f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38f)).apply {
+                    marginEnd = dp(8f)
+                }
+            }
+            val ic = spec.iconKey?.let { ik ->
+                com.seyyedvpn.client.ui.ServerListVectorIconView(this, ik).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(15f), dp(15f)).apply {
+                        marginEnd = dp(6f)
+                    }
+                }
+            }
+            if (ic != null) pill.addView(ic)
+            val tv = TextView(this).apply {
+                text = spec.label
+                typeface = AppFonts.bold(this@MainActivity)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                includeFontPadding = false
+            }
+            pill.addView(tv)
+            pill.setOnClickListener {
+                serverListFilterMode = spec.key
+                favFilterOnly = (spec.key == "fav")
+                refreshFilterTabsVisual()
+                refreshVisibleServers()
+            }
+            tabHolders.add(Triple(spec.key, pill, tv to ic))
+            filterRow.addView(pill)
+        }
+        refreshFilterTabsVisual()
+        filterScroll.addView(filterRow)
+        headerWrap.addView(filterScroll)
         root.addView(headerWrap)
 
-        // ── PANORAMIC ALPINE SMART-CONNECT HEADER BANNER (Compact, clean, zero empty boxes!) ──
-        val connHeaderHost = FrameLayout(this).apply {
-            setPadding(0, dp(10f), 0, dp(10f))
-        }
-        val forestPanelCard = LinearLayout(this).apply {
+        // ── SCROLLABLE LIST HEADER: Smart Connection Banner + Server Count & View Mode Toolbar ──
+        val listHeaderWrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = dir
-            background = makeRawRoundedBox(tk.panelBg, tk.border, 18f)
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = android.widget.AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
 
-        // Panoramic Alpine illustration (72dp sleek header strip)
-        forestArtworkView = ForestIllustrationView(this).apply {
-            this.isLightMode = isLight
-            this.themeKey = settings.uiStyle
-            this.topCornerDp = 17f
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(72f))
-        }
-        forestPanelCard.addView(forestArtworkView)
-        forestCollapseIcon = ForestVectorIconView(this, "chevron_up")
-
-        // Clean 2-section mobile header body: Active Location strip + Smart Auto-Best & Best Ping quick action
-        forestPanelBodyBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        // ── 3. SMART CONNECTION BANNER (82dp, margin 16dp, radius 16dp, cropped purple globe artwork + functional switch) ──
+        val smartBannerFrame = FrameLayout(this).apply {
             layoutDirection = dir
-            setPadding(dp(15f), dp(12f), dp(15f), dp(13f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            clipChildren = true
+            clipToOutline = true
+            background = android.graphics.drawable.GradientDrawable(
+                if (isFa) android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT
+                else android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor(tk.bannerBgEnd), Color.parseColor(tk.bannerBgStart))
+            ).apply {
+                cornerRadius = dpF(16f)
+                setStroke(dp(1f), Color.parseColor(if (isLight) "#447B3FF2" else "#558147F5"))
+            }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(82f)).apply {
+                setMargins(dp(2f), dp(2f), dp(2f), dp(10f))
+            }
+            setOnClickListener { toggleSmartAutoSwitchOnly() }
         }
+        tourServersActionBar = smartBannerFrame
 
-        // Row A: Active/Selected Country + City + Live Ping + Primary Action Pill
-        val activeLocRow = LinearLayout(this).apply {
+        // Decorative cropped globe on the start/right edge (excluded from screen readers)
+        smartBannerFrame.addView(com.seyyedvpn.client.ui.SmartGlobeBannerArtworkView(this, isLight, isFa).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(116f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
+        })
+
+        val smartContentRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = dir
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setPadding(dp(74f), dp(12f), dp(14f), dp(12f))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
-        forestActiveFlag = CountryFlagView(this).apply {
-            isCircular = false
-            trafficMultiplier = 1.0
-            layoutParams = LinearLayout.LayoutParams(dp(36f), dp(24f)).apply {
-                marginEnd = dp(11f)
-            }
-        }
-        activeLocRow.addView(forestActiveFlag)
-
-        val activeTitleStack = LinearLayout(this).apply {
+        val smartTextCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = dir
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(10f)
+                marginEnd = dp(12f)
             }
         }
-        val statusMiniRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = dir
-        }
-        forestStatusShieldIcon = ForestVectorIconView(this, "shield_check").apply {
-            tintColor = Color.parseColor(tk.healthyPing)
-            layoutParams = LinearLayout.LayoutParams(dp(13.5f), dp(13.5f)).apply {
-                marginEnd = dp(4f)
-            }
-        }
-        forestStatusText = TextView(this).apply {
-            text = if (isFa) "آماده اتصال" else "Ready"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textSecondary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            includeFontPadding = false
-        }
-        statusMiniRow.addView(forestStatusShieldIcon)
-        statusMiniRow.addView(forestStatusText)
-        activeTitleStack.addView(statusMiniRow)
-
-        val countryCityRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = dir
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(2f)
-            }
-        }
-        forestActiveCountryText = TextView(this).apply {
-            text = "—"
+        smartTextCol.addView(TextView(this).apply {
+            text = if (isFa) "اتصال هوشمند" else "Smart Connection"
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.parseColor(tk.textPrimary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             includeFontPadding = false
-            maxLines = 1
-        }
-        forestActiveCityText = TextView(this).apply {
-            text = ""
+        })
+        smartTextCol.addView(TextView(this).apply {
+            text = if (isFa) "بهترین سرور را به‌صورت خودکار انتخاب می‌کند" else "Automatically picks the fastest server"
             typeface = AppFonts.regular(this@MainActivity)
             setTextColor(Color.parseColor(tk.textSecondary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            maxLines = 2
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(6f)
-            }
-        }
-        countryCityRow.addView(forestActiveCountryText)
-        countryCityRow.addView(forestActiveCityText)
-        activeTitleStack.addView(countryCityRow)
-        activeLocRow.addView(activeTitleStack)
-
-        // Hidden compatibility telemetry views kept bound so clock/status updaters work seamlessly
-        forestConnTimerVal = TextView(this)
-        forestConnPingVal = TextView(this)
-        forestConnProtoVal = TextView(this)
-        forestConnIpVal = TextView(this)
-        forestConnSpeedRow = LinearLayout(this)
-        forestConnSpeedVal = TextView(this)
-
-        forestMainActionBtn = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutDirection = dir
-            background = makeRawRoundedBox(tk.primaryBtn, null, 10f)
-            setPadding(dp(14f), 0, dp(14f), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38f))
-            setOnClickListener {
-                if (latestSnapshot.state == TunnelState.CONNECTED || latestSnapshot.state == TunnelState.CONNECTING) {
-                    stopVpnService()
-                } else {
-                    closeServersSheetAnimated()
-                    onPowerButtonClicked()
-                }
-            }
-        }
-        forestMainActionIcon = ForestVectorIconView(this, "power").apply {
-            tintColor = Color.WHITE
-            layoutParams = LinearLayout.LayoutParams(dp(14.5f), dp(14.5f)).apply {
-                marginEnd = dp(6f)
-            }
-        }
-        forestMainActionText = TextView(this).apply {
-            text = if (isFa) "اتصال" else "Connect"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f)
-            includeFontPadding = false
-        }
-        forestMainActionBtn.addView(forestMainActionIcon)
-        forestMainActionBtn.addView(forestMainActionText)
-        activeLocRow.addView(forestMainActionBtn)
-        forestPanelBodyBox.addView(activeLocRow)
-
-        // Hairline divider
-        forestPanelBodyBox.addView(View(this).apply {
-            setBackgroundColor(Color.parseColor(tk.border))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
-                topMargin = dp(11f)
-                bottomMargin = dp(10f)
+                topMargin = dp(3f)
             }
         })
+        smartContentRow.addView(smartTextCol)
 
-        // Row B: Smart Auto-Connect Switch + Quick "بهترین پینگ" pill
-        val smartRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = dir
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        tourServersActionBar = smartRow
-
-        val smartLeftTouch = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = dir
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { toggleSmartAutoSwitchOnly() }
-        }
-        smartLeftTouch.addView(ForestVectorIconView(this, "zap").apply {
-            tintColor = Color.parseColor(tk.healthyPing)
-            layoutParams = LinearLayout.LayoutParams(dp(16f), dp(16f)).apply {
-                marginEnd = dp(7f)
-            }
-        })
-        smartLeftTouch.addView(TextView(this).apply {
-            text = if (isFa) "اتصال هوشمند خودکار" else "Smart Auto-Connect"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textPrimary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            includeFontPadding = false
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(10f)
-            }
-        })
         forestSmartSwitchTrack = FrameLayout(this).apply {
+            contentDescription = if (isFa) "تغییر وضعیت اتصال هوشمند" else "Toggle smart connection"
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            background = makeRawRoundedBox(if (settings.smartAutoBest) tk.primaryBtn else tk.switchOff, null, 12f)
+            background = makeRawRoundedBox(if (settings.smartAutoBest) tk.primaryAccent else tk.defaultBorder, null, 14f)
             setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
-            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(22f))
+            layoutParams = LinearLayout.LayoutParams(dp(46f), dp(26f))
         }
         forestSmartSwitchKnob = View(this).apply {
-            background = makeRawRoundedBox("#FFFFFF", null, 9f)
+            background = makeRawRoundedBox("#FFFFFF", null, 10f)
             layoutParams = FrameLayout.LayoutParams(
-                dp(16f),
-                dp(16f),
+                dp(20f),
+                dp(20f),
                 (if (settings.smartAutoBest) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
             )
         }
         forestSmartSwitchTrack.addView(forestSmartSwitchKnob)
-        smartLeftTouch.addView(forestSmartSwitchTrack)
-        smartRow.addView(smartLeftTouch)
+        smartContentRow.addView(forestSmartSwitchTrack)
+        smartBannerFrame.addView(smartContentRow)
+        listHeaderWrap.addView(smartBannerFrame)
 
-        val quickBestPingPill = TextView(this).apply {
-            text = if (isFa) "سریع‌ترین پینگ" else "Best Ping"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.healthyPing))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            includeFontPadding = false
-            gravity = Gravity.CENTER
-            background = makeRawRoundedBox(tk.expandedBg, tk.expandedBd, 9f)
-            setPadding(dp(11f), dp(6.5f), dp(11f), dp(6.5f))
-            setOnClickListener { connectBestByPing() }
+        // ── 4. SERVER COUNT & VIEW MODE TOOLBAR (42dp): «۱۲ کشور • ۳۸ سرور» | Segmented List/Compact Switch ──
+        val countToolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = dir
+            minimumHeight = dp(42f)
+            setPadding(dp(4f), dp(2f), dp(4f), dp(8f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        smartRow.addView(quickBestPingPill)
+        countToolbar.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(this, "server_stack").apply {
+            tintColor = Color.parseColor(tk.secondaryAccent)
+            layoutParams = LinearLayout.LayoutParams(dp(17f), dp(17f)).apply { marginEnd = dp(8f) }
+        })
+        forestServerCountText = TextView(this).apply {
+            text = if (isFa) {
+                com.seyyedvpn.client.model.UiDigitLocalizer.digits("${mobileCountryGroups.size} کشور • ${allProfiles.size} سرور")
+            } else {
+                "${mobileCountryGroups.size} countries • ${allProfiles.size} servers"
+            }
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor(tk.textSecondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        countToolbar.addView(forestServerCountText)
 
-        forestPanelBodyBox.addView(smartRow)
-        forestPanelCard.addView(forestPanelBodyBox)
-        connHeaderHost.addView(forestPanelCard)
+        // Segmented View Mode Selector (Grouped Country List [default] vs Compact Flat List)
+        val viewSegWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = makeRawRoundedBox(tk.primarySurface, tk.defaultBorder, 10f)
+            setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+        }
+        val listModeBtn = FrameLayout(this).apply {
+            contentDescription = if (isFa) "نمایش دسته‌بندی کشورها" else "Country list view"
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(28f))
+        }
+        val listModeIcon = com.seyyedvpn.client.ui.ServerListVectorIconView(this, "list_view").apply {
+            layoutParams = FrameLayout.LayoutParams(dp(16f), dp(16f), Gravity.CENTER)
+        }
+        listModeBtn.addView(listModeIcon)
 
+        val compactModeBtn = FrameLayout(this).apply {
+            contentDescription = if (isFa) "نمایش فشرده همه سرورها" else "Compact flat view"
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(28f))
+        }
+        val compactModeIcon = com.seyyedvpn.client.ui.ServerListVectorIconView(this, "grid_view").apply {
+            layoutParams = FrameLayout.LayoutParams(dp(16f), dp(16f), Gravity.CENTER)
+        }
+        compactModeBtn.addView(compactModeIcon)
+
+        fun styleViewSegments() {
+            listModeBtn.background = if (!serverListCompactMode) makeRawRoundedBox(tk.selectedServerSurface, tk.activeBorder, 8f, 0.9f) else null
+            listModeIcon.tintColor = Color.parseColor(if (!serverListCompactMode) tk.secondaryAccent else tk.textMuted)
+            compactModeBtn.background = if (serverListCompactMode) makeRawRoundedBox(tk.selectedServerSurface, tk.activeBorder, 8f, 0.9f) else null
+            compactModeIcon.tintColor = Color.parseColor(if (serverListCompactMode) tk.secondaryAccent else tk.textMuted)
+        }
+        listModeBtn.setOnClickListener {
+            if (serverListCompactMode) {
+                serverListCompactMode = false
+                styleViewSegments()
+                if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+            }
+        }
+        compactModeBtn.setOnClickListener {
+            if (!serverListCompactMode) {
+                serverListCompactMode = true
+                styleViewSegments()
+                if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
+            }
+        }
+        styleViewSegments()
+        viewSegWrap.addView(listModeBtn)
+        viewSegWrap.addView(compactModeBtn)
+        countToolbar.addView(viewSegWrap)
+        listHeaderWrap.addView(countToolbar)
+
+        // Empty State Container (Section 32: Empty Favorites / No Search Results / Empty List)
+        serverListEmptyStateBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            background = makeRawRoundedBox(tk.primarySurface, tk.defaultBorder, 16f)
+            setPadding(dp(20f), dp(24f), dp(20f), dp(24f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12f)
+            }
+        }
+        serverListEmptyStateText = TextView(this).apply {
+            text = if (isFa) "سروری با این مشخصات پیدا نشد." else "No matching servers found."
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.parseColor(tk.textSecondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(12f)
+            }
+        }
+        serverListEmptyStateBox.addView(serverListEmptyStateText)
+        serverListEmptyStateBox.addView(TextView(this).apply {
+            text = if (isFa) "نمایش همه سرورها" else "Show all servers"
+            typeface = AppFonts.bold(this@MainActivity)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = makeRawRoundedBox(tk.primaryAccent, null, 10f)
+            setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
+            setOnClickListener {
+                serverListFilterMode = "all"
+                serverListProtocolFilter = "all"
+                favFilterOnly = false
+                searchQuery = ""
+                searchBox.setText("")
+                serverListFilterChipStylers?.invoke()
+                refreshVisibleServers()
+            }
+        })
+        listHeaderWrap.addView(serverListEmptyStateBox)
+
+        // ── 5. SCROLLABLE COUNTRY & SERVER LIST (with 96dp bottom inset so fixed bottom nav NEVER covers last row!) ──
         serverAdapter = ServerListAdapter()
         serversListView = ListView(this).apply {
             divider = null
             dividerHeight = 0
-            setPadding(dp(14f), dp(2f), dp(14f), dp(24f))
+            setPadding(dp(14f), dp(2f), dp(14f), dp(96f))
             clipToPadding = false
-            addHeaderView(connHeaderHost, null, false)
+            addHeaderView(listHeaderWrap, null, false)
             adapter = serverAdapter
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
@@ -6715,9 +6891,9 @@ class MainActivity : Activity() {
 
     private fun updateMobileForestSmartSwitch() {
         if (!::forestSmartSwitchTrack.isInitialized) return
-        val tk = currentMobileForestTokens()
+        val tk = com.seyyedvpn.client.ui.ServerListTokens.forTheme(settings.isLightTheme)
         val on = settings.smartAutoBest
-        forestSmartSwitchTrack.background = makeRawRoundedBox(if (on) tk.primaryBtn else tk.switchOff, null, 12f)
+        forestSmartSwitchTrack.background = makeRawRoundedBox(if (on) tk.primaryAccent else tk.defaultBorder, null, 14f)
         val lp = forestSmartSwitchKnob.layoutParams as FrameLayout.LayoutParams
         lp.gravity = (if (on) Gravity.END else Gravity.START) or Gravity.CENTER_VERTICAL
         forestSmartSwitchKnob.layoutParams = lp
@@ -11133,16 +11309,22 @@ class MainActivity : Activity() {
 
             when (serverListFilterMode) {
                 "fav" -> if (!p.isFavorite) continue
-                "low_mult" -> if (p.trafficMultiplier > 1.05) continue
-                "aether" -> if (!p.protocol.equals("aether", ignoreCase = true)) continue
-                "vless" -> if (!p.protocol.equals("vless", ignoreCase = true)) continue
-                "isp" -> {
-                    val ispGood = p.ispHealthStatus == "excellent" || p.ispHealthStatus == "good" || (p.latencyMs in 1..155)
+                "low_mult" -> if (p.trafficMultiplier >= 0.99) continue
+                "low_ping" -> if (p.latencyMs !in 1..165) continue
+                "fastest", "isp" -> {
+                    val ispGood = p.ispHealthStatus == "excellent" || p.ispHealthStatus == "good" || (p.latencyMs in 1..180)
                     if (!ispGood) continue
                 }
+                "aether" -> if (!p.protocol.equals("aether", ignoreCase = true)) continue
+                "vless" -> if (!p.protocol.equals("vless", ignoreCase = true)) continue
+            }
+            if (serverListProtocolFilter != "all" && !p.protocol.equals(serverListProtocolFilter, ignoreCase = true)) {
+                continue
             }
             if (q.isNotEmpty() &&
                 !p.name.lowercase(Locale.ROOT).contains(q) &&
+                !p.cityFa.lowercase(Locale.ROOT).contains(q) &&
+                !p.cityEn.lowercase(Locale.ROOT).contains(q) &&
                 !cc.lowercase(Locale.ROOT).contains(q) &&
                 !cNameFa.contains(q) &&
                 !cNameEn.contains(q) &&
@@ -11154,26 +11336,35 @@ class MainActivity : Activity() {
             visibleProfiles.add(p)
         }
 
-        // Group by country and sort from MOST servers to LEAST servers (per user specification)
+        // Group by country and sort according to selected sort mode
         val groupedMap = LinkedHashMap<String, MutableList<ServerProfile>>()
         for (p in visibleProfiles) {
             val cc = p.countryCode.ifBlank { "GL" }.uppercase(Locale.ROOT)
             groupedMap.getOrPut(cc) { mutableListOf() }.add(p)
         }
 
-        val built = groupedMap.map { (cc, list) ->
-            val sortedNodes = list.sortedWith(
-                compareBy<ServerProfile> { if (it.latencyMs > 0) 0 else if (it.latencyMs == -1 || it.latencyMs == -2) 1 else 2 }
-                    .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
-            )
+        val nodeComparator: Comparator<ServerProfile> = when (serverListSortMode) {
+            "multiplier" -> compareBy<ServerProfile> { if (it.trafficMultiplier > 0.0) it.trafficMultiplier else 99.0 }
+                .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+            "fav" -> compareByDescending<ServerProfile> { it.isFavorite }
+                .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+            else -> compareBy<ServerProfile> { if (it.latencyMs > 0) 0 else if (it.latencyMs == -1 || it.latencyMs == -2) 1 else 2 }
+                .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
+        }
+
+        val builtRaw = groupedMap.map { (cc, list) ->
+            val sortedNodes = list.sortedWith(nodeComparator)
             val best = sortedNodes.firstOrNull { it.latencyMs > 0 }?.latencyMs ?: Int.MAX_VALUE
             val cName = CountryDetector.getCountryName(cc, if (isFa) "fa" else "en")
             MobileCountryGroup(cc, cName, sortedNodes, best)
-        }.sortedWith(
-            compareByDescending<MobileCountryGroup> { it.nodes.size }
-                .thenBy { it.bestMs }
-                .thenBy { it.countryName }
-        )
+        }
+        val built = when (serverListSortMode) {
+            "ping" -> builtRaw.sortedWith(compareBy<MobileCountryGroup> { it.bestMs }.thenByDescending { it.nodes.size })
+            "multiplier" -> builtRaw.sortedWith(compareBy<MobileCountryGroup> { g -> g.nodes.minOfOrNull { it.trafficMultiplier } ?: 99.0 }.thenBy { it.bestMs })
+            "fav" -> builtRaw.sortedWith(compareByDescending<MobileCountryGroup> { g -> g.nodes.count { it.isFavorite } }.thenBy { it.bestMs })
+            "country" -> builtRaw.sortedBy { it.countryName }
+            else -> builtRaw.sortedWith(compareByDescending<MobileCountryGroup> { it.nodes.size }.thenBy { it.bestMs }.thenBy { it.countryName })
+        }
 
         mobileCountryGroups.clear()
         mobileCountryGroups.addAll(built)
@@ -11182,11 +11373,24 @@ class MainActivity : Activity() {
         }
 
         if (::forestServerCountText.isInitialized) {
-            val countNum = visibleProfiles.size
+            val cCount = mobileCountryGroups.size
+            val sCount = visibleProfiles.size
             forestServerCountText.text = if (isFa) {
-                com.seyyedvpn.client.model.UiDigitLocalizer.digits("$countNum سرور")
+                com.seyyedvpn.client.model.UiDigitLocalizer.digits("$cCount کشور • $sCount سرور")
             } else {
-                "$countNum servers"
+                "$cCount countries • $sCount servers"
+            }
+        }
+        if (::serverListEmptyStateBox.isInitialized) {
+            if (visibleProfiles.isEmpty()) {
+                serverListEmptyStateBox.visibility = View.VISIBLE
+                serverListEmptyStateText.text = when {
+                    allProfiles.isEmpty() -> if (isFa) "در حال حاضر سروری در دسترس نیست." else "No servers currently available."
+                    serverListFilterMode == "fav" -> if (isFa) "هنوز سروری به علاقه‌مندی‌ها اضافه نکرده‌اید." else "No favorite servers added yet."
+                    else -> if (isFa) "سروری با این مشخصات پیدا نشد." else "No matching servers found."
+                }
+            } else {
+                serverListEmptyStateBox.visibility = View.GONE
             }
         }
         updateMobileForestConnectionPanel()
@@ -11605,44 +11809,371 @@ class MainActivity : Activity() {
     }
 
     private inner class ServerListAdapter : BaseAdapter() {
-        override fun getCount(): Int = mobileCountryGroups.size
-        override fun getItem(position: Int): MobileCountryGroup = mobileCountryGroups[position]
+        override fun getCount(): Int = if (serverListCompactMode) visibleProfiles.size else mobileCountryGroups.size
+        override fun getItem(position: Int): Any = if (serverListCompactMode) visibleProfiles[position] else mobileCountryGroups[position]
         override fun getItemId(position: Int): Long = position.toLong()
 
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val grp = getItem(position)
-            val isFa = settings.language == "fa"
-            val isLight = settings.isLightTheme
-            val tk = currentMobileForestTokens()
-            val dir = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            val isSearching = searchQuery.isNotBlank() || serverListFilterMode != "all"
-            val isExpanded = isSearching || (mobileExpandedCountries[grp.countryCode] == true)
-            val activeId = if (latestSnapshot.state != TunnelState.DISCONNECTED) latestSnapshot.activeServerId else ""
-            val hasActiveInGroup = activeId.isNotBlank() && grp.nodes.any { it.id == activeId }
+        private fun buildMasterServerRow(
+            p: ServerProfile,
+            displayTitle: String,
+            dupTagNum: Int,
+            isBestFastest: Boolean,
+            activeId: String,
+            tk: com.seyyedvpn.client.ui.ServerListTokens,
+            isFa: Boolean,
+            dir: Int,
+            showInlineFlag: Boolean
+        ): View {
+            val isIpv6Node = isProfileIpv6Node(p)
+            val isTimeout = p.latencyMs == 0
+            val isNodeConnected = activeId.isNotBlank() && p.id == activeId
+            val isSelectedNow = isNodeConnected || (selectedProfile?.id == p.id)
 
-            // Clean, elevated rounded Country Card with generous 10dp spacing between countries
-            val outerItem = FrameLayout(this@MainActivity).apply {
-                setPadding(0, 0, 0, dp(10f))
+            val nodeRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = dir
+                minimumHeight = dp(58f)
+                setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+                background = when {
+                    isNodeConnected -> makeRawRoundedBox(
+                        tk.selectedServerSurface,
+                        tk.success,
+                        12f,
+                        1.25f
+                    )
+                    isSelectedNow -> makeRawRoundedBox(
+                        tk.selectedServerSurface,
+                        tk.activeBorder,
+                        12f,
+                        1.15f
+                    )
+                    else -> makeRawRoundedBox(
+                        tk.primarySurface,
+                        tk.defaultBorder,
+                        12f,
+                        0.85f
+                    )
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(4f)
+                }
+                // Offline/timeout servers are visually dimmed but NEVER locked
+                alpha = if (isTimeout) 0.58f else 1.0f
+                setOnClickListener { connectToForestServer(p) }
             }
+
+            // 1. Circular Selection / Connected Indicator (21dp)
+            val radioOrb = FrameLayout(this@MainActivity).apply {
+                background = when {
+                    isNodeConnected -> makeRawRoundedBox(tk.success, tk.success, 99f)
+                    isSelectedNow -> makeRawRoundedBox(tk.primaryAccent, tk.primaryAccent, 99f)
+                    else -> makeRawRoundedBox("#00000000", tk.offline, 99f, 1.5f)
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(21f), dp(21f)).apply {
+                    marginEnd = dp(9f)
+                }
+            }
+            if (isNodeConnected || isSelectedNow) {
+                radioOrb.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(this@MainActivity, "check").apply {
+                    tintColor = if (isNodeConnected && !tk.isLight) Color.parseColor("#090B15") else Color.WHITE
+                    layoutParams = FrameLayout.LayoutParams(dp(13f), dp(13f), Gravity.CENTER)
+                })
+            }
+            nodeRow.addView(radioOrb)
+
+            // Optional inline flag in Compact Flat mode
+            if (showInlineFlag) {
+                nodeRow.addView(CountryFlagView(this@MainActivity).apply {
+                    countryCode = p.countryCode.ifBlank { "GL" }.uppercase(Locale.ROOT)
+                    isCircular = false
+                    trafficMultiplier = 1.0
+                    layoutParams = LinearLayout.LayoutParams(dp(24f), dp(17f)).apply {
+                        marginEnd = dp(8f)
+                    }
+                })
+            }
+
+            // 2. Center Flexible Column (Server Name + Metadata + Multiplier + Protocol)
+            val infoCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutDirection = dir
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8f)
+                }
+            }
+
+            val titleLine = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = dir
+            }
+            titleLine.addView(TextView(this@MainActivity).apply {
+                text = displayTitle
+                typeface = AppFonts.bold(this@MainActivity)
+                setTextColor(Color.parseColor(tk.textPrimary))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.4f)
+                includeFontPadding = false
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            if (dupTagNum > 0) {
+                val tagStr = if (isFa) com.seyyedvpn.client.model.UiDigitLocalizer.digits("$dupTagNum") else "$dupTagNum"
+                titleLine.addView(TextView(this@MainActivity).apply {
+                    text = tagStr
+                    typeface = AppFonts.bold(this@MainActivity)
+                    setTextColor(Color.parseColor(if (isSelectedNow) tk.secondaryAccent else tk.textSecondary))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    includeFontPadding = false
+                    gravity = Gravity.CENTER
+                    background = makeRawRoundedBox(tk.elevatedSurface, tk.defaultBorder, 6f)
+                    setPadding(dp(5.5f), dp(1f), dp(5.5f), dp(1f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = dp(5f)
+                    }
+                })
+            }
+            if (isIpv6Node) {
+                titleLine.addView(TextView(this@MainActivity).apply {
+                    text = "IPv6"
+                    typeface = AppFonts.spaceMedium(this@MainActivity)
+                    setTextColor(Color.parseColor(if (tk.isLight) "#0284C7" else "#38BDF8"))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    includeFontPadding = false
+                    background = makeRawRoundedBox(if (tk.isLight) "#E0F2FE" else "#12263A", if (tk.isLight) "#7DD3FC" else "#1D4D74", 5f)
+                    setPadding(dp(4.5f), dp(1f), dp(4.5f), dp(1f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = dp(5f)
+                    }
+                })
+            }
+            infoCol.addView(titleLine)
+
+            // Line 2: Traffic Multiplier (interactive info modal) + Protocol + Real Status/Descriptor
+            val metaLine = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = dir
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(4f)
+                }
+            }
+
+            // Traffic Consumption Multiplier Badge (Section 19 — tap opens explanation modal)
+            val (mFg, mBg, mBd) = com.seyyedvpn.client.ui.ServerListBadgeHelper.multiplierColors(p.trafficMultiplier, tk)
+            val multStr = com.seyyedvpn.client.ui.ServerListBadgeHelper.formatMultiplier(p.trafficMultiplier)
+            metaLine.addView(TextView(this@MainActivity).apply {
+                text = multStr
+                typeface = AppFonts.spaceBold(this@MainActivity)
+                setTextColor(Color.parseColor(mFg))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f)
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                includeFontPadding = false
+                gravity = Gravity.CENTER
+                minimumWidth = dp(38f)
+                background = makeRawRoundedBox(mBg, mBd, 9f, 1f)
+                setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6f)
+                }
+                setOnClickListener {
+                    com.seyyedvpn.client.ui.ServerListBadgeHelper.showMultiplierInfoDialog(
+                        this@MainActivity,
+                        p.trafficMultiplier,
+                        isFa,
+                        tk
+                    )
+                }
+            })
+
+            // Protocol Label (Section 20 — distinct muted purple outline)
+            val protoTxt = when (p.protocol.uppercase(Locale.ROOT)) {
+                "SHADOWSOCKS" -> "SS"
+                "HYSTERIA2" -> "HY2"
+                else -> p.protocol.uppercase(Locale.ROOT)
+            }
+            metaLine.addView(TextView(this@MainActivity).apply {
+                text = protoTxt
+                typeface = AppFonts.spaceMedium(this@MainActivity)
+                setTextColor(Color.parseColor(tk.secondaryAccent))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                includeFontPadding = false
+                background = makeRawRoundedBox(
+                    if (tk.isLight) "#F3EEFF" else "#1A1630",
+                    if (tk.isLight) "#D8C8FE" else "#3C2D6B",
+                    7f,
+                    0.9f
+                )
+                setPadding(dp(6f), dp(2f), dp(6f), dp(2f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6f)
+                }
+            })
+
+            // Real Secondary Descriptor (only when backed by actual state/data)
+            val descriptor: Pair<String, String>? = when {
+                isNodeConnected -> (if (isFa) "متصل" else "Connected") to tk.success
+                !isTimeout && isBestFastest -> (if (isFa) "سریع‌ترین" else "Fastest") to tk.success
+                !isTimeout && p.trafficMultiplier < 0.99 -> (if (isFa) "کم‌مصرف" else "Low usage") to tk.success
+                !isTimeout && p.ispHealthStatus == "excellent" -> (if (isFa) "پایدار" else "Stable") to tk.textSecondary
+                else -> null
+            }
+            if (descriptor != null) {
+                metaLine.addView(TextView(this@MainActivity).apply {
+                    text = descriptor.first
+                    typeface = AppFonts.bold(this@MainActivity)
+                    setTextColor(Color.parseColor(descriptor.second))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f)
+                    includeFontPadding = false
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+            }
+
+            infoCol.addView(metaLine)
+            nodeRow.addView(infoCol)
+
+            // 3. Ping Value + 4-Bar Signal Indicator (Section 21 — LTR, tap to ping single server)
+            val nodePingStr = when {
+                p.latencyMs > 0 -> "${p.latencyMs} ms"
+                p.latencyMs == -2 -> "..."
+                p.latencyMs == 0 -> if (isFa) "عدم پاسخ" else "Timeout"
+                else -> "—"
+            }
+            val nodePingColor = com.seyyedvpn.client.ui.ServerListBadgeHelper.pingColorHex(p.latencyMs, tk)
+            val singlePingBox = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(2f)
+                }
+                setOnClickListener { pingSingleServerUnlocked(p) }
+            }
+            singlePingBox.addView(TextView(this@MainActivity).apply {
+                text = nodePingStr
+                typeface = AppFonts.spaceMedium(this@MainActivity)
+                setTextColor(Color.parseColor(nodePingColor))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(5f)
+                }
+            })
+            singlePingBox.addView(SignalBarsView(this@MainActivity).apply {
+                latencyMs = p.latencyMs
+                healthyColorOverride = Color.parseColor(tk.success)
+                unlitColorOverride = Color.parseColor(tk.signalUnlit)
+                layoutParams = LinearLayout.LayoutParams(dp(14f), dp(11f))
+            })
+            nodeRow.addView(singlePingBox)
+
+            // 4. Independent Favorite Star Button (Section 22 — 36dp target)
+            val starTouch = FrameLayout(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(36f))
+                contentDescription = if (p.isFavorite) {
+                    if (isFa) "حذف از محبوب‌ها" else "Remove from favorites"
+                } else {
+                    if (isFa) "افزودن به محبوب‌ها" else "Add to favorites"
+                }
+                setOnClickListener {
+                    p.isFavorite = !p.isFavorite
+                    uiScope.launch(Dispatchers.IO) { storage.saveVault(vault) }
+                    refreshVisibleServers()
+                }
+            }
+            starTouch.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(this@MainActivity, "star").apply {
+                filled = p.isFavorite
+                tintColor = Color.parseColor(if (p.isFavorite) tk.warning else tk.textMuted)
+                layoutParams = FrameLayout.LayoutParams(dp(17f), dp(17f), Gravity.CENTER)
+            })
+            nodeRow.addView(starTouch)
+
+            // TalkBack Accessibility Announcement (Section 28)
+            nodeRow.contentDescription = if (isFa) {
+                "$displayTitle، ضریب $multStr، پروتکل $protoTxt، پینگ $nodePingStr${if (isNodeConnected) "، متصل" else ""}"
+            } else {
+                "$displayTitle, multiplier $multStr, protocol $protoTxt, ping $nodePingStr${if (isNodeConnected) ", connected" else ""}"
+            }
+
+            return nodeRow
+        }
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val isFa = settings.language == "fa"
+            val tk = com.seyyedvpn.client.ui.ServerListTokens.forTheme(settings.isLightTheme)
+            val dir = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            val activeId = if (latestSnapshot.state != TunnelState.DISCONNECTED) latestSnapshot.activeServerId else ""
+
+            // Compact Flat View Mode (Section 13)
+            if (serverListCompactMode) {
+                val p = visibleProfiles[position]
+                val cc = p.countryCode.ifBlank { "GL" }.uppercase(Locale.ROOT)
+                val cName = CountryDetector.getCountryName(cc, if (isFa) "fa" else "en")
+                val title = resolveMobileServerCityTitle(p, cName, position, isFa)
+                val wrap = FrameLayout(this@MainActivity).apply {
+                    setPadding(0, 0, 0, dp(3f))
+                }
+                wrap.addView(
+                    buildMasterServerRow(
+                        p = p,
+                        displayTitle = title,
+                        dupTagNum = 0,
+                        isBestFastest = position == 0 && p.latencyMs > 0,
+                        activeId = activeId,
+                        tk = tk,
+                        isFa = isFa,
+                        dir = dir,
+                        showInlineFlag = true
+                    )
+                )
+                return wrap
+            }
+
+            // Expandable Country Group Mode (Sections 14-17)
+            val grp = mobileCountryGroups[position]
+            val isSearching = searchQuery.isNotBlank() || serverListFilterMode != "all" || serverListProtocolFilter != "all"
+            val isExpanded = isSearching || (mobileExpandedCountries[grp.countryCode] == true)
+            val hasActiveInGroup = activeId.isNotBlank() && grp.nodes.any { it.id == activeId }
+            val hasSelectedInGroup = hasActiveInGroup || (selectedProfile != null && grp.nodes.any { it.id == selectedProfile?.id })
+
+            val outerItem = FrameLayout(this@MainActivity).apply {
+                setPadding(0, 0, 0, dp(8f))
+            }
+
+            val containerBg = if (isExpanded) tk.expandedCountrySurface else tk.primarySurface
+            val containerBorder = when {
+                hasActiveInGroup -> tk.success
+                isExpanded && hasSelectedInGroup -> tk.activeBorder
+                hasSelectedInGroup -> tk.activeBorder
+                else -> tk.defaultBorder
+            }
+            val containerStroke = if (hasActiveInGroup || (isExpanded && hasSelectedInGroup)) 1.3f else 1f
+            val containerRadius = if (isExpanded) 18f else 16f
+
             val countryCard = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutDirection = dir
-                background = makeRawRoundedBox(
-                    tk.panelBg,
-                    if (hasActiveInGroup) tk.primaryBtn else tk.border,
-                    16f,
-                    if (hasActiveInGroup) 1.35f else 1f
+                background = makeRawRoundedBox(containerBg, containerBorder, containerRadius, containerStroke)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
                 )
-                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
 
-            // ── 1. SPACIOUS COUNTRY HEADER ROW (NO protocol under country name!) ──
+            // 1. Country Header Row (Section 15 — tap ONLY expands/collapses, never connects)
             val countryRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutDirection = dir
-                minimumHeight = dp(66f)
-                setPadding(dp(15f), dp(14f), dp(15f), dp(14f))
+                minimumHeight = dp(58f)
+                setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
                 setOnClickListener {
                     val next = !(mobileExpandedCountries[grp.countryCode] == true)
                     mobileExpandedCountries[grp.countryCode] = next
@@ -11651,31 +12182,42 @@ class MainActivity : Activity() {
                 }
             }
 
-            // Crisp Rectangular Country Flag (38x25dp)
+            // Rectangular Country Flag (32x24dp)
             countryRow.addView(CountryFlagView(this@MainActivity).apply {
                 countryCode = grp.countryCode
                 isCircular = false
                 trafficMultiplier = 1.0
-                layoutParams = LinearLayout.LayoutParams(dp(38f), dp(25f)).apply {
-                    marginEnd = dp(13f)
+                layoutParams = LinearLayout.LayoutParams(dp(32f), dp(24f)).apply {
+                    marginEnd = dp(12f)
                 }
             })
 
-            // Bold Country Name + Clean Server Count Pill
-            countryRow.addView(TextView(this@MainActivity).apply {
+            // Country Name + Server Count stacked cleanly (Section 15)
+            val countryTitleCol = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutDirection = dir
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(8f)
+                }
+            }
+            countryTitleCol.addView(TextView(this@MainActivity).apply {
                 text = grp.countryName
                 typeface = AppFonts.bold(this@MainActivity)
                 setTextColor(Color.parseColor(tk.textPrimary))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.8f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.2f)
                 includeFontPadding = false
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(9f)
-                }
             })
-
-            countryRow.addView(TextView(this@MainActivity).apply {
+            val subInfoLine = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = dir
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(2f)
+                }
+            }
+            subInfoLine.addView(TextView(this@MainActivity).apply {
                 text = if (isFa) {
                     com.seyyedvpn.client.model.UiDigitLocalizer.digits("${grp.nodes.size} سرور")
                 } else {
@@ -11683,16 +12225,31 @@ class MainActivity : Activity() {
                 }
                 typeface = AppFonts.regular(this@MainActivity)
                 setTextColor(Color.parseColor(tk.textSecondary))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 includeFontPadding = false
                 maxLines = 1
             })
+            val multSummary = com.seyyedvpn.client.ui.ServerListBadgeHelper.countryMultiplierSummary(grp.nodes)
+            if (multSummary.isNotBlank()) {
+                subInfoLine.addView(TextView(this@MainActivity).apply {
+                    text = " • "
+                    setTextColor(Color.parseColor(tk.textMuted))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    includeFontPadding = false
+                })
+                subInfoLine.addView(TextView(this@MainActivity).apply {
+                    text = multSummary
+                    typeface = AppFonts.spaceMedium(this@MainActivity)
+                    setTextColor(Color.parseColor(tk.textSecondary))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    layoutDirection = View.LAYOUT_DIRECTION_LTR
+                    includeFontPadding = false
+                })
+            }
+            countryTitleCol.addView(subInfoLine)
+            countryRow.addView(countryTitleCol)
 
-            countryRow.addView(View(this@MainActivity).apply {
-                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
-            })
-
-            // Semantic Green/Amber/Coral Best Ping + Signal Bars (Unlocked manual tap pings all servers in country!)
+            // Best Valid Ping + 4-Bar Signal (Tap to ping all servers in this country)
             val hasPing = grp.bestMs < Int.MAX_VALUE
             val anyTesting = grp.nodes.any { it.latencyMs == -2 }
             val allTimeout = grp.nodes.isNotEmpty() && grp.nodes.all { it.latencyMs == 0 }
@@ -11700,13 +12257,12 @@ class MainActivity : Activity() {
                 hasPing -> "${grp.bestMs} ms"
                 anyTesting -> "..."
                 allTimeout -> if (isFa) "عدم پاسخ" else "Timeout"
-                else -> if (isFa) "تست پینگ" else "Ping"
+                else -> "—"
             }
             val countryPingHex = when {
-                hasPing && grp.bestMs > 200 -> tk.slowPing
-                hasPing -> tk.healthyPing
-                allTimeout -> if (isLight) "#DC2626" else "#F87171"
-                else -> tk.textSecondary
+                hasPing -> com.seyyedvpn.client.ui.ServerListBadgeHelper.pingColorHex(grp.bestMs, tk)
+                allTimeout -> tk.error
+                else -> tk.textMuted
             }
 
             val countryPingTouch = LinearLayout(this@MainActivity).apply {
@@ -11715,7 +12271,7 @@ class MainActivity : Activity() {
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
                 setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = dp(6f)
+                    marginEnd = dp(4f)
                 }
                 setOnClickListener { pingCountryGroupUnlocked(grp) }
             }
@@ -11723,7 +12279,7 @@ class MainActivity : Activity() {
                 text = countryPingText
                 typeface = AppFonts.spaceMedium(this@MainActivity)
                 setTextColor(Color.parseColor(countryPingHex))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginEnd = dp(6f)
@@ -11736,48 +12292,59 @@ class MainActivity : Activity() {
                     allTimeout -> 0
                     else -> -1
                 }
-                healthyColorOverride = Color.parseColor(tk.healthyPing)
+                healthyColorOverride = Color.parseColor(tk.success)
                 unlitColorOverride = Color.parseColor(tk.signalUnlit)
                 layoutParams = LinearLayout.LayoutParams(dp(15f), dp(12f))
             })
             countryRow.addView(countryPingTouch)
 
-            countryRow.addView(ForestVectorIconView(this@MainActivity, if (isExpanded) "chevron_up" else "chevron_down").apply {
-                tintColor = Color.parseColor(tk.textSecondary)
+            // Expand / Collapse Chevron
+            countryRow.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(
+                this@MainActivity,
+                if (isExpanded) "chevron_up" else "chevron_down"
+            ).apply {
+                tintColor = Color.parseColor(if (isExpanded) tk.secondaryAccent else tk.textSecondary)
                 layoutParams = LinearLayout.LayoutParams(dp(16f), dp(16f))
             })
 
             countryCard.addView(countryRow)
 
-            // ── 2. EXPANDED INSET SERVER CONTAINER (Airy spacing, real Datacenter Cities, zero glued badges!) ──
+            // 2. Expanded Unified Server Rows Container (Section 16 — no nested double-card clutter)
             if (isExpanded) {
-                val expandedBox = LinearLayout(this@MainActivity).apply {
+                val dividerLine = View(this@MainActivity).apply {
+                    setBackgroundColor(Color.parseColor(tk.divider))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)).apply {
+                        setMargins(dp(12f), 0, dp(12f), dp(4f))
+                    }
+                }
+                countryCard.addView(dividerLine)
+
+                val expandedRowsHost = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutDirection = dir
-                    background = makeRawRoundedBox(tk.expandedBg, tk.expandedBd, 13f)
-                    setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        setMargins(dp(11f), 0, dp(11f), dp(11f))
-                    }
+                    setPadding(dp(8f), dp(0f), dp(8f), dp(8f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
                 }
 
                 if (mobileAnimatingExpandCode == grp.countryCode) {
                     mobileAnimatingExpandCode = null
-                    expandedBox.alpha = 0f
-                    expandedBox.translationY = -dpF(5f)
-                    expandedBox.animate()
+                    expandedRowsHost.alpha = 0f
+                    expandedRowsHost.translationY = -dpF(4f)
+                    expandedRowsHost.animate()
                         .alpha(1f)
                         .translationY(0f)
-                        .setDuration(185L)
+                        .setDuration(190L)
                         .setInterpolator(DecelerateInterpolator(1.4f))
                         .start()
                 }
 
                 val showAll = isSearching || mobileShowAllCountries.contains(grp.countryCode)
-                val initialCap = 3
+                val initialCap = 5
                 val visibleCount = if (showAll) grp.nodes.size else minOf(grp.nodes.size, initialCap)
 
-                // Resolve real IP GeoIP City titles — duplicates get clean sequential 1, 2, 3 tag badges!
                 val rawTitles = grp.nodes.mapIndexed { idx, p ->
                     resolveMobileServerCityTitle(p, grp.countryName, idx, isFa)
                 }
@@ -11794,246 +12361,31 @@ class MainActivity : Activity() {
                         titleSeen[keyLow] = seq
                         seq
                     } else 0
-                    val isIpv6Node = isProfileIpv6Node(p)
-                    val isTimeout = p.latencyMs == 0
-                    val isNodeConnected = activeId.isNotBlank() && p.id == activeId
-                    val isSelectedNow = isNodeConnected || (selectedProfile?.id == p.id)
-                    val isBestFastest = !isTimeout && p.id == bestNodeId && i == 0
+                    val isBestFastest = p.latencyMs > 0 && p.id == bestNodeId && i == 0
 
-                    // Spacious Mobile-First Server Tile: Tap anywhere on tile to connect & glide home!
-                    val nodeRow = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        layoutDirection = dir
-                        minimumHeight = dp(66f)
-                        setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
-                        background = if (isNodeConnected) {
-                            makeRawRoundedBox(if (isLight) "#D1FAE5" else "#16382B", tk.primaryBtn, 12f, 1.4f)
-                        } else if (isSelectedNow) {
-                            makeRawRoundedBox(tk.panelBg, tk.primaryBtn, 12f, 1.15f)
-                        } else {
-                            makeRawRoundedBox(tk.panelBg, tk.border, 12f, 0.9f)
-                        }
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            topMargin = dp(6f)
-                        }
-                        // Dimmed when timeout (عدم پاسخ), NEVER locked!
-                        alpha = if (isTimeout) 0.62f else 1.0f
-                        setOnClickListener { connectToForestServer(p) }
-                    }
-
-                    // Active Selection Radio / Check Ring (compact 22dp, zero wasted width!)
-                    val radioOrb = FrameLayout(this@MainActivity).apply {
-                        background = if (isNodeConnected) {
-                            makeRawRoundedBox(tk.primaryBtn, tk.primaryBtn, 99f)
-                        } else if (isSelectedNow) {
-                            makeRawRoundedBox("#00000000", tk.primaryBtn, 99f, 2f)
-                        } else {
-                            makeRawRoundedBox("#00000000", tk.border, 99f, 1.5f)
-                        }
-                        layoutParams = LinearLayout.LayoutParams(dp(22f), dp(22f)).apply {
-                            marginEnd = dp(10f)
-                        }
-                    }
-                    if (isNodeConnected) {
-                        radioOrb.addView(TextView(this@MainActivity).apply {
-                            text = "✓"
-                            typeface = AppFonts.bold(this@MainActivity)
-                            setTextColor(Color.WHITE)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                            gravity = Gravity.CENTER
-                            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                        })
-                    } else if (isSelectedNow) {
-                        radioOrb.addView(View(this@MainActivity).apply {
-                            background = makeRawRoundedBox(tk.primaryBtn, null, 99f)
-                            layoutParams = FrameLayout.LayoutParams(dp(10f), dp(10f), Gravity.CENTER)
-                        })
-                    }
-                    nodeRow.addView(radioOrb)
-
-                    // Center Column (Full spacious width — ZERO text truncation!)
-                    val infoCol = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.VERTICAL
-                        layoutDirection = dir
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                            marginEnd = dp(8f)
-                        }
-                    }
-
-                    // Line 1: Real City Name + Clean 1/2/3 Tag Badge + IPv6 Pill
-                    val titleLine = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        layoutDirection = dir
-                    }
-                    titleLine.addView(TextView(this@MainActivity).apply {
-                        text = rawTitles[i]
-                        typeface = AppFonts.bold(this@MainActivity)
-                        setTextColor(Color.parseColor(tk.textPrimary))
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.2f)
-                        includeFontPadding = false
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                    })
-                    if (dupTagNum > 0) {
-                        val tagStr = if (isFa) com.seyyedvpn.client.model.UiDigitLocalizer.digits("$dupTagNum") else "$dupTagNum"
-                        titleLine.addView(TextView(this@MainActivity).apply {
-                            text = tagStr
-                            typeface = AppFonts.bold(this@MainActivity)
-                            setTextColor(Color.parseColor(if (isBestFastest) tk.healthyPing else tk.textPrimary))
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                            includeFontPadding = false
-                            gravity = Gravity.CENTER
-                            background = makeRawRoundedBox(tk.expandedBg, tk.expandedBd, 6f)
-                            setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
-                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                marginStart = dp(6f)
-                            }
-                        })
-                    }
-                    if (isIpv6Node) {
-                        titleLine.addView(TextView(this@MainActivity).apply {
-                            text = "IPv6"
-                            typeface = AppFonts.spaceMedium(this@MainActivity)
-                            setTextColor(Color.parseColor(if (isLight) "#0284C7" else "#38BDF8"))
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f)
-                            layoutDirection = View.LAYOUT_DIRECTION_LTR
-                            includeFontPadding = false
-                            background = makeRawRoundedBox(if (isLight) "#E0F2FE" else "#12263A", if (isLight) "#7DD3FC" else "#1D4D74", 5f)
-                            setPadding(dp(5f), dp(1.5f), dp(5f), dp(1.5f))
-                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                marginStart = dp(5f)
-                            }
-                        })
-                    }
-                    infoCol.addView(titleLine)
-
-                    // Line 2: Protocol + Progressive Multiplier + ISP Optimal Badge
-                    val metaLine = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        layoutDirection = dir
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            topMargin = dp(5f)
-                        }
-                    }
-
-                    val protoTxt = when (p.protocol.uppercase(Locale.ROOT)) {
-                        "SHADOWSOCKS" -> "SS"
-                        "HYSTERIA2" -> "HY2"
-                        else -> p.protocol.uppercase(Locale.ROOT)
-                    }
-                    metaLine.addView(TextView(this@MainActivity).apply {
-                        text = protoTxt
-                        typeface = AppFonts.spaceMedium(this@MainActivity)
-                        setTextColor(Color.parseColor(tk.textSecondary))
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                        layoutDirection = View.LAYOUT_DIRECTION_LTR
-                        includeFontPadding = false
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            marginEnd = dp(7f)
-                        }
-                    })
-
-                    val (mFg, mBg, mBd) = resolveProgressiveMultiplierColors(p.trafficMultiplier, isLight)
-                    val multStr = String.format(Locale.US, "%.1f×", p.trafficMultiplier)
-                    metaLine.addView(TextView(this@MainActivity).apply {
-                        text = multStr
-                        typeface = AppFonts.spaceBold(this@MainActivity)
-                        setTextColor(Color.parseColor(mFg))
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
-                        layoutDirection = View.LAYOUT_DIRECTION_LTR
-                        includeFontPadding = false
-                        background = makeRawRoundedBox(mBg, mBd, 6f)
-                        setPadding(dp(6f), dp(1.5f), dp(6f), dp(1.5f))
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            marginEnd = dp(6f)
-                        }
-                    })
-
-                    if (!isTimeout && (p.ispHealthStatus == "excellent" || isBestFastest)) {
-                        metaLine.addView(TextView(this@MainActivity).apply {
-                            text = if (isFa) (if (isBestFastest) "⚡ سریع‌ترین" else "بهینه") else (if (isBestFastest) "⚡ Fastest" else "Optimal")
-                            typeface = AppFonts.bold(this@MainActivity)
-                            setTextColor(Color.parseColor(tk.healthyPing))
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                            includeFontPadding = false
-                        })
-                    }
-
-                    infoCol.addView(metaLine)
-                    nodeRow.addView(infoCol)
-
-                    // Trailing: Tap-to-Ping Pill + Favorite Star (Clean, airy, touch-friendly!)
-                    val nodePingStr = when {
-                        p.latencyMs > 0 -> "${p.latencyMs} ms"
-                        p.latencyMs == -2 -> "..."
-                        p.latencyMs == 0 -> if (isFa) "عدم پاسخ" else "Timeout"
-                        else -> if (isFa) "پینگ" else "Ping"
-                    }
-                    val nodePingColor = when {
-                        p.latencyMs == 0 -> if (isLight) "#DC2626" else "#F87171"
-                        p.latencyMs > 200 -> tk.slowPing
-                        p.latencyMs > 0 -> tk.healthyPing
-                        else -> tk.textSecondary
-                    }
-                    val singlePingBox = LinearLayout(this@MainActivity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER
-                        layoutDirection = View.LAYOUT_DIRECTION_LTR
-                        background = makeRawRoundedBox(tk.inputBg, tk.border, 9f)
-                        setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            marginEnd = dp(6f)
-                        }
-                        setOnClickListener { pingSingleServerUnlocked(p) }
-                    }
-                    singlePingBox.addView(TextView(this@MainActivity).apply {
-                        text = nodePingStr
-                        typeface = AppFonts.spaceMedium(this@MainActivity)
-                        setTextColor(Color.parseColor(nodePingColor))
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
-                        layoutDirection = View.LAYOUT_DIRECTION_LTR
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            marginEnd = dp(5f)
-                        }
-                    })
-                    singlePingBox.addView(SignalBarsView(this@MainActivity).apply {
-                        latencyMs = p.latencyMs
-                        healthyColorOverride = Color.parseColor(tk.healthyPing)
-                        unlitColorOverride = Color.parseColor(tk.signalUnlit)
-                        layoutParams = LinearLayout.LayoutParams(dp(13f), dp(10.5f))
-                    })
-                    nodeRow.addView(singlePingBox)
-
-                    val starTouch = FrameLayout(this@MainActivity).apply {
-                        layoutParams = LinearLayout.LayoutParams(dp(30f), dp(34f))
-                        setOnClickListener {
-                            p.isFavorite = !p.isFavorite
-                            uiScope.launch(Dispatchers.IO) { storage.saveVault(vault) }
-                            refreshVisibleServers()
-                        }
-                    }
-                    starTouch.addView(ForestVectorIconView(this@MainActivity, "star").apply {
-                        filled = p.isFavorite
-                        tintColor = Color.parseColor(if (p.isFavorite) "#F59E0B" else tk.textSecondary)
-                        layoutParams = FrameLayout.LayoutParams(dp(16f), dp(16f), Gravity.CENTER)
-                    })
-                    nodeRow.addView(starTouch)
-
-                    expandedBox.addView(nodeRow)
+                    expandedRowsHost.addView(
+                        buildMasterServerRow(
+                            p = p,
+                            displayTitle = rawTitles[i],
+                            dupTagNum = dupTagNum,
+                            isBestFastest = isBestFastest,
+                            activeId = activeId,
+                            tk = tk,
+                            isFa = isFa,
+                            dir = dir,
+                            showInlineFlag = false
+                        )
+                    )
                 }
 
-                // Progressive Reveal Footer: "نمایش X سرور دیگر ⌄"
                 if (!isSearching && grp.nodes.size > initialCap) {
                     val remaining = grp.nodes.size - initialCap
                     val moreRow = LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER
                         layoutDirection = dir
-                        minimumHeight = dp(44f)
-                        setPadding(0, dp(9f), 0, dp(9f))
+                        minimumHeight = dp(40f)
+                        setPadding(0, dp(8f), 0, dp(4f))
                         setOnClickListener {
                             if (showAll) mobileShowAllCountries.remove(grp.countryCode)
                             else mobileShowAllCountries.add(grp.countryCode)
@@ -12042,27 +12394,30 @@ class MainActivity : Activity() {
                     }
                     moreRow.addView(TextView(this@MainActivity).apply {
                         text = if (showAll) {
-                            if (isFa) "بستن سرورهای بیشتر" else "Show fewer servers"
+                            if (isFa) "نمایش کمتر" else "Show fewer"
                         } else {
                             if (isFa) com.seyyedvpn.client.model.UiDigitLocalizer.digits("نمایش $remaining سرور دیگر")
-                            else "Show $remaining more servers"
+                            else "Show $remaining more"
                         }
                         typeface = AppFonts.bold(this@MainActivity)
-                        setTextColor(Color.parseColor(tk.healthyPing))
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setTextColor(Color.parseColor(tk.secondaryAccent))
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                         includeFontPadding = false
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            marginEnd = dp(6f)
+                            marginEnd = dp(5f)
                         }
                     })
-                    moreRow.addView(ForestVectorIconView(this@MainActivity, if (showAll) "chevron_up" else "chevron_down").apply {
-                        tintColor = Color.parseColor(tk.healthyPing)
+                    moreRow.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(
+                        this@MainActivity,
+                        if (showAll) "chevron_up" else "chevron_down"
+                    ).apply {
+                        tintColor = Color.parseColor(tk.secondaryAccent)
                         layoutParams = LinearLayout.LayoutParams(dp(14f), dp(14f))
                     })
-                    expandedBox.addView(moreRow)
+                    expandedRowsHost.addView(moreRow)
                 }
 
-                countryCard.addView(expandedBox)
+                countryCard.addView(expandedRowsHost)
             }
 
             outerItem.addView(countryCard)
