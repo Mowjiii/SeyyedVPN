@@ -863,6 +863,10 @@ public static class XrayWinConfigBuilder
                         alpnArr.Add(a);
                     if (alpnArr.Count > 0) tls["alpn"] = alpnArr;
                 }
+                if (!string.IsNullOrWhiteSpace(p.PinnedPeerCertSha256))
+                    tls["pinnedPeerCertSha256"] = p.PinnedPeerCertSha256.Trim();
+                if (!string.IsNullOrWhiteSpace(p.VerifyPeerCertByName))
+                    tls["verifyPeerCertByName"] = p.VerifyPeerCertByName.Trim();
                 ss["tlsSettings"] = tls;
                 break;
             }

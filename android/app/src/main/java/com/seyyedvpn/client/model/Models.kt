@@ -235,6 +235,8 @@ data class ServerProfile(
     var fingerprint: String = "chrome",
     var alpn: String = "",
     var allowInsecure: Boolean = false,
+    var pinnedPeerCertSha256: String = "",
+    var verifyPeerCertByName: String = "",
     var realityPublicKey: String = "",
     var realityShortId: String = "",
     var realityPqv: String = "",

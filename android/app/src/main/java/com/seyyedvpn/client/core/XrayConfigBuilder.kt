@@ -929,6 +929,12 @@ object XrayConfigBuilder {
                     p.alpn.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { alpnArr.put(it) }
                     if (alpnArr.length() > 0) tls.put("alpn", alpnArr)
                 }
+                if (p.pinnedPeerCertSha256.isNotBlank()) {
+                    tls.put("pinnedPeerCertSha256", p.pinnedPeerCertSha256.trim())
+                }
+                if (p.verifyPeerCertByName.isNotBlank()) {
+                    tls.put("verifyPeerCertByName", p.verifyPeerCertByName.trim())
+                }
                 ss.put("tlsSettings", tls)
             }
 

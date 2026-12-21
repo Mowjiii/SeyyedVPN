@@ -421,6 +421,8 @@ class StorageManager(private val context: Context) {
                     .put("fingerprint", p.fingerprint)
                     .put("alpn", p.alpn)
                     .put("allowInsecure", p.allowInsecure)
+                    .put("pinnedPeerCertSha256", p.pinnedPeerCertSha256)
+                    .put("verifyPeerCertByName", p.verifyPeerCertByName)
                     .put("realityPublicKey", p.realityPublicKey)
                     .put("realityShortId", p.realityShortId)
                     .put("realityPqv", p.realityPqv)
@@ -469,6 +471,8 @@ class StorageManager(private val context: Context) {
                     fingerprint = o.optString("fingerprint", "chrome"),
                     alpn = o.optString("alpn"),
                     allowInsecure = o.optBoolean("allowInsecure", false),
+                    pinnedPeerCertSha256 = o.optString("pinnedPeerCertSha256"),
+                    verifyPeerCertByName = o.optString("verifyPeerCertByName"),
                     realityPublicKey = o.optString("realityPublicKey"),
                     realityShortId = o.optString("realityShortId"),
                     realityPqv = o.optString("realityPqv"),
@@ -1018,8 +1022,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 444
-    const val CURRENT_VERSION_NAME = "4.4.4"
+    const val CURRENT_VERSION_CODE = 445
+    const val CURRENT_VERSION_NAME = "4.4.5"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER

@@ -312,6 +312,20 @@ object V2RayLinkParser {
             fingerprint = (parts.query["fp"] ?: "chrome").ifBlank { "chrome" },
             alpn = parts.query["alpn"] ?: "",
             allowInsecure = insecure,
+            pinnedPeerCertSha256 = (
+                parts.query["pcs"]
+                    ?: parts.query["pinSHA256"]
+                    ?: parts.query["pinsha256"]
+                    ?: parts.query["pinnedPeerCertSha256"]
+                    ?: parts.query["pinnedpeercertsha256"]
+                    ?: ""
+                ).trim(),
+            verifyPeerCertByName = (
+                parts.query["vcn"]
+                    ?: parts.query["verifyPeerCertByName"]
+                    ?: parts.query["verifypeercertbyname"]
+                    ?: ""
+                ).trim(),
             realityPublicKey = parts.query["pbk"] ?: "",
             realityShortId = parts.query["sid"] ?: "",
             realityPqv = parts.query["pqv"] ?: "",

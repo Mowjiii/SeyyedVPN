@@ -150,6 +150,8 @@ public class ServerProfile : INotifyPropertyChanged
     public string Fingerprint { get; set; } = "chrome";
     public string Alpn { get; set; } = "";
     public bool AllowInsecure { get; set; } = false;
+    public string PinnedPeerCertSha256 { get; set; } = "";
+    public string VerifyPeerCertByName { get; set; } = "";
     public string RealityPublicKey { get; set; } = "";
     public string RealityShortId { get; set; } = "";
     public string RealityPqv { get; set; } = "";

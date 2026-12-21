@@ -391,6 +391,8 @@ public static class V2RayLinkParser
             Fingerprint = GetQuery(query, "fp", "chrome"),
             Alpn = GetQuery(query, "alpn"),
             AllowInsecure = insecure,
+            PinnedPeerCertSha256 = GetQuery(query, "pcs", GetQuery(query, "pinSHA256", GetQuery(query, "pinnedPeerCertSha256"))),
+            VerifyPeerCertByName = GetQuery(query, "vcn", GetQuery(query, "verifyPeerCertByName")),
             RealityPublicKey = GetQuery(query, "pbk"),
             RealityShortId = GetQuery(query, "sid"),
             RealityPqv = GetQuery(query, "pqv"),
