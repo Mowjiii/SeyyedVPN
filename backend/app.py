@@ -29,6 +29,9 @@ from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import receipt_guard
+from telegram_bot import SeyyedAdminTelegramBot
+
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 DOWNLOADS_DIR = BASE_DIR / "downloads"
@@ -224,9 +227,70 @@ def init_db():
             ("ext_used_bytes", "INTEGER NOT NULL DEFAULT 0"),
             ("ssh_pg_pending_bytes", "INTEGER NOT NULL DEFAULT 0"),
             ("ssh_pg_deducted_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("is_banned", "INTEGER NOT NULL DEFAULT 0"),
+            ("ban_reason", "TEXT NOT NULL DEFAULT ''"),
+            ("banned_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("temp_service_blocked", "INTEGER NOT NULL DEFAULT 0"),
+            ("temp_blocked_reason", "TEXT NOT NULL DEFAULT ''"),
         ]:
             if col_def[0] not in existing_cols:
                 db.execute(f"ALTER TABLE accounts ADD COLUMN {col_def[0]} {col_def[1]}")
+
+        # Non-destructive migrations for shop_orders (anti-fake OCR, duplicate check, temp 500MB service, Telegram bot)
+        shop_ord_cols = {r["name"] for r in db.execute("PRAGMA table_info(shop_orders)").fetchall()}
+        for col_name, col_ddl in [
+            ("device_id", "TEXT NOT NULL DEFAULT ''"),
+            ("client_platform", "TEXT NOT NULL DEFAULT ''"),
+            ("receipt_submitted_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("receipt_sha256", "TEXT NOT NULL DEFAULT ''"),
+            ("receipt_dhash", "TEXT NOT NULL DEFAULT ''"),
+            ("receipt_tracking_code", "TEXT NOT NULL DEFAULT ''"),
+            ("receipt_ocr_verdict", "TEXT NOT NULL DEFAULT ''"),
+            ("receipt_ocr_summary", "TEXT NOT NULL DEFAULT ''"),
+            ("receipt_ocr_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("is_renewal_trusted", "INTEGER NOT NULL DEFAULT 0"),
+            ("temp_status", "TEXT NOT NULL DEFAULT ''"),
+            ("temp_activated_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("temp_expires_at", "INTEGER NOT NULL DEFAULT 0"),
+            ("temp_pg_username", "TEXT NOT NULL DEFAULT ''"),
+            ("temp_account_id", "INTEGER DEFAULT NULL"),
+            ("temp_prev_limit_bytes", "INTEGER NOT NULL DEFAULT 0"),
+            ("temp_prev_expire_ts", "INTEGER NOT NULL DEFAULT 0"),
+            ("tg_admin_message_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("reject_reason", "TEXT NOT NULL DEFAULT ''"),
+            ("is_fake_receipt", "INTEGER NOT NULL DEFAULT 0"),
+        ]:
+            if col_name not in shop_ord_cols:
+                db.execute(f"ALTER TABLE shop_orders ADD COLUMN {col_name} {col_ddl}")
+
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS temp_service_grants (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            account_id INTEGER DEFAULT NULL,
+            device_id TEXT NOT NULL DEFAULT '',
+            order_id INTEGER NOT NULL DEFAULT 0,
+            order_type TEXT NOT NULL DEFAULT 'renew',
+            month_key TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active',
+            pg_username TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0,
+            expires_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_temp_grants_acc ON temp_service_grants(account_id, month_key, status);
+        CREATE INDEX IF NOT EXISTS idx_temp_grants_dev ON temp_service_grants(device_id, month_key, status);
+
+        CREATE TABLE IF NOT EXISTS banned_devices (
+            device_id TEXT PRIMARY KEY,
+            device_code TEXT NOT NULL DEFAULT '',
+            account_id INTEGER DEFAULT NULL,
+            order_code TEXT NOT NULL DEFAULT '',
+            reason TEXT NOT NULL DEFAULT '',
+            banned_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_banned_devices_code ON banned_devices(UPPER(device_code));
+        CREATE INDEX IF NOT EXISTS idx_shop_orders_rcpt_sha ON shop_orders(receipt_sha256);
+        CREATE INDEX IF NOT EXISTS idx_shop_orders_rcpt_trk ON shop_orders(receipt_tracking_code);
+        """)
 
         # Non-destructive column migrations for hardware device_code & full device/app telemetry
         dev_cols = {r["name"] for r in db.execute("PRAGMA table_info(devices)").fetchall()}
@@ -979,6 +1043,46 @@ class PasarGuardClient:
             raise HTTPException(status_code=502, detail=f"PasarGuard extend_user failed ({r.status_code}): {r.text[:220]}")
         return r.json()
 
+    async def set_user_fields(self, pg_username: str, payload: dict) -> bool:
+        try:
+            tok = await self.get_token()
+            encoded = urllib.parse.quote(pg_username, safe="")
+            r = await self._client().put(
+                f"{PG_BASE_URL}/api/user/{encoded}",
+                headers={"Authorization": f"Bearer {tok}"},
+                json=payload,
+            )
+            if r.status_code == 401:
+                self._token = ""
+                tok = await self.get_token()
+                r = await self._client().put(
+                    f"{PG_BASE_URL}/api/user/{encoded}",
+                    headers={"Authorization": f"Bearer {tok}"},
+                    json=payload,
+                )
+            return r.status_code in (200, 201, 204)
+        except Exception:
+            return False
+
+    async def delete_user(self, pg_username: str) -> bool:
+        try:
+            tok = await self.get_token()
+            encoded = urllib.parse.quote(pg_username, safe="")
+            r = await self._client().delete(
+                f"{PG_BASE_URL}/api/user/{encoded}",
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+            if r.status_code == 401:
+                self._token = ""
+                tok = await self.get_token()
+                r = await self._client().delete(
+                    f"{PG_BASE_URL}/api/user/{encoded}",
+                    headers={"Authorization": f"Bearer {tok}"},
+                )
+            return r.status_code in (200, 201, 204, 404)
+        except Exception:
+            return False
+
     async def resolve_sub_url(self, raw_sub_url: str) -> tuple[str, str, list[str]]:
         """
         Validates a PasarGuard subscription URL, extracts pg_username from content-disposition,
@@ -1129,6 +1233,20 @@ def extract_client_ip(request: Optional[Request]) -> str:
         return str(request.client.host)[:64]
     return ""
 
+def _is_device_banned(db: sqlite3.Connection, device_id: str = "", device_code: str = "") -> Optional[str]:
+    did = (device_id or "").strip()
+    dc = (device_code or "").strip().upper()
+    if did:
+        r = db.execute("SELECT reason FROM banned_devices WHERE device_id = ? LIMIT 1", (did,)).fetchone()
+        if r:
+            return (r["reason"] or "دسترسی این دستگاه به‌دلیل ارسال رسید جعلی مسدود شده است")
+    if dc:
+        r = db.execute("SELECT reason FROM banned_devices WHERE UPPER(device_code) = ? LIMIT 1", (dc,)).fetchone()
+        if r:
+            return (r["reason"] or "دسترسی این دستگاه به‌دلیل ارسال رسید جعلی مسدود شده است")
+    return None
+
+
 def issue_device_session(
     db: sqlite3.Connection,
     account: sqlite3.Row,
@@ -1142,8 +1260,15 @@ def issue_device_session(
     app_version_code: int = 0,
     client_ip: str = "",
 ) -> str:
-    if account["is_blocked"]:
+    if account["is_blocked"] or (int(account["is_banned"] or 0) if "is_banned" in account.keys() else 0):
+        ban_msg = ""
+        if "is_banned" in account.keys() and int(account["is_banned"] or 0):
+            ban_msg = (account["ban_reason"] or "ارسال رسید جعلی") if "ban_reason" in account.keys() else "ارسال رسید جعلی"
+            raise HTTPException(status_code=403, detail=f"🚫 دسترسی شما به‌دلیل «{ban_msg}» به‌صورت کامل و دائمی مسدود شده است.")
         raise HTTPException(status_code=403, detail="این حساب توسط پشتیبانی مسدود شده است / Account is suspended")
+    dev_ban_reason = _is_device_banned(db, device_id=device_id, device_code=device_code)
+    if dev_ban_reason:
+        raise HTTPException(status_code=403, detail=f"🚫 دسترسی این دستگاه مسدود است: {dev_ban_reason}")
 
     is_sub = bool(account["parent_account_id"])
     if is_sub:
@@ -3614,11 +3739,25 @@ async def client_sync(
                 "svpn_kick": True
             })
         acc = db.execute("SELECT * FROM accounts WHERE id = ?", (dev["account_id"],)).fetchone()
-        if not acc or acc["is_blocked"]:
+        dev_ban_reason = _is_device_banned(db, device_id=dev_id or str(dev["device_id"] or ""), device_code=x_device_code or "")
+        if dev_ban_reason:
             return JSONResponse(status_code=403, content={
-                "detail": "حساب کاربری شما غیرفعال یا مسدود شده است / Account suspended",
+                "detail": f"🚫 دسترسی این دستگاه به‌صورت کامل مسدود شده است ({dev_ban_reason})",
                 "kick": True,
-                "svpn_kick": True
+                "svpn_kick": True,
+                "banned": True,
+            })
+        if not acc or acc["is_blocked"] or (int(acc["is_banned"] or 0) if "is_banned" in acc.keys() else 0):
+            is_perm_ban = bool(acc and "is_banned" in acc.keys() and int(acc["is_banned"] or 0))
+            return JSONResponse(status_code=403, content={
+                "detail": (
+                    f"🚫 دسترسی شما به‌صورت کامل مسدود شده است ({acc['ban_reason'] or 'ارسال رسید جعلی'})"
+                    if is_perm_ban
+                    else "حساب کاربری شما غیرفعال یا مسدود شده است / Account suspended"
+                ),
+                "kick": True,
+                "svpn_kick": True,
+                "banned": is_perm_ban,
             })
         if acc["parent_account_id"]:
             parent_acc = db.execute("SELECT id, is_blocked FROM accounts WHERE id = ?", (acc["parent_account_id"],)).fetchone()
@@ -7979,6 +8118,17 @@ def _get_shop_cfg(db: sqlite3.Connection, force_nobitex: bool = False) -> dict:
         "pg_default_group_ids": rows.get("pg_default_group_ids", "1,4").strip(),
         "order_expire_minutes": max(10, min(120, int(rows.get("order_expire_minutes", "30") or "30"))),
         "default_max_devices": max(1, min(20, int(rows.get("default_max_devices", "3") or "3"))),
+        "tg_bot_token": (os.environ.get("SEYYED_TG_BOT_TOKEN", "").strip() or rows.get("tg_bot_token", "").strip()),
+        "tg_admin_chat_id": (os.environ.get("SEYYED_TG_ADMIN_CHAT_ID", "").strip() or rows.get("tg_admin_chat_id", "").strip()),
+        "tg_bot_configured": bool(
+            (os.environ.get("SEYYED_TG_BOT_TOKEN", "").strip() or rows.get("tg_bot_token", "").strip())
+            and (os.environ.get("SEYYED_TG_ADMIN_CHAT_ID", "").strip() or rows.get("tg_admin_chat_id", "").strip())
+        ),
+        "temp_service_delay_sec": max(60, min(3600, int(rows.get("temp_service_delay_sec", "300") or "300"))),
+        "temp_service_mb": max(100, min(2048, int(rows.get("temp_service_mb", "500") or "500"))),
+        "temp_service_hours": max(1, min(72, int(rows.get("temp_service_hours", "24") or "24"))),
+        "vision_api_key": rows.get("vision_api_key", "").strip(),
+        "vision_provider": rows.get("vision_provider", "auto").strip() or "auto",
     }
 
 
@@ -8214,11 +8364,19 @@ async def fulfill_shop_order(order_id: int, verified_by: str, tx_ref: str = "") 
                 db.execute(
                     """UPDATE shop_orders
                        SET status = 'paid', verified_by = ?, tx_ref = ?, created_pg_username = ?,
-                           created_account_id = ?, desired_username = ?, paid_at = ?
+                           created_account_id = ?, desired_username = ?, paid_at = ?,
+                           temp_status = CASE WHEN temp_status = 'active' THEN 'converted' ELSE temp_status END
                        WHERE id = ?""",
                     (verified_by, tx_ref[:140], created_pg_user, created_acc_id, desired_u, now_ts, int(order_id)),
                 )
+                db.execute(
+                    "UPDATE temp_service_grants SET status = 'converted' WHERE order_id = ? AND status = 'active'",
+                    (int(order_id),),
+                )
                 db.commit()
+            prev_tmp_new = str(order_dict.get("temp_pg_username") or "").strip()
+            if prev_tmp_new and prev_tmp_new.startswith("sy_tmp_") and prev_tmp_new != created_pg_user:
+                asyncio.create_task(pg.delete_user(prev_tmp_new))
             if verified_by in ("auto_sms", "auto_bep20"):
                 amt_lbl = f"{float(order_dict['exact_usdt']):.3f} USDT" if order_dict["payment_method"] == "bep20" else f"{int(order_dict['exact_toman']) * 10:,} ریال"
                 asyncio.create_task(notify_admins_fcm(
@@ -8274,14 +8432,21 @@ async def fulfill_shop_order(order_id: int, verified_by: str, tx_ref: str = "") 
             except Exception:
                 pass
 
+            # Clear any active temporary service marker cleanly upon full order approval
+            prev_temp_pg = str(order_dict.get("temp_pg_username") or "").strip()
             with get_db() as db:
                 if order_dict["coupon_code"]:
                     db.execute("UPDATE shop_coupons SET used_count = used_count + 1 WHERE upper(code) = upper(?)", (order_dict["coupon_code"],))
                 db.execute(
                     """UPDATE shop_orders
-                       SET status = 'paid', verified_by = ?, tx_ref = ?, created_pg_username = ?, paid_at = ?
+                       SET status = 'paid', verified_by = ?, tx_ref = ?, created_pg_username = ?,
+                           paid_at = ?, temp_status = CASE WHEN temp_status = 'active' THEN 'converted' ELSE temp_status END
                        WHERE id = ?""",
                     (verified_by, tx_ref[:140], pg_uname, now_ts, int(order_id)),
+                )
+                db.execute(
+                    "UPDATE temp_service_grants SET status = 'converted' WHERE order_id = ? AND status = 'active'",
+                    (int(order_id),),
                 )
                 push_cfg = _get_push_cfg(db)
                 db.execute(
@@ -8290,6 +8455,9 @@ async def fulfill_shop_order(order_id: int, verified_by: str, tx_ref: str = "") 
                 )
                 toks = [r["fcm_token"] for r in db.execute("SELECT fcm_token FROM devices WHERE account_id = ? AND fcm_token != ''", (int(order_dict["account_id"]),)).fetchall()]
                 db.commit()
+
+            if prev_temp_pg and prev_temp_pg.startswith("sy_tmp_") and prev_temp_pg != pg_uname:
+                asyncio.create_task(pg.delete_user(prev_temp_pg))
 
             if push_cfg.get("firebase_sa_json") and toks:
                 try:
@@ -8512,6 +8680,8 @@ async def _start_bep20_shop_poller():
 
     asyncio.create_task(_geo_startup_and_periodic())
     asyncio.create_task(_bep20_loop())
+    asyncio.create_task(_temp_service_scheduler_loop())
+    asyncio.create_task(_tg_admin_bot.run_polling_forever())
 
 
 class ShopCouponCheckReq(BaseModel):
@@ -8521,6 +8691,7 @@ class ShopCouponCheckReq(BaseModel):
 
 class ShopLookupAccountReq(BaseModel):
     identifier: str
+    device_id: str = ""
 
 
 class ShopCreateOrderReq(BaseModel):
@@ -8532,12 +8703,16 @@ class ShopCreateOrderReq(BaseModel):
     desired_password: str = ""
     renew_target_token: str = ""
     renew_identifier: str = ""
+    device_id: str = ""
+    client_platform: str = ""
 
 
 class ShopVerifyTxReq(BaseModel):
     tx_hash: str = ""
     receipt_note: str = ""
     receipt_image_b64: str = ""
+    device_id: str = ""
+    client_platform: str = ""
 
 
 class IncomingSmsReq(BaseModel):
@@ -8562,6 +8737,13 @@ class AdminShopSettingsReq(BaseModel):
     pg_default_group_ids: str = "1,4"
     order_expire_minutes: int = 30
     default_max_devices: int = 3
+    tg_bot_token: str = ""
+    tg_admin_chat_id: str = ""
+    temp_service_delay_sec: int = 300
+    temp_service_mb: int = 500
+    temp_service_hours: int = 24
+    vision_api_key: str = ""
+    vision_provider: str = "auto"
 
 
 class AdminShopPlanReq(BaseModel):
@@ -8755,7 +8937,7 @@ async def _resolve_account_for_shop_renewal(raw_identifier: str) -> dict:
 
     if not acc_row:
         raise HTTPException(status_code=404, detail="اکانت مورد نظر یافت نشد")
-    if acc_row["is_blocked"]:
+    if acc_row["is_blocked"] or (int(acc_row["is_banned"] or 0) if "is_banned" in acc_row.keys() else 0):
         raise HTTPException(status_code=403, detail="این حساب کاربری توسط مدیریت مسدود شده است")
 
     root_acc = acc_row
@@ -8824,10 +9006,469 @@ async def _resolve_account_for_shop_renewal(raw_identifier: str) -> dict:
 
 
 @app.post("/api/v1/shop/lookup-account")
-async def client_shop_lookup_account(req: ShopLookupAccountReq):
+async def client_shop_lookup_account(req: ShopLookupAccountReq, x_device_id: Optional[str] = Header(default=None)):
+    did = (req.device_id or x_device_id or "").strip()
+    if did:
+        with get_db() as db_ban:
+            br = _is_device_banned(db_ban, device_id=did)
+            if br:
+                raise HTTPException(status_code=403, detail=f"🚫 دسترسی این دستگاه به‌صورت کامل مسدود شده است: {br}")
     info = await _resolve_account_for_shop_renewal(req.identifier)
     info.pop("account_id", None)
     return info
+
+
+def _month_key_tehran(ts: int = 0) -> str:
+    tz = receipt_guard.TEHRAN_TZ
+    dt = datetime.fromtimestamp(ts or int(time.time()), tz=tz)
+    return dt.strftime("%Y-%m")
+
+
+def _get_order_dict_for_tg(order_id: int) -> Optional[dict]:
+    with get_db() as db:
+        row = db.execute(
+            """SELECT o.*, a.app_username AS linked_username
+               FROM shop_orders o
+               LEFT JOIN accounts a ON a.id = COALESCE(o.account_id, o.created_account_id)
+               WHERE o.id = ?""",
+            (int(order_id),),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _get_pending_orders_for_tg() -> list[dict]:
+    with get_db() as db:
+        rows = db.execute(
+            """SELECT o.*, a.app_username AS linked_username
+               FROM shop_orders o
+               LEFT JOIN accounts a ON a.id = COALESCE(o.account_id, o.created_account_id)
+               WHERE o.status = 'pending' AND (o.receipt_file != '' OR o.receipt_note != '' OR o.receipt_submitted_at > 0)
+               ORDER BY o.id DESC LIMIT 15"""
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _get_shop_stats_for_tg() -> dict:
+    now_ts = int(time.time())
+    today_start = now_ts - 86400
+    with get_db() as db:
+        pending = int(db.execute("SELECT COUNT(*) AS c FROM shop_orders WHERE status = 'pending'").fetchone()["c"])
+        temp_active = int(db.execute("SELECT COUNT(*) AS c FROM temp_service_grants WHERE status = 'active' AND expires_at > ?", (now_ts,)).fetchone()["c"])
+        paid_today = int(db.execute("SELECT COUNT(*) AS c FROM shop_orders WHERE status = 'paid' AND paid_at >= ?", (today_start,)).fetchone()["c"])
+        rejected = int(db.execute("SELECT COUNT(*) AS c FROM shop_orders WHERE status = 'rejected'").fetchone()["c"])
+        banned_acc = int(db.execute("SELECT COUNT(*) AS c FROM accounts WHERE is_banned = 1").fetchone()["c"])
+        banned_dev = int(db.execute("SELECT COUNT(*) AS c FROM banned_devices").fetchone()["c"])
+    return {
+        "pending": pending,
+        "temp_active": temp_active,
+        "paid_today": paid_today,
+        "rejected": rejected,
+        "banned_accounts": banned_acc,
+        "banned_devices": banned_dev,
+    }
+
+
+def _save_tg_msg_id(order_id: int, msg_id: int) -> None:
+    with get_db() as db:
+        db.execute("UPDATE shop_orders SET tg_admin_message_id = ? WHERE id = ?", (int(msg_id), int(order_id)))
+        db.commit()
+
+
+async def _push_user_notif(account_id: Optional[int], title: str, body: str) -> None:
+    if not account_id:
+        return
+    now_ts = int(time.time())
+    with get_db() as db:
+        push_cfg = _get_push_cfg(db)
+        db.execute(
+            "INSERT INTO push_notifications (title, body, kind, target_account_id, target_platform, sent_fcm_count, created_at) VALUES (?, ?, 'alert', ?, 'all', 0, ?)",
+            (title, body, int(account_id), now_ts),
+        )
+        toks = [r["fcm_token"] for r in db.execute("SELECT fcm_token FROM devices WHERE account_id = ? AND fcm_token != ''", (int(account_id),)).fetchall()]
+        db.commit()
+    if push_cfg.get("firebase_sa_json") and toks:
+        try:
+            await _send_fcm_v1_to_tokens(push_cfg["firebase_sa_json"], toks, title, body, kind="alert")
+        except Exception:
+            pass
+
+
+async def _revoke_temp_service_for_order(order_dict: dict, new_status: str = "revoked") -> None:
+    """Immediately disables/rolls back any temporary 500MB service granted for an order."""
+    oid = int(order_dict["id"])
+    temp_pg = str(order_dict.get("temp_pg_username") or "").strip()
+    prev_limit = int(order_dict.get("temp_prev_limit_bytes") or 0)
+    prev_exp = int(order_dict.get("temp_prev_expire_ts") or 0)
+    otype = str(order_dict.get("order_type") or "renew")
+
+    if temp_pg:
+        if temp_pg.startswith("sy_tmp_"):
+            await pg.set_user_fields(temp_pg, {"status": "disabled"})
+            await pg.delete_user(temp_pg)
+        elif otype == "renew":
+            # Restore original limit & expire and disable if previously exhausted/expired
+            now_ts = int(time.time())
+            restore_payload: dict = {"data_limit": max(0, prev_limit)}
+            if prev_exp > 0:
+                restore_payload["expire"] = datetime.fromtimestamp(prev_exp, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                if prev_exp <= now_ts:
+                    restore_payload["status"] = "expired"
+            else:
+                restore_payload["status"] = "disabled"
+            await pg.set_user_fields(temp_pg, restore_payload)
+            _pg_status_cache.pop(temp_pg, None)
+
+    with get_db() as db:
+        db.execute("UPDATE shop_orders SET temp_status = ? WHERE id = ?", (new_status, oid))
+        db.execute("UPDATE temp_service_grants SET status = ? WHERE order_id = ? AND status = 'active'", (new_status, oid))
+        db.commit()
+
+
+async def reject_shop_order_full(order_id: int, reason: str = "رد توسط ادمین") -> dict:
+    with get_db() as db:
+        row = db.execute("SELECT * FROM shop_orders WHERE id = ?", (int(order_id),)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="سفارش پیدا نشد")
+        if row["status"] == "paid":
+            raise HTTPException(status_code=400, detail="این سفارش قبلاً تایید شده است")
+        od = dict(row)
+
+    await _revoke_temp_service_for_order(od, new_status="revoked")
+
+    with get_db() as db:
+        db.execute(
+            "UPDATE shop_orders SET status = 'rejected', verified_by = 'admin', reject_reason = ? WHERE id = ? AND status != 'paid'",
+            (reason[:200], int(order_id)),
+        )
+        # Permanently block temp service capability on account & device when receipt is rejected!
+        acc_id = od.get("account_id") or od.get("created_account_id")
+        if acc_id:
+            db.execute(
+                "UPDATE accounts SET temp_service_blocked = 1, temp_blocked_reason = ? WHERE id = ?",
+                (reason[:160], int(acc_id)),
+            )
+        dev_id = (od.get("device_id") or "").strip()
+        if dev_id:
+            db.execute(
+                """INSERT INTO temp_service_grants (account_id, device_id, order_id, order_type, month_key, status, pg_username, created_at, expires_at)
+                   VALUES (?, ?, ?, ?, ?, 'revoked', '', ?, ?)""",
+                (acc_id, dev_id, int(order_id), str(od.get("order_type") or "renew"), _month_key_tehran(), int(time.time()), 0),
+            )
+        db.commit()
+
+    if od.get("account_id"):
+        await _push_user_notif(
+            int(od["account_id"]),
+            "❌ رسید پرداخت شما رد شد",
+            f"سفارش {od['order_code']} تایید نشد ({reason}). در صورت وجود سرویس موقت، قطع گردید.",
+        )
+    return {"ok": True, "order_code": od["order_code"]}
+
+
+async def fake_ban_shop_order_full(order_id: int, reason: str = "ارسال رسید جعلی") -> dict:
+    now_ts = int(time.time())
+    with get_db() as db:
+        row = db.execute("SELECT * FROM shop_orders WHERE id = ?", (int(order_id),)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="سفارش پیدا نشد")
+        od = dict(row)
+
+    await _revoke_temp_service_for_order(od, new_status="denied_blocked")
+
+    pg_users_to_disable: list[str] = []
+    target_acc_id = od.get("account_id") or od.get("created_account_id")
+    order_dev_id = (od.get("device_id") or "").strip()
+
+    with get_db() as db:
+        db.execute(
+            """UPDATE shop_orders
+               SET status = 'rejected', is_fake_receipt = 1, temp_status = 'denied_blocked',
+                   verified_by = 'admin_fake_ban', reject_reason = ?
+               WHERE id = ?""",
+            (reason[:200], int(order_id)),
+        )
+        if order_dev_id:
+            db.execute(
+                """INSERT INTO banned_devices (device_id, device_code, account_id, order_code, reason, banned_at)
+                   VALUES (?, '', ?, ?, ?, ?)
+                   ON CONFLICT(device_id) DO UPDATE SET reason=excluded.reason, banned_at=excluded.banned_at""",
+                (order_dev_id, target_acc_id, str(od["order_code"]), reason[:180], now_ts),
+            )
+        if target_acc_id:
+            acc = db.execute("SELECT * FROM accounts WHERE id = ?", (int(target_acc_id),)).fetchone()
+            if acc:
+                db.execute(
+                    """UPDATE accounts
+                       SET is_blocked = 1, is_banned = 1, ban_reason = ?, banned_at = ?,
+                           temp_service_blocked = 1, temp_blocked_reason = ?
+                       WHERE id = ?""",
+                    (reason[:180], now_ts, reason[:180], int(target_acc_id)),
+                )
+                if (acc["pg_username"] or "").strip():
+                    pg_users_to_disable.append(str(acc["pg_username"]).strip())
+                # Ban every device associated with this fraudulent account & kill all active sessions
+                devs = db.execute("SELECT device_id, device_code FROM devices WHERE account_id = ?", (int(target_acc_id),)).fetchall()
+                for dv in devs:
+                    did = (dv["device_id"] or "").strip()
+                    dcode = (dv["device_code"] or "").strip()
+                    if did:
+                        db.execute(
+                            """INSERT INTO banned_devices (device_id, device_code, account_id, order_code, reason, banned_at)
+                               VALUES (?, ?, ?, ?, ?, ?)
+                               ON CONFLICT(device_id) DO UPDATE SET reason=excluded.reason, banned_at=excluded.banned_at""",
+                            (did, dcode, int(target_acc_id), str(od["order_code"]), reason[:180], now_ts),
+                        )
+                db.execute("DELETE FROM devices WHERE account_id = ?", (int(target_acc_id),))
+        db.commit()
+
+    for pgu in pg_users_to_disable:
+        _pg_status_cache.pop(pgu, None)
+        await pg.set_user_fields(pgu, {"status": "disabled"})
+
+    return {"ok": True, "order_code": od["order_code"], "banned_account_id": target_acc_id, "banned_device": order_dev_id}
+
+
+async def unban_account_by_identifier(ident: str) -> dict:
+    clean = (ident or "").strip()
+    with get_db() as db:
+        acc = db.execute(
+            "SELECT * FROM accounts WHERE LOWER(app_username) = LOWER(?) OR LOWER(pg_username) = LOWER(?) OR id = ?",
+            (clean, clean, int(clean) if clean.isdigit() else -1),
+        ).fetchone()
+        if not acc:
+            raise HTTPException(status_code=404, detail="کاربر پیدا نشد")
+        aid = int(acc["id"])
+        pgu = (acc["pg_username"] or "").strip()
+        db.execute(
+            "UPDATE accounts SET is_blocked = 0, is_banned = 0, ban_reason = '', banned_at = 0, temp_service_blocked = 0, temp_blocked_reason = '' WHERE id = ?",
+            (aid,),
+        )
+        db.execute("DELETE FROM banned_devices WHERE account_id = ?", (aid,))
+        db.commit()
+    if pgu:
+        _pg_status_cache.pop(pgu, None)
+        await pg.set_user_fields(pgu, {"status": "active"})
+    return {"ok": True, "message": f"اکانت #{aid} ({acc['app_username'] or pgu}) و دستگاه‌هایش رفع مسدودیت شدند."}
+
+
+async def _activate_temp_service_for_order(order_id: int) -> bool:
+    """
+    Evaluates all trust, OCR, duplicate, single-device, and monthly/lifetime limits,
+    and activates a temporary 500MB / 24h service if eligible.
+    """
+    now_ts = int(time.time())
+    month_key = _month_key_tehran(now_ts)
+    with get_db() as db:
+        row = db.execute("SELECT * FROM shop_orders WHERE id = ?", (int(order_id),)).fetchone()
+        if not row or row["status"] != "pending":
+            return False
+        od = dict(row)
+        cfg = _get_shop_cfg(db)
+
+        if str(od.get("temp_status") or "") not in ("", "eligible"):
+            return False
+        if str(od.get("receipt_ocr_verdict") or "") != "verified":
+            db.execute("UPDATE shop_orders SET temp_status = 'denied_ocr' WHERE id = ?", (int(order_id),))
+            db.commit()
+            return False
+
+        dev_id = (od.get("device_id") or "").strip()
+        acc_id = od.get("account_id")
+        is_trusted = bool(od.get("is_renewal_trusted"))
+        otype = str(od.get("order_type") or "renew")
+
+        # Device ban check
+        if _is_device_banned(db, device_id=dev_id):
+            db.execute("UPDATE shop_orders SET temp_status = 'denied_blocked' WHERE id = ?", (int(order_id),))
+            db.commit()
+            return False
+
+        # Account ban / temp_service_blocked check
+        if acc_id:
+            acc = db.execute("SELECT * FROM accounts WHERE id = ?", (int(acc_id),)).fetchone()
+            if not acc or int(acc["is_banned"] or 0) == 1 or int(acc["is_blocked"] or 0) == 1:
+                db.execute("UPDATE shop_orders SET temp_status = 'denied_blocked' WHERE id = ?", (int(order_id),))
+                db.commit()
+                return False
+            if int(acc["temp_service_blocked"] or 0) == 1:
+                db.execute("UPDATE shop_orders SET temp_status = 'denied_limit' WHERE id = ?", (int(order_id),))
+                db.commit()
+                return False
+
+        # Check if device was previously blocked due to rejected receipt
+        if dev_id:
+            prev_rej = db.execute(
+                "SELECT id FROM temp_service_grants WHERE device_id = ? AND status = 'revoked' LIMIT 1",
+                (dev_id,),
+            ).fetchone()
+            if prev_rej:
+                db.execute("UPDATE shop_orders SET temp_status = 'denied_limit' WHERE id = ?", (int(order_id),))
+                db.commit()
+                return False
+
+        # Enforce temp service frequency limits:
+        # - Renewal users: max 1 time per month per account AND per device
+        # - New users: max 1 time EVER before first approved purchase per device
+        if is_trusted and otype == "renew":
+            if acc_id:
+                c_acc = db.execute(
+                    "SELECT COUNT(*) AS c FROM temp_service_grants WHERE account_id = ? AND month_key = ? AND status IN ('active', 'converted', 'expired', 'revoked')",
+                    (int(acc_id), month_key),
+                ).fetchone()["c"]
+                if int(c_acc) >= 1:
+                    db.execute("UPDATE shop_orders SET temp_status = 'denied_limit' WHERE id = ?", (int(order_id),))
+                    db.commit()
+                    return False
+            if dev_id:
+                c_dev = db.execute(
+                    "SELECT COUNT(*) AS c FROM temp_service_grants WHERE device_id = ? AND month_key = ? AND status IN ('active', 'converted', 'expired', 'revoked')",
+                    (dev_id, month_key),
+                ).fetchone()["c"]
+                if int(c_dev) >= 1:
+                    db.execute("UPDATE shop_orders SET temp_status = 'denied_limit' WHERE id = ?", (int(order_id),))
+                    db.commit()
+                    return False
+        else:
+            if dev_id:
+                c_ever = db.execute(
+                    "SELECT COUNT(*) AS c FROM temp_service_grants WHERE device_id = ? AND status IN ('active', 'converted', 'expired', 'revoked')",
+                    (dev_id,),
+                ).fetchone()["c"]
+                if int(c_ever) >= 1:
+                    db.execute("UPDATE shop_orders SET temp_status = 'denied_limit' WHERE id = ?", (int(order_id),))
+                    db.commit()
+                    return False
+
+        temp_mb = int(cfg.get("temp_service_mb") or 500)
+        temp_hours = int(cfg.get("temp_service_hours") or 24)
+        temp_gb = temp_mb / 1024.0
+        exp_ts = now_ts + (temp_hours * 3600)
+        group_ids = _parse_group_ids(cfg["pg_default_group_ids"])
+
+    # Provision temp service on PasarGuard
+    temp_pg_user = ""
+    prev_limit = 0
+    prev_exp = 0
+    try:
+        if otype == "renew" and acc_id:
+            with get_db() as db:
+                acc_row = db.execute("SELECT * FROM accounts WHERE id = ?", (int(acc_id),)).fetchone()
+                root_acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc_row["parent_account_id"],)).fetchone() if acc_row and acc_row["parent_account_id"] else acc_row
+                pg_uname = (root_acc["pg_username"] or "").strip() if root_acc else ""
+            if not pg_uname:
+                return False
+            pg_u = await pg.get_user(pg_uname)
+            if not pg_u:
+                return False
+            prev_limit = safe_int(pg_u.get("data_limit"))
+            prev_exp = parse_pg_expire_unix(pg_u.get("expire"))
+            cur_used = safe_int(pg_u.get("used_traffic"))
+            add_bytes = int(temp_mb * 1024 * 1024)
+            new_limit = (max(prev_limit, cur_used) + add_bytes) if prev_limit > 0 else (cur_used + add_bytes)
+            new_exp_ts = max(now_ts + temp_hours * 3600, prev_exp)
+            ok_put = await pg.set_user_fields(pg_uname, {
+                "status": "active",
+                "data_limit": new_limit,
+                "expire": datetime.fromtimestamp(new_exp_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            })
+            if not ok_put:
+                return False
+            temp_pg_user = pg_uname
+            _pg_status_cache.pop(pg_uname, None)
+        else:
+            # New account: create a strictly limited 500MB / 24h temp PasarGuard user
+            tmp_name = f"sy_tmp_{str(od['order_code']).replace('-', '').lower()}"
+            res_pg = await pg.create_shop_user(
+                pg_username=tmp_name,
+                data_gb=temp_gb,
+                duration_days=1,
+                group_ids=group_ids,
+                note=f"TEMP 500MB #{od['order_code']}",
+            )
+            temp_pg_user = str(res_pg.get("username") or tmp_name)
+    except Exception as exc:
+        print(f"[TEMP_SVC] provision failed for {od['order_code']}: {exc}", flush=True)
+        return False
+
+    with get_db() as db:
+        db.execute(
+            """UPDATE shop_orders
+               SET temp_status = 'active', temp_activated_at = ?, temp_expires_at = ?,
+                   temp_pg_username = ?, temp_prev_limit_bytes = ?, temp_prev_expire_ts = ?
+               WHERE id = ?""",
+            (now_ts, exp_ts, temp_pg_user, prev_limit, prev_exp, int(order_id)),
+        )
+        db.execute(
+            """INSERT INTO temp_service_grants
+               (account_id, device_id, order_id, order_type, month_key, status, pg_username, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?)""",
+            (acc_id, dev_id, int(order_id), otype, month_key, temp_pg_user, now_ts, exp_ts),
+        )
+        db.commit()
+
+    if acc_id:
+        await _push_user_notif(
+            int(acc_id),
+            f"⏳ سرویس موقت {temp_mb} مگابایتی فعال شد",
+            f"تا تایید نهایی رسید سفارش {od['order_code']}، می‌توانید از سرویس موقت {temp_mb} مگابایت ({temp_hours} ساعته) استفاده کنید.",
+        )
+
+    await _tg_admin_bot.sync_order_message(
+        int(order_id),
+        f"⚡ <b>سرویس موقت {temp_mb} مگابایتی پس از ۵ دقیقه به‌صورت خودکار فعال شد.</b>",
+    )
+    return True
+
+
+async def _temp_service_scheduler_loop() -> None:
+    await asyncio.sleep(10)
+    while True:
+        try:
+            now_ts = int(time.time())
+            with get_db() as db:
+                cfg = _get_shop_cfg(db)
+                delay_sec = int(cfg.get("temp_service_delay_sec") or 300)
+                due_rows = db.execute(
+                    """SELECT id FROM shop_orders
+                       WHERE status = 'pending'
+                         AND receipt_submitted_at > 0
+                         AND receipt_ocr_verdict = 'verified'
+                         AND temp_status IN ('', 'eligible')
+                         AND (? - receipt_submitted_at) >= ?
+                       ORDER BY id ASC LIMIT 10""",
+                    (now_ts, delay_sec),
+                ).fetchall()
+            for r in due_rows:
+                try:
+                    await _activate_temp_service_for_order(int(r["id"]))
+                except Exception as exc:
+                    print(f"[TEMP_SVC] loop item error: {exc}", flush=True)
+        except Exception as exc:
+            print(f"[TEMP_SVC] scheduler error: {exc}", flush=True)
+        await asyncio.sleep(15)
+
+
+_tg_admin_bot = SeyyedAdminTelegramBot(
+    get_config_fn=lambda: (
+        _get_shop_cfg_creds()[0],
+        _get_shop_cfg_creds()[1],
+    ),
+    get_order_fn=_get_order_dict_for_tg,
+    get_pending_orders_fn=_get_pending_orders_for_tg,
+    get_stats_fn=_get_shop_stats_for_tg,
+    approve_fn=lambda oid, by: fulfill_shop_order_with_retry(oid, verified_by=by, tx_ref="TELEGRAM_BOT", attempts=3),
+    reject_fn=reject_shop_order_full,
+    fake_ban_fn=fake_ban_shop_order_full,
+    unban_fn=unban_account_by_identifier,
+    save_msg_id_fn=_save_tg_msg_id,
+    receipts_dir=DATA_DIR / "receipts",
+)
+
+
+def _get_shop_cfg_creds() -> tuple[str, str]:
+    with get_db() as db:
+        rows = {r["k"]: r["v"] for r in db.execute("SELECT k, v FROM shop_settings WHERE k IN ('tg_bot_token','tg_admin_chat_id')").fetchall()}
+    return rows.get("tg_bot_token", "").strip(), rows.get("tg_admin_chat_id", "").strip()
 
 
 @app.post("/api/v1/shop/orders")
@@ -8835,6 +9476,7 @@ async def client_create_shop_order(
     req: ShopCreateOrderReq,
     authorization: Optional[str] = Header(default=None),
     x_session_token: Optional[str] = Header(default=None),
+    x_device_id: Optional[str] = Header(default=None),
 ):
     now_ts = int(time.time())
     method = (req.payment_method or "card").strip().lower()
@@ -8925,19 +9567,38 @@ async def client_create_shop_order(
         exact_usdt = _allocate_unique_usdt(db, after_disc_usdt, now_ts) if method == "bep20" else after_disc_usdt
         exp_ts = now_ts + (cfg["order_expire_minutes"] * 60)
         order_code = f"SY-{secrets.token_hex(3).upper()}"
+        client_dev_id = (req.device_id or x_device_id or "").strip()[:100]
+        client_plat = (req.client_platform or "").strip()[:32]
+
+        # Block banned devices & banned accounts from creating orders
+        dev_ban = _is_device_banned(db, device_id=client_dev_id)
+        if dev_ban:
+            raise HTTPException(status_code=403, detail=f"🚫 دسترسی این دستگاه به‌صورت کامل مسدود شده است: {dev_ban}")
+        is_renewal_trusted = 0
+        if otype == "renew" and account_id:
+            acc_chk_ban = db.execute("SELECT is_banned, ban_reason FROM accounts WHERE id = ?", (account_id,)).fetchone()
+            if acc_chk_ban and int(acc_chk_ban["is_banned"] or 0) == 1:
+                raise HTTPException(status_code=403, detail=f"🚫 دسترسی شما به‌صورت کامل مسدود شده است ({acc_chk_ban['ban_reason'] or 'ارسال رسید جعلی'}).")
+            prior_paid = db.execute(
+                "SELECT COUNT(*) AS c FROM shop_orders WHERE (account_id = ? OR created_account_id = ?) AND status = 'paid'",
+                (account_id, account_id),
+            ).fetchone()["c"]
+            is_renewal_trusted = 1 if int(prior_paid) >= 1 else 0
 
         cur = db.execute(
             """INSERT INTO shop_orders
                (order_code, order_type, account_id, desired_username, desired_password_hash,
                 plan_id, plan_name_fa, data_gb, duration_days, max_devices, payment_method,
                 coupon_code, original_toman, discount_toman, exact_toman, exact_usdt,
+                device_id, client_platform, is_renewal_trusted,
                 status, expires_at, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)""",
             (
                 order_code, otype, account_id, desired_u, desired_pw_hash,
                 int(plan["id"]), plan["name_fa"], float(plan["data_gb"]), int(plan["duration_days"]),
                 int(plan["max_devices"] or cfg["default_max_devices"]), method,
                 code_norm, orig_toman, disc_toman, exact_toman, exact_usdt,
+                client_dev_id, client_plat, is_renewal_trusted,
                 exp_ts, now_ts,
             ),
         )
@@ -8982,8 +9643,9 @@ async def client_create_shop_order(
 
 
 @app.get("/api/v1/shop/orders/{order_code}")
-def client_get_shop_order(order_code: str):
+def client_get_shop_order(order_code: str, device_id: str = "", x_device_id: Optional[str] = Header(default=None)):
     now_ts = int(time.time())
+    caller_dev_id = (device_id or x_device_id or "").strip()
     renewed_login_u = ""
     renewed_disp_u = ""
     renewed_has_creds = False
@@ -9003,6 +9665,17 @@ def client_get_shop_order(order_code: str):
                 renewed_login_u = (ar["app_username"] or "").strip()
                 renewed_disp_u = renewed_login_u or (ar["pg_username"] or "").strip()
                 renewed_has_creds = bool(renewed_login_u and (ar["password_hash"] or "").strip())
+    rcpt_sub_at = int(row["receipt_submitted_at"] or 0) if "receipt_submitted_at" in row.keys() else 0
+    delay_sec = int(cfg.get("temp_service_delay_sec") or 300)
+    temp_in_sec = max(0, (rcpt_sub_at + delay_sec) - now_ts) if rcpt_sub_at > 0 else 0
+    order_dev_id = (row["device_id"] or "").strip() if "device_id" in row.keys() else ""
+    device_mismatch = bool(
+        row["order_type"] == "renew"
+        and order_dev_id
+        and caller_dev_id
+        and order_dev_id != caller_dev_id
+    )
+    device_mismatch_msg = "شما با یک دیوایس دیگر اقدام به تمدید کرده‌اید؛ سرویس موقت فقط روی همان دستگاه فعال می‌شود." if device_mismatch else ""
     return {
         "ok": True,
         "order_code": row["order_code"],
@@ -9022,6 +9695,17 @@ def client_get_shop_order(order_code: str):
         "manual_unlock_in_sec": max(0, (int(row["created_at"]) + 45) - now_ts),
         "has_receipt": bool((row["receipt_file"] or "").strip()) if "receipt_file" in row.keys() else False,
         "receipt_note": row["receipt_note"] or "",
+        "receipt_submitted_at": rcpt_sub_at,
+        "receipt_ocr_verdict": (row["receipt_ocr_verdict"] or "") if "receipt_ocr_verdict" in row.keys() else "",
+        "receipt_ocr_summary": (row["receipt_ocr_summary"] or "") if "receipt_ocr_summary" in row.keys() else "",
+        "is_renewal_trusted": bool(row["is_renewal_trusted"]) if "is_renewal_trusted" in row.keys() else False,
+        "is_fake_receipt": bool(row["is_fake_receipt"]) if "is_fake_receipt" in row.keys() else False,
+        "temp_status": (row["temp_status"] or "") if "temp_status" in row.keys() else "",
+        "temp_service_in_sec": temp_in_sec,
+        "temp_service_mb": int(cfg.get("temp_service_mb") or 500),
+        "temp_service_hours": int(cfg.get("temp_service_hours") or 24),
+        "device_mismatch": device_mismatch,
+        "device_mismatch_msg": device_mismatch_msg,
         "card_number": cfg["card_number"] if row["payment_method"] == "card" else "",
         "card_holder": cfg["card_holder"] if row["payment_method"] == "card" else "",
         "bank_name": cfg["bank_name"] if row["payment_method"] == "card" else "",
@@ -9030,7 +9714,7 @@ def client_get_shop_order(order_code: str):
 
 
 @app.post("/api/v1/shop/orders/{order_code}/verify-tx")
-async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq):
+async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_device_id: Optional[str] = Header(default=None)):
     with get_db() as db:
         row = db.execute("SELECT * FROM shop_orders WHERE upper(order_code) = upper(?)", (order_code.strip(),)).fetchone()
         if not row:
@@ -9084,6 +9768,25 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq):
 
         note = (req.receipt_note or req.tx_hash or "").strip()[:240]
         img_b64 = (req.receipt_image_b64 or "").strip()
+        caller_dev_id = (req.device_id or x_device_id or row_d.get("device_id") or "").strip()[:100]
+        caller_plat = (req.client_platform or row_d.get("client_platform") or "").strip()[:32]
+
+        # Enforce device ban check on receipt submission
+        with get_db() as db_ban:
+            db_ban_reason = _is_device_banned(db_ban, device_id=caller_dev_id)
+            if db_ban_reason:
+                raise HTTPException(status_code=403, detail=f"🚫 دسترسی این دستگاه مسدود شده است: {db_ban_reason}")
+
+        # Single-device lock notice for renewal orders
+        existing_ord_dev = (row_d.get("device_id") or "").strip()
+        if row_d.get("order_type") == "renew" and existing_ord_dev and caller_dev_id and existing_ord_dev != caller_dev_id:
+            return {
+                "ok": False,
+                "status": row_d["status"],
+                "device_mismatch": True,
+                "message": "شما با یک دیوایس دیگر اقدام به تمدید کرده‌اید. لطفاً رسید را از همان دستگاه ارسال کنید.",
+            }
+
         if not note and not img_b64:
             return {
                 "ok": False,
@@ -9091,6 +9794,7 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq):
                 "message": "هنوز پیامک واریز از بانک دریافت نشده است؛ در صورت کسر وجه، عکس رسید یا شماره پیگیری را ارسال کنید.",
             }
         saved_rel = ""
+        raw_img: Optional[bytes] = None
         if img_b64:
             if "," in img_b64[:60]:
                 img_b64 = img_b64.split(",", 1)[1]
@@ -9108,18 +9812,94 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq):
                 raise
             except Exception:
                 raise HTTPException(status_code=400, detail="تصویر رسید معتبر نیست")
-        new_exp = max(int(row_d.get("expires_at") or 0), now_ts + 1800)
+
+        # Smart Anti-Fake + OCR/AI Vision Analysis
+        analysis = await receipt_guard.analyze_receipt(
+            raw_img=raw_img,
+            receipt_note=note,
+            expected_toman=exact_toman,
+            expected_card=str(cfg.get("card_number") or ""),
+            vision_api_key=str(cfg.get("vision_api_key") or ""),
+            vision_provider=str(cfg.get("vision_provider") or "auto"),
+        )
+
+        # Duplicate Check: exact SHA-256, perceptual dHash, or tracking code already used in another order
+        dup_order_code = ""
         with get_db() as db:
-            if saved_rel:
+            if analysis.sha256:
+                dup_r = db.execute(
+                    "SELECT order_code FROM shop_orders WHERE id != ? AND receipt_sha256 = ? AND receipt_sha256 != '' LIMIT 1",
+                    (int(row_d["id"]), analysis.sha256),
+                ).fetchone()
+                if dup_r:
+                    dup_order_code = str(dup_r["order_code"])
+            if not dup_order_code and analysis.tracking_code and len(analysis.tracking_code) >= 6:
+                dup_t = db.execute(
+                    "SELECT order_code FROM shop_orders WHERE id != ? AND receipt_tracking_code = ? AND receipt_tracking_code != '' LIMIT 1",
+                    (int(row_d["id"]), analysis.tracking_code),
+                ).fetchone()
+                if dup_t:
+                    dup_order_code = str(dup_t["order_code"])
+            if not dup_order_code and analysis.dhash:
+                prev_hashes = db.execute(
+                    "SELECT order_code, receipt_dhash FROM shop_orders WHERE id != ? AND receipt_dhash != '' ORDER BY id DESC LIMIT 300",
+                    (int(row_d["id"]),),
+                ).fetchall()
+                for ph in prev_hashes:
+                    if receipt_guard.dhash_distance(analysis.dhash, str(ph["receipt_dhash"])) <= 5:
+                        dup_order_code = str(ph["order_code"])
+                        break
+
+        if dup_order_code:
+            dup_msg = f"⛔ این رسید یا کد پیگیری قبلاً برای سفارش {dup_order_code} ثبت شده است و تکراری می‌باشد."
+            with get_db() as db:
                 db.execute(
-                    "UPDATE shop_orders SET status = 'pending', expires_at = ?, receipt_note = ?, receipt_file = ? WHERE id = ?",
-                    (new_exp, note, saved_rel, row_d["id"]),
+                    """UPDATE shop_orders
+                       SET status = 'rejected', receipt_file = COALESCE(NULLIF(?, ''), receipt_file),
+                           receipt_note = ?, receipt_submitted_at = ?,
+                           receipt_sha256 = ?, receipt_dhash = ?, receipt_tracking_code = ?,
+                           receipt_ocr_verdict = 'duplicate', receipt_ocr_summary = ?,
+                           temp_status = 'denied_duplicate', reject_reason = ?
+                       WHERE id = ?""",
+                    (
+                        saved_rel, note, now_ts,
+                        analysis.sha256, analysis.dhash, analysis.tracking_code,
+                        dup_msg, dup_msg, int(row_d["id"]),
+                    ),
                 )
-            else:
-                db.execute(
-                    "UPDATE shop_orders SET status = 'pending', expires_at = ?, receipt_note = ? WHERE id = ?",
-                    (new_exp, note, row_d["id"]),
-                )
+                db.commit()
+            asyncio.create_task(_tg_admin_bot.notify_order_receipt(int(row_d["id"])))
+            return {
+                "ok": False,
+                "status": "rejected",
+                "duplicate": True,
+                "receipt_ocr_verdict": "duplicate",
+                "message": dup_msg,
+            }
+
+        temp_initial = "eligible" if analysis.verdict == "verified" else "denied_ocr"
+        new_exp = max(int(row_d.get("expires_at") or 0), now_ts + 3600)
+        with get_db() as db:
+            db.execute(
+                """UPDATE shop_orders
+                   SET status = 'pending', expires_at = ?, receipt_note = ?,
+                       receipt_file = COALESCE(NULLIF(?, ''), receipt_file),
+                       device_id = COALESCE(NULLIF(?, ''), device_id),
+                       client_platform = COALESCE(NULLIF(?, ''), client_platform),
+                       receipt_submitted_at = ?, receipt_sha256 = ?, receipt_dhash = ?,
+                       receipt_tracking_code = ?, receipt_ocr_verdict = ?,
+                       receipt_ocr_summary = ?, receipt_ocr_json = ?,
+                       temp_status = ?
+                   WHERE id = ?""",
+                (
+                    new_exp, note, saved_rel,
+                    caller_dev_id, caller_plat,
+                    now_ts, analysis.sha256, analysis.dhash,
+                    analysis.tracking_code, analysis.verdict,
+                    analysis.summary_fa, analysis.to_json(),
+                    temp_initial, int(row_d["id"]),
+                ),
+            )
             u_lbl = row_d.get("desired_username") or ""
             if not u_lbl and row_d.get("account_id"):
                 ar_r = db.execute("SELECT app_username, pg_username FROM accounts WHERE id = ?", (int(row_d["account_id"]),)).fetchone()
@@ -9134,9 +9914,25 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq):
             event_type="manual_receipt",
             order_id=int(row_d["id"]),
             order_code=str(row_d["order_code"]),
-            extra_data={"has_receipt": "1" if saved_rel else "0"},
+            extra_data={"has_receipt": "1" if saved_rel else "0", "ocr_verdict": analysis.verdict},
         ))
-        return {"ok": True, "status": "pending", "has_receipt": bool(saved_rel), "message": "رسید واریزی ثبت شد و برای تایید دستی به پنل ادمین ارسال گردید ✅"}
+        asyncio.create_task(_tg_admin_bot.notify_order_receipt(int(row_d["id"])))
+
+        if analysis.verdict == "verified":
+            user_msg = "رسید دریافت شد ✅ اگر ظرف ۵ دقیقه توسط ادمین تایید نشود، سرویس موقت ۵۰۰ مگابایتی (۱ روزه) خودکار فعال می‌شود."
+        else:
+            user_msg = "رسید ثبت شد و برای بررسی دستی به ادمین (تلگرام و پنل) ارسال گردید. پس از بررسی نهایی اشتراک فعال می‌شود."
+
+        return {
+            "ok": True,
+            "status": "pending",
+            "has_receipt": bool(saved_rel),
+            "receipt_ocr_verdict": analysis.verdict,
+            "receipt_ocr_summary": analysis.summary_fa,
+            "temp_status": temp_initial,
+            "temp_service_in_sec": int(cfg.get("temp_service_delay_sec") or 300) if temp_initial == "eligible" else 0,
+            "message": user_msg,
+        }
 
 
 @app.get("/api/admin/shop/orders/{order_id}/receipt")
@@ -9399,6 +10195,16 @@ def admin_save_shop_settings(req: AdminShopSettingsReq, authorization: Optional[
         _set_shop_cfg_kv(db, "pg_default_group_ids", req.pg_default_group_ids.strip()[:80] or "1,4")
         _set_shop_cfg_kv(db, "order_expire_minutes", str(max(10, min(120, int(req.order_expire_minutes or 30)))))
         _set_shop_cfg_kv(db, "default_max_devices", str(max(1, min(20, int(req.default_max_devices or 3)))))
+        if req.tg_bot_token.strip():
+            _set_shop_cfg_kv(db, "tg_bot_token", req.tg_bot_token.strip()[:160])
+        if req.tg_admin_chat_id.strip():
+            _set_shop_cfg_kv(db, "tg_admin_chat_id", req.tg_admin_chat_id.strip()[:60])
+        _set_shop_cfg_kv(db, "temp_service_delay_sec", str(max(60, min(3600, int(req.temp_service_delay_sec or 300)))))
+        _set_shop_cfg_kv(db, "temp_service_mb", str(max(100, min(2048, int(req.temp_service_mb or 500)))))
+        _set_shop_cfg_kv(db, "temp_service_hours", str(max(1, min(72, int(req.temp_service_hours or 24)))))
+        if req.vision_api_key.strip():
+            _set_shop_cfg_kv(db, "vision_api_key", req.vision_api_key.strip()[:200])
+        _set_shop_cfg_kv(db, "vision_provider", (req.vision_provider or "auto").strip()[:20])
         db.commit()
         cfg = _get_shop_cfg(db, force_nobitex=True)
     return {"ok": True, "settings": cfg}
@@ -9503,16 +10309,31 @@ def admin_delete_shop_coupon(coupon_id: int, authorization: Optional[str] = Head
 @app.post("/api/admin/shop/orders/{order_id}/approve")
 async def admin_approve_shop_order(order_id: int, authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
-    return await fulfill_shop_order_with_retry(int(order_id), verified_by="admin", tx_ref="ADMIN_MANUAL", attempts=3)
+    res = await fulfill_shop_order_with_retry(int(order_id), verified_by="admin", tx_ref="ADMIN_MANUAL", attempts=3)
+    asyncio.create_task(_tg_admin_bot.sync_order_message(int(order_id), "✅ <b>تاییدشده از پنل ادمین وب</b>"))
+    return res
 
 
 @app.post("/api/admin/shop/orders/{order_id}/reject")
-def admin_reject_shop_order(order_id: int, authorization: Optional[str] = Header(default=None)):
+async def admin_reject_shop_order(order_id: int, authorization: Optional[str] = Header(default=None)):
     verify_admin_header(authorization)
-    with get_db() as db:
-        db.execute("UPDATE shop_orders SET status = 'rejected', verified_by = 'admin' WHERE id = ? AND status != 'paid'", (int(order_id),))
-        db.commit()
-    return {"ok": True}
+    res = await reject_shop_order_full(int(order_id), reason="رد توسط ادمین از پنل وب")
+    asyncio.create_task(_tg_admin_bot.sync_order_message(int(order_id), "❌ <b>رد شده از پنل ادمین وب (سرویس موقت قطع شد)</b>"))
+    return res
+
+
+@app.post("/api/admin/shop/orders/{order_id}/fake-ban")
+async def admin_fake_ban_shop_order(order_id: int, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    res = await fake_ban_shop_order_full(int(order_id), reason="ارسال رسید جعلی (فیک)")
+    asyncio.create_task(_tg_admin_bot.sync_order_message(int(order_id), "🚫 <b>رسید فیک — از پنل ادمین وب بن کامل شد</b>"))
+    return res
+
+
+@app.post("/api/admin/shop/unban/{identifier}")
+async def admin_unban_shop_account(identifier: str, authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    return await unban_account_by_identifier(identifier)
 
 
 @app.post("/api/admin/shop/sms/{sms_id}/match/{order_id}")

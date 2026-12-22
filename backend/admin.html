@@ -7116,11 +7116,26 @@
       const uname = o.order_type === 'new_account' ? (o.desired_username || '—') : (o.linked_username || ('#' + o.account_id));
       const kindPill = o.order_type === 'new_account'
         ? `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(var(--p-rgb), 0.18);color:var(--c-p-l);border:1px solid rgba(var(--p-rgb), 0.32);">جدید</span>`
-        : `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(var(--t-rgb), 0.14);color:var(--c-t-l);border:1px solid rgba(var(--t-rgb), 0.3);">تمدید</span>`;
+        : `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:rgba(var(--t-rgb), 0.14);color:var(--c-t-l);border:1px solid rgba(var(--t-rgb), 0.3);">${o.is_renewal_trusted ? 'تمدیدی معتبر' : 'تمدید'}</span>`;
+      const ocrMap = {
+        verified: '<div style="font-size:10px;color:#34D399;margin-top:2px;">🤖 تایید اولیه OCR</div>',
+        suspicious: '<div style="font-size:10px;color:#FBBF24;margin-top:2px;">⚠️ مشکوک / بررسی دستی</div>',
+        duplicate: '<div style="font-size:10px;color:#F87171;margin-top:2px;">⛔ رسید تکراری</div>',
+        no_image: '<div style="font-size:10px;color:var(--text-muted);margin-top:2px;">📝 بدون عکس</div>',
+      };
+      const tempMap = {
+        active: '<div style="font-size:10px;color:#38BDF8;margin-top:2px;">⚡ موقت ۵۰۰ مگ فعال</div>',
+        revoked: '<div style="font-size:10px;color:#F87171;margin-top:2px;">✕ موقت قطع شد</div>',
+        converted: '<div style="font-size:10px;color:#34D399;margin-top:2px;">✓ تبدیل به اصلی</div>',
+        denied_blocked: '<div style="font-size:10px;color:#F43F5E;margin-top:2px;">🚫 بن کامل (فیک)</div>',
+      };
+      const extraBadges = (ocrMap[o.receipt_ocr_verdict] || '') + (tempMap[o.temp_status] || '') + (o.receipt_tracking_code ? `<div class="ltr" style="font-size:9.5px;color:var(--text-muted);margin-top:2px;">#${escHtml(o.receipt_tracking_code)}</div>` : '');
+      const fakeBadge = o.is_fake_receipt ? '<div style="font-size:10px;color:#F43F5E;font-weight:800;margin-top:2px;">🚫 رسید فیک</div>' : '';
       const actionHtml = o.status === 'pending'
-        ? `<div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center;">
+        ? `<div style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:center;">
              <button type="button" class="sh-btn-approve" onclick="approveShopOrder(${o.id})">تایید</button>
              <button type="button" class="sh-btn-reject" onclick="rejectShopOrder(${o.id})">رد</button>
+             <button type="button" class="sh-btn-reject" style="background:rgba(244,63,94,0.22);border-color:#F43F5E;color:#FDA4AF;" title="بن کامل کاربر و دستگاه" onclick="fakeBanShopOrder(${o.id})">🚫 فیک</button>
              ${o.receipt_file ? `<button type="button" class="sh-icon-btn" title="مشاهده تصویر رسید" onclick="viewOrderReceipt(${o.id})">🖼</button>` : ''}
              <button type="button" class="sh-icon-btn" title="جزئیات سفارش" onclick="openShopOrderDetailModal(${o.id})">⋯</button>
            </div>`
@@ -7131,7 +7146,7 @@
            </div>`;
 
       return `<tr id="shOrdRow-${escHtml(o.order_code)}">
-        <td><b class="ltr" style="font-family:ui-monospace,Consolas,monospace;color:var(--text-primary);letter-spacing:.3px;">${escHtml(o.order_code)}</b></td>
+        <td><b class="ltr" style="font-family:ui-monospace,Consolas,monospace;color:var(--text-primary);letter-spacing:.3px;">${escHtml(o.order_code)}</b>${extraBadges}</td>
         <td>
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <b class="ltr" style="color:var(--text-primary);">${escHtml(uname)}</b>
@@ -7143,7 +7158,7 @@
           ${o.coupon_code ? `<div style="font-size:10.5px;color:var(--c-p-l);">🎟 ${escHtml(o.coupon_code)}</div>` : ''}
         </td>
         <td>${amtHtml}</td>
-        <td>${stMap[o.status] || escHtml(o.status)}</td>
+        <td>${stMap[o.status] || escHtml(o.status)}${fakeBadge}</td>
         <td style="text-align:center;">${actionHtml}</td>
       </tr>`;
     }).join('') : '<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--text-muted);">سفارشی با این فیلتر پیدا نشد.</td></tr>';
@@ -7618,10 +7633,19 @@
   }
 
   async function rejectShopOrder(id) {
-    if (!confirm('این سفارش رد شود؟')) return;
+    if (!confirm('این سفارش رد شود؟ (در صورت فعال بودن سرویس موقت، قطع و مسدود می‌شود)')) return;
     try {
       await api(`/api/admin/shop/orders/${id}/reject`, { method: 'POST' });
-      showToast('سفارش رد شد.');
+      showToast('سفارش رد و سرویس موقت قطع شد.');
+      loadShopAdminOverview();
+    } catch (e) { showToast(e.message, 'err'); }
+  }
+
+  async function fakeBanShopOrder(id) {
+    if (!confirm('⚠️ این رسید به عنوان «جعلی / فیک» ثبت شده و دسترسی اکانت و دستگاه کاربر برای همیشه از اپ مسدود شود؟')) return;
+    try {
+      await api(`/api/admin/shop/orders/${id}/fake-ban`, { method: 'POST' });
+      showToast('🚫 رسید فیک ثبت شد و کاربر + دستگاه کامل بن شدند!');
       loadShopAdminOverview();
     } catch (e) { showToast(e.message, 'err'); }
   }

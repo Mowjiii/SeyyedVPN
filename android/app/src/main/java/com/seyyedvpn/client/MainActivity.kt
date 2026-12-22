@@ -8529,6 +8529,7 @@ class MainActivity : Activity() {
                 loginPassInput.setText(password)
                 loginSubmitBtn.performClick()
             },
+            deviceIdProvider = { settings.deviceId },
             onPreLoginRenewSuccess = { loginUsername, rawIdentifier, hasAppCredentials ->
                 loginErrorText.visibility = View.GONE
                 if (hasAppCredentials && loginUsername.isNotBlank()) {

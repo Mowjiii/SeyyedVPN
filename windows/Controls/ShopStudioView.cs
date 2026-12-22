@@ -1443,7 +1443,9 @@ public sealed class ShopStudioView : Grid
                 desired_username = _newUsername,
                 desired_password = _newPassword,
                 renew_target_token = (!IsLoggedIn && _mode == "renew" && _lookedUpAccount != null) ? _lookedUpAccount.RenewTargetToken : "",
-                renew_identifier = (!IsLoggedIn && _mode == "renew") ? _preLoginLookupInput : ""
+                renew_identifier = (!IsLoggedIn && _mode == "renew") ? _preLoginLookupInput : "",
+                device_id = AppSettings.HardwareDeviceCode,
+                client_platform = "windows"
             });
             var res = await http.PostAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/shop/orders", new StringContent(payload, Encoding.UTF8, "application/json"));
             string txt = await res.Content.ReadAsStringAsync();
@@ -1511,12 +1513,34 @@ public sealed class ShopStudioView : Grid
         try
         {
             using var http = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(10), useProxy: true);
-            string txt = await http.GetStringAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/shop/orders/{_activeOrderCode}");
+            string devIdQ = Uri.EscapeDataString(AppSettings.HardwareDeviceCode);
+            string txt = await http.GetStringAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/shop/orders/{_activeOrderCode}?device_id={devIdQ}");
             using var doc = JsonDocument.Parse(txt);
             var ord = doc.RootElement.Clone();
             _activeOrder = ord;
             string st = ord.GetProperty("status").GetString() ?? "pending";
             int manualSec = ord.TryGetProperty("manual_unlock_in_sec", out var ms) ? ms.GetInt32() : 0;
+            string tempSt = ord.TryGetProperty("temp_status", out var ts) ? (ts.GetString() ?? "") : "";
+            string devMismatchMsg = ord.TryGetProperty("device_mismatch_msg", out var dm) ? (dm.GetString() ?? "") : "";
+            if (!string.IsNullOrEmpty(devMismatchMsg))
+            {
+                ShowInlineFeedback(devMismatchMsg, isError: true);
+            }
+            else if (tempSt == "active")
+            {
+                int mb = ord.TryGetProperty("temp_service_mb", out var mbp) ? mbp.GetInt32() : 500;
+                int hrs = ord.TryGetProperty("temp_service_hours", out var hp) ? hp.GetInt32() : 24;
+                ShowInlineFeedback($"⚡ تا تایید نهایی رسید ارسالی، سرویس موقت {mb} مگابایتی ({hrs} ساعته) برای شما فعال شد!", isError: false);
+            }
+            else if (tempSt == "revoked")
+            {
+                ShowInlineFeedback("❌ رسید رد شد و سرویس موقت قطع گردید.", isError: true);
+            }
+            else if (st == "rejected")
+            {
+                bool isFake = ord.TryGetProperty("is_fake_receipt", out var fp) && fp.GetBoolean();
+                ShowInlineFeedback(isFake ? "🚫 رسید فیک تشخیص داده شد؛ دسترسی حساب و دستگاه مسدود گردید." : "❌ رسید پرداخت رد شد.", isError: true);
+            }
             _currentManualUnlockSec = manualSec;
             bool shouldRebuild = (st != "pending") || (manualSec <= 0 && !_lastCheckoutManualUnlocked);
             if (shouldRebuild)
@@ -2256,7 +2280,14 @@ public sealed class ShopStudioView : Grid
         try
         {
             using var http = BackendApiClient.CreateResilientHttpClient(TimeSpan.FromSeconds(15), useProxy: true);
-            var payload = JsonSerializer.Serialize(new { tx_hash = txHash, receipt_note = note, receipt_image_b64 = _receiptB64 });
+            var payload = JsonSerializer.Serialize(new
+            {
+                tx_hash = txHash,
+                receipt_note = note,
+                receipt_image_b64 = _receiptB64,
+                device_id = AppSettings.HardwareDeviceCode,
+                client_platform = "windows"
+            });
             var res = await http.PostAsync($"{BackendApiClient.ApiBaseUrl}/api/v1/shop/orders/{_activeOrderCode}/verify-tx", new StringContent(payload, Encoding.UTF8, "application/json"));
             string txt = await res.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(txt);

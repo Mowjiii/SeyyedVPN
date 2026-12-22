@@ -83,8 +83,10 @@ class ShopSheetManager(
     private val onPickReceiptImage: ((Uri?) -> Unit) -> Unit,
     private val onRenewSuccess: () -> Unit,
     private val onNewAccountSuccess: (username: String, password: String) -> Unit,
-    private val onPreLoginRenewSuccess: ((loginUsername: String, rawIdentifier: String, hasAppCredentials: Boolean) -> Unit)? = null
+    private val onPreLoginRenewSuccess: ((loginUsername: String, rawIdentifier: String, hasAppCredentials: Boolean) -> Unit)? = null,
+    private val deviceIdProvider: () -> String = { "" }
 ) {
+    private var lastTempStatusShown: String = ""
     private val io = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
     private var dialog: Dialog? = null
@@ -992,7 +994,10 @@ class ShopSheetManager(
         renderCatalogUi(animate = false)
         io.execute {
             try {
-                val body = JSONObject().put("identifier", ident).toString()
+                val body = JSONObject()
+                    .put("identifier", ident)
+                    .put("device_id", deviceIdProvider())
+                    .toString()
                 val resp = httpPost("$apiBaseUrl/api/v1/shop/lookup-account", body)
                 val parsed = parseLookedUpAccount(JSONObject(resp), ident)
                 main.post {
@@ -1033,6 +1038,8 @@ class ShopSheetManager(
                     .put("desired_password", pendingNewPassword)
                     .put("renew_target_token", if (!isLoggedIn && orderType == "renew") (lookedUpAccount?.renewTargetToken ?: "") else "")
                     .put("renew_identifier", if (!isLoggedIn && orderType == "renew") preLoginLookupInput.trim() else "")
+                    .put("device_id", deviceIdProvider())
+                    .put("client_platform", "android")
                     .toString()
                 val resp = httpPost("$apiBaseUrl/api/v1/shop/orders", payload, sessionTokenProvider())
                 val obj = JSONObject(resp).getJSONObject("order")
@@ -1158,6 +1165,65 @@ class ShopSheetManager(
             contentHost.addView(winBox)
             animateEntrance(winBox, 20L, 22f)
             return
+        }
+
+        if (status == "rejected") {
+            stopPolling(); stopCountdown()
+            val isFake = ord.optBoolean("is_fake_receipt", false)
+            val isDup = ord.optString("receipt_ocr_verdict") == "duplicate"
+            val rejBox = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = triGradBox("#30131C", "#231018", "#170C12", 22f, "#F43F5E", 1.8f)
+                setPadding(dp(22f), dp(26f), dp(22f), dp(26f))
+            }
+            rejBox.addView(lbl(if (isFake) "🚫" else if (isDup) "⛔" else "❌", 36f, "#FDA4AF", true))
+            rejBox.addView(lbl(
+                when {
+                    isFake -> "رسید جعلی — دسترسی مسدود شد"
+                    isDup -> "رسید تکراری رد شد"
+                    else -> "رسید پرداخت رد شد"
+                },
+                17.5f, "#FDA4AF", true
+            ).apply { setPadding(0, dp(8f), 0, dp(8f)) })
+            rejBox.addView(lbl(
+                ord.optString("receipt_ocr_summary").ifBlank {
+                    if (isFake) "به‌دلیل ارسال رسید جعلی، دسترسی حساب و دستگاه شما مسدود شده است."
+                    else "در صورت فعال بودن سرویس موقت، قطع گردید. برای پیگیری با پشتیبانی تماس بگیرید."
+                },
+                12.5f, "#E2E8F0"
+            ).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(18f)) })
+            val closeBtn = lbl("بستن", 14f, "#FFFFFF", true).apply {
+                gravity = Gravity.CENTER
+                background = box("#F43F5E", "#FDA4AF", 13f)
+                setPadding(dp(28f), dp(11f), dp(28f), dp(11f))
+                setOnClickListener { dialog?.dismiss() }
+            }
+            rejBox.addView(closeBtn)
+            contentHost.addView(rejBox)
+            return
+        }
+
+        // Live Temp Service / Device Lock / OCR Status Banner
+        val tempStBanner = ord.optString("temp_status", "")
+        val devMismatchMsg = ord.optString("device_mismatch_msg", "")
+        val ocrVerdictBanner = ord.optString("receipt_ocr_verdict", "")
+        if (devMismatchMsg.isNotBlank() || tempStBanner == "active" || tempStBanner == "eligible" || ocrVerdictBanner == "suspicious") {
+            val (bBg, bBd, bFg, bTxt) = when {
+                devMismatchMsg.isNotBlank() -> listOf("#2E1919", "#F43F5E", "#FDA4AF", "📵 $devMismatchMsg")
+                tempStBanner == "active" -> listOf("#0C2C38", "#38BDF8", "#7DD3FC", "⚡ سرویس موقت ${ord.optInt("temp_service_mb", 500)} مگابایتی (${ord.optInt("temp_service_hours", 24)} ساعته) تا تایید نهایی ادمین فعال است.")
+                tempStBanner == "eligible" -> listOf("#112922", "#34D399", "#6EE7B7", "⏳ رسید تایید اولیه شد. اگر تا ۵ دقیقه تایید نشود، سرویس موقت ۵۰۰ مگابایتی خودکار فعال می‌شود.")
+                else -> listOf("#2B2313", "#FBBF24", "#FDE68A", "⚠️ رسید جهت بررسی دستی برای ادمین (تلگرام و پنل) ارسال شده است.")
+            }
+            contentHost.addView(LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = box(bBg, bBd, 14f, 1.2f)
+                setPadding(dp(13f), dp(10f), dp(13f), dp(10f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(12f)
+                }
+                addView(lbl(bTxt, 12f, bFg, true).apply { gravity = Gravity.START })
+            })
         }
 
         // 1) Glowing Unique Amount Spotlight
@@ -1443,14 +1509,17 @@ class ShopSheetManager(
                     .put("tx_hash", txHash)
                     .put("receipt_note", receiptNote)
                     .put("receipt_image_b64", receiptImageB64)
+                    .put("device_id", deviceIdProvider())
+                    .put("client_platform", "android")
                     .toString()
                 val resp = httpPost("$apiBaseUrl/api/v1/shop/orders/$activeOrderCode/verify-tx", body)
                 val obj = JSONObject(resp)
                 val msg = obj.optString("message", "ثبت شد")
                 main.post {
                     Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                    if (obj.optString("status") == "paid") {
-                        activeOrderObj?.put("status", "paid")
+                    val stResp = obj.optString("status")
+                    if (stResp == "paid" || stResp == "rejected") {
+                        activeOrderObj?.put("status", stResp)
                         activeOrderObj?.let { renderCheckoutUi(it, 0, animate = true) }
                     }
                 }
@@ -1467,15 +1536,36 @@ class ShopSheetManager(
                 if (activeOrderCode.isBlank() || dialog?.isShowing != true) return
                 io.execute {
                     try {
-                        val resp = httpGet("$apiBaseUrl/api/v1/shop/orders/$activeOrderCode")
+                        val devIdEnc = java.net.URLEncoder.encode(deviceIdProvider(), "UTF-8")
+                        val resp = httpGet("$apiBaseUrl/api/v1/shop/orders/$activeOrderCode?device_id=$devIdEnc")
                         val obj = JSONObject(resp)
                         activeOrderObj = obj
                         val st = obj.optString("status", "pending")
                         val manualSec = obj.optInt("manual_unlock_in_sec", 0)
+                        val tempSt = obj.optString("temp_status", "")
+                        val devMismatchMsg = obj.optString("device_mismatch_msg", "")
+                        val tempChanged = tempSt != lastTempStatusShown
+                        if (tempChanged) {
+                            lastTempStatusShown = tempSt
+                        }
                         main.post {
                             if (dialog?.isShowing == true) {
+                                if (tempChanged && tempSt == "active") {
+                                    val mb = obj.optInt("temp_service_mb", 500)
+                                    val hrs = obj.optInt("temp_service_hours", 24)
+                                    Toast.makeText(
+                                        activity,
+                                        "⚡ تا تایید نهایی رسید ارسالی، سرویس موقت $mb مگابایتی ($hrs ساعته) فعال شد!",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    if (isLoggedIn) onRenewSuccess()
+                                } else if (tempChanged && tempSt == "revoked") {
+                                    Toast.makeText(activity, "❌ رسید رد شد و سرویس موقت قطع گردید.", Toast.LENGTH_LONG).show()
+                                } else if (devMismatchMsg.isNotBlank() && tempChanged) {
+                                    Toast.makeText(activity, devMismatchMsg, Toast.LENGTH_LONG).show()
+                                }
                                 currentManualUnlockSec = manualSec
-                                val shouldRebuild = (st != "pending") || (manualSec <= 0 && !lastCheckoutManualUnlocked)
+                                val shouldRebuild = (st != "pending") || tempChanged || (manualSec <= 0 && !lastCheckoutManualUnlocked)
                                 if (shouldRebuild) {
                                     renderCheckoutUi(obj, manualSec, animate = true)
                                 } else {
