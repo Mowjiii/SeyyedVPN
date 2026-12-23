@@ -322,6 +322,24 @@ def init_db():
                         db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN city_en TEXT NOT NULL DEFAULT ''")
                     if "resolved_ip" not in t_cols:
                         db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN resolved_ip TEXT NOT NULL DEFAULT ''")
+                    if "is_ipv6" not in t_cols:
+                        db.execute(f"ALTER TABLE {tbl_name} ADD COLUMN is_ipv6 INTEGER NOT NULL DEFAULT 0")
+                        if tbl_name == "server_catalog":
+                            db.execute("""
+                                UPDATE server_catalog SET is_ipv6 = 1
+                                WHERE LOWER(COALESCE(raw_remark,'')) LIKE '%ipv6%'
+                                   OR LOWER(COALESCE(custom_name_fa,'')) LIKE '%ipv6%'
+                                   OR LOWER(COALESCE(custom_name_en,'')) LIKE '%ipv6%'
+                                   OR LOWER(COALESCE(host,'')) LIKE '%ipv6%'
+                                   OR COALESCE(host,'') LIKE '%:%'
+                            """)
+                    if tbl_name == "server_catalog":
+                        if "pg_node_name" not in t_cols:
+                            db.execute("ALTER TABLE server_catalog ADD COLUMN pg_node_name TEXT NOT NULL DEFAULT ''")
+                        if "pg_node_coef" not in t_cols:
+                            db.execute("ALTER TABLE server_catalog ADD COLUMN pg_node_coef REAL NOT NULL DEFAULT 0.0")
+                        if "mult_manual" not in t_cols:
+                            db.execute("ALTER TABLE server_catalog ADD COLUMN mult_manual INTEGER NOT NULL DEFAULT 0")
             except Exception:
                 pass
 
@@ -1891,13 +1909,14 @@ def match_or_register_catalog_row(
     max_ord_row = db.execute("SELECT COALESCE(MAX(sort_order), 0) AS m FROM server_catalog").fetchone()
     next_ord = int(max_ord_row["m"] or 0) + 10
     auto_cc = detect_country_code_from_link(remark, host)
+    auto_ipv6 = 1 if ("ipv6" in remark.lower() or "ipv6" in host.lower() or ":" in host) else 0
     now = int(time.time())
 
     cur = db.execute(
         """INSERT INTO server_catalog
-           (server_key, protocol, host, port, raw_remark, custom_name_fa, custom_name_en, country_code, sort_order, is_enabled, updated_at)
-           VALUES (?, ?, ?, ?, ?, '', '', ?, ?, 1, ?)""",
-        (key, proto, host, port, remark, auto_cc, next_ord, now),
+           (server_key, protocol, host, port, raw_remark, custom_name_fa, custom_name_en, country_code, sort_order, is_enabled, is_ipv6, updated_at)
+           VALUES (?, ?, ?, ?, ?, '', '', ?, ?, 1, ?, ?)""",
+        (key, proto, host, port, remark, auto_cc, next_ord, auto_ipv6, now),
     )
     db.commit()
     new_id = int(cur.lastrowid)
@@ -2019,10 +2038,194 @@ async def discover_pasarguard_servers(prune_stale: bool = True) -> tuple[int, in
             db.commit()
 
     try:
+        await sync_multipliers_from_pasarguard_nodes(force_override_manual=False)
+    except Exception as exc:
+        print(f"[PG_COEF] auto sync warning: {exc}", flush=True)
+    try:
         await refresh_all_server_geo_cities()
     except Exception:
         pass
     return added, removed
+
+
+def _extract_coef_from_remark(remark: str) -> Optional[float]:
+    t = receipt_guard.normalize_digits(remark or "").lower()
+    m = re.search(r"ضریب\s*(?:مصرف)?\s*[:=]?\s*(\d+(?:\.\d+)?)", t)
+    if m:
+        try:
+            v = float(m.group(1))
+            if 0.1 <= v <= 20.0:
+                return round(v, 2)
+        except Exception:
+            pass
+    m2 = re.search(r"(?:^|\s|\|)(\d+(?:\.\d+)?)\s*[x×](?:\s|$|\|)", t)
+    if m2:
+        try:
+            v = float(m2.group(1))
+            if 0.1 <= v <= 20.0:
+                return round(v, 2)
+        except Exception:
+            pass
+    return None
+
+
+async def sync_multipliers_from_pasarguard_nodes(force_override_manual: bool = False) -> dict:
+    """
+    Reads live nodes (/api/nodes), cores (/api/cores), and hosts (/api/hosts) from PasarGuard
+    and maps each server_catalog entry to its PasarGuard node's exact usage_coefficient.
+    """
+    tok = await pg.get_token()
+    c = pg._client()
+    headers = {"Authorization": f"Bearer {tok}"}
+
+    r_nodes, r_cores, r_hosts = await asyncio.gather(
+        c.get(f"{PG_BASE_URL}/api/nodes", headers=headers),
+        c.get(f"{PG_BASE_URL}/api/cores", headers=headers),
+        c.get(f"{PG_BASE_URL}/api/hosts", headers=headers),
+        return_exceptions=True,
+    )
+
+    nodes: list[dict] = []
+    if not isinstance(r_nodes, Exception) and r_nodes.status_code == 200:
+        d = r_nodes.json()
+        nodes = d.get("nodes", []) if isinstance(d, dict) else (d if isinstance(d, list) else [])
+
+    cores: list[dict] = []
+    if not isinstance(r_cores, Exception) and r_cores.status_code == 200:
+        d = r_cores.json()
+        cores = d.get("cores", []) if isinstance(d, dict) else (d if isinstance(d, list) else [])
+
+    hosts: list[dict] = []
+    if not isinstance(r_hosts, Exception) and r_hosts.status_code == 200:
+        d = r_hosts.json()
+        hosts = d if isinstance(d, list) else (d.get("hosts", []) if isinstance(d, dict) else [])
+
+    if not nodes:
+        return {"updated": 0, "matched": 0, "nodes_count": 0}
+
+    # 1) Map core_config_id -> (node_name, usage_coefficient) and node address -> (node_name, coef)
+    core_id_to_node: dict[int, tuple[str, float]] = {}
+    addr_to_node: dict[str, tuple[str, float]] = {}
+    for n in nodes:
+        n_name = str(n.get("name") or f"Node#{n.get('id')}").strip()
+        try:
+            coef = round(max(0.1, min(20.0, float(n.get("usage_coefficient") or 1.0))), 2)
+        except Exception:
+            coef = 1.0
+        cid = n.get("core_config_id")
+        if cid is not None:
+            core_id_to_node[int(cid)] = (n_name, coef)
+        n_addr = str(n.get("address") or "").strip().lower()
+        if n_addr and n_addr not in ("127.0.0.1", "localhost", "::1"):
+            addr_to_node[n_addr] = (n_name, coef)
+
+    # 2) Map inbound_tag -> (node_name, coef) via cores[].config.inbounds[].tag
+    tag_to_node: dict[str, tuple[str, float]] = {}
+    inbound_port_to_node: dict[int, tuple[str, float]] = {}
+    for cr in cores:
+        cid = cr.get("id")
+        if cid is None or int(cid) not in core_id_to_node:
+            continue
+        node_info = core_id_to_node[int(cid)]
+        cfg_obj = cr.get("config") or {}
+        if isinstance(cfg_obj, str):
+            try:
+                cfg_obj = json.loads(cfg_obj)
+            except Exception:
+                cfg_obj = {}
+        for inb in (cfg_obj.get("inbounds") or []):
+            tag = str(inb.get("tag") or "").strip()
+            if tag:
+                tag_to_node[tag] = node_info
+                tag_to_node[tag.lower()] = node_info
+            inb_port = safe_int(inb.get("port"))
+            if inb_port > 0 and inb_port not in (80, 443, 8080, 8443):
+                inbound_port_to_node[inb_port] = node_info
+
+    # 3) Map PasarGuard hosts -> (node_name, coef) by (addr, port), addr, and remark
+    host_port_to_node: dict[tuple[str, int], tuple[str, float]] = {}
+    host_only_to_node: dict[str, tuple[str, float]] = {}
+    remark_to_node: dict[str, tuple[str, float]] = {}
+    for h in hosts:
+        if h.get("is_disabled"):
+            continue
+        tag = str(h.get("inbound_tag") or "").strip()
+        node_info = tag_to_node.get(tag) or tag_to_node.get(tag.lower())
+        if not node_info:
+            continue
+        h_port = safe_int(h.get("port"))
+        h_rem = str(h.get("remark") or "").strip()
+        if h_rem:
+            remark_to_node[h_rem.lower()] = node_info
+        raw_addrs = h.get("address") or []
+        if isinstance(raw_addrs, str):
+            raw_addrs = [raw_addrs]
+        for a in raw_addrs:
+            a_low = str(a or "").strip().lower()
+            if not a_low:
+                continue
+            if h_port > 0:
+                host_port_to_node[(a_low, h_port)] = node_info
+            if a_low not in host_only_to_node:
+                host_only_to_node[a_low] = node_info
+
+    updated = 0
+    matched = 0
+    now_ts = int(time.time())
+    with get_db() as db:
+        rows = db.execute("SELECT * FROM server_catalog").fetchall()
+        for r in rows:
+            rid = int(r["id"])
+            h_low = str(r["host"] or "").strip().lower()
+            r_ip = str(r["resolved_ip"] or "").strip().lower() if "resolved_ip" in r.keys() else ""
+            port = safe_int(r["port"])
+            rem = str(r["raw_remark"] or "").strip()
+            is_manual = int(r["mult_manual"] or 0) if "mult_manual" in r.keys() else 0
+
+            found: Optional[tuple[str, float]] = None
+            if rem and rem.lower() in remark_to_node:
+                found = remark_to_node[rem.lower()]
+            if not found and h_low and port > 0 and (h_low, port) in host_port_to_node:
+                found = host_port_to_node[(h_low, port)]
+            if not found and h_low in addr_to_node:
+                found = addr_to_node[h_low]
+            if not found and r_ip and r_ip in addr_to_node:
+                found = addr_to_node[r_ip]
+            if not found and port > 0 and port in inbound_port_to_node:
+                found = inbound_port_to_node[port]
+            if not found and h_low in host_only_to_node:
+                found = host_only_to_node[h_low]
+            if not found:
+                rem_c = _extract_coef_from_remark(rem)
+                if rem_c is not None:
+                    found = ("Remark", rem_c)
+
+            if not found:
+                continue
+            matched += 1
+            n_name, coef = found
+            cur_mult = round(float(r["traffic_multiplier"] or 1.0), 2)
+            should_apply = force_override_manual or (is_manual == 0)
+            if should_apply:
+                if abs(cur_mult - coef) > 0.001 or str(r["pg_node_name"] or "") != n_name or abs(float(r["pg_node_coef"] or 0.0) - coef) > 0.001 or (force_override_manual and is_manual != 0):
+                    db.execute(
+                        """UPDATE server_catalog
+                           SET traffic_multiplier = ?, pg_node_name = ?, pg_node_coef = ?, mult_manual = 0, updated_at = ?
+                           WHERE id = ?""",
+                        (coef, n_name[:80], coef, now_ts, rid),
+                    )
+                    updated += 1
+            else:
+                # Still record what PasarGuard node reports so admin can see it
+                db.execute(
+                    "UPDATE server_catalog SET pg_node_name = ?, pg_node_coef = ? WHERE id = ?",
+                    (n_name[:80], coef, rid),
+                )
+        if updated > 0:
+            bump_global_servers_rev()
+        db.commit()
+
+    return {"updated": updated, "matched": matched, "nodes_count": len(nodes)}
 
 
 # ==================== REAL IP-TO-CITY GEOIP & PASARGUARD UPSTREAM NODE TRACER ====================
@@ -2872,6 +3075,15 @@ async def build_sync_response(
             rewritten = rewrite_share_link_remark(lnk, f"{iso_to_flag_emoji(cc)} {fallback_label}")
 
             cat_mult = round(float(cat_row["traffic_multiplier"] or 1.0), 2) if "traffic_multiplier" in cat_row.keys() else 1.0
+            cat_ipv6 = bool(int(cat_row["is_ipv6"] or 0)) if "is_ipv6" in cat_row.keys() else False
+            if cat_ipv6:
+                if name_fa and "ipv6" not in name_fa.lower():
+                    name_fa = f"{name_fa} IPv6"
+                if name_en and "ipv6" not in name_en.lower():
+                    name_en = f"{name_en} IPv6"
+                if "ipv6" not in fallback_label.lower():
+                    fallback_label = f"{fallback_label} IPv6"
+                    rewritten = rewrite_share_link_remark(lnk, f"{iso_to_flag_emoji(cc)} {fallback_label}")
             meta = {
                 "server_key": cat_row["server_key"],
                 "host": info["host"],
@@ -2884,6 +3096,7 @@ async def build_sync_response(
                 "city_en": city_en,
                 "resolved_ip": resolved_ip,
                 "traffic_multiplier": cat_mult,
+                "is_ipv6": cat_ipv6,
             }
             ordered_entries.append((int(cat_row["sort_order"] or 100), int(cat_row["id"]), idx, rewritten, meta))
 
@@ -4781,6 +4994,20 @@ async def admin_bulk_delete_servers(req: ServerBulkDeleteReq, authorization: Opt
         srv_list = _enrich_server_catalog_rows(db)
     return {"ok": True, "deleted": cur.rowcount, "servers_rev": new_rev, "servers": srv_list}
 
+@app.post("/api/admin/servers/sync-multipliers")
+async def admin_sync_server_multipliers(authorization: Optional[str] = Header(default=None)):
+    verify_admin_header(authorization)
+    res = await sync_multipliers_from_pasarguard_nodes(force_override_manual=True)
+    with get_db() as db:
+        srv_list = _enrich_server_catalog_rows(db)
+    return {
+        "ok": True,
+        **res,
+        "servers": srv_list,
+        "servers_rev": get_servers_rev(),
+    }
+
+
 class ServerCatalogUpdateItem(BaseModel):
     id: int
     custom_name_fa: str = ""
@@ -4788,6 +5015,7 @@ class ServerCatalogUpdateItem(BaseModel):
     country_code: str = "GL"
     sort_order: int = 100
     is_enabled: bool = True
+    is_ipv6: bool = False
     traffic_multiplier: float = 1.0
 
 class ServerCatalogBulkSaveReq(BaseModel):
@@ -4805,10 +5033,14 @@ async def admin_save_servers(req: ServerCatalogBulkSaveReq, authorization: Optio
             if cc not in _COUNTRY_BY_CODE:
                 cc = "GL"
             mult = max(0.1, min(20.0, round(float(item.traffic_multiplier or 1.0), 2)))
+            cur_r = db.execute("SELECT pg_node_coef FROM server_catalog WHERE id = ?", (item.id,)).fetchone()
+            pg_coef = float(cur_r["pg_node_coef"] or 0.0) if cur_r and "pg_node_coef" in cur_r.keys() else 0.0
+            is_man = 1 if (pg_coef > 0.0 and abs(mult - pg_coef) > 0.01) else 0
             db.execute(
                 """UPDATE server_catalog
                    SET custom_name_fa = ?, custom_name_en = ?, country_code = ?,
-                       sort_order = ?, is_enabled = ?, traffic_multiplier = ?, updated_at = ?
+                       sort_order = ?, is_enabled = ?, is_ipv6 = ?,
+                       traffic_multiplier = ?, mult_manual = ?, updated_at = ?
                    WHERE id = ?""",
                 (
                     item.custom_name_fa.strip(),
@@ -4816,7 +5048,9 @@ async def admin_save_servers(req: ServerCatalogBulkSaveReq, authorization: Optio
                     cc,
                     int(item.sort_order),
                     1 if item.is_enabled else 0,
+                    1 if item.is_ipv6 else 0,
                     mult,
+                    is_man,
                     new_rev,
                     item.id,
                 ),

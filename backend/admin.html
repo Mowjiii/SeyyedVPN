@@ -2668,6 +2668,7 @@
               </div>
 
               <div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center;">
+                <button id="btnSyncPgMult" type="button" class="btn btn-sm btn-ghost" title="خواندن خودکار ضریب مصرف (usage_coefficient) از نودهای پاسارگاد" onclick="syncMultipliersFromPgNodes()">⚡ ضریب از نودها</button>
                 <div class="srv-view-switch" title="انتخاب حالت نمایش خطی یا مربعی">
                   <button type="button" class="srv-view-btn js-view-mode-btn" data-vmode="linear" onclick="setSrvLayoutMode('linear')">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
@@ -5571,10 +5572,12 @@
       const enEl = card.querySelector('.js-srv-en');
       const multEl = card.querySelector('.js-srv-mult');
       const enabEl = card.querySelector('.js-srv-enab');
+      const v6El = card.querySelector('.js-srv-ipv6');
       if (faEl) item.custom_name_fa = faEl.value;
       if (enEl) item.custom_name_en = enEl.value;
       if (multEl) item.traffic_multiplier = parseFloat(multEl.value) || 1.0;
       if (enabEl) item.is_enabled = enabEl.checked ? 1 : 0;
+      if (v6El) item.is_ipv6 = v6El.checked ? 1 : 0;
     });
   }
 
@@ -5776,9 +5779,14 @@
           </div>
 
           <div style="display:flex;align-items:center;gap:8px;justify-content:flex-end;">
-            <div style="display:flex;align-items:center;gap:4px;" title="ضریب مصرف ترافیک">
+            <label title="مشخص کردن اینکه این لینک IPv6 است یا خیر"
+                   style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;padding:4px 8px;border-radius:8px;border:1px solid ${s.is_ipv6 ? 'rgba(56,189,248,0.55)' : 'var(--border)'};background:${s.is_ipv6 ? 'rgba(56,189,248,0.16)' : 'var(--bg-input)'};color:${s.is_ipv6 ? '#38BDF8' : 'var(--text-muted)'};font-size:10.5px;font-weight:800;user-select:none;">
+              <input type="checkbox" class="js-srv-ipv6" ${s.is_ipv6 ? 'checked' : ''} style="margin:0;accent-color:#38BDF8;" onchange="toggleSrvIpv6Ui(this)">
+              <span class="ltr">IPv6</span>
+            </label>
+            <div style="display:flex;align-items:center;gap:4px;" title="${s.pg_node_name ? ('ضریب خودکار از نود پاسارگاد: ' + escHtml(s.pg_node_name) + ' (' + Number(s.pg_node_coef || s.traffic_multiplier || 1) + 'x)') : 'ضریب مصرف ترافیک'}">
               <input type="number" step="0.1" min="0.1" max="20" class="js-srv-mult ltr"
-                     style="width:58px;height:31px;padding:3px 5px;text-align:center;font-size:11.8px;font-weight:800;"
+                     style="width:58px;height:31px;padding:3px 5px;text-align:center;font-size:11.8px;font-weight:800;${s.pg_node_name && !s.mult_manual ? 'border-color:rgba(52,211,153,0.45);' : ''}"
                      value="${Number(s.traffic_multiplier || 1)}">
               <span style="font-size:10.8px;font-weight:800;color:var(--warn);">x</span>
             </div>
@@ -5842,12 +5850,19 @@
             <button type="button" class="ord-btn" title="انتقال به عقب" onclick="moveServerById(${s.id}, 1)">▼</button>
           </div>
 
-          <div style="display:flex;align-items:center;gap:5px;">
-            <span style="font-size:10.8px;color:var(--text-muted);">ضریب:</span>
-            <input type="number" step="0.1" min="0.1" max="20" class="js-srv-mult ltr"
-                   style="width:62px;height:28px;padding:3px 6px;text-align:center;font-size:11.8px;font-weight:800;"
-                   value="${Number(s.traffic_multiplier || 1)}">
-            <span style="font-size:10.8px;font-weight:800;color:var(--warn);">x</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <label title="مشخص کردن اینکه این لینک IPv6 است یا خیر"
+                   style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;padding:3px 7px;border-radius:8px;border:1px solid ${s.is_ipv6 ? 'rgba(56,189,248,0.55)' : 'var(--border)'};background:${s.is_ipv6 ? 'rgba(56,189,248,0.16)' : 'var(--bg-input)'};color:${s.is_ipv6 ? '#38BDF8' : 'var(--text-muted)'};font-size:10.2px;font-weight:800;user-select:none;">
+              <input type="checkbox" class="js-srv-ipv6" ${s.is_ipv6 ? 'checked' : ''} style="margin:0;accent-color:#38BDF8;" onchange="toggleSrvIpv6Ui(this)">
+              <span class="ltr">IPv6</span>
+            </label>
+            <div style="display:flex;align-items:center;gap:4px;" title="${s.pg_node_name ? ('ضریب خودکار از نود: ' + escHtml(s.pg_node_name)) : 'ضریب مصرف'}">
+              <span style="font-size:10.5px;color:${s.pg_node_name && !s.mult_manual ? '#34D399' : 'var(--text-muted)'};">${s.pg_node_name && !s.mult_manual ? '🔄' : 'ضریب:'}</span>
+              <input type="number" step="0.1" min="0.1" max="20" class="js-srv-mult ltr"
+                     style="width:58px;height:28px;padding:3px 6px;text-align:center;font-size:11.8px;font-weight:800;${s.pg_node_name && !s.mult_manual ? 'border-color:rgba(52,211,153,0.45);' : ''}"
+                     value="${Number(s.traffic_multiplier || 1)}">
+              <span style="font-size:10.8px;font-weight:800;color:var(--warn);">x</span>
+            </div>
           </div>
 
           <div style="display:flex;align-items:center;gap:6px;">
@@ -5902,6 +5917,7 @@
           country_code: (s.country_code || 'GL').toUpperCase(),
           sort_order: (idx + 1) * 10,
           is_enabled: Boolean(s.is_enabled),
+          is_ipv6: Boolean(s.is_ipv6),
           traffic_multiplier: Math.max(0.1, Math.min(20, Number(s.traffic_multiplier || 1.0)))
         }))
       };
@@ -5913,7 +5929,7 @@
       serversCatalog = res.servers || serversCatalog;
       renderServersTable();
       updateServersStudioKpis();
-      showSrvToast('✅ نام‌ها، پرچم‌ها و چیدمان سرورها با موفقیت ذخیره شد و در اپلیکیشن همه کاربران اعمال گردید!');
+      showSrvToast('✅ نام‌ها، پرچم‌ها، وضعیت IPv6 و ضرایب ذخیره شد و در اپلیکیشن همه کاربران اعمال گردید!');
       showToast('تغییرات سرورها ذخیره شد.');
     } catch (e) {
       showToast(e.message, 'err');
@@ -5922,6 +5938,37 @@
         btn.disabled = false;
         btn.textContent = '💾 ذخیره تغییرات در اپ‌ها';
       }
+    }
+  }
+
+  function toggleSrvIpv6Ui(chk) {
+    const lbl = chk.closest('label');
+    if (!lbl) return;
+    if (chk.checked) {
+      lbl.style.borderColor = 'rgba(56,189,248,0.55)';
+      lbl.style.background = 'rgba(56,189,248,0.16)';
+      lbl.style.color = '#38BDF8';
+    } else {
+      lbl.style.borderColor = 'var(--border)';
+      lbl.style.background = 'var(--bg-input)';
+      lbl.style.color = 'var(--text-muted)';
+    }
+  }
+
+  async function syncMultipliersFromPgNodes() {
+    const btn = document.getElementById('btnSyncPgMult');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ در حال خواندن از نودها...'; }
+    try {
+      const res = await api('/api/admin/servers/sync-multipliers', { method: 'POST' });
+      serversCatalog = res.servers || serversCatalog;
+      renderServersTable();
+      updateServersStudioKpis();
+      showSrvToast(`⚡ ضریب ${toFaNum(res.updated || 0)} سرور از ${toFaNum(res.nodes_count || 0)} نود پاسارگاد به‌صورت خودکار تنظیم شد!`);
+      showToast('ضریب مصرف سرورها از نودهای پاسارگاد بروزرسانی شد.');
+    } catch (e) {
+      showToast(e.message, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '⚡ ضریب از نودها'; }
     }
   }
 
