@@ -1002,6 +1002,8 @@ class MainActivity : Activity() {
         }
     }
 
+    private val telegramLogin by lazy { com.seyyedvpn.client.ui.SalesAccess(this,settings.deviceId) }
+    private var rescuePending = false
     private fun handleDeepLink(intent: Intent?) {
         val uri = intent?.data ?: return
         if (uri.scheme.equals("seyyedvpn", true)) {
@@ -1020,6 +1022,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        telegramLogin.cancel()
         dismissSystemSplash()
         dockFloatAnimator?.cancel()
         recycleGestureVelocity()
@@ -3837,6 +3840,20 @@ class MainActivity : Activity() {
             setOnClickListener { submitLoginFlow() }
         }
         formCard.addView(loginSubmitBtn)
+        formCard.addView(makeLabel("ورود با تلگرام  •  سرویس‌های من",13f,accentRed).apply {
+            gravity = Gravity.CENTER
+            setPadding(0,28,0,28)
+            setOnClickListener {
+                val button=this
+                button.isEnabled=false
+                telegramLogin.authorize(true,{button.isEnabled=true}) { ticket ->
+                    if (ticket.isNotBlank()) uiScope.launch {
+                        try { onLoginCompleted(BackendApi.login(":telegram:",ticket,settings.deviceId)) }
+                        catch (_:Exception) { toast("ورود انجام نشد، دوباره تلاش کنید") }
+                    }
+                }
+            }
+        })
         val loginShopRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -7301,7 +7318,7 @@ class MainActivity : Activity() {
     private fun openInAppShop(mode: String, initialIdentifier: String = "") {
         com.seyyedvpn.client.ui.ShopSheetManager(
             activity = this,
-            apiBaseUrl = "https://api.itcenter.blog",
+            apiBaseUrl = BackendApi.BASE_URL,
             isFa = settings.language == "fa",
             isLight = settings.isLightTheme,
             sessionTokenProvider = { vault.sessionToken },
@@ -7336,6 +7353,17 @@ class MainActivity : Activity() {
                 loginSubmitBtn.performClick()
             },
             deviceIdProvider = { settings.deviceId },
+            onStopRescue = { if (SeyyedVpnService.rescueRunning) stopVpnService() },
+            onRescue = { links, seconds ->
+                SeyyedVpnService.rescueLinks = links
+                SeyyedVpnService.rescueUntil = android.os.SystemClock.elapsedRealtime() + seconds*1000L
+                val prepare = VpnService.prepare(this)
+                if (prepare == null) launchVpnService("checkout-rescue")
+                else {
+                    rescuePending = true
+                    startActivityForResult(prepare,REQ_VPN_PERMISSION)
+                }
+            },
             onPreLoginRenewSuccess = { loginUsername, rawIdentifier, hasAppCredentials ->
                 loginErrorText.visibility = View.GONE
                 if (hasAppCredentials && loginUsername.isNotBlank()) {
@@ -7377,6 +7405,11 @@ class MainActivity : Activity() {
             val cb = pendingReceiptCallback
             pendingReceiptCallback = null
             cb?.invoke(if (resultCode == RESULT_OK) data?.data else null)
+            return
+        }
+        if (requestCode == REQ_VPN_PERMISSION && rescuePending) {
+            rescuePending = false
+            if (resultCode == RESULT_OK) launchVpnService("checkout-rescue")
             return
         }
         if (requestCode == REQ_VPN_PERMISSION) {

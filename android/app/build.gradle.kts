@@ -32,11 +32,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.seyyedvpn.client"
+        applicationId = "com.seyyedvpn.client.preview"
         minSdk = 21
         targetSdk = 35
-        versionCode = 450
-        versionName = "4.5.0"
+        versionCode = 452
+        versionName = "4.5.2"
         buildConfigField("String", "SEYYEDVPN_PEPPER", "\"$resolvedPepper\"")
     }
 
@@ -113,7 +113,7 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging:24.1.0")
 }
 
-if (file("google-services.json").exists()) {
+if (android.defaultConfig.applicationId == "com.seyyedvpn.client" && file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
 

@@ -59,6 +59,9 @@ import java.util.zip.GZIPInputStream
 class SeyyedVpnService : VpnService() {
 
     companion object {
+        @Volatile var rescueLinks: List<String> = emptyList()
+        @Volatile var rescueUntil = 0L
+        @Volatile var rescueRunning = false
         const val ACTION_CONNECT = "com.seyyedvpn.client.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "com.seyyedvpn.client.ACTION_DISCONNECT"
         const val ACTION_SMART_REFRESH = "com.seyyedvpn.client.ACTION_SMART_REFRESH"
@@ -539,7 +542,9 @@ class SeyyedVpnService : VpnService() {
             val settings = storage.loadSettings()
             if (settings.bypassIran) ensureIranGeoAssetsExtracted(this)
             val vault = storage.loadVault()
-            val acc = vault.account
+            val rescue = requestedId=="checkout-rescue"
+            rescueRunning = rescue
+            val acc = if (rescue) null else vault.account
             if (acc != null) {
                 val st = acc.status.trim().lowercase(java.util.Locale.US)
                 val nowUnix = System.currentTimeMillis() / 1000L
@@ -570,7 +575,18 @@ class SeyyedVpnService : VpnService() {
                 settings.enforceFamilySafe = enforceFam
                 storage.saveSettings(settings)
             }
-            val profiles = (vault.accountProfiles + vault.externalProfiles).toMutableList()
+            val profiles = if (rescue) {
+                val remaining = rescueUntil - android.os.SystemClock.elapsedRealtime()
+                check(remaining>0)
+                val candidates = rescueLinks.mapNotNull { com.seyyedvpn.client.core.V2RayLinkParser.parseSingleLink(it,"Checkout") }.take(8)
+                val batch = candidates.toMutableList()
+                NetworkTester.probeBatchPingSilent(batch)
+                serviceScope.launch {
+                    kotlinx.coroutines.delay(remaining)
+                    if (rescueRunning && connectIntentSeq.get()==expectedSeq) stopSelf()
+                }
+                batch.sortedBy { if (it.latencyMs>0) it.latencyMs else Int.MAX_VALUE }.toMutableList()
+            } else (vault.accountProfiles + vault.externalProfiles).toMutableList()
             CountryDetector.applyCleanCountryNames(profiles, settings.language)
             val targetId = requestedId.ifBlank { settings.selectedServerId }
             val profile = profiles.firstOrNull { it.id == targetId } ?: profiles.firstOrNull()
@@ -1548,6 +1564,8 @@ class SeyyedVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        rescueRunning=false
+        rescueLinks=emptyList()
         userDisconnectedExplicitly = true
         serviceScope.cancel()
         runCatching { connectivity.unregisterNetworkCallback(networkCallback) }

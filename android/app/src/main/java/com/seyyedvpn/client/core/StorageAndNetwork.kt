@@ -1030,7 +1030,7 @@ object ResilientDnsHttps {
 }
 
 object BackendApi {
-    const val BASE_URL = "https://api.itcenter.blog"
+    const val BASE_URL = "https://api.itcenter.blog/tg-preview"
     const val CURRENT_VERSION_CODE = 450
     const val CURRENT_VERSION_NAME = "4.5.0"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

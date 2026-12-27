@@ -81,6 +81,8 @@ class ShopSheetManager(
     private val isLight: Boolean,
     private val sessionTokenProvider: () -> String,
     private val onPickReceiptImage: ((Uri?) -> Unit) -> Unit,
+    private val onRescue: (List<String>, Int) -> Unit,
+    private val onStopRescue: () -> Unit,
     private val onTemporaryAccess: () -> Unit,
     private val onRenewSuccess: () -> Unit,
     private val onNewAccountSuccess: (username: String, password: String) -> Unit,
@@ -95,6 +97,8 @@ class ShopSheetManager(
     private val activeAnimators = mutableListOf<ValueAnimator>()
 
     private var plans: List<ShopPlanItem> = emptyList()
+    private val sales by lazy { SalesAccess(activity,deviceIdProvider()) }
+    private var verified = false
     private var cardEnabled = true
     private var bep20Enabled = true
     private var selectedPlanId = 0
@@ -282,6 +286,7 @@ class ShopSheetManager(
         val dlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dlg.setOnDismissListener {
+            sales.cancel()
             main.removeCallbacks(clockTick)
             stopPolling()
             stopCountdown()
@@ -403,6 +408,7 @@ class ShopSheetManager(
         clearAnimators()
         contentHost.removeAllViews()
         contentHost.addView(buildTopBar(1))
+        contentHost.addView(lbl("نسخه آزمایشی • هیچ وجهی واریز نکنید",13f,"#E99447",true).apply { gravity=Gravity.CENTER })
         val boxWrap = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -460,6 +466,7 @@ class ShopSheetManager(
                 main.post {
                     contentHost.removeAllViews()
                     contentHost.addView(buildTopBar(1))
+        contentHost.addView(lbl("نسخه آزمایشی • هیچ وجهی واریز نکنید",13f,"#E99447",true).apply { gravity=Gravity.CENTER })
                     contentHost.addView(lbl("خطا در اتصال به فروشگاه: ${e.message}", 13f, "#FB7185", true))
                 }
             }
@@ -472,6 +479,7 @@ class ShopSheetManager(
         clearAnimators()
         contentHost.removeAllViews()
         contentHost.addView(buildTopBar(1))
+        contentHost.addView(lbl("نسخه آزمایشی • هیچ وجهی واریز نکنید",13f,"#E99447",true).apply { gravity=Gravity.CENTER })
 
         val txtPrimary = if (isLight) "#0F172A" else "#F8FAFC"
         val txtMuted = if (isLight) "#475569" else "#94A3B8"
@@ -925,7 +933,7 @@ class ShopSheetManager(
             tab.addView(lbl(sub, 9.8f, txtMuted).apply { gravity = Gravity.CENTER; setPadding(0, dp(2f), 0, 0) })
             methodRow.addView(tab)
         }
-        addMethodTab("card", "💳", "کارت به کارت", "تایید آنی پیامکی", cardEnabled)
+        addMethodTab("card", "💳", "کارت به کارت", if (verified) "تلگرام تأیید شد" else "نیازمند تأیید تلگرام", cardEnabled)
         addMethodTab("bep20", "🪙", "تتر (BEP20)", "تایید آنی بلاک‌چین", bep20Enabled)
         contentHost.addView(methodRow)
 
@@ -936,7 +944,8 @@ class ShopSheetManager(
         val payUsdt = if (discountToman > 0 && selPlan.priceToman > 0) {
             (selPlan.priceUsdt * (payToman.toDouble() / selPlan.priceToman.toDouble())).coerceAtLeast(0.1)
         } else selPlan.priceUsdt
-        val ctaLabel = if (selectedMethod == "bep20") {
+        val locked = selectedMethod=="card" && !verified
+        val ctaLabel = if (locked) "تأیید با تلگرام" else if (selectedMethod == "bep20") {
             "ادامه و پرداخت ${d(String.format(Locale.US, "%.2f", payUsdt))} USDT"
         } else {
             "پرداخت ${fmtNum(payRial)} ریال و فعال‌سازی آنی"
@@ -948,12 +957,45 @@ class ShopSheetManager(
             setOnClickListener {
                 pendingNewUsername = newUserEt?.text?.toString()?.trim() ?: ""
                 pendingNewPassword = newPassEt?.text?.toString()?.trim() ?: ""
-                createOrder()
+                if (!locked) createOrder() else {
+                    val button = this
+                    button.text = "منتظر تأیید در تلگرام…"
+                    button.isEnabled = false
+                    sales.authorize(false, { button.isEnabled = true; button.text = ctaLabel }) {
+                        verified = true
+                        if (dialog?.isShowing == true) {
+                            renderCatalogUi()
+                            contentHost.alpha = .6f
+                            contentHost.animate().alpha(1f).setDuration(320).start()
+                        }
+                    }
+                }
             }
         }
         attachSpringPress(cta)
         startGentleScalePulse(cta, 1.018f, 1900L)
         contentHost.addView(cta)
+        if (locked) contentHost.addView(lbl("تلگرام باز نمی‌شود؟ دریافت ۵۰۰ مگابایت اضطراری",12f,txtPrimary,true).apply {
+            gravity=Gravity.CENTER
+            setPadding(0,dp(20f),0,dp(20f))
+            setOnClickListener {
+                val button=this
+                val initial=text
+                text="در حال دریافت سرور اضطراری…"
+                sales.cancel()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    sales.rescue({ button.text=initial }, onRescue)
+                }
+            }
+        })
+        if (isLoggedIn && verified) contentHost.addView(lbl("اتصال این اشتراک به سرویس‌های من در ربات",12f,txtPrimary,true).apply {
+            gravity=Gravity.CENTER
+            setPadding(0,dp(18f),0,dp(18f))
+            setOnClickListener {
+                android.app.AlertDialog.Builder(activity).setMessage("ربات تأییدشده امکان تغییر رمز و ورود به این اشتراک را خواهد داشت. ادامه می‌دهید؟")
+                    .setPositiveButton("اتصال") { _,_->sales.link(sessionTokenProvider()) }.setNegativeButton("لغو",null).show()
+            }
+        })
     }
 
     private fun validateCoupon(code: String) {
@@ -1039,6 +1081,7 @@ class ShopSheetManager(
                 val payload = JSONObject()
                     .put("plan_id", selectedPlanId)
                     .put("payment_method", selectedMethod)
+                    .put("telegram_proof",sales.proof)
                     .put("order_type", orderType)
                     .put("coupon_code", appliedCoupon)
                     .put("desired_username", pendingNewUsername)
@@ -1141,6 +1184,7 @@ class ShopSheetManager(
                 background = box("#102A29", "#23534B", 22f)
                 setPadding(dp(22f), dp(30f), dp(22f), dp(28f))
             }
+            onStopRescue()
             winBox.addView(PaymentMark(activity, true, Color.parseColor("#52F1C4")),dp(98f),dp(98f))
             winBox.addView(lbl("اشتراک شما با موفقیت فعال شد!", 19f, "#4FE4BD", true).apply {
                 gravity = Gravity.CENTER

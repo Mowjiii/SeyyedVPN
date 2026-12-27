@@ -36,7 +36,7 @@
         android:extractNativeLibs="true"
         android:icon="@drawable/seyyed_logo"
         android:roundIcon="@drawable/seyyed_logo"
-        android:label="SeyyedVPN"
+        android:label="Seyyed Preview"
         android:supportsRtl="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -57,7 +57,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="seyyedvpn" android:host="auth" />
+                <data android:scheme="seyyedpreview" android:host="auth" />
             </intent-filter>
         </activity>
 
@@ -103,7 +103,7 @@
             android:name=".service.SeyyedVpnTileService"
             android:exported="true"
             android:icon="@drawable/ic_seyyed_notif"
-            android:label="SeyyedVPN"
+            android:label="Seyyed Preview"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -114,7 +114,7 @@
         <receiver
             android:name=".service.SeyyedVpnWidgetProvider"
             android:exported="true"
-            android:label="SeyyedVPN">
+            android:label="Seyyed Preview">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
