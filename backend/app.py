@@ -236,11 +236,44 @@ def init_db():
             if col_def[0] not in existing_cols:
                 db.execute(f"ALTER TABLE accounts ADD COLUMN {col_def[0]} {col_def[1]}")
 
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS shop_orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_code TEXT NOT NULL UNIQUE,
+            order_type TEXT NOT NULL DEFAULT 'renew',
+            account_id INTEGER DEFAULT NULL,
+            desired_username TEXT NOT NULL DEFAULT '',
+            desired_password_hash TEXT NOT NULL DEFAULT '',
+            plan_id INTEGER NOT NULL DEFAULT 0,
+            plan_name_fa TEXT NOT NULL DEFAULT '',
+            data_gb REAL NOT NULL DEFAULT 0.0,
+            duration_days INTEGER NOT NULL DEFAULT 30,
+            max_devices INTEGER NOT NULL DEFAULT 3,
+            payment_method TEXT NOT NULL DEFAULT 'card',
+            coupon_code TEXT NOT NULL DEFAULT '',
+            original_toman INTEGER NOT NULL DEFAULT 0,
+            discount_toman INTEGER NOT NULL DEFAULT 0,
+            exact_toman INTEGER NOT NULL DEFAULT 0,
+            exact_usdt REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            verified_by TEXT NOT NULL DEFAULT '',
+            tx_ref TEXT NOT NULL DEFAULT '',
+            receipt_note TEXT NOT NULL DEFAULT '',
+            receipt_file TEXT NOT NULL DEFAULT '',
+            created_pg_username TEXT NOT NULL DEFAULT '',
+            created_account_id INTEGER DEFAULT NULL,
+            expires_at INTEGER NOT NULL DEFAULT 0,
+            paid_at INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_shop_orders_status ON shop_orders(status, payment_method, expires_at);
+        """)
         # Non-destructive migrations for shop_orders (anti-fake OCR, duplicate check, temp 500MB service, Telegram bot)
         shop_ord_cols = {r["name"] for r in db.execute("PRAGMA table_info(shop_orders)").fetchall()}
         for col_name, col_ddl in [
             ("device_id", "TEXT NOT NULL DEFAULT ''"),
             ("client_platform", "TEXT NOT NULL DEFAULT ''"),
+            ("review_requested_at", "INTEGER NOT NULL DEFAULT 0"),
             ("receipt_submitted_at", "INTEGER NOT NULL DEFAULT 0"),
             ("receipt_sha256", "TEXT NOT NULL DEFAULT ''"),
             ("receipt_dhash", "TEXT NOT NULL DEFAULT ''"),
@@ -468,37 +501,6 @@ def init_db():
             is_enabled INTEGER NOT NULL DEFAULT 1,
             created_at INTEGER NOT NULL DEFAULT 0
         );
-
-        CREATE TABLE IF NOT EXISTS shop_orders (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            order_code TEXT NOT NULL UNIQUE,
-            order_type TEXT NOT NULL DEFAULT 'renew',
-            account_id INTEGER DEFAULT NULL,
-            desired_username TEXT NOT NULL DEFAULT '',
-            desired_password_hash TEXT NOT NULL DEFAULT '',
-            plan_id INTEGER NOT NULL DEFAULT 0,
-            plan_name_fa TEXT NOT NULL DEFAULT '',
-            data_gb REAL NOT NULL DEFAULT 0.0,
-            duration_days INTEGER NOT NULL DEFAULT 30,
-            max_devices INTEGER NOT NULL DEFAULT 3,
-            payment_method TEXT NOT NULL DEFAULT 'card',
-            coupon_code TEXT NOT NULL DEFAULT '',
-            original_toman INTEGER NOT NULL DEFAULT 0,
-            discount_toman INTEGER NOT NULL DEFAULT 0,
-            exact_toman INTEGER NOT NULL DEFAULT 0,
-            exact_usdt REAL NOT NULL DEFAULT 0.0,
-            status TEXT NOT NULL DEFAULT 'pending',
-            verified_by TEXT NOT NULL DEFAULT '',
-            tx_ref TEXT NOT NULL DEFAULT '',
-            receipt_note TEXT NOT NULL DEFAULT '',
-            receipt_file TEXT NOT NULL DEFAULT '',
-            created_pg_username TEXT NOT NULL DEFAULT '',
-            created_account_id INTEGER DEFAULT NULL,
-            expires_at INTEGER NOT NULL DEFAULT 0,
-            paid_at INTEGER NOT NULL DEFAULT 0,
-            created_at INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE INDEX IF NOT EXISTS idx_shop_orders_status ON shop_orders(status, payment_method, expires_at);
 
         CREATE TABLE IF NOT EXISTS admin_push_devices (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -9277,7 +9279,7 @@ def _get_pending_orders_for_tg() -> list[dict]:
             """SELECT o.*, a.app_username AS linked_username
                FROM shop_orders o
                LEFT JOIN accounts a ON a.id = COALESCE(o.account_id, o.created_account_id)
-               WHERE o.status = 'pending' AND (o.receipt_file != '' OR o.receipt_note != '' OR o.receipt_submitted_at > 0)
+               WHERE o.status = 'pending' AND (o.review_requested_at > 0 OR o.receipt_file != '' OR o.receipt_note != '' OR o.receipt_submitted_at > 0)
                ORDER BY o.id DESC LIMIT 15"""
         ).fetchall()
     return [dict(r) for r in rows]
@@ -9287,7 +9289,7 @@ def _get_shop_stats_for_tg() -> dict:
     now_ts = int(time.time())
     today_start = now_ts - 86400
     with get_db() as db:
-        pending = int(db.execute("SELECT COUNT(*) AS c FROM shop_orders WHERE status = 'pending'").fetchone()["c"])
+        pending = int(db.execute("SELECT COUNT(*) AS c FROM shop_orders WHERE status = 'pending' AND (review_requested_at > 0 OR receipt_submitted_at > 0 OR receipt_file != '' OR receipt_note != '')").fetchone()["c"])
         temp_active = int(db.execute("SELECT COUNT(*) AS c FROM temp_service_grants WHERE status = 'active' AND expires_at > ?", (now_ts,)).fetchone()["c"])
         paid_today = int(db.execute("SELECT COUNT(*) AS c FROM shop_orders WHERE status = 'paid' AND paid_at >= ?", (today_start,)).fetchone()["c"])
         rejected = int(db.execute("SELECT COUNT(*) AS c FROM shop_orders WHERE status = 'rejected'").fetchone()["c"])
@@ -9844,21 +9846,7 @@ async def client_create_shop_order(
             ),
         )
         order_id_new = int(cur.lastrowid)
-        acc_label = desired_u
-        if otype == "renew" and account_id:
-            ar_u = db.execute("SELECT app_username, pg_username FROM accounts WHERE id = ?", (account_id,)).fetchone()
-            if ar_u:
-                acc_label = ar_u["app_username"] or ar_u["pg_username"] or f"#{account_id}"
         db.commit()
-
-    amt_disp = f"{exact_usdt:.3f} USDT (BEP20)" if method == "bep20" else f"{int(exact_toman) * 10:,} ریال"
-    asyncio.create_task(notify_admins_fcm(
-        title=f"🛒 فاکتور جدید ثبت شد ({order_code})",
-        body=f"کاربر «{acc_label}» سفارش «{plan['name_fa']}» به مبلغ {amt_disp} ثبت کرد.",
-        event_type="new_order",
-        order_id=order_id_new,
-        order_code=order_code,
-    ))
 
     return {
         "ok": True,
@@ -9954,6 +9942,31 @@ def client_get_shop_order(order_code: str, device_id: str = "", x_device_id: Opt
     }
 
 
+def _request_payment_review(order: dict, device: str):
+    # A claim is neither a receipt nor proof of payment.
+    now = int(time.time())
+    with get_db() as db:
+        if _is_device_banned(db, device_id=device):
+            raise HTTPException(status_code=403, detail="دستگاه مسدود است")
+        claimed = db.execute(
+            """UPDATE shop_orders SET review_requested_at = ?
+               WHERE id = ? AND status = 'pending' AND review_requested_at = 0
+                 AND (expires_at = 0 OR expires_at >= ?)
+                 AND receipt_submitted_at = 0 AND tg_admin_message_id = 0
+                 AND receipt_file = '' AND receipt_note = ''
+                 AND (device_id = '' OR device_id = ?)""",
+            (now, order["id"], now, device),
+        ).rowcount
+    if claimed:
+        asyncio.create_task(notify_admins_fcm(
+            title=f"در انتظار بررسی واریز ({order['order_code']})",
+            body=f"کاربر برای «{order['plan_name_fa']}» اعلام واریز کرده است. پرداخت هنوز تأیید نشده است.",
+            event_type="new_order",
+            order_id=order["id"],
+            order_code=order["order_code"],
+        ))
+
+
 @app.post("/api/v1/shop/orders/{order_code}/verify-tx")
 async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_device_id: Optional[str] = Header(default=None)):
     with get_db() as db:
@@ -9965,6 +9978,12 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_d
         cfg = _get_shop_cfg(db)
         row_d = dict(row)
 
+    device = (req.device_id or x_device_id or "").strip()[:100]
+    if row_d["status"] == "rejected":
+        return {"ok": False, "status": "rejected", "message": row_d.get("reject_reason") or "سفارش رد شده است"}
+    if row_d.get("device_id") and row_d["device_id"] != device:
+        return {"ok": False, "status": row_d["status"], "device_mismatch": True,
+                "message": "بررسی پرداخت را با دستگاه ثبت‌کننده سفارش انجام دهید."}
     if row_d["payment_method"] == "bep20":
         if not (req.tx_hash or "").strip():
             # Trigger immediate on-chain poll
@@ -9973,8 +9992,11 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_d
                 fresh = db.execute("SELECT status FROM shop_orders WHERE id = ?", (row_d["id"],)).fetchone()
             if fresh and fresh["status"] == "paid":
                 return {"ok": True, "status": "paid", "message": "پرداخت BEP20 تایید و اشتراک شما فعال شد ✅"}
+            _request_payment_review(row_d, device)
             return {"ok": False, "status": "pending", "message": "هنوز واریز روی شبکه BSC دیده نشد؛ چند لحظه بعد دوباره بررسی می‌شود."}
         ok_v, msg = await verify_single_bep20_tx(row_d, cfg["bep20_wallet"], req.tx_hash)
+        if not ok_v:
+            _request_payment_review(row_d, device)
         return {"ok": ok_v, "status": "paid" if ok_v else "pending", "message": msg}
     else:
         now_ts = int(time.time())
@@ -10018,16 +10040,6 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_d
             if db_ban_reason:
                 raise HTTPException(status_code=403, detail=f"🚫 دسترسی این دستگاه مسدود شده است: {db_ban_reason}")
 
-        # Single-device lock notice for renewal orders
-        existing_ord_dev = (row_d.get("device_id") or "").strip()
-        if row_d.get("order_type") == "renew" and existing_ord_dev and caller_dev_id and existing_ord_dev != caller_dev_id:
-            return {
-                "ok": False,
-                "status": row_d["status"],
-                "device_mismatch": True,
-                "message": "شما با یک دیوایس دیگر اقدام به تمدید کرده‌اید. لطفاً رسید را از همان دستگاه ارسال کنید.",
-            }
-
         # Single-send guard: if a receipt was already submitted for this order, do NOT send duplicate Telegram/FCM alerts
         if int(row_d.get("receipt_submitted_at") or 0) > 0 or int(row_d.get("tg_admin_message_id") or 0) > 0:
             return {
@@ -10039,6 +10051,7 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_d
             }
 
         if not note and not img_b64:
+            _request_payment_review(row_d, device)
             return {
                 "ok": False,
                 "status": row_d["status"],
@@ -10104,20 +10117,22 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_d
         if dup_order_code:
             dup_msg = f"⛔ این رسید یا کد پیگیری قبلاً برای سفارش {dup_order_code} ثبت شده است و تکراری می‌باشد."
             with get_db() as db:
-                db.execute(
+                updated = db.execute(
                     """UPDATE shop_orders
                        SET status = 'rejected', receipt_file = COALESCE(NULLIF(?, ''), receipt_file),
                            receipt_note = ?, receipt_submitted_at = ?,
                            receipt_sha256 = ?, receipt_dhash = ?, receipt_tracking_code = ?,
                            receipt_ocr_verdict = 'duplicate', receipt_ocr_summary = ?,
                            temp_status = 'denied_duplicate', reject_reason = ?
-                       WHERE id = ?""",
+                       WHERE id = ? AND status IN ('pending', 'expired') AND receipt_submitted_at = 0""",
                     (
                         saved_rel, note, now_ts,
                         analysis.sha256, analysis.dhash, analysis.tracking_code,
                         dup_msg, dup_msg, int(row_d["id"]),
                     ),
                 )
+                if updated.rowcount != 1:
+                    raise HTTPException(status_code=409, detail="وضعیت سفارش تغییر کرده است. دوباره بررسی کنید.")
                 db.commit()
             asyncio.create_task(_tg_admin_bot.notify_order_receipt(int(row_d["id"])))
             return {
@@ -10131,7 +10146,7 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_d
         temp_initial = "eligible" if analysis.verdict == "verified" else "denied_ocr"
         new_exp = max(int(row_d.get("expires_at") or 0), now_ts + 3600)
         with get_db() as db:
-            db.execute(
+            updated = db.execute(
                 """UPDATE shop_orders
                    SET status = 'pending', expires_at = ?, receipt_note = ?,
                        receipt_file = COALESCE(NULLIF(?, ''), receipt_file),
@@ -10141,7 +10156,7 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_d
                        receipt_tracking_code = ?, receipt_ocr_verdict = ?,
                        receipt_ocr_summary = ?, receipt_ocr_json = ?,
                        temp_status = ?
-                   WHERE id = ?""",
+                   WHERE id = ? AND status IN ('pending', 'expired') AND receipt_submitted_at = 0""",
                 (
                     new_exp, note, saved_rel,
                     caller_dev_id, caller_plat,
@@ -10156,6 +10171,8 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_d
                 ar_r = db.execute("SELECT app_username, pg_username FROM accounts WHERE id = ?", (int(row_d["account_id"]),)).fetchone()
                 if ar_r:
                     u_lbl = ar_r["app_username"] or ar_r["pg_username"] or ""
+            if updated.rowcount != 1:
+                raise HTTPException(status_code=409, detail="وضعیت سفارش تغییر کرده است. دوباره بررسی کنید.")
             db.commit()
 
         rial_str = f"{int(row_d.get('exact_toman') or 0) * 10:,} ریال"
@@ -10426,6 +10443,8 @@ def admin_shop_overview(authorization: Optional[str] = Header(default=None)):
                 """SELECT o.*, a.app_username AS linked_username
                    FROM shop_orders o
                    LEFT JOIN accounts a ON a.id = COALESCE(o.account_id, o.created_account_id)
+                   WHERE o.status NOT IN ('pending', 'expired') OR o.review_requested_at > 0
+                      OR o.receipt_submitted_at > 0 OR o.receipt_file != '' OR o.receipt_note != ''
                    ORDER BY o.id DESC LIMIT 60"""
             ).fetchall()
         ]
