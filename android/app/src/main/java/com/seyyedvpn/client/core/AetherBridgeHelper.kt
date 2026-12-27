@@ -62,7 +62,18 @@ data class ParsedAetherConfig(
     val usesPsiphon: Boolean get() = psiphon != "off" || handshakeVia.length == 2
 }
 
+internal class AetherTransportFailure : java.io.IOException("Aether tunnel timed out")
+
 object AetherBridgeHelper {
+    // Retries are scoped to one connection. The stored URI and chain parameters stay intact.
+    fun transportAttempts(cfg: ParsedAetherConfig): List<ParsedAetherConfig> {
+        if (!cfg.overMasque || cfg.transport != "h3" || cfg.masqueOverH2 ||
+            cfg.psiphon == "only" || cfg.tor == "only") return listOf(cfg)
+        // 8443 is the H3 default. Retain any explicitly configured nonstandard peer port.
+        val port = if (cfg.endpointPort == 8443) 443 else cfg.endpointPort
+        return listOf(cfg, cfg.copy(transport = "h2", endpointPort = port))
+    }
+
 
     const val DEFAULT_MASQUE_SNI = "www.chess.com"
     private const val DEFAULT_ECH_DNS = "udp://1.1.1.1"
@@ -404,7 +415,7 @@ object AetherBridgeHelper {
 
     fun startAetherSession(
         context: Context,
-        rawUri: String,
+        cfg: ParsedAetherConfig,
         dialPort: Int = 10820,
         shouldAbort: () -> Boolean = { false }
     ): Process {
@@ -413,9 +424,6 @@ object AetherBridgeHelper {
         if (!aetherBin.exists()) {
             throw IllegalStateException("Aether core binary (libaether.so) not found on this device architecture")
         }
-        val cfg = parseUri(rawUri)
-            ?: throw IllegalStateException("Invalid aether:// configuration URI")
-
         val psiphonBin = File(nativeDir, "libpsiphon-tunnel-core.so")
         val lyrebirdBin = File(nativeDir, "liblyrebird.so")
         if (cfg.usesPsiphon && !psiphonBin.exists()) {
@@ -481,6 +489,7 @@ object AetherBridgeHelper {
 
         val psiphonReadySeen = AtomicBoolean(!cfg.usesPsiphon || cfg.psiphon == "off")
         val lastErr = AtomicReference("")
+        val quicTimeout = AtomicBoolean(false)
         val wakeLock = Object()
 
         Thread({
@@ -497,6 +506,12 @@ object AetherBridgeHelper {
                         }
                         if (clean.startsWith("Error:", ignoreCase = true) || clean.contains("ERROR")) {
                             lastErr.set(clean)
+                        }
+                        if (cfg.transport == "h3" && cfg.overMasque &&
+                            (clean.contains("quic", true) || clean.contains("masque", true)) &&
+                            (clean.contains("timed out", true) || clean.contains("timeout:", true))) {
+                            quicTimeout.set(true)
+                            shouldNotify = true
                         }
                         if (shouldNotify) {
                             synchronized(wakeLock) { wakeLock.notifyAll() }
@@ -521,6 +536,7 @@ object AetherBridgeHelper {
                     ready = true
                     break
                 }
+                if (quicTimeout.get() && !cfg.masqueOverH2) throw AetherTransportFailure()
                 synchronized(wakeLock) {
                     try {
                         wakeLock.wait(95L)
@@ -535,14 +551,13 @@ object AetherBridgeHelper {
             }
 
             if (!proc.isAlive) {
-                val detail = lastErr.get().ifBlank { "exit code ${try { proc.exitValue() } catch (_: Exception) { -1 }}" }
-                throw IllegalStateException("Aether core exited ($detail)")
+                val detail = lastErr.get()
+                if (quicTimeout.get() || listOf("quic", "masque", "timeout", "timed out", "handshake")
+                        .any { detail.contains(it, true) }) throw AetherTransportFailure()
+                throw IllegalStateException("Aether exited before startup (code " + proc.exitValue() + ")")
             }
-            if (ready) {
-                VpnStateBus.appendLog("[AETHER] Tunnel ready on 127.0.0.1:$dialPort")
-            } else {
-                VpnStateBus.appendLog("[AETHER] Tunnel warming up on 127.0.0.1:$dialPort...")
-            }
+            if (!ready) throw AetherTransportFailure()
+            VpnStateBus.appendLog("[AETHER] Local bridge ready. Checking external connectivity.")
             return proc
         } catch (t: Throwable) {
             stopAetherSession(context, proc)

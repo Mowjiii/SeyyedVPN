@@ -3523,37 +3523,29 @@ class MainActivity : Activity() {
 
         val tabs = horizontal().apply { setPadding(dp(10f), 0, dp(10f), 0) }
         val categories = listOf(
-            "all" to (if (isFa) "همه" else "All"),
             "fav" to (if (isFa) "منتخب‌ها" else "Favorites"),
-            "aether" to "Aether",
-            "low_mult" to (if (isFa) "کم‌مصرف" else "Low usage"),
-            "low_ping" to (if (isFa) "پینگ پایین" else "Low ping"),
-            "isp" to (if (isFa) "پیشنهادی" else "Suggested")
+            "low_mult" to (if (isFa) "کم‌مصرف" else "Low usage")
         )
         val tabViews = categories.associate { (key, title) ->
             val tab = label(title, 14f).apply {
                 minimumWidth = dp(52f)
                 setPadding(dp(12f), 0, dp(12f), 0)
                 setOnClickListener {
-                    picker.selectTab(key)
+                    picker.toggleFilter(key)
                     resetPickerPosition()
                 }
             }
             val underline = View(this)
             tabs.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(tab)
+                addView(tab, LinearLayout.LayoutParams(full, wrap))
                 addView(underline, LinearLayout.LayoutParams(full, dp(2f)).apply {
                     setMargins(dp(10f), 0, dp(10f), 0)
                 })
-            })
+            }, LinearLayout.LayoutParams(0, wrap, 1f))
             key to (tab to underline)
         }
-        val tabScroller = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(tabs)
-        }
-        root.addView(tabScroller)
+        root.addView(tabs, LinearLayout.LayoutParams(full, wrap))
         root.addView(View(this).apply { setBackgroundColor(Color.parseColor(tk.divider)) }, full, dp(1f))
 
         val listHeader = LinearLayout(this).apply {
@@ -3628,8 +3620,25 @@ class MainActivity : Activity() {
             maxLines = 2
         }
         summary.addView(forestServerCountText, LinearLayout.LayoutParams(0, wrap, 1f))
-        val reset = label("", 13f, tk.secondaryAccent)
-        summary.addView(reset)
+        // The row and header use the same end-relative column centre in both languages.
+        val headerWidth = 84
+        val trailingWidth = ServerPickerRow.END_DP + ServerPickerRow.STAR_DP + ServerPickerRow.PING_DP +
+            (ServerPickerRow.MULTIPLIER_DP - headerWidth) / 2 - 12
+        val rateHeader = label(if (isFa) "ضریب مصرف" else "Multiplier", 11.5f, tk.textSecondary).apply {
+            setPadding(0, 0, 0, 0)
+            minimumHeight = dp(32f)
+            maxLines = 2
+            background = null
+        }
+        summary.addView(rateHeader, LinearLayout.LayoutParams(dp(headerWidth.toFloat()), wrap))
+        val reset = label("", 12f, tk.secondaryAccent).apply {
+            setPaddingRelative(dp(3f), 0, dp(4f), 0)
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            maxLines = 2
+        }
+        val endColumn = FrameLayout(this)
+        endColumn.addView(reset, FrameLayout.LayoutParams(full, wrap))
+        summary.addView(endColumn, LinearLayout.LayoutParams(dp(trailingWidth.toFloat()), wrap))
         listHeader.addView(summary)
         serverAdapter = ServerListAdapter()
         serversListView = ListView(this).apply {
@@ -3689,8 +3698,7 @@ class MainActivity : Activity() {
             val aetherCount = allProfiles.count { it.protocol.equals("aether", true) }
             for ((key, pair) in tabViews) {
                 val (tab, line) = pair
-                if (key == "aether") tab.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits("Aether  $aetherCount")
-                tab.isSelected = key == picker.activeTab
+                tab.isSelected = key == picker.filter
                 tab.setTextColor(Color.parseColor(if (tab.isSelected) tk.textPrimary else tk.textSecondary))
                 line.setBackgroundColor(if (tab.isSelected) Color.parseColor(tk.secondaryAccent) else Color.TRANSPARENT)
             }
@@ -3703,7 +3711,7 @@ class MainActivity : Activity() {
             val proto = picker.protocol.uppercase(Locale.ROOT)
             reset.text = if (filtered) {
                 when {
-                    proto.isBlank() || picker.activeTab == "aether" -> if (isFa) "حذف فیلترها" else "Clear filters"
+                    proto.isBlank() -> if (isFa) "حذف فیلترها" else "Clear filters"
                     isFa -> "حذف فیلترها ($proto)"
                     else -> "Clear filters ($proto)"
                 }
@@ -3713,10 +3721,11 @@ class MainActivity : Activity() {
                     picker.clearFilters()
                     searchBox.text.clear()
                     resetPickerPosition()
-                    tabScroller.fullScroll(if (isFa) View.FOCUS_RIGHT else View.FOCUS_LEFT)
                 } else refreshPickerSubscriptions()
             }
             val n = visibleProfiles.size
+            rateHeader.visibility = if (n > 0) View.VISIBLE else View.GONE
+            endColumn.visibility = if (n > 0 || reset.visibility == View.VISIBLE) View.VISIBLE else View.GONE
             val count = visibleProfiles.distinctBy { picker.code(it) }.size
             forestServerCountText.text = when {
                 allProfiles.isEmpty() -> if (isFa) "سروری در دسترس نیست" else "No servers available"

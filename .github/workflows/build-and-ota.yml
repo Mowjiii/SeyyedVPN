@@ -14,6 +14,11 @@ on:
         required: false
         default: false
         type: boolean
+      build_only:
+        description: 'Build signed artifacts for testing without publishing or sending updates'
+        required: false
+        default: false
+        type: boolean
       is_prerelease:
         description: 'Publish as GitHub Pre-Release ONLY (skip live OTA push)?'
         required: false
@@ -382,8 +387,9 @@ jobs:
       - name: Fetch Official AndroidLibXrayLite (Xray 26) & SUDOKU Android Core
         run: |
           mkdir -p android/app/libs android/app/src/main/jniLibs/arm64-v8a
-          curl --retry 4 --retry-delay 2 -fL "https://github.com/patterniha/AndroidLibXrayLite/releases/latest/download/libv2ray.aar" \
+          curl --retry 4 --retry-delay 2 -fL "https://github.com/patterniha/AndroidLibXrayLite/releases/download/v26.12.27/libv2ray.aar" \
             -o android/app/libs/libv2ray.aar
+          echo "b3de4fd0ba66d2d4a0cff38cb9cf3e2e4a4bafd372106be0cc04d4bf1b7826b8  android/app/libs/libv2ray.aar" | sha256sum -c -
           if curl --retry 3 --retry-delay 2 -fL "https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-android-arm64.tar.gz" \
             -o /tmp/sudoku-android.tar.gz; then
             mkdir -p /tmp/sudoku_and_ext
@@ -641,6 +647,7 @@ jobs:
           path: dist-macos/*.dmg
 
       - name: Attach macOS DMG to GitHub Release
+        if: ${{ inputs.build_only != true }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare-version.outputs.release_tag }}
@@ -653,7 +660,7 @@ jobs:
   publish-release-and-ota:
     name: Publish GitHub Release & Push Direct OTA Update
     needs: [prepare-version, build-windows, build-android]
-    if: ${{ always() && needs.prepare-version.result == 'success' && (needs.prepare-version.outputs.build_windows == 'true' || needs.prepare-version.outputs.build_android == 'true') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: ${{ always() && inputs.build_only != true && needs.prepare-version.result == 'success' && (needs.prepare-version.outputs.build_windows == 'true' || needs.prepare-version.outputs.build_android == 'true') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download Built Artifacts

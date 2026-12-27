@@ -21,6 +21,9 @@ import android.os.ParcelFileDescriptor
 import android.util.Base64
 import com.seyyedvpn.client.MainActivity
 import com.seyyedvpn.client.R
+import com.seyyedvpn.client.core.AetherBridgeHelper
+import com.seyyedvpn.client.core.AetherTransportFailure
+import com.seyyedvpn.client.core.ParsedAetherConfig
 import com.seyyedvpn.client.core.BackendApi
 import com.seyyedvpn.client.core.CountryDetector
 import com.seyyedvpn.client.core.NetworkTester
@@ -637,7 +640,9 @@ class SeyyedVpnService : VpnService() {
                     ?: throw IllegalStateException("Android VpnService permission was not granted or establish() returned null")
             }
 
-            fun startCoreInstance(cfgJson: String): Pair<ParcelFileDescriptor, CoreController> {
+            fun startCoreInstance(
+                cfgJson: String, bridge: ParsedAetherConfig? = null
+            ): Pair<ParcelFileDescriptor, CoreController> {
                 stopCoreAndInterfaceOnly()
                 if (profile.protocol.equals("sudoku", ignoreCase = true)) {
                     val bin = java.io.File(applicationInfo.nativeLibraryDir, "libsudoku.so")
@@ -674,13 +679,10 @@ class SeyyedVpnService : VpnService() {
                         throw IllegalStateException("SSH tunnel connection failed: $errOut")
                     }
                     VpnStateBus.appendLog("[SSH] Local bridge started (${profile.network}) on 127.0.0.1:10819")
-                } else if (profile.protocol.equals("aether", ignoreCase = true)) {
-                    val hint = if (settings.language == "fa") "اتصال تونل Aether MASQUE..." else "Connecting Aether MASQUE..."
-                    VpnStateBus.update { it.copy(connectingHint = hint) }
-                    val effectiveAetherUri = com.seyyedvpn.client.core.AetherBridgeHelper.resolveProfileUri(profile)
-                    sudokuProcess = com.seyyedvpn.client.core.AetherBridgeHelper.startAetherSession(
+                } else if (bridge != null) {
+                    sudokuProcess = AetherBridgeHelper.startAetherSession(
                         context = this@SeyyedVpnService,
-                        rawUri = effectiveAetherUri,
+                        cfg = bridge,
                         dialPort = 10820,
                         shouldAbort = ::isStaleOrCancelled
                     )
@@ -737,17 +739,48 @@ class SeyyedVpnService : VpnService() {
                     warpAccount = null,
                     preResolvedServerIp = if (isAetherProfile) null else preResolvedIp
                 )
-                val pair = startCoreInstance(directCfg)
+                fun verifiedAether(): Pair<ParcelFileDescriptor, CoreController> {
+                    val cfg = AetherBridgeHelper.parseUri(AetherBridgeHelper.resolveProfileUri(profile))
+                        ?: throw IllegalStateException("Invalid Aether profile")
+                    val attempts = AetherBridgeHelper.transportAttempts(cfg)
+                    for ((index, attempt) in attempts.withIndex()) {
+                        if (isStaleOrCancelled()) throw CancellationException("Connect superseded")
+                        val fa = settings.language == "fa"
+                        val hint = when {
+                            index > 0 && fa -> "تلاش دوباره با HTTP/2…"
+                            index > 0 -> "Retrying with HTTP/2…"
+                            fa -> "در حال اتصال به Aether…"
+                            else -> "Connecting to Aether…"
+                        }
+                        VpnStateBus.update { it.copy(connectingHint = hint) }
+                        try {
+                            val pair = startCoreInstance(directCfg, attempt)
+                            val check = if (fa) "بررسی ارتباط تونل…" else "Verifying tunnel…"
+                            VpnStateBus.update { it.copy(connectingHint = check) }
+                            // The local SOCKS greeting alone does not establish Internet access.
+                            val rtt = NetworkTester.measureWarmTunnelHttp204(10809, 8500)
+                            if (isStaleOrCancelled()) throw CancellationException("Connect superseded")
+                            if (rtt <= 0 || sudokuProcess?.isAlive != true || !pair.second.isRunning) {
+                                throw AetherTransportFailure()
+                            }
+                            VpnStateBus.appendLog("[AETHER] HTTPS 204 verified via " + attempt.transport)
+                            return pair
+                        } catch (e: AetherTransportFailure) {
+                            if (isStaleOrCancelled()) throw CancellationException("Connect superseded")
+                            if (index == attempts.lastIndex) throw e
+                            VpnStateBus.appendLog("[AETHER] QUIC unavailable. Retrying once over HTTP/2.")
+                        }
+                    }
+                    throw AetherTransportFailure()
+                }
+                val pair = if (isAetherProfile) verifiedAether() else startCoreInstance(directCfg)
                 pfd = pair.first
                 controller = pair.second
 
-                // Only block on synchronous HTTP 204 verification during Smart Auto-Best or Watchdog recovery;
-                // manual connects enter CONNECTED immediately (matching v2rayNG & Windows) while UI verifies ping/IP asynchronously!
-                if (recovering || settings.smartAutoBest) {
+                if (!isAetherProfile && (recovering || settings.smartAutoBest)) {
                     val verifyHint = if (settings.language == "fa") "بررسی ارتباط تونل..." else "Verifying tunnel..."
                     VpnStateBus.update { it.copy(connectingHint = verifyHint) }
-                    val probeTimeout = if (isAetherProfile) 7500 else 3800
-                    val alive = WarpManager.probeWarpTunnel(10809, probeTimeout) || measureActiveDelayMs() > 0L
+                    val alive = WarpManager.probeWarpTunnel(10809, 3800) || measureActiveDelayMs() > 0L
                     if (!alive) {
                         throw IllegalStateException(
                             if (settings.language == "fa") "✕ خطا در اتصال به «${profile.name}»"

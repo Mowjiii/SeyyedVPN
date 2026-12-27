@@ -23,6 +23,13 @@ internal class ServerPickerRow(
     onPing: (ServerProfile) -> Unit,
     onStar: (ServerProfile) -> Unit
 ) : LinearLayout(activity) {
+    companion object {
+        const val MULTIPLIER_DP = 52
+        const val PING_DP = 76
+        const val STAR_DP = 48
+        const val END_DP = 4
+    }
+
     private lateinit var profile: ServerProfile
     private val destination = LinearLayout(activity)
     private val flag = CountryFlagView(activity)
@@ -64,7 +71,7 @@ internal class ServerPickerRow(
         orientation = VERTICAL
         val row = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(dp(18), 0, dp(4), 0)
+            setPaddingRelative(dp(18), 0, dp(END_DP), 0)
         }
         destination.apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -84,6 +91,7 @@ internal class ServerPickerRow(
         title.typeface = AppFonts.bold(context)
         title.maxLines = 2
         detail.maxLines = 2
+        detail.textAlignment = TEXT_ALIGNMENT_VIEW_START
         destination.addView(LinearLayout(context).apply {
             orientation = VERTICAL
             setPaddingRelative(dp(10), dp(8), dp(4), dp(8))
@@ -106,11 +114,11 @@ internal class ServerPickerRow(
         val stacked = config.screenWidthDp / config.fontScale < 295
         val actions = if (stacked) LinearLayout(context).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPaddingRelative(0, 0, dp(4), 0)
+            setPaddingRelative(0, 0, dp(END_DP), 0)
         } else row
-        actions.addView(multiplier, if (stacked) LayoutParams.WRAP_CONTENT else dp(52), LayoutParams.WRAP_CONTENT)
-        actions.addView(ping, if (stacked) LayoutParams.WRAP_CONTENT else dp(76), LayoutParams.WRAP_CONTENT)
-        actions.addView(favorite, dp(48), dp(48))
+        actions.addView(multiplier, if (stacked) LayoutParams.WRAP_CONTENT else dp(MULTIPLIER_DP), LayoutParams.WRAP_CONTENT)
+        actions.addView(ping, if (stacked) LayoutParams.WRAP_CONTENT else dp(PING_DP), LayoutParams.WRAP_CONTENT)
+        actions.addView(favorite, dp(STAR_DP), dp(48))
         addView(row)
         if (stacked) addView(actions)
         addView(View(context).apply { setBackgroundColor(Color.parseColor(colors.divider)) },
@@ -132,17 +140,26 @@ internal class ServerPickerRow(
         title.text = item.name
         val city = if (fa) item.cityFa.ifBlank { item.cityEn } else item.cityEn.ifBlank { item.cityFa }
         val aether = item.protocol.equals("aether", true)
-        val transport = item.network.uppercase(Locale.ROOT).takeIf {
-            item.protocol.lowercase(Locale.ROOT) in listOf("vless", "vmess", "trojan", "aether")
-        }
-        val route = listOfNotNull(if (aether) "Aether" else item.protocolBadge,
-            item.security.uppercase(Locale.ROOT).takeIf { aether }, transport, "IPv6".takeIf { ipv6 })
-            .filter { it.isNotBlank() }.joinToString(" / ")
-        val location = city.takeIf { it.isNotBlank() && !item.name.contains(it, ignoreCase = true) }
-        val subtitle = listOfNotNull(state.ifBlank { null }, location, "\u2066$route\u2069")
-        detail.text = subtitle.joinToString("  ·  ")
-        detail.visibility = if (compact && !marked && !aether) GONE else VISIBLE
         detail.setTextColor(Color.parseColor(if (marked) colors.secondaryAccent else colors.textSecondary))
+        if (aether) {
+            val label = android.text.SpannableString("Ather")
+            val red = if (colors.isLight) "#B61C32" else "#FF7D87"
+            label.setSpan(android.text.style.ForegroundColorSpan(Color.parseColor(red)), 0, label.length, 0)
+            label.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, label.length, 0)
+            detail.text = android.text.SpannableStringBuilder().apply {
+                if (state.isNotEmpty()) append(state).append("  ·  ")
+                append(label)
+            }
+        } else {
+            val transport = item.network.uppercase(Locale.ROOT).takeIf {
+                item.protocol.lowercase(Locale.ROOT) in listOf("vless", "vmess", "trojan")
+            }
+            val route = listOfNotNull(item.protocolBadge, transport, "IPv6".takeIf { ipv6 })
+                .filter { it.isNotBlank() }.joinToString(" / ")
+            val location = city.takeIf { it.isNotBlank() && !item.name.contains(it, ignoreCase = true) }
+            detail.text = listOfNotNull(state.ifBlank { null }, location, "\u2066$route\u2069").joinToString("  ·  ")
+        }
+        detail.visibility = if (compact && !marked && !aether) GONE else VISIBLE
         destination.minimumHeight = dp(if (compact) 54 else 72)
         destination.isSelected = marked
         destination.contentDescription = (if (fa) "اتصال به " else "Connect to ") + item.name + ", " + detail.text

@@ -29,16 +29,10 @@ internal class ServerPickerQuery {
     private val aetherNames = setOf("ather", "aether", "آتر", "اتر", "ایتر", "آیتر")
     fun requestsAether() = protocol == "aether" || normalized(search).split(' ').any { it in aetherNames }
 
-    val activeTab: String get() = if (filter == "all" && protocol == "aether") "aether" else filter
-
-    fun selectTab(key: String) {
-        if (key == "aether") {
-            filter = "all"
-            protocol = "aether"
-        } else {
-            if (activeTab == "aether") protocol = ""
-            filter = key
-        }
+    // No highlighted filter means the full server list, including Aether.
+    fun toggleFilter(key: String) {
+        require(key == "fav" || key == "low_mult")
+        filter = if (key == filter) "all" else key
     }
 
     private fun matches(profile: ServerProfile, terms: List<String>): Boolean {
@@ -48,8 +42,6 @@ internal class ServerPickerQuery {
         val inCategory = when (filter) {
             "fav" -> profile.isFavorite
             "low_mult" -> profile.trafficMultiplier < 0.99
-            "low_ping" -> profile.latencyMs in 1..165
-            "isp" -> profile.ispHealthStatus in listOf("excellent", "good") || profile.latencyMs in 1..180
             else -> true
         }
         if (!inCategory || terms.isEmpty()) return inCategory
