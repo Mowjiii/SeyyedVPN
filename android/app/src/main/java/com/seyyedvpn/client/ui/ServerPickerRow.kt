@@ -1,0 +1,172 @@
+package com.seyyedvpn.client.ui
+
+import android.app.Activity
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.seyyedvpn.client.model.ServerProfile
+import java.util.Locale
+
+/** ListView recycles these rows on every round of latency updates. */
+internal class ServerPickerRow(
+    activity: Activity,
+    private val fa: Boolean,
+    private val colors: ServerListTokens,
+    onConnect: (ServerProfile) -> Unit,
+    onPing: (ServerProfile) -> Unit,
+    onStar: (ServerProfile) -> Unit
+) : LinearLayout(activity) {
+    private lateinit var profile: ServerProfile
+    private val destination = LinearLayout(activity)
+    private val flag = CountryFlagView(activity)
+    private val check = ServerListVectorIconView(activity, "check")
+    private val star = ServerListVectorIconView(activity, "star")
+    private val favorite = FrameLayout(activity)
+    private val title = label(16f, colors.textPrimary)
+    private val detail = label(12f, colors.textSecondary)
+    private val multiplier = metric(13f)
+    private val ping = metric(14f)
+
+    private fun dp(value: Int) = context.dp(value.toFloat())
+
+    private fun label(size: Float, color: String) = TextView(context).apply {
+        typeface = AppFonts.regular(context)
+        textSize = size
+        setTextColor(Color.parseColor(color))
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+    }
+
+    private fun metric(size: Float) = label(size, colors.textSecondary).apply {
+        textDirection = TEXT_DIRECTION_LTR
+        gravity = Gravity.CENTER
+        typeface = AppFonts.spaceMedium(context)
+        fontFeatureSettings = "tnum"
+        minimumHeight = dp(48)
+        minimumWidth = dp(52)
+    }
+
+    private fun feedback(base: Int = Color.TRANSPARENT) = RippleDrawable(
+        ColorStateList.valueOf(Color.parseColor(colors.secondaryAccent) and 0xffffff or 0x26000000),
+        ColorDrawable(base), ColorDrawable(Color.WHITE)
+    )
+
+    init {
+        layoutDirection = if (fa) LAYOUT_DIRECTION_RTL else LAYOUT_DIRECTION_LTR
+        orientation = VERTICAL
+        val row = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(18), 0, dp(4), 0)
+        }
+        destination.apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { onConnect(profile) }
+            background = feedback()
+        }
+        val mark = FrameLayout(context)
+        mark.addView(flag, FrameLayout.LayoutParams(dp(32), dp(23), Gravity.CENTER))
+        mark.addView(check, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.BOTTOM or Gravity.END))
+        check.setPadding(dp(2), dp(2), dp(2), dp(2))
+        check.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(Color.parseColor(this@ServerPickerRow.colors.primaryAccent))
+        }
+        check.tintColor = Color.WHITE
+        destination.addView(mark, dp(38), dp(38))
+        title.typeface = AppFonts.bold(context)
+        title.maxLines = 2
+        detail.maxLines = 2
+        destination.addView(LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPaddingRelative(dp(10), dp(8), dp(4), dp(8))
+            addView(title, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            addView(detail, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(destination, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        multiplier.background = feedback()
+        multiplier.setOnClickListener {
+            ServerListBadgeHelper.showMultiplierInfoDialog(activity, profile.trafficMultiplier, fa, colors)
+        }
+        ping.background = feedback()
+        ping.setOnClickListener { onPing(profile) }
+        favorite.addView(star, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        favorite.background = feedback()
+        favorite.setOnClickListener { onStar(profile) }
+
+        // At large type sizes, keep the full width for the name and move actions underneath.
+        val config = resources.configuration
+        val stacked = config.screenWidthDp / config.fontScale < 295
+        val actions = if (stacked) LinearLayout(context).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPaddingRelative(0, 0, dp(4), 0)
+        } else row
+        actions.addView(multiplier, if (stacked) LayoutParams.WRAP_CONTENT else dp(52), LayoutParams.WRAP_CONTENT)
+        actions.addView(ping, if (stacked) LayoutParams.WRAP_CONTENT else dp(76), LayoutParams.WRAP_CONTENT)
+        actions.addView(favorite, dp(48), dp(48))
+        addView(row)
+        if (stacked) addView(actions)
+        addView(View(context).apply { setBackgroundColor(Color.parseColor(colors.divider)) },
+            LayoutParams(LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(66) })
+    }
+
+    fun bind(item: ServerProfile, compact: Boolean, ipv6: Boolean, selected: Boolean, connected: Boolean, connecting: Boolean) {
+        profile = item
+        val marked = selected || connected || connecting
+        val state = when {
+            connected -> if (fa) "متصل" else "Connected"
+            connecting -> if (fa) "در حال اتصال" else "Connecting"
+            selected -> if (fa) "انتخاب شده" else "Selected"
+            else -> ""
+        }
+        flag.countryCode = item.countryCode.ifBlank { "GL" }.uppercase(Locale.ROOT)
+        check.visibility = if (marked) VISIBLE else GONE
+        setBackgroundColor(Color.parseColor(if (marked) colors.selectedServerSurface else colors.mainBg))
+        title.text = item.name
+        val city = if (fa) item.cityFa.ifBlank { item.cityEn } else item.cityEn.ifBlank { item.cityFa }
+        val aether = item.protocol.equals("aether", true)
+        val transport = item.network.uppercase(Locale.ROOT).takeIf {
+            item.protocol.lowercase(Locale.ROOT) in listOf("vless", "vmess", "trojan", "aether")
+        }
+        val route = listOfNotNull(if (aether) "Aether" else item.protocolBadge,
+            item.security.uppercase(Locale.ROOT).takeIf { aether }, transport, "IPv6".takeIf { ipv6 })
+            .filter { it.isNotBlank() }.joinToString(" / ")
+        val location = city.takeIf { it.isNotBlank() && !item.name.contains(it, ignoreCase = true) }
+        val subtitle = listOfNotNull(state.ifBlank { null }, location, "\u2066$route\u2069")
+        detail.text = subtitle.joinToString("  ·  ")
+        detail.visibility = if (compact && !marked && !aether) GONE else VISIBLE
+        detail.setTextColor(Color.parseColor(if (marked) colors.secondaryAccent else colors.textSecondary))
+        destination.minimumHeight = dp(if (compact) 54 else 72)
+        destination.isSelected = marked
+        destination.contentDescription = (if (fa) "اتصال به " else "Connect to ") + item.name + ", " + detail.text
+        multiplier.text = ServerListBadgeHelper.formatMultiplier(item.trafficMultiplier)
+        multiplier.contentDescription = (if (fa) "ضریب مصرف " else "Traffic multiplier ") + multiplier.text
+        ping.text = when {
+            item.latencyMs > 0 -> "${item.latencyMs} ms"
+            item.latencyMs == -2 -> "…"
+            item.latencyMs == 0 -> if (fa) "بی‌پاسخ" else "Timeout"
+            else -> if (fa) "تست" else "Test"
+        }
+        ping.typeface = if (fa && item.latencyMs <= 0) AppFonts.regular(context) else AppFonts.spaceMedium(context)
+        ping.setTextColor(Color.parseColor(when {
+            item.latencyMs == 0 -> if (colors.isLight) "#B42337" else colors.error
+            item.latencyMs in 1..165 -> if (colors.isLight) "#096A53" else "#76DAB8"
+            item.latencyMs > 0 -> colors.textPrimary
+            else -> colors.secondaryAccent
+        }))
+        ping.contentDescription = (if (fa) "تست پینگ " else "Test ping for ") + item.name + ", " + ping.text
+        star.filled = item.isFavorite
+        star.tintColor = Color.parseColor(if (item.isFavorite) colors.secondaryAccent else colors.textSecondary)
+        favorite.contentDescription = when {
+            item.isFavorite -> if (fa) "حذف از منتخب‌ها" else "Remove favorite"
+            else -> if (fa) "افزودن به منتخب‌ها" else "Add favorite"
+        } + " " + item.name
+    }
+}

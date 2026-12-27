@@ -497,6 +497,7 @@ data class AppSettings(
     var bypassLan: Boolean = true,
     var bypassIran: Boolean = true,
     var remoteDns: String = "8.8.8.8",
+    var dnsMode: String = "panel",
     var mtu: Int = 1400,
     var selectedServerId: String = "",
     var smartAutoBest: Boolean = false,

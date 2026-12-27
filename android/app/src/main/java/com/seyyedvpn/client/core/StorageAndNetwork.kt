@@ -140,6 +140,7 @@ class StorageManager(private val context: Context) {
                 bypassLan = o.optBoolean("bypassLan", true),
                 bypassIran = o.optBoolean("bypassIran", true),
                 remoteDns = o.optString("remoteDns", "8.8.8.8"),
+                dnsMode = o.optString("dnsMode", if (o.optString("remoteDns", "8.8.8.8") == "8.8.8.8") "panel" else "custom"),
                 mtu = o.optInt("mtu", 1400),
                 selectedServerId = o.optString("selectedServerId", ""),
                 smartAutoBest = o.optBoolean("smartAutoBest", false),
@@ -173,6 +174,7 @@ class StorageManager(private val context: Context) {
                 .put("bypassLan", s.bypassLan)
                 .put("bypassIran", s.bypassIran)
                 .put("remoteDns", s.remoteDns)
+                .put("dnsMode", s.dnsMode)
                 .put("mtu", s.mtu)
                 .put("selectedServerId", s.selectedServerId)
                 .put("smartAutoBest", s.smartAutoBest)
@@ -769,8 +771,13 @@ object ResilientDnsHttps {
         if (cleanHost.isEmpty()) return null
         if (isLiteralIp(cleanHost)) return cleanHost
 
-        val key = cleanHost.lowercase()
+        val key = "${NetworkTester.physicalNetworkKey()}:${cleanHost.lowercase()}"
         val now = System.currentTimeMillis()
+        if (serverBootstrapCache.size > 256) {
+            serverBootstrapCache.forEach { (name, entry) ->
+                if (entry.expiresAtMs <= now) serverBootstrapCache.remove(name, entry)
+            }
+        }
         serverBootstrapCache[key]?.let { if (it.expiresAtMs > now) return it.ip }
 
         // 1) Clean global UDP DNS for IPv4 A record
@@ -866,7 +873,7 @@ object ResilientDnsHttps {
         }
     }
 
-    private fun isLiteralIp(host: String): Boolean {
+    internal fun isLiteralIp(host: String): Boolean {
         return host.contains(':') || host.all { it.isDigit() || it == '.' }
     }
 
@@ -876,6 +883,8 @@ object ResilientDnsHttps {
             val b0 = addr.address[0].toInt() and 0xFF
             // Reject Iranian ISP DNS-poisoning sinkholes (10.x.x.x) and invalid 0.x / 127.x
             if (b0 == 0 || b0 == 10 || b0 == 127) return false
+            // A FakeDNS address from an existing tunnel is never a real dial endpoint.
+            if (b0 == 198 && (addr.address[1].toInt() and 0xff) in 18..19) return false
         }
         return true
     }
@@ -1022,8 +1031,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 448
-    const val CURRENT_VERSION_NAME = "4.4.8"
+    const val CURRENT_VERSION_CODE = 449
+    const val CURRENT_VERSION_NAME = "4.4.9"
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -2418,7 +2427,9 @@ object NetworkTester {
         if (networkLookup == null) networkLookup = InternetProviderLookup(context.applicationContext)
     }
 
-    private fun physicalNetworkKey(): Long? = networkLookup?.physicalNetwork()?.networkHandle
+    internal fun physicalNetworkKey(): Long? = runCatching {
+        networkLookup?.physicalNetwork()?.networkHandle
+    }.getOrNull()
     private const val CF_DOWN_URL = "https://speed.cloudflare.com/__down?bytes=16000000"
     private const val CF_UP_URL = "https://speed.cloudflare.com/__up"
 
@@ -2447,6 +2458,20 @@ object NetworkTester {
      * Measures TRUE V2Ray 1-RTT tunnel HTTP 204 latency (Real Delay matching v2rayN!)
      * using a fresh batch multi-inbound CoreController + immediate per-server streaming probes.
      */
+    // Match the VPN bootstrap path. Keep the original hostname for SNI and HTTP Host.
+    private fun pingHost(address: String): Pair<String, String>? {
+        val host = address.trim().trim('[', ']')
+        if (host.isEmpty() || ResilientDnsHttps.isLiteralIp(host)) return null
+        return ResilientDnsHttps.resolveServerBootstrapIp(host)?.let { host to it }
+    }
+
+    private suspend fun pingHosts(profiles: List<ServerProfile>): Map<String, String> = coroutineScope {
+        val limit = Semaphore(8)
+        profiles.map { it.address }.distinct().map { address ->
+            async(Dispatchers.IO) { limit.withPermit { pingHost(address) } }
+        }.awaitAll().filterNotNull().toMap()
+    }
+
     suspend fun pingAll(
         profiles: List<ServerProfile>,
         @Suppress("UNUSED_PARAMETER") settings: AppSettings = AppSettings(),
@@ -2512,27 +2537,37 @@ object NetworkTester {
                         var startedBatch = false
 
                         try {
-                            val batchCfg = XrayConfigBuilder.buildBatchPingConfig(items)
+                            val batchCfg = XrayConfigBuilder.buildBatchPingConfig(items, pingHosts(valid))
                             ctrl.startLoop(batchCfg, 0)
                             startedBatch = ctrl.isRunning && waitForLocalPort(items[0].second, 1200L)
 
                             if (startedBatch) {
                                 val network = physicalNetworkKey()
-                                val sem = Semaphore(24)
+                                // XHTTP cold starts can block each other on a shared edge.
+                                // Retry only failed routes after the first wave has drained.
+                                val sem = Semaphore(5)
+                                suspend fun probe(profile: ServerProfile, port: Int, budget: Int): Int {
+                                    val session = openWarmSslTunnelSession(profile, port, budget, network) ?: return 0
+                                    return try {
+                                        probeRttsOnOpenSession(session, sampleCount = 1).minOrNull() ?: session.warmMs
+                                    } finally { session.close() }
+                                }
                                 items.map { (profile, port) ->
                                     async(Dispatchers.IO) {
                                         sem.withPermit {
-                                            val session = openWarmSslTunnelSession(profile, port, 1900, network)
-                                            if (session != null) {
-                                                try {
-                                                    val rtts = probeRttsOnOpenSession(session, sampleCount = 1)
-                                                    profile.latencyMs = rtts.minOrNull() ?: session.warmMs
-                                                } finally {
-                                                    session.close()
-                                                }
-                                            } else {
-                                                profile.latencyMs = 0
+                                            val ms = probe(profile, port, 10000)
+                                            if (ms > 0 || !profile.network.equals("xhttp", true)) {
+                                                profile.latencyMs = ms
+                                                withContext(Dispatchers.Main) { onEachDone(profile) }
                                             }
+                                        }
+                                    }
+                                }.awaitAll()
+                                val retrySlots = Semaphore(2)
+                                items.filter { it.first.latencyMs == -2 }.map { (profile, port) ->
+                                    async(Dispatchers.IO) {
+                                        retrySlots.withPermit {
+                                            profile.latencyMs = probe(profile, port, 15000)
                                             withContext(Dispatchers.Main) { onEachDone(profile) }
                                         }
                                     }
@@ -2619,10 +2654,11 @@ object NetworkTester {
             try {
                 if (ctrl.isRunning) ctrl.stopLoop()
             } catch (_: Exception) {}
-            val cfg = XrayConfigBuilder.buildMinimalTestConfig(profile, httpPort = port)
+            val hosts = pingHost(profile.address)?.let { mapOf(it) }.orEmpty()
+            val cfg = XrayConfigBuilder.buildMinimalTestConfig(profile, httpPort = port, hosts = hosts)
             ctrl.startLoop(cfg, 0)
             if (!ctrl.isRunning || !waitForLocalPort(port, 800L)) return 0
-            measureWarmTunnelHttp204(port, 2400)
+            measureWarmTunnelHttp204(port, 10000)
         } catch (_: Exception) {
             0
         } finally {
@@ -2822,7 +2858,8 @@ object NetworkTester {
                     proxyPort = tempHttp
                     val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(
                         profile = profile,
-                        httpPort = tempHttp
+                        httpPort = tempHttp,
+                        hosts = pingHost(profile.address)?.let { mapOf(it) }.orEmpty()
                     )
                     ctrl = getOrCreateSpeedController()
                     try {
@@ -3228,7 +3265,7 @@ object NetworkTester {
                     }
                     val tempHttp = allocateFreePort()
                     proxyPort = tempHttp
-                    val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(profile = profile, httpPort = tempHttp)
+                    val cfgJson = XrayConfigBuilder.buildMinimalTestConfig(profile = profile, httpPort = tempHttp, hosts = pingHost(profile.address)?.let { mapOf(it) }.orEmpty())
                     ctrl = getOrCreateSpeedController()
                     try {
                         if (ctrl.isRunning) ctrl.stopLoop()

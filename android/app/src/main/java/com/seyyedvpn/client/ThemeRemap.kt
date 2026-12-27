@@ -3,7 +3,7 @@ package com.seyyedvpn.client
 import android.graphics.Color
 
 /**
- * Runtime palette remapper for the 4 Seyyed visual styles.
+ * Runtime palette remapper for the Seyyed visual styles.
  * Every hex literal in the UI code flows through pc()/map(), which hue-shifts the
  * brand colors (violet / emerald / sky / dark-navy surfaces) into the selected style
  * while keeping semantic colors (amber warnings, red errors) and neutrals untouched.
@@ -35,7 +35,45 @@ object ThemeRemap {
 
     fun pc(hex: String): Int = Color.parseColor(map(hex))
 
+    // Map semantic colours and their alpha variants to the same material across screens.
+    private val atelier = mapOf(
+        "090A12" to "090E19", "090B15" to "090E19", "0C0D18" to "0C1220",
+        "0D101C" to "0F1626", "10121F" to "0C1220", "11131F" to "121B2B",
+        "131522" to "121B2B", "141624" to "182338", "191B2B" to "202E45",
+        "18162C" to "182338", "1D1838" to "21314E", "241B45" to "203657",
+        "141626" to "10192B", "1E163A" to "17243B", "1A1E36" to "182338",
+        "25283A" to "29354C", "26283B" to "29354C", "252737" to "253047",
+        "312B54" to "394967", "2E3147" to "475671", "212638" to "2C394F",
+        "F6F6FF" to "F3F7FF", "F5F4FA" to "F3F7FF", "AEB3CC" to "C1CDE1",
+        "A5A4B8" to "C1CDE1", "858AA4" to "99AAC6", "74778C" to "99AAC6",
+        "F4F5FA" to "F4F7FC", "F6F7FB" to "F4F7FC", "ECEFF6" to "E9EFF8",
+        "ECEEF6" to "E9EFF8", "DCE0EC" to "D7DFEE", "E2E4F0" to "D7DFEE",
+        "F2EFFD" to "EDF2FA", "EFEAFE" to "DFEBFC", "EDE7FE" to "DCEBFF",
+        "EDE9FE" to "DFEBFC", "121324" to "122038", "0F172A" to "122038",
+        "64748B" to "50617B", "52556C" to "455670", "7D8198" to "50617B",
+        "7B3FF2" to "305391", "6D28D9" to "305391", "5B21B6" to "23467E",
+        "8147F5" to "9DBFFF", "A47AFF" to "E3C598", "874CFF" to "729BE4",
+        "AE94FF" to "BCD4FF", "8B5CFF" to "9DBFFF", "A78BFA" to "BCD4FF",
+        "818CF8" to "9DBFFF", "A5B4FC" to "BCD4FF", "C4B5FD" to "D1E2FF",
+        "4FE4BD" to "5CEBCD", "36E69A" to "5CEBCD", "4CD08A" to "5CEBCD",
+        "3B5BFF" to "365D9E", "6D4AFF" to "305391", "8B5CF6" to "2E528F",
+        "A06AFF" to "4268A2", "7942F4" to "305391", "5025BE" to "26487E",
+        "9661FF" to "4268A2", "5B2BD6" to "26487E", "7C3AED" to "365996",
+        "070815" to "090E19", "0E0D26" to "090E19", "06151C" to "090E19",
+        "10152B" to "182338", "171C36" to "202E45", "11162C" to "121B2B",
+        "263056" to "31405A", "232B4D" to "31405A", "333D6B" to "394967",
+        "311B6E" to "21314D", "1A1744" to "1A2944", "0C383A" to "122038",
+        "6D56C9" to "6787BE", "A855F7" to "698FCE", "4F46E5" to "345691",
+        "19204A" to "202C40", "192052" to "142134", "2B1858" to "101C2F",
+        "F4F6FF" to "F4F7FC", "EBF3FF" to "F4F7FC", "2ACC8A" to "64D8C6",
+        "4895EF" to "9CAEFE", "FF9E2C" to "BCD4FF", "FFA640" to "9DBFFF", "FF8A00" to "9DBFFF"
+    )
+
     fun map(hex: String): String {
+        if (style == "obsidian" && hex.startsWith("#") && (hex.length == 7 || hex.length == 9)) {
+            val value = atelier[hex.takeLast(6).uppercase()] ?: return hex
+            return hex.dropLast(6) + value
+        }
         val p = params() ?: return hex
         if (!hex.startsWith("#")) return hex
         val len = hex.length

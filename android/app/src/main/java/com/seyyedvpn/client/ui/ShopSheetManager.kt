@@ -254,7 +254,7 @@ class ShopSheetManager(
         Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
         if (feedbackBtn != null) {
             val prev = feedbackBtn.text
-            feedbackBtn.text = "✅ کپی شد!"
+            feedbackBtn.text = "کپی شد!"
             feedbackBtn.animate().scaleX(1.06f).scaleY(1.06f).setDuration(130L).withEndAction {
                 feedbackBtn.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
             }.start()
@@ -343,8 +343,8 @@ class ShopSheetManager(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         titleCol.addView(lbl(
-            if (orderType == "new_account") (if (isFa) "💎 خرید اشتراک ویژه Seyyed" else "💎 Buy Seyyed Premium")
-            else (if (isFa) "💎 تمدید و ارتقای اشتراک" else "💎 Renew & Upgrade"),
+            if (orderType == "new_account") (if (isFa) "خرید اشتراک ویژه Seyyed" else "Buy Seyyed Premium")
+            else (if (isFa) "تمدید و ارتقای اشتراک" else "Renew & Upgrade"),
             17.5f, txtPrimary, true
         ))
         titleCol.addView(lbl(
@@ -381,7 +381,7 @@ class ShopSheetManager(
             val pill = lbl(label, 10.5f, if (active) "#FFFFFF" else (if (isLight) "#64748B" else "#64748B"), isCur || active).apply {
                 gravity = Gravity.CENTER
                 background = when {
-                    isCur -> gradBox("#7C3AED", "#10B981", 10f)
+                    isCur -> gradBox("#7C3AED", "#4F46E5", 10f)
                     active -> box("#1E10B981", "#34D399", 10f)
                     else -> null
                 }
@@ -407,7 +407,7 @@ class ShopSheetManager(
             isIndeterminate = true
             layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { bottomMargin = dp(14f) }
         })
-        boxWrap.addView(lbl("✨ در حال بارگذاری پلن‌های ویژه فروشگاه...", 13.5f, "#C4B5FD", true).apply {
+        boxWrap.addView(lbl("در حال بارگذاری پلن‌های ویژه فروشگاه...", 13.5f, "#C4B5FD", true).apply {
             gravity = Gravity.CENTER
         })
         contentHost.addView(boxWrap)
@@ -455,7 +455,7 @@ class ShopSheetManager(
                 main.post {
                     contentHost.removeAllViews()
                     contentHost.addView(buildTopBar(1))
-                    contentHost.addView(lbl("❌ خطا در اتصال به فروشگاه: ${e.message}", 13f, "#FB7185", true))
+                    contentHost.addView(lbl("خطا در اتصال به فروشگاه: ${e.message}", 13f, "#FB7185", true))
                 }
             }
         }
@@ -491,12 +491,12 @@ class ShopSheetManager(
         }
         startPulseAnim(livePill, 0.72f, 1f, 1500L)
         hero.addView(livePill)
-        hero.addView(lbl("🚀 اینترنت آزاد، پرسرعت و بدون قطعی با Seyyed", 15f, "#FFFFFF", true))
+        hero.addView(lbl("اینترنت آزاد، پرسرعت و بدون قطعی با Seyyed", 15f, "#FFFFFF", true))
         hero.addView(lbl("بلافاصله پس از کارت‌به‌کارت یا واریز تتر (BEP20)، اشتراک شما به صورت ۱۰۰٪ خودکار فعال می‌شود.", 11.5f, "#CBD5E1").apply {
             setPadding(0, dp(5f), 0, dp(12f))
         })
         val trustRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("⚡ سرور اختصاصی", "🛡 سپر ضد فیلتر", "🤖 هوش مصنوعی").forEach { t ->
+        listOf("سرور اختصاصی", "سپر ضد فیلتر", "هوش مصنوعی").forEach { t ->
             trustRow.addView(lbl(t, 10f, "#E0E7FF", true).apply {
                 background = box("#22FFFFFF", "#44FFFFFF", 99f)
                 setPadding(dp(9f), dp(4f), dp(9f), dp(4f))
@@ -536,8 +536,8 @@ class ShopSheetManager(
                 attachSpringPress(tab)
                 modeSwitchWrap.addView(tab)
             }
-            addPreLoginTab("renew", if (isFa) "🔄 تمدید بسته قبلی" else "🔄 Renew Package", "#7C3AED", "#0EA5E9")
-            addPreLoginTab("new_account", if (isFa) "✨ خرید اشتراک جدید" else "✨ Buy New Plan", "#10B981", "#0D9488")
+            addPreLoginTab("renew", if (isFa) "تمدید بسته قبلی" else "Renew Package", "#7C3AED", "#0EA5E9")
+            addPreLoginTab("new_account", if (isFa) "خرید اشتراک جدید" else "Buy New Plan", "#10B981", "#0D9488")
             contentHost.addView(modeSwitchWrap)
 
             if (orderType == "renew") {
@@ -552,7 +552,7 @@ class ShopSheetManager(
                         }
                     }
                     lookupCard.addView(lbl(
-                        if (isFa) "🔍 شناسایی اکانت یا لینک اشتراک برای تمدید:" else "🔍 Identify Account or Subscription Link:",
+                        if (isFa) "شناسایی اکانت یا لینک اشتراک برای تمدید:" else "Identify Account or Subscription Link:",
                         13f, if (isLight) "#0284C7" else "#38BDF8", true
                     ))
                     lookupCard.addView(lbl(
@@ -588,7 +588,7 @@ class ShopSheetManager(
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                     }
-                    val pasteBtn = lbl(if (isFa) "📋 جای‌گذاری لینک" else "📋 Paste Link", 12f, if (isLight) "#6D28D9" else "#C4B5FD", true).apply {
+                    val pasteBtn = lbl(if (isFa) "جای‌گذاری لینک" else "Paste Link", 12f, if (isLight) "#6D28D9" else "#C4B5FD", true).apply {
                         gravity = Gravity.CENTER
                         background = box(if (isLight) "#EDE9FE" else "#1F8B5CF6", "#8B5CF6", 12f)
                         setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
@@ -610,12 +610,12 @@ class ShopSheetManager(
                     attachSpringPress(pasteBtn)
 
                     val checkBtn = lbl(
-                        if (lookupBusy) (if (isFa) "⏳ در حال شناسایی..." else "⏳ Identifying...")
-                        else (if (isFa) "⚡ شناسایی اکانت" else "⚡ Identify Account"),
+                        if (lookupBusy) (if (isFa) "در حال شناسایی..." else "Identifying...")
+                        else (if (isFa) "شناسایی اکانت" else "Identify Account"),
                         12.8f, "#FFFFFF", true
                     ).apply {
                         gravity = Gravity.CENTER
-                        background = gradBox("#7C3AED", "#0EA5E9", 12f)
+                        background = gradBox("#7C3AED", "#4F46E5", 12f)
                         setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                         setOnClickListener {
@@ -649,7 +649,7 @@ class ShopSheetManager(
                         gravity = Gravity.CENTER_VERTICAL
                     }
                     head.addView(lbl(
-                        "✅ اکانت شناسایی شد: «${info.displayUsername}»",
+                        "اکانت شناسایی شد: «${info.displayUsername}»",
                         13.5f, if (isLight) "#047857" else "#4FE4BD", true
                     ).apply {
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -690,8 +690,8 @@ class ShopSheetManager(
                     })
                     val volSummary = if (info.limitGb > 0) {
                         "📦 ${d(String.format(Locale.US, "%.1f", info.usedGb))} / ${d(String.format(Locale.US, "%.0f", info.limitGb))} گیگ"
-                    } else "📦 نامحدود"
-                    val daySummary = if (info.remainingDays >= 0) "⏳ ${d("${info.remainingDays}")} روز" else "⏳ نامحدود"
+                    } else "نامحدود"
+                    val daySummary = if (info.remainingDays >= 0) "⏳ ${d("${info.remainingDays}")} روز" else "نامحدود"
                     stRow.addView(lbl("$volSummary  •  $daySummary", 11.2f, txtPrimary, true))
                     foundCard.addView(stRow)
 
@@ -744,7 +744,7 @@ class ShopSheetManager(
             }
             val radioDot = lbl(if (isSel) "✓" else "", 11.5f, "#FFFFFF", true).apply {
                 gravity = Gravity.CENTER
-                background = if (isSel) gradBox("#7C3AED", "#10B981", 99f) else box("#00000000", "#475569", 99f, 1.5f)
+                background = if (isSel) gradBox("#7C3AED", "#4F46E5", 99f) else box("#00000000", "#475569", 99f, 1.5f)
                 layoutParams = LinearLayout.LayoutParams(dp(22f), dp(22f)).apply { marginEnd = dp(9f) }
             }
             top.addView(radioDot)
@@ -831,7 +831,7 @@ class ShopSheetManager(
                 bottomMargin = dp(10f)
             }
         }
-        val cpInput = styledInput("🎟 کد تخفیف دارید؟ وارد کنید...", appliedCoupon, false, txtPrimary).apply {
+        val cpInput = styledInput("کد تخفیف دارید؟ وارد کنید...", appliedCoupon, false, txtPrimary).apply {
             background = null
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -850,7 +850,7 @@ class ShopSheetManager(
         contentHost.addView(couponBox)
 
         if (appliedCoupon.isNotBlank() && discountToman > 0) {
-            contentHost.addView(lbl("🎉 کد تخفیف «$appliedCoupon» فعال شد — ${fmtNum(discountToman)} تومان ذخیره کردید!", 11.8f, "#4FE4BD", true).apply {
+            contentHost.addView(lbl("کد تخفیف «$appliedCoupon» فعال شد — ${fmtNum(discountToman)} تومان ذخیره کردید!", 11.8f, "#4FE4BD", true).apply {
                 background = box("#1A10B981", "#4434D399", 11f)
                 setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -871,7 +871,7 @@ class ShopSheetManager(
                     bottomMargin = dp(14f)
                 }
             }
-            accBox.addView(lbl("👤 مشخصات اکانت جدید شما:", 13f, "#C4B5FD", true).apply {
+            accBox.addView(lbl("مشخصات اکانت جدید شما:", 13f, "#C4B5FD", true).apply {
                 setPadding(0, 0, 0, dp(9f))
             })
             newUserEt = styledInput("نام کاربری انگلیسی (مثلاً ali2026)", pendingNewUsername, false, txtPrimary).apply {
@@ -932,13 +932,13 @@ class ShopSheetManager(
             (selPlan.priceUsdt * (payToman.toDouble() / selPlan.priceToman.toDouble())).coerceAtLeast(0.1)
         } else selPlan.priceUsdt
         val ctaLabel = if (selectedMethod == "bep20") {
-            "⚡ ادامه و پرداخت ${d(String.format(Locale.US, "%.2f", payUsdt))} USDT"
+            "ادامه و پرداخت ${d(String.format(Locale.US, "%.2f", payUsdt))} USDT"
         } else {
-            "⚡ پرداخت ${fmtNum(payRial)} ریال و فعال‌سازی آنی"
+            "پرداخت ${fmtNum(payRial)} ریال و فعال‌سازی آنی"
         }
         val cta = lbl(ctaLabel, 14.5f, "#FFFFFF", true).apply {
             gravity = Gravity.CENTER
-            background = gradBox("#7C3AED", "#10B981", 16f, "#66FFFFFF", 1f, GradientDrawable.Orientation.LEFT_RIGHT)
+            background = gradBox("#7C3AED", "#4F46E5", 16f, "#66FFFFFF", 1f, GradientDrawable.Orientation.LEFT_RIGHT)
             setPadding(dp(16f), dp(15f), dp(16f), dp(15f))
             setOnClickListener {
                 pendingNewUsername = newUserEt?.text?.toString()?.trim() ?: ""
@@ -1003,7 +1003,7 @@ class ShopSheetManager(
                 main.post {
                     lookupBusy = false
                     lookedUpAccount = parsed
-                    Toast.makeText(activity, "✅ اکانت «${parsed.displayUsername}» شناسایی شد", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, "اکانت «${parsed.displayUsername}» شناسایی شد", Toast.LENGTH_SHORT).show()
                     renderCatalogUi(animate = false)
                 }
             } catch (e: Exception) {
@@ -1083,7 +1083,7 @@ class ShopSheetManager(
     private fun updateCountdownWidgets() {
         val mins = currentManualUnlockSec / 60
         val secs = currentManualUnlockSec % 60
-        countdownTextView?.text = "⏳ انتظار تایید خودکار: ${d(String.format(Locale.US, "%02d:%02d", mins, secs))} تا باز شدن ارسال رسید دستی"
+        countdownTextView?.text = "انتظار تایید خودکار: ${d(String.format(Locale.US, "%02d:%02d", mins, secs))} تا باز شدن ارسال رسید دستی"
         val pct = ((45 - currentManualUnlockSec).coerceIn(0, 45)) / 45f
         countdownBarFill?.let { bar ->
             val lp = bar.layoutParams as? LinearLayout.LayoutParams
@@ -1136,7 +1136,7 @@ class ShopSheetManager(
                 gravity = Gravity.CENTER
                 setPadding(0, 0, 0, dp(22f))
             })
-            val doneBtn = lbl("✨ ورود به برنامه و اتصال", 15f, "#FFFFFF", true).apply {
+            val doneBtn = lbl("ورود به برنامه و اتصال", 15f, "#FFFFFF", true).apply {
                 gravity = Gravity.CENTER
                 background = gradBox("#10B981", "#059669", 15f)
                 setPadding(dp(30f), dp(14f), dp(30f), dp(14f))
@@ -1211,8 +1211,8 @@ class ShopSheetManager(
         if (devMismatchMsg.isNotBlank() || tempStBanner == "active" || tempStBanner == "eligible" || ocrVerdictBanner == "suspicious") {
             val (bBg, bBd, bFg, bTxt) = when {
                 devMismatchMsg.isNotBlank() -> listOf("#2E1919", "#F43F5E", "#FDA4AF", "📵 $devMismatchMsg")
-                tempStBanner == "active" -> listOf("#0C2C38", "#38BDF8", "#7DD3FC", "⚡ سرویس موقت ${ord.optInt("temp_service_mb", 500)} مگابایتی (${ord.optInt("temp_service_hours", 24)} ساعته) تا تایید نهایی ادمین فعال است.")
-                tempStBanner == "eligible" -> listOf("#112922", "#34D399", "#6EE7B7", "⏳ رسید تایید اولیه شد. اگر تا ۵ دقیقه تایید نشود، سرویس موقت ۵۰۰ مگابایتی خودکار فعال می‌شود.")
+                tempStBanner == "active" -> listOf("#0C2C38", "#38BDF8", "#7DD3FC", "سرویس موقت ${ord.optInt("temp_service_mb", 500)} مگابایتی (${ord.optInt("temp_service_hours", 24)} ساعته) تا تایید نهایی ادمین فعال است.")
+                tempStBanner == "eligible" -> listOf("#112922", "#34D399", "#6EE7B7", "رسید تایید اولیه شد. اگر تا ۵ دقیقه تایید نشود، سرویس موقت ۵۰۰ مگابایتی خودکار فعال می‌شود.")
                 else -> listOf("#2B2313", "#FBBF24", "#FDE68A", "⚠️ رسید جهت بررسی دستی برای ادمین (تلگرام و پنل) ارسال شده است.")
             }
             contentHost.addView(LinearLayout(activity).apply {
@@ -1243,7 +1243,7 @@ class ShopSheetManager(
             startPulseAnim(bigAmt, 0.82f, 1f, 1600L)
             amtCard.addView(bigAmt)
             amtCard.addView(lbl("شبکه: BNB Smart Chain (BEP20)", 11.5f, "#38BDF8", true))
-            val cpBtn = lbl("📋 کپی مبلغ دقیق USDT", 12.5f, "#FFFFFF", true).apply {
+            val cpBtn = lbl("کپی مبلغ دقیق USDT", 12.5f, "#FFFFFF", true).apply {
                 background = gradBox("#059669", "#0D9488", 12f)
                 setPadding(dp(18f), dp(8f), dp(18f), dp(8f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) }
@@ -1275,7 +1275,7 @@ class ShopSheetManager(
             amtCard.addView(lbl("حتماً دقیقاً همین مبلغ یکتا (به ریال) را واریز کنید تا سیستم هوشمند فوراً تشخیص دهد!", 11f, "#E2E8F0").apply {
                 gravity = Gravity.CENTER
             })
-            val cpBtn = lbl("📋 کپی مبلغ دقیق (\u2066$rialFmt\u2069 ریال)", 12.5f, "#FFFFFF", true).apply {
+            val cpBtn = lbl("کپی مبلغ دقیق (\u2066$rialFmt\u2069 ریال)", 12.5f, "#FFFFFF", true).apply {
                 background = gradBox("#059669", "#0D9488", 12f)
                 setPadding(dp(18f), dp(8f), dp(18f), dp(8f))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10f) }
@@ -1298,12 +1298,12 @@ class ShopSheetManager(
                     bottomMargin = dp(14f)
                 }
             }
-            destCard.addView(lbl("🪙 آدرس ولت USDT (شبکه BEP20):", 12f, "#93C5FD", true))
+            destCard.addView(lbl("آدرس ولت USDT (شبکه BEP20):", 12f, "#93C5FD", true))
             destCard.addView(lbl(wallet, 12.5f, "#FFFFFF", true).apply {
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
                 setPadding(0, dp(7f), 0, dp(12f))
             })
-            val cpW = lbl("📋 کپی آدرس ولت BEP20", 12.5f, "#FFFFFF", true).apply {
+            val cpW = lbl("کپی آدرس ولت BEP20", 12.5f, "#FFFFFF", true).apply {
                 gravity = Gravity.CENTER
                 background = gradBox("#7C3AED", "#4F46E5", 12f)
                 setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
@@ -1358,7 +1358,7 @@ class ShopSheetManager(
             footRow.addView(lbl("AUTO-SMS", 10f, "#4FE4BD", true))
             vcard.addView(footRow)
 
-            val cpC = lbl("📋 کپی شماره کارت", 13f, "#FFFFFF", true).apply {
+            val cpC = lbl("کپی شماره کارت", 13f, "#FFFFFF", true).apply {
                 gravity = Gravity.CENTER
                 background = box("#33FFFFFF", "#66FFFFFF", 12f)
                 setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
@@ -1380,7 +1380,7 @@ class ShopSheetManager(
                 bottomMargin = dp(12f)
             }
         }
-        val scanHead = lbl("📡 در حال رصد خودکار واریز شما (سفارش $code)...", 12.8f, "#DDD6FE", true)
+        val scanHead = lbl("در حال رصد خودکار واریز شما (سفارش $code)...", 12.8f, "#DDD6FE", true)
         startPulseAnim(scanHead, 0.55f, 1f, 1200L)
         statusBox.addView(scanHead)
 
@@ -1395,7 +1395,7 @@ class ShopSheetManager(
                 }
             }
             statusBox.addView(txEt)
-            val vBtn = lbl("⚡ بررسی فوری تراکنش BEP20", 13f, "#FFFFFF", true).apply {
+            val vBtn = lbl("بررسی فوری تراکنش BEP20", 13f, "#FFFFFF", true).apply {
                 gravity = Gravity.CENTER
                 background = gradBox("#0EA5E9", "#10B981", 12f)
                 setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
@@ -1404,7 +1404,7 @@ class ShopSheetManager(
             attachSpringPress(vBtn)
             statusBox.addView(vBtn)
         } else {
-            val checkNowBtn = lbl("⚡ واریز کردم — بررسی آنی پرداخت", 13f, "#FFFFFF", true).apply {
+            val checkNowBtn = lbl("واریز کردم — بررسی آنی پرداخت", 13f, "#FFFFFF", true).apply {
                 gravity = Gravity.CENTER
                 background = gradBox("#10B981", "#0EA5E9", 12f)
                 setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
@@ -1421,7 +1421,7 @@ class ShopSheetManager(
                 val mins = manualUnlockSec / 60
                 val secs = manualUnlockSec % 60
                 val cdTv = lbl(
-                    "⏳ انتظار تایید خودکار: ${d(String.format(Locale.US, "%02d:%02d", mins, secs))} تا باز شدن ارسال رسید دستی",
+                    "انتظار تایید خودکار: ${d(String.format(Locale.US, "%02d:%02d", mins, secs))} تا باز شدن ارسال رسید دستی",
                     11.5f, "#E2E8F0", true
                 ).apply { setPadding(0, dp(4f), 0, dp(8f)) }
                 countdownTextView = cdTv
@@ -1444,7 +1444,7 @@ class ShopSheetManager(
                 })
                 statusBox.addView(barTrack)
             } else {
-                statusBox.addView(lbl("📤 تایید خودکار انجام نشد؟ تصویر رسید واریزی را ارسال کنید:", 12.2f, "#FCD34D", true).apply {
+                statusBox.addView(lbl("تایید خودکار انجام نشد؟ تصویر رسید واریزی را ارسال کنید:", 12.2f, "#FCD34D", true).apply {
                     setPadding(0, dp(8f), 0, dp(9f))
                 })
                 val noteEt = styledInput("شماره پیگیری یا ۴ رقم آخر کارت شما", "", false, txtPrimary).apply {
@@ -1455,7 +1455,7 @@ class ShopSheetManager(
                 }
                 statusBox.addView(noteEt)
                 val pickBtn = lbl(
-                    if (receiptImageB64.isNotEmpty()) "✅ تصویر رسید انتخاب شد (تغییر تصویر)" else "🖼 انتخاب عکس رسید از گالری",
+                    if (receiptImageB64.isNotEmpty()) "تصویر رسید انتخاب شد (تغییر تصویر)" else "انتخاب عکس رسید از گالری",
                     12.5f, "#7DD3FC", true
                 ).apply {
                     gravity = Gravity.CENTER
@@ -1473,7 +1473,7 @@ class ShopSheetManager(
                 }
                 attachSpringPress(pickBtn)
                 statusBox.addView(pickBtn)
-                val sendBtn = lbl("📤 ارسال رسید برای تایید دستی ادمین", 13.5f, "#FFFFFF", true).apply {
+                val sendBtn = lbl("ارسال رسید برای تایید دستی ادمین", 13.5f, "#FFFFFF", true).apply {
                     gravity = Gravity.CENTER
                     background = gradBox("#F59E0B", "#EA580C", 12f)
                     setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
@@ -1555,12 +1555,12 @@ class ShopSheetManager(
                                     val hrs = obj.optInt("temp_service_hours", 24)
                                     Toast.makeText(
                                         activity,
-                                        "⚡ تا تایید نهایی رسید ارسالی، سرویس موقت $mb مگابایتی ($hrs ساعته) فعال شد!",
+                                        "تا تایید نهایی رسید ارسالی، سرویس موقت $mb مگابایتی ($hrs ساعته) فعال شد!",
                                         Toast.LENGTH_LONG
                                     ).show()
                                     if (isLoggedIn) onRenewSuccess()
                                 } else if (tempChanged && tempSt == "revoked") {
-                                    Toast.makeText(activity, "❌ رسید رد شد و سرویس موقت قطع گردید.", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(activity, "رسید رد شد و سرویس موقت قطع گردید.", Toast.LENGTH_LONG).show()
                                 } else if (devMismatchMsg.isNotBlank() && tempChanged) {
                                     Toast.makeText(activity, devMismatchMsg, Toast.LENGTH_LONG).show()
                                 }

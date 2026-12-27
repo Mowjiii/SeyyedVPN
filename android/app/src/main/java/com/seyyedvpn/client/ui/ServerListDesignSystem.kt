@@ -26,11 +26,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * Centralized design tokens for the SEYYED VPN Android Server List screen.
- * Strictly follows the Master Prompt dark navy-black + restrained purple palette,
- * with a clean coherent light-mode companion palette when the user selects Light Theme.
- */
+/** Shared surface, text and action tokens for the list and speed test. */
 data class ServerListTokens(
     val isLight: Boolean,
     val mainBg: String,
@@ -63,60 +59,60 @@ data class ServerListTokens(
         fun forTheme(isLight: Boolean): ServerListTokens = if (isLight) {
             ServerListTokens(
                 isLight = true,
-                mainBg = "#F6F7FB",
-                secondaryBg = "#ECEEF6",
-                primarySurface = "#FFFFFF",
-                elevatedSurface = "#F2EFFD",
-                expandedCountrySurface = "#F8F7FD",
-                selectedServerSurface = "#EDE7FE",
-                primaryAccent = "#7B3FF2",
-                secondaryAccent = "#6D28D9",
-                activeBorder = "#874CFF",
-                defaultBorder = "#E2E4F0",
-                textPrimary = "#121324",
-                textSecondary = "#52556C",
-                textMuted = "#7D8198",
-                success = "#0E9F6E",
-                warning = "#C27803",
-                error = "#E02424",
-                offline = "#9498AD",
-                divider = "#E6E8F2",
-                btnGradStart = "#9661FF",
-                btnGradMid = "#7942F4",
-                btnGradEnd = "#5B2BD6",
-                bottomNavBg = "#FFFFFF",
-                signalUnlit = "#D5D8E6",
-                bannerBgStart = "#FFFFFF",
-                bannerBgEnd = "#EFE9FE"
+                mainBg = com.seyyedvpn.client.ThemeRemap.map("#F6F7FB"),
+                secondaryBg = com.seyyedvpn.client.ThemeRemap.map("#ECEEF6"),
+                primarySurface = com.seyyedvpn.client.ThemeRemap.map("#FFFFFF"),
+                elevatedSurface = com.seyyedvpn.client.ThemeRemap.map("#F2EFFD"),
+                expandedCountrySurface = com.seyyedvpn.client.ThemeRemap.map("#F8F7FD"),
+                selectedServerSurface = com.seyyedvpn.client.ThemeRemap.map("#EDE7FE"),
+                primaryAccent = com.seyyedvpn.client.ThemeRemap.map("#7B3FF2"),
+                secondaryAccent = com.seyyedvpn.client.ThemeRemap.map("#6D28D9"),
+                activeBorder = com.seyyedvpn.client.ThemeRemap.map("#874CFF"),
+                defaultBorder = com.seyyedvpn.client.ThemeRemap.map("#E2E4F0"),
+                textPrimary = com.seyyedvpn.client.ThemeRemap.map("#121324"),
+                textSecondary = com.seyyedvpn.client.ThemeRemap.map("#52556C"),
+                textMuted = com.seyyedvpn.client.ThemeRemap.map("#7D8198"),
+                success = com.seyyedvpn.client.ThemeRemap.map("#0E9F6E"),
+                warning = com.seyyedvpn.client.ThemeRemap.map("#C27803"),
+                error = com.seyyedvpn.client.ThemeRemap.map("#E02424"),
+                offline = com.seyyedvpn.client.ThemeRemap.map("#9498AD"),
+                divider = com.seyyedvpn.client.ThemeRemap.map("#E6E8F2"),
+                btnGradStart = com.seyyedvpn.client.ThemeRemap.map("#9661FF"),
+                btnGradMid = com.seyyedvpn.client.ThemeRemap.map("#7942F4"),
+                btnGradEnd = com.seyyedvpn.client.ThemeRemap.map("#5B2BD6"),
+                bottomNavBg = com.seyyedvpn.client.ThemeRemap.map("#FFFFFF"),
+                signalUnlit = com.seyyedvpn.client.ThemeRemap.map("#D5D8E6"),
+                bannerBgStart = com.seyyedvpn.client.ThemeRemap.map("#FFFFFF"),
+                bannerBgEnd = com.seyyedvpn.client.ThemeRemap.map("#EFE9FE")
             )
         } else {
             ServerListTokens(
                 isLight = false,
-                mainBg = "#090B15",
-                secondaryBg = "#0D101C",
-                primarySurface = "#131522",
-                elevatedSurface = "#191B2B",
-                expandedCountrySurface = "#141626",
-                selectedServerSurface = "#241B45",
-                primaryAccent = "#8147F5",
-                secondaryAccent = "#A47AFF",
-                activeBorder = "#874CFF",
-                defaultBorder = "#26283B",
-                textPrimary = "#F5F4FA",
-                textSecondary = "#A5A4B8",
-                textMuted = "#74778C",
-                success = "#36E69A",
-                warning = "#F4C45E",
-                error = "#F16C78",
-                offline = "#686B7E",
-                divider = "#252737",
-                btnGradStart = "#A06AFF",
-                btnGradMid = "#7942F4",
-                btnGradEnd = "#5025BE",
-                bottomNavBg = "#10121F",
-                signalUnlit = "#2E3147",
-                bannerBgStart = "#131522",
-                bannerBgEnd = "#1E163A"
+                mainBg = com.seyyedvpn.client.ThemeRemap.map("#090B15"),
+                secondaryBg = com.seyyedvpn.client.ThemeRemap.map("#0D101C"),
+                primarySurface = com.seyyedvpn.client.ThemeRemap.map("#131522"),
+                elevatedSurface = com.seyyedvpn.client.ThemeRemap.map("#191B2B"),
+                expandedCountrySurface = com.seyyedvpn.client.ThemeRemap.map("#141626"),
+                selectedServerSurface = com.seyyedvpn.client.ThemeRemap.map("#241B45"),
+                primaryAccent = com.seyyedvpn.client.ThemeRemap.map("#8147F5"),
+                secondaryAccent = com.seyyedvpn.client.ThemeRemap.map("#A47AFF"),
+                activeBorder = com.seyyedvpn.client.ThemeRemap.map("#874CFF"),
+                defaultBorder = com.seyyedvpn.client.ThemeRemap.map("#26283B"),
+                textPrimary = com.seyyedvpn.client.ThemeRemap.map("#F5F4FA"),
+                textSecondary = com.seyyedvpn.client.ThemeRemap.map("#A5A4B8"),
+                textMuted = com.seyyedvpn.client.ThemeRemap.map("#74778C"),
+                success = com.seyyedvpn.client.ThemeRemap.map("#36E69A"),
+                warning = com.seyyedvpn.client.ThemeRemap.map("#F4C45E"),
+                error = com.seyyedvpn.client.ThemeRemap.map("#F16C78"),
+                offline = com.seyyedvpn.client.ThemeRemap.map("#686B7E"),
+                divider = com.seyyedvpn.client.ThemeRemap.map("#252737"),
+                btnGradStart = com.seyyedvpn.client.ThemeRemap.map("#A06AFF"),
+                btnGradMid = com.seyyedvpn.client.ThemeRemap.map("#7942F4"),
+                btnGradEnd = com.seyyedvpn.client.ThemeRemap.map("#5025BE"),
+                bottomNavBg = com.seyyedvpn.client.ThemeRemap.map("#10121F"),
+                signalUnlit = com.seyyedvpn.client.ThemeRemap.map("#2E3147"),
+                bannerBgStart = com.seyyedvpn.client.ThemeRemap.map("#131522"),
+                bannerBgEnd = com.seyyedvpn.client.ThemeRemap.map("#1E163A")
             )
         }
     }
@@ -329,7 +325,7 @@ class ServerListVectorIconView(
                     lineTo(x(12.4f), y(10.5f))
                     close()
                 }
-                canvas.drawPath(p, strokePaint)
+                if (filled) canvas.drawPath(p, fillPaint) else canvas.drawPath(p, strokePaint)
             }
             "signal" -> {
                 canvas.drawLine(x(4f), y(19f), x(4f), y(15f), strokePaint)
@@ -397,47 +393,10 @@ class ServerListVectorIconView(
 
 object ServerListBadgeHelper {
 
-    fun formatMultiplier(mult: Double): String {
-        return if (abs(mult - mult.roundToInt()) < 0.01) {
-            String.format(Locale.US, "%.1f×", mult)
-        } else {
-            String.format(Locale.US, "%.1f×", mult)
-        }
-    }
+    fun formatMultiplier(mult: Double): String =
+        java.math.BigDecimal.valueOf(mult).stripTrailingZeros().toPlainString() + "×"
 
-    /** Returns Triple(textHex, bgHex, borderHex) per Master Prompt Section 19. */
-    fun multiplierColors(mult: Double, tk: ServerListTokens): Triple<String, String, String> {
-        return when {
-            mult < 0.99 -> if (tk.isLight) Triple("#065F46", "#D1FAE5", "#6EE7B7") else Triple("#36E69A", "#152B27", "#2A6F54")
-            mult <= 1.05 -> if (tk.isLight) Triple("#5B21B6", "#EDE9FE", "#C4B5FD") else Triple("#B99CFF", "#1D1935", "#473778")
-            mult <= 1.75 -> if (tk.isLight) Triple("#92400E", "#FEF3C7", "#FCD34D") else Triple("#F4C45E", "#2C2518", "#6C5626")
-            else -> if (tk.isLight) Triple("#9F1239", "#FFE4E6", "#FDA4AF") else Triple("#F16C78", "#2E1820", "#6F2D3A")
-        }
-    }
-
-    /** Returns single multiplier if all servers share the same coefficient, or min–max range. */
-    fun countryMultiplierSummary(nodes: List<ServerProfile>): String {
-        val valid = nodes.map { it.trafficMultiplier }.filter { !it.isNaN() && it > 0.0 }
-        if (valid.isEmpty()) return ""
-        val minM = valid.minOrNull() ?: return ""
-        val maxM = valid.maxOrNull() ?: return ""
-        return if (abs(maxM - minM) < 0.05) {
-            formatMultiplier(minM)
-        } else {
-            "${formatMultiplier(minM)}–${formatMultiplier(maxM)}"
-        }
-    }
-
-    /** Semantic ping color thresholds per Master Prompt Section 21. */
-    fun pingColorHex(latencyMs: Int, tk: ServerListTokens): String = when {
-        latencyMs == 0 -> tk.error
-        latencyMs < 0 -> tk.textMuted
-        latencyMs <= 180 -> tk.success
-        latencyMs <= 300 -> tk.warning
-        else -> tk.error
-    }
-
-    /** Shows the interactive traffic multiplier explanation modal per Master Prompt Section 19. */
+    /** Shows the interactive traffic multiplier explanation modal. */
     fun showMultiplierInfoDialog(
         activity: Activity,
         mult: Double,
@@ -456,13 +415,12 @@ object ServerListBadgeHelper {
             layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             background = GradientDrawable().apply {
                 setColor(Color.parseColor(tk.elevatedSurface))
-                setStroke(dp(1.2f), Color.parseColor(tk.activeBorder))
+
                 cornerRadius = 18f * d
             }
             setPadding(dp(20f), dp(18f), dp(20f), dp(18f))
         }
 
-        val (fgHex, bgHex, bdHex) = multiplierColors(mult, tk)
         val headerRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -480,14 +438,9 @@ object ServerListBadgeHelper {
         headerRow.addView(TextView(activity).apply {
             text = formatMultiplier(mult)
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setTextColor(Color.parseColor(fgHex))
+            setTextColor(Color.parseColor(tk.textPrimary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(bgHex))
-                setStroke(dp(1f), Color.parseColor(bdHex))
-                cornerRadius = 10f * d
-            }
             setPadding(dp(10f), dp(3f), dp(10f), dp(3f))
         })
         card.addView(headerRow)
@@ -509,10 +462,10 @@ object ServerListBadgeHelper {
 
         // Dynamic calculation example based on the actual server multiplier
         val deductedMb = (mult * 1000.0).roundToInt()
-        val multStrFa = UiDigitLocalizer.digits(String.format(Locale.US, "%.1f", mult).replace('.', '٫'))
+        val multStrFa = UiDigitLocalizer.digits(formatMultiplier(mult).removeSuffix("×").replace('.', '٫'))
         val exampleText = if (isFa) {
             if (deductedMb >= 1000) {
-                val gbStr = UiDigitLocalizer.digits(String.format(Locale.US, "%.1f", mult).replace('.', '٫'))
+                val gbStr = UiDigitLocalizer.digits(formatMultiplier(mult).removeSuffix("×").replace('.', '٫'))
                 "مثال: با ضریب $multStrFa، به‌ازای مصرف ۱ گیگابایت اینترنت، $gbStr گیگابایت از حجم اشتراک شما کسر می‌شود."
             } else {
                 val mbStr = UiDigitLocalizer.digits("$deductedMb")
@@ -520,22 +473,16 @@ object ServerListBadgeHelper {
             }
         } else {
             if (deductedMb >= 1000) {
-                "Example: At ${formatMultiplier(mult)}, using 1 GB of internet deducts ${String.format(Locale.US, "%.1f", mult)} GB from your quota."
+                "Example: At ${formatMultiplier(mult)}, using 1 GB of internet deducts ${formatMultiplier(mult).removeSuffix("×")} GB from your quota."
             } else {
                 "Example: At ${formatMultiplier(mult)}, using 1 GB of internet deducts $deductedMb MB from your quota."
             }
         }
         card.addView(TextView(activity).apply {
             text = exampleText
-            setTextColor(Color.parseColor(fgHex))
+            setTextColor(Color.parseColor(tk.textPrimary))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
             setLineSpacing(3f * d, 1f)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor(bgHex))
-                setStroke(dp(1f), Color.parseColor(bdHex))
-                cornerRadius = 12f * d
-            }
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(14f)
             }
@@ -547,21 +494,18 @@ object ServerListBadgeHelper {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(
-                    Color.parseColor(tk.btnGradStart),
-                    Color.parseColor(tk.btnGradMid),
-                    Color.parseColor(tk.btnGradEnd)
-                )
-            ).apply { cornerRadius = 12f * d }
+            minimumHeight = dp(48f)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(tk.primaryAccent))
+                cornerRadius = 12f * d
+            }
             setPadding(dp(16f), dp(10f), dp(16f), dp(10f))
             setOnClickListener { dlg.dismiss() }
         }
         card.addView(okBtn)
 
         dlg.setContentView(card)
-        dlg.window?.setLayout((activity.resources.displayMetrics.widthPixels * 0.88f).roundToInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
         dlg.show()
+        dlg.window?.setLayout((activity.resources.displayMetrics.widthPixels * 0.88f).roundToInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 }

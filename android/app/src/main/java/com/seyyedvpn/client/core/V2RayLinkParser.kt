@@ -8,6 +8,8 @@ import java.util.TreeMap
 
 object V2RayLinkParser {
 
+    private val multiplierSuffix = Regex("""(?:\||•)\s*\[?(\d+(?:\.\d+)?)\s*[xX×]\]?\s*$""")
+
     private val schemes = listOf("vless://", "vmess://", "trojan://", "ss://", "sudoku://", "ssh://", "aether://")
 
     data class ParseResult(
@@ -269,6 +271,10 @@ object V2RayLinkParser {
     ): ServerProfile? {
         val parts = splitStandardUri(link) ?: return null
         if (CountryDetector.isDummyInfoProfile(parts.remark, parts.host, parts.port)) return null
+        val label = java.text.Normalizer.normalize(parts.remark, java.text.Normalizer.Form.NFKC)
+            .replace(Regex("""[\u200e\u200f\u2066-\u2069]"""), "")
+        if (label.contains("👤 حساب من") || label.contains("🔄 لینک اشتراک")) return null
+        val multiplier = multiplierSuffix.find(label)?.groupValues?.get(1)?.toDoubleOrNull()
         val defaultSec = if (protocol == "trojan") "tls" else "none"
         var sec = (parts.query["security"] ?: defaultSec).lowercase()
         if (sec == "xtls") sec = "tls"
@@ -297,6 +303,7 @@ object V2RayLinkParser {
             name = cleanName,
             countryCode = country,
             protocol = protocol,
+            trafficMultiplier = multiplier?.takeIf { it.isFinite() } ?: 1.0,
             address = parts.host,
             port = parts.port,
             uuidOrPassword = safeUnescape(parts.userInfo),

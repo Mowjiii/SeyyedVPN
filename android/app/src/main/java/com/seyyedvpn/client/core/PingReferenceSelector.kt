@@ -27,9 +27,9 @@ internal class PingReferenceSelector {
 
     private companion object {
         val urls = listOf(
-            "https://www.gstatic.com/generate_204",
-            "https://cp.cloudflare.com/generate_204",
-            "https://www.qualcomm.cn/generate_204"
+            "https://www.qualcomm.cn/generate_204",
+            "https://connectivitycheck.gstatic.com/generate_204",
+            "https://cp.cloudflare.com/generate_204"
         )
     }
 }

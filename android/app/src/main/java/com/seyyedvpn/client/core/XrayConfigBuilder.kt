@@ -205,14 +205,25 @@ object XrayConfigBuilder {
             emptyList()
         }
 
-        // DNS over TCP + Direct Bootstrap DNS:
-        // 1) 8.8.4.4 resolves ONLY full:<profile.address> via "direct" outbound (0 circular dependency on warp-out or carrier netd!).
-        // 2) Pre-resolved clean server IP is injected into dns.hosts for instant 0ms dial without DNS roundtrip.
-        // 3) WARP domains resolve via Cloudflare 1.1.1.1 inside warp-out so ISP/Shecan/Electro DNS never poisons AI/geo sites.
-        val rawDns = settings.remoteDns.trim().ifBlank { "8.8.8.8" }
+        // Keep bootstrap resolution independent from the proxy it is about to dial.
+        // Explicit family/ad filters and WARP DNS keep their original precedence.
         val shieldDns = resolveShieldedDnsPair(settings)
+        val usePanel = settings.dnsMode == "panel" && shieldDns == null
+        val useDesktop = settings.dnsMode == "desktop" && shieldDns == null
+        val fakeDns = usePanel && !enableWarp && !isIpv6Server &&
+            (!isDomainProfileAddr || !preResolvedServerIp.isNullOrBlank())
+        val rawDns = when {
+            useDesktop -> "185.222.222.222"
+            usePanel -> "https://1.1.1.1/dns-query"
+            else -> settings.remoteDns.trim().ifBlank { "8.8.8.8" }
+        }
+        fun resolver(value: String): String = when {
+            value.contains("://") -> value
+            value.contains(':') && !value.startsWith("[") -> "tcp://[$value]"
+            else -> "tcp://$value"
+        }
         val primaryTunnelDns = shieldDns?.first ?: rawDns
-        val secondaryTunnelDns = shieldDns?.second ?: "1.1.1.1"
+        val secondaryTunnelDns = shieldDns?.second ?: if (usePanel) "https://8.8.8.8/dns-query" else "1.1.1.1"
         val warpDnsIp = shieldDns?.first ?: "1.1.1.1"
         val warpSecondaryDnsIp = shieldDns?.second ?: "1.0.0.1"
         val nonWarpDns = if (shieldDns != null) shieldDns.second
@@ -221,6 +232,10 @@ object XrayConfigBuilder {
         else rawDns
 
         val dnsServers = JSONArray()
+        if (fakeDns) {
+            root.put("fakedns", JSONArray().put(JSONObject().put("ipPool", "198.18.0.0/15").put("poolSize", 65535)))
+            dnsServers.put("fakedns")
+        }
         // CRITICAL: Put encrypted tunnel DNS servers FIRST and mark all domain-scoped DNS entries (especially direct 8.8.4.4)
         // with skipFallback=true so Xray NEVER falls back to direct 8.8.4.4 (which Iranian ISPs hijack to 10.10.34.35 for YouTube/Instagram)!
         if (enableWarp && settings.warpMode == 2) {
@@ -236,16 +251,19 @@ object XrayConfigBuilder {
                     .put("queryStrategy", "UseIP")
                     .put("skipFallback", true)
             )
-            dnsServers.put(JSONObject().put("address", "tcp://$nonWarpDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", resolver(nonWarpDns)).put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
         } else {
-            dnsServers.put(JSONObject().put("address", "tcp://$primaryTunnelDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
-            dnsServers.put(JSONObject().put("address", "tcp://$secondaryTunnelDns").put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
+            dnsServers.put(JSONObject().put("address", resolver(primaryTunnelDns)).put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
+            if (!useDesktop && secondaryTunnelDns != primaryTunnelDns) dnsServers.put(JSONObject().put("address", resolver(secondaryTunnelDns)).put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4"))
         }
-        if (isDomainProfileAddr) {
+        if (isDomainProfileAddr || useDesktop) {
+            val bootstrap = JSONArray()
+            if (isDomainProfileAddr) bootstrap.put("full:$cleanProfileAddr")
+            if (useDesktop) bootstrap.put("full:doh.pub")
             dnsServers.put(
                 JSONObject()
-                    .put("address", "8.8.4.4")
-                    .put("domains", JSONArray().put("full:$cleanProfileAddr"))
+                    .put("address", if (useDesktop) "localhost" else "8.8.4.4")
+                    .put("domains", bootstrap)
                     .put("queryStrategy", if (isIpv6Server) "UseIP" else "UseIPv4")
                     .put("skipFallback", true)
             )
@@ -257,20 +275,15 @@ object XrayConfigBuilder {
             for (d in IranAppBypassDetector.CRITICAL_IRAN_DIRECT_DOMAINS) {
                 iranDnsDomains.put("domain:$d")
             }
-            dnsServers.put(
-                JSONObject()
-                    .put("address", "217.218.127.127")
-                    .put("domains", iranDnsDomains)
-                    .put("queryStrategy", "UseIPv4")
-                    .put("skipFallback", true)
-            )
-            dnsServers.put(
-                JSONObject()
-                    .put("address", "217.218.155.155")
-                    .put("domains", iranDnsDomains)
-                    .put("queryStrategy", "UseIPv4")
-                    .put("skipFallback", true)
-            )
+            if (useDesktop) {
+                dnsServers.put(JSONObject().put("address", "https://doh.pub/dns-query")
+                    .put("domains", iranDnsDomains).put("queryStrategy", "UseIPv4").put("skipFallback", true))
+            } else {
+                for (ip in listOf("217.218.127.127", "217.218.155.155")) {
+                    dnsServers.put(JSONObject().put("address", ip).put("domains", iranDnsDomains)
+                        .put("queryStrategy", "UseIPv4").put("skipFallback", true))
+                }
+            }
         }
 
         val dnsObj = JSONObject()
@@ -280,13 +293,17 @@ object XrayConfigBuilder {
         if (isDomainProfileAddr && !preResolvedServerIp.isNullOrBlank()) {
             dnsObj.put("hosts", JSONObject().put(cleanProfileAddr, preResolvedServerIp.trim()))
         }
+        dnsObj.put("enableParallelQuery", false).put("serveStale", false)
         root.put("dns", dnsObj)
 
         // Inbounds (routeOnly=false guarantees poisoned cached Shecan/Electro IPs 185.255.91.x / 85.208.254.x get overwritten by sniffed TLS SNI!)
         val sniffing = JSONObject()
             .put("enabled", true)
             .put("routeOnly", false)
-            .put("destOverride", JSONArray().put("http").put("tls").put("quic"))
+            .put("destOverride", JSONArray().apply {
+                if (fakeDns) put("fakedns")
+                put("http").put("tls").put("quic")
+            })
 
         val listenAddr = if (settings.lanShareEnabled) "0.0.0.0" else "127.0.0.1"
         val inbounds = JSONArray()
@@ -379,7 +396,11 @@ object XrayConfigBuilder {
 
         // Top-priority bootstrap (8.8.4.4) & genuine Iran domestic DNS (217.218.127.127 / 217.218.155.155) always exit via direct
         // so proxy outbound NEVER deadlocks and Iranian bank domains always get domestic GeoDNS!
-        if (isDomainProfileAddr || settings.bypassIran) {
+        if (useDesktop && settings.bypassIran) {
+            rules.put(JSONObject().put("type", "field").put("inboundTag", JSONArray().put("dns-internal"))
+                .put("domain", JSONArray().put("full:doh.pub")).put("outboundTag", "direct"))
+        }
+        if (!useDesktop && (isDomainProfileAddr || settings.bypassIran)) {
             val directDnsIps = JSONArray().put("8.8.4.4/32")
             if (settings.bypassIran) {
                 directDnsIps.put("217.218.127.127/32").put("217.218.155.155/32")
@@ -466,18 +487,7 @@ object XrayConfigBuilder {
             )
         }
 
-        // Block UDP:443 (HTTP/3 QUIC) unconditionally when WARP is active so Chrome 131+ 2-packet post-quantum QUIC
-        // ClientHello and Gemini/ChatGPT apps always use clean TCP:443 TLS 1.3 (HTTP/2) without SNI leaks or MTU drops.
-        if (enableWarp) {
-            rules.put(
-                JSONObject()
-                    .put("type", "field")
-                    .put("network", "udp")
-                    .put("port", 443)
-                    .put("outboundTag", "block")
-            )
-        }
-
+        // QUIC follows the selected route. Never turn WARP into a blanket UDP/443 block.
         // Block Iran's 10.10.34.0/24 DNS-hijack censorship IP range before LAN 10.0.0.0/8 bypass
         rules.put(
             JSONObject()
@@ -543,7 +553,8 @@ object XrayConfigBuilder {
         root.put(
             "routing",
             JSONObject()
-                .put("domainStrategy", "IPIfNonMatch")
+                // Do not resolve a restored FakeDNS hostname a second time for IP-only rules.
+                .put("domainStrategy", if (fakeDns) "AsIs" else "IPIfNonMatch")
                 .put("rules", rules)
         )
 
@@ -620,13 +631,14 @@ object XrayConfigBuilder {
      * Ultra-lightweight routing-free Xray config for pinging and speed testing.
      * Avoids allocating DNS/geosite/domain-matcher tables in Go native memory so batch tests NEVER OOM!
      */
-    fun buildMinimalTestConfig(profile: ServerProfile, httpPort: Int = 0): String {
+    fun buildMinimalTestConfig(profile: ServerProfile, httpPort: Int = 0, hosts: Map<String, String> = emptyMap()): String {
         val root = JSONObject()
         root.put("log", JSONObject().put("loglevel", "none"))
         root.put(
             "dns",
             JSONObject()
                 .put("tag", "dns-internal")
+                .put("hosts", JSONObject(hosts))
                 .put(
                     "servers",
                     JSONArray().put("tcp://8.8.8.8").put("tcp://1.1.1.1")
@@ -671,7 +683,7 @@ object XrayConfigBuilder {
      * Maps local HTTP port_i -> out_i so all servers can be tested concurrently with warm keep-alive HTTP 204 RTT
      * inside one single reusable CoreController without spawning multiple Go Xray instances!
      */
-    fun buildBatchPingConfig(items: List<Pair<ServerProfile, Int>>): String {
+    fun buildBatchPingConfig(items: List<Pair<ServerProfile, Int>>, hosts: Map<String, String> = emptyMap()): String {
         val inbounds = JSONArray()
         val outbounds = JSONArray()
         val rules = JSONArray()
@@ -710,6 +722,7 @@ object XrayConfigBuilder {
                 "dns",
                 JSONObject()
                     .put("tag", "dns-internal")
+                    .put("hosts", JSONObject(hosts))
                     .put(
                         "servers",
                         JSONArray().put("tcp://8.8.8.8").put("tcp://1.1.1.1")
@@ -830,7 +843,14 @@ object XrayConfigBuilder {
             so.put("domainStrategy", "UseIP")
         }
 
-        ob.put("mux", JSONObject().put("enabled", false))
+        // The bundled fork ignores top-level mux. Keep Vision, bridges and other
+        // protocols on their native transports; use one policy for tests and TUN.
+        if (p.protocol.equals("vless", true) && p.flow.isBlank() && !p.network.equals("xhttp", true)) {
+            ob.getJSONObject("settings").put("multiplex", JSONObject()
+                .put("maxInnerConns", 4)
+                .put("xudpMaxInnerConns", 4)
+                .put("xudpProxyUDP443", "allow"))
+        }
         return ob
     }
 
@@ -908,6 +928,11 @@ object XrayConfigBuilder {
                     .put("path", p.path.ifBlank { "/" })
                     .put("mode", p.xhttpMode.ifBlank { "auto" })
                 if (p.hostHeader.isNotBlank()) xh.put("host", p.hostHeader)
+                // XHTTP already multiplexes streams. Layering VLESS mux on top broke Fastly TLS.
+                if (p.protocol.equals("vless", true)) {
+                    xh.put("xmux", JSONObject().put("maxConcurrency", 4)
+                        .put("hMaxRequestTimes", "600-900").put("hMaxReusableSecs", "1800-3000"))
+                }
                 ss.put("xhttpSettings", xh)
             }
 
