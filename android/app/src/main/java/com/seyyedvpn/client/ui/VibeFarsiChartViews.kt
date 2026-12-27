@@ -141,6 +141,8 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
     private var showDown: Boolean = true
     private var showUp: Boolean = true
     private var isLight: Boolean = false
+    private val downloadColor get() = if (isLight) "#007D64" else "#42DFB7"
+    private val uploadColor get() = if (isLight) "#6745C5" else "#B49AFF"
     private var lang: String = "fa"
     private var activeIndex: Int = -1
 
@@ -325,8 +327,8 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
                 workPath.lineTo(hx, box.bottom)
                 canvas.drawPath(workPath, crossPaint)
             }
-            if (showDown) drawSmoothArea(canvas, box, niceMax, "#FFA640") { it.downloadBytes }
-            if (showUp) drawSmoothArea(canvas, box, niceMax, "#4895EF") { it.uploadBytes }
+            if (showDown) drawSmoothArea(canvas, box, niceMax, downloadColor) { it.downloadBytes }
+            if (showUp) drawSmoothArea(canvas, box, niceMax, uploadColor) { it.uploadBytes }
         } else if (mode == VibeCartesianMode.GROUPED_BAR) {
             val slot = box.width() / n
             val sCnt = (if (showDown) 1 else 0) + (if (showUp) 1 else 0)
@@ -346,9 +348,9 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
                 var subIdx = 0
 
                 val pairs = if (fa) {
-                    arrayOf(Triple(showUp, points[i].uploadBytes, "#4895EF"), Triple(showDown, points[i].downloadBytes, "#FFA640"))
+                    arrayOf(Triple(showUp, points[i].uploadBytes, uploadColor), Triple(showDown, points[i].downloadBytes, downloadColor))
                 } else {
-                    arrayOf(Triple(showDown, points[i].downloadBytes, "#FFA640"), Triple(showUp, points[i].uploadBytes, "#4895EF"))
+                    arrayOf(Triple(showDown, points[i].downloadBytes, downloadColor), Triple(showUp, points[i].uploadBytes, uploadColor))
                 }
 
                 for ((enabled, bVal, hex) in pairs) {
@@ -388,13 +390,13 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
                     val topR = if (hUp <= 0.5f) rTip else 0f
                     rectBuf.set(bx, box.bottom - hDown, bx + barW, box.bottom)
                     addTipRoundedRect(workPath, rectBuf, topR, topR, 0f, 0f)
-                    fillPaint.color = parseColorAlpha("#FFA640", dim)
+                    fillPaint.color = parseColorAlpha(downloadColor, dim)
                     canvas.drawPath(workPath, fillPaint)
                 }
                 if (hUp > 0.5f) {
                     rectBuf.set(bx, box.bottom - hDown - hUp, bx + barW, box.bottom - hDown)
                     addTipRoundedRect(workPath, rectBuf, rTip, rTip, 0f, 0f)
-                    fillPaint.color = parseColorAlpha("#4895EF", dim)
+                    fillPaint.color = parseColorAlpha(uploadColor, dim)
                     canvas.drawPath(workPath, fillPaint)
                 }
             }
@@ -479,10 +481,10 @@ class VibeFarsiCartesianChartView(context: Context) : View(context) {
     ) {
         val rows = ArrayList<Triple<String, String, String>>()
         if (showDown) {
-            rows.add(Triple("#FFA640", if (fa) "دانلود" else "Download", UsageAnalyticsManager.formatBytesLocalized(pt.downloadBytes, lang)))
+            rows.add(Triple(downloadColor, if (fa) "دانلود" else "Download", UsageAnalyticsManager.formatBytesLocalized(pt.downloadBytes, lang)))
         }
         if (showUp) {
-            rows.add(Triple("#4895EF", if (fa) "آپلود" else "Upload", UsageAnalyticsManager.formatBytesLocalized(pt.uploadBytes, lang)))
+            rows.add(Triple(uploadColor, if (fa) "آپلود" else "Upload", UsageAnalyticsManager.formatBytesLocalized(pt.uploadBytes, lang)))
         }
         val sumBytes = (if (showDown) pt.downloadBytes else 0L) + (if (showUp) pt.uploadBytes else 0L)
         val sumLabel = if (fa) "جمع کل:" else "Total:"

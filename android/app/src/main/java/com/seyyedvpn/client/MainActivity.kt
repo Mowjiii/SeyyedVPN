@@ -95,6 +95,8 @@ import com.seyyedvpn.client.ui.ServerPickerRow
 import com.seyyedvpn.client.ui.BottomNavIconView
 import com.seyyedvpn.client.ui.CountryFlagView
 import com.seyyedvpn.client.model.SubscriptionBalance
+import com.seyyedvpn.client.ui.SelectionRail
+import com.seyyedvpn.client.ui.pressFeedback
 import com.seyyedvpn.client.ui.BalanceTrack
 import com.seyyedvpn.client.ui.IpLabel
 import com.seyyedvpn.client.ui.ConnectionWave
@@ -181,6 +183,9 @@ class MainActivity : Activity() {
     private val txtPrimary get() = if (settings.isLightTheme) "#0F172A" else "#F6F6FF"
     private val txtSecondary get() = if (settings.isLightTheme) "#334155" else "#AEB3CC"
     private val txtMuted get() = if (settings.isLightTheme) "#64748B" else "#858AA4"
+    private val actionMint get() = if (settings.isLightTheme) "#006450" else "#52F1C4"
+    private val actionInk get() = if (settings.isLightTheme) "#FFFFFF" else "#05271F"
+    private val selectionTint get() = if (settings.isLightTheme) "#D8F3EC" else "#153B39"
     private val accentEmerald get() = if (settings.isLightTheme) "#047857" else "#4FE4BD"
     private val accentViolet get() = if (settings.isLightTheme) "#6D28D9" else "#AE94FF"
     private val accentIndigo get() = if (settings.isLightTheme) "#5B21B6" else "#8B5CFF"
@@ -286,7 +291,7 @@ class MainActivity : Activity() {
     private lateinit var homeSmartValueText: TextView
     private lateinit var homeWarpValueText: TextView
     private lateinit var bottomNavBar: LinearLayout
-    private val bottomNavIndicators = LinkedHashMap<String, View>()
+    private val bottomNavTabs = LinkedHashMap<String, View>()
     private val bottomNavLabels = LinkedHashMap<String, TextView>()
     private val bottomNavIcons = LinkedHashMap<String, BottomNavIconView>()
     private val uploadSpeedRing = ArrayDeque<Long>()
@@ -1448,6 +1453,8 @@ class MainActivity : Activity() {
         statusTextView = makeLabel(T("Disconnected"), 14.5f, txtSecondary, bold = true).apply {
             gravity = Gravity.CENTER
         }
+        statusRow.setPadding(dp(12f), dp(3f), dp(12f), dp(3f))
+        statusRow.background = makeRoundedBox(bgCard, bgCard, 18f)
         statusRow.addView(statusDotView)
         statusRow.addView(statusTextView)
         statusBlock.addView(statusRow)
@@ -1803,6 +1810,7 @@ class MainActivity : Activity() {
         }
 
         homeSmartCard = LinearLayout(this).apply {
+                pressFeedback()
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = makeRoundedBox(bgCard, bgCard, 12f)
@@ -1838,6 +1846,7 @@ class MainActivity : Activity() {
         homeSmartCard.addView(makeLabel(if (isFa) "‹" else "›", 16f, txtMuted, bold = true))
 
         val warpCard = LinearLayout(this).apply {
+                pressFeedback()
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = makeRoundedBox(bgCard, bgCard, 12f)
@@ -1880,7 +1889,7 @@ class MainActivity : Activity() {
     private fun buildBottomNavBar(): LinearLayout {
         val isFa = settings.language == "fa"
         val isLight = settings.isLightTheme
-        bottomNavIndicators.clear()
+        bottomNavTabs.clear()
         bottomNavLabels.clear()
         bottomNavIcons.clear()
 
@@ -1894,7 +1903,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f))
         })
 
-        val row = LinearLayout(this).apply {
+        val row = SelectionRail(this, Color.parseColor(selectionTint), dock = true).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(62f))
@@ -1910,22 +1919,18 @@ class MainActivity : Activity() {
 
         for ((screenKey, label) in tabs) {
             val tab = LinearLayout(this).apply {
+                pressFeedback()
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
                 setOnClickListener { navigateToScreenAnimated(screenKey) }
             }
-            val indicator = View(this).apply {
-                background = makeRoundedBox(accentIndigo, accentIndigo, 2f)
-                layoutParams = LinearLayout.LayoutParams(dp(26f), dp(2.5f)).apply {
-                    bottomMargin = dp(6f)
-                }
-            }
+            tab.setPadding(0, dp(8f), 0, 0)
             val iconView = BottomNavIconView(this, screenKey).apply {
                 iconColor = com.seyyedvpn.client.ThemeRemap.pc(txtMuted)
                 layoutParams = LinearLayout.LayoutParams(dp(22f), dp(22f))
             }
-            val labelTv = makeLabel(label, 10f, txtMuted, bold = true).apply {
+            val labelTv = makeLabel(label, 11f, txtMuted, bold = true).apply {
                 gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -1933,10 +1938,9 @@ class MainActivity : Activity() {
                     topMargin = dp(3f)
                 }
             }
-            tab.addView(indicator)
             tab.addView(iconView)
             tab.addView(labelTv)
-            bottomNavIndicators[screenKey] = indicator
+            bottomNavTabs[screenKey] = tab
             bottomNavIcons[screenKey] = iconView
             bottomNavLabels[screenKey] = labelTv
             row.addView(tab)
@@ -1951,18 +1955,13 @@ class MainActivity : Activity() {
         if (!::bottomNavBar.isInitialized) return
         val primaryTabs = setOf("Home", "Servers", "SpeedTest", "InternetStatus", "Usage")
         bottomNavBar.visibility = if (screen in primaryTabs) View.VISIBLE else View.GONE
-        for ((key, indicator) in bottomNavIndicators) {
-            val active = (key == screen)
-            if (active && indicator.visibility != View.VISIBLE) {
-                indicator.animate().cancel()
-                indicator.scaleX = .2f
-                indicator.animate().scaleX(1f).setDuration(210L).setInterpolator(DecelerateInterpolator()).start()
-            }
-            indicator.visibility = if (active) View.VISIBLE else View.INVISIBLE
-
+        for ((key, tab) in bottomNavTabs) {
+            val active = key == screen
+            tab.isSelected = active
+            if (active) (tab.parent as SelectionRail).select(tab)
             bottomNavIcons[key]?.let { iv ->
                 iv.isActiveTab = active
-                iv.iconColor = com.seyyedvpn.client.ThemeRemap.pc(if (active) accentIndigo else txtMuted)
+                iv.iconColor = if (active) Color.parseColor(actionMint) else ThemeRemap.pc(txtMuted)
             }
             bottomNavLabels[key]?.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (active) txtPrimary else txtMuted))
         }
@@ -2424,14 +2423,15 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         stBestSpeedBtn = TextView(this).apply {
+                pressFeedback()
             text = if (isFa) "اتصال به سریع‌ترین" else "Connect Fastest"
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f)
             gravity = Gravity.CENTER
             minimumHeight = dp(48f)
-            setTextColor(if (settings.uiStyle == "obsidian" && !isLight) Color.BLACK else Color.WHITE)
-            background = if (settings.uiStyle == "obsidian") makeRoundedBox(accentViolet, accentViolet, 12f) else makeAccentGradient(12f)
+            setTextColor(Color.parseColor(actionInk))
+            background = makeRawRoundedBox(actionMint, null, 14f)
             setPadding(dp(8f), dp(12f), dp(8f), dp(12f))
             layoutParams = LinearLayout.LayoutParams(0, dp(48f), 1f).apply {
                 marginEnd = dp(9f)
@@ -2454,6 +2454,7 @@ class MainActivity : Activity() {
             }
         }
         stTestAllBtn = TextView(this).apply {
+                pressFeedback()
             text = if (isFa) "تست همه" else "Test All"
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(Color.parseColor(tk.textPrimary))
@@ -2816,6 +2817,7 @@ class MainActivity : Activity() {
 
             // Test / Retest Button (Section 29)
             val testBtn = TextView(this@MainActivity).apply {
+                pressFeedback()
                 text = when {
                     isTestingNow -> "■"
                     hasCompletedTest -> if (isFa) "↻ مجدد" else "↻ Retest"
@@ -2847,6 +2849,7 @@ class MainActivity : Activity() {
 
             // Connect / Connected Button (Sections 27-28)
             val connectBtn = TextView(this@MainActivity).apply {
+                pressFeedback()
                 text = if (isConnectedHere) (if (isFa) "✓ متصل" else "✓ Active") else (if (isFa) "اتصال" else "Connect")
                 typeface = AppFonts.bold(this@MainActivity)
                 setTextColor(Color.WHITE)
@@ -2898,10 +2901,14 @@ class MainActivity : Activity() {
                     includeFontPadding = false
                 })
                 val valView = TextView(this@MainActivity).apply {
-                    text = value
+                    text = if (unit.isBlank()) value else android.text.SpannableString("$value $unit").apply {
+                        setSpan(android.text.style.RelativeSizeSpan(.62f), value.length, length, 0)
+                    }
+                    textDirection = if (unit.isBlank()) View.TEXT_DIRECTION_FIRST_STRONG else View.TEXT_DIRECTION_LTR
+                    gravity = Gravity.CENTER
                     typeface = AppFonts.spaceBold(this@MainActivity)
                     setTextColor(ThemeRemap.pc(valueHex))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (value.length > 5) 12.5f else 19.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (value.length > 5) 12.5f else if (unit == "MB/s") 14f else 17f)
                     includeFontPadding = false
                     layoutDirection = View.LAYOUT_DIRECTION_LTR
                     maxLines = 1
@@ -2911,14 +2918,6 @@ class MainActivity : Activity() {
                 }
                 if (pulse) valView.setTextColor(ThemeRemap.pc(accentViolet))
                 panel.addView(valView)
-                panel.addView(TextView(this@MainActivity).apply {
-                    text = unit
-                    if (unit.isBlank()) visibility = View.GONE
-                    typeface = AppFonts.spaceMedium(this@MainActivity)
-                    setTextColor(Color.parseColor(tk.textMuted))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                    includeFontPadding = false
-                })
                 return panel
             }
 
@@ -3528,6 +3527,7 @@ class MainActivity : Activity() {
         )
         val tabViews = categories.associate { (key, title) ->
             val tab = label(title, 14f).apply {
+                pressFeedback()
                 minimumWidth = dp(52f)
                 setPadding(dp(12f), 0, dp(12f), 0)
                 setOnClickListener {
@@ -3642,8 +3642,8 @@ class MainActivity : Activity() {
         // Keep the action anchored to the physical right edge in both layout directions.
         val viewport = FrameLayout(this)
         viewport.addView(serversListView, FrameLayout.LayoutParams(full, full))
-        val actionColor = Color.parseColor(if (settings.isLightTheme) "#006450" else "#52F1C4")
-        val ink = Color.parseColor(if (settings.isLightTheme) "#FFFFFF" else "#05271F")
+        val actionColor = Color.parseColor(actionMint)
+        val ink = Color.parseColor(actionInk)
         val bolt = com.seyyedvpn.client.ui.PingFlash(this, ink)
         val pingLabel = makeLabel("", 15f, txtPrimary, true).apply {
             setTextColor(ink)
@@ -3655,6 +3655,7 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
         val pingAction = LinearLayout(this).apply {
+                pressFeedback()
             gravity = Gravity.CENTER
             minimumHeight = dp(50f)
             layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
@@ -6687,7 +6688,7 @@ class MainActivity : Activity() {
             TunnelState.CONNECTED -> {
                 statusDotView.background = makeCircle(accentEmerald)
                 timerHudPill.background = null
-                statusTextView.text = if (isFa) "متصل شدید ✓" else "Connected ✓"
+                statusTextView.text = if (isFa) "متصل" else "Connected"
                 statusTextView.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentEmerald))
                 securitySubTextView.text = if (isFa) "اتصال امن برقرار است" else "Encrypted tunnel active"
                 securitySubTextView.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(accentEmerald))
@@ -9703,9 +9704,11 @@ class MainActivity : Activity() {
             val sw = android.widget.Switch(this).apply {
                 isChecked = checked
                 thumbDrawable?.setTint(Color.WHITE)
-                trackDrawable?.setTint(if (checked) com.seyyedvpn.client.ThemeRemap.pc("#8B5CF6") else com.seyyedvpn.client.ThemeRemap.pc("#334155"))
+                switchMinWidth = dp(44f)
+                pressFeedback()
+                trackDrawable?.setTint(if (checked) Color.parseColor(actionMint) else ThemeRemap.pc(txtMuted))
                 setOnCheckedChangeListener { _, isOn ->
-                    trackDrawable?.setTint(if (isOn) com.seyyedvpn.client.ThemeRemap.pc("#8B5CF6") else com.seyyedvpn.client.ThemeRemap.pc("#334155"))
+                    trackDrawable?.setTint(if (isOn) Color.parseColor(actionMint) else ThemeRemap.pc(txtMuted))
                 }
             }
             row.setOnClickListener { sw.toggle() }
@@ -11764,6 +11767,7 @@ class MainActivity : Activity() {
 
     private fun makeChip(label: String, bgHex: String, strokeHex: String, textHex: String): TextView {
         return TextView(this).apply {
+            pressFeedback()
             text = label
             typeface = AppFonts.bold(this@MainActivity)
             setTextColor(com.seyyedvpn.client.ThemeRemap.pc(textHex))
@@ -12161,56 +12165,35 @@ class MainActivity : Activity() {
         tlTitleCol.addView(makeLabel(if (isFa) "برای مشاهده جزئیات روی نمودار بکشید" else "Touch or drag across chart to inspect", 9.6f, txtMuted))
         tlHeader.addView(tlTitleCol)
 
-        fun makeVibeSegmentChip(label: String, onClick: () -> Unit): TextView {
-            return TextView(this).apply {
-                text = label
-                typeface = AppFonts.bold(this@MainActivity)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.6f)
-                setPadding(dp(7.5f), dp(4f), dp(7.5f), dp(4f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    marginStart = dp(3f)
-                }
+        timelineCard.addView(tlHeader)
+        fun segmentRail() = SelectionRail(this, Color.parseColor(selectionTint)).apply {
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            background = makeRoundedBox(bgCanvas, bgCanvas, 13f)
+            setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+            timelineCard.addView(this, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8f) })
+        }
+        fun SelectionRail.option(label: String, onClick: () -> Unit): TextView {
+            val item = makeLabel(label, 12f, txtSecondary, true).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(40f)
+                pressFeedback()
                 setOnClickListener { onClick() }
             }
+            addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+            return item
         }
-
-        val rangeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        usageRange24hPill = makeVibeSegmentChip(if (isFa) "۲۴ ساعت" else "24h") { usageRangeKey = "24h"; refreshUsageAnalyticsUi() }
-        usageRange7dPill = makeVibeSegmentChip(if (isFa) "۷ روز" else "7d") { usageRangeKey = "7d"; refreshUsageAnalyticsUi() }
-        usageRange30dPill = makeVibeSegmentChip(if (isFa) "۳۰ روز" else "30d") { usageRangeKey = "30d"; refreshUsageAnalyticsUi() }
-        rangeRow.addView(usageRange24hPill)
-        rangeRow.addView(usageRange7dPill)
-        rangeRow.addView(usageRange30dPill)
-        tlHeader.addView(rangeRow)
-        timelineCard.addView(tlHeader)
-
+        val rangeRow = segmentRail()
+        usageRange24hPill = rangeRow.option(if (isFa) "۲۴ ساعت" else "24h") { usageRangeKey = "24h"; refreshUsageAnalyticsUi() }
+        usageRange7dPill = rangeRow.option(if (isFa) "۷ روز" else "7d") { usageRangeKey = "7d"; refreshUsageAnalyticsUi() }
+        usageRange30dPill = rangeRow.option(if (isFa) "۳۰ روز" else "30d") { usageRangeKey = "30d"; refreshUsageAnalyticsUi() }
+        val modeRow = segmentRail()
+        usageModeAreaPill = modeRow.option(if (isFa) "ناحیه‌ای" else "Area") { usageChartMode = VibeCartesianMode.AREA; refreshUsageAnalyticsUi() }
+        usageModeGroupedPill = modeRow.option(if (isFa) "ستونی" else "Grouped") { usageChartMode = VibeCartesianMode.GROUPED_BAR; refreshUsageAnalyticsUi() }
+        usageModeStackedPill = modeRow.option(if (isFa) "انباشته" else "Stacked") { usageChartMode = VibeCartesianMode.STACKED_BAR; refreshUsageAnalyticsUi() }
         val modeAndLegendRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            }
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(6f))
         }
-        val modeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        usageModeAreaPill = makeVibeSegmentChip(if (isFa) "ناحیه‌ای" else "Area") { usageChartMode = VibeCartesianMode.AREA; refreshUsageAnalyticsUi() }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = 0
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(4f)
-        }
-        usageModeGroupedPill = makeVibeSegmentChip(if (isFa) "ستونی گروهی" else "Grouped") { usageChartMode = VibeCartesianMode.GROUPED_BAR; refreshUsageAnalyticsUi() }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = 0
-            (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(4f)
-        }
-        usageModeStackedPill = makeVibeSegmentChip(if (isFa) "انباشته" else "Stacked") { usageChartMode = VibeCartesianMode.STACKED_BAR; refreshUsageAnalyticsUi() }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = 0
-        }
-        modeRow.addView(usageModeAreaPill)
-        modeRow.addView(usageModeGroupedPill)
-        modeRow.addView(usageModeStackedPill)
-        modeAndLegendRow.addView(modeRow)
-
         val legendRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -12219,26 +12202,27 @@ class MainActivity : Activity() {
             val wrap = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
+                setPadding(dp(14f), dp(6f), dp(14f), dp(6f))
+                pressFeedback()
                 setOnClickListener { onToggle() }
             }
             val dot = View(this).apply {
                 background = makeRoundedBox(hex, hex, 3f)
                 layoutParams = LinearLayout.LayoutParams(dp(9.5f), dp(9.5f)).apply { marginEnd = dp(4f) }
             }
-            val tv = makeLabel(label, 9.8f, txtPrimary, bold = true)
+            val tv = makeLabel(label, 12f, txtPrimary, bold = true)
             wrap.addView(dot)
             wrap.addView(tv)
             return wrap to tv
         }
-        val (dWrap, dTv) = makeSwatchItem("#FFA640", if (isFa) "دانلود" else "Download") {
+        val (dWrap, dTv) = makeSwatchItem(if (settings.isLightTheme) "#007D64" else "#42DFB7", if (isFa) "دانلود" else "Download") {
             if (usageShowDown && !usageShowUp) return@makeSwatchItem
             usageShowDown = !usageShowDown
             refreshUsageAnalyticsUi()
         }
         usageLegendDownWrap = dWrap
         usageLegendDownTxt = dTv
-        val (uWrap, uTv) = makeSwatchItem("#4895EF", if (isFa) "آپلود" else "Upload") {
+        val (uWrap, uTv) = makeSwatchItem(if (settings.isLightTheme) "#6745C5" else "#B49AFF", if (isFa) "آپلود" else "Upload") {
             if (usageShowUp && !usageShowDown) return@makeSwatchItem
             usageShowUp = !usageShowUp
             refreshUsageAnalyticsUi()
@@ -12341,14 +12325,9 @@ class MainActivity : Activity() {
     }
 
     private fun styleVibeSegmentChipUi(tv: TextView, active: Boolean) {
-        val light = settings.isLightTheme
-        if (active) {
-            tv.background = makeRoundedBox(if (light) "#EFECE6" else "#222534", if (light) "#551A1512" else "#66FFA640", 6f)
-            tv.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (light) "#1A1512" else "#F7F7F7"))
-        } else {
-            tv.background = makeRoundedBox("#00000000", if (light) "#201A1512" else "#1CFFFFFF", 6f)
-            tv.setTextColor(com.seyyedvpn.client.ThemeRemap.pc(if (light) "#615953" else "#89898B"))
-        }
+        tv.isSelected = active
+        if (active) (tv.parent as SelectionRail).select(tv)
+        tv.setTextColor(if (active) Color.parseColor(actionMint) else ThemeRemap.pc(txtSecondary))
     }
 
     private fun refreshUsageAnalyticsUi() {
@@ -15654,9 +15633,9 @@ class MainActivity : Activity() {
             null
         }
 
-        val accentBg = if (isLight) "#EEF2FF" else "#1E818CF8"
-        val accentBd = if (isLight) "#A5B4FC" else "#55818CF8"
-        val accentFg = if (isLight) "#4338CA" else "#A5B4FC"
+        val accentBg = selectionTint
+        val accentBd = if (isLight) "#8ACDBC" else "#28554E"
+        val accentFg = actionMint
         val emPillBg = if (isLight) "#DCFCE7" else "#1F10B981"
         val emPillBd = if (isLight) "#86EFAC" else "#4D10B981"
         val emPillFg = if (isLight) "#047857" else "#34D399"
@@ -15817,6 +15796,9 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutDirection = dir
+                pressFeedback()
+                isSelected = active
+                minimumHeight = dp(38f)
                 background = makeRoundedBox(
                     if (active) accentBg else bgCard,
                     if (active) accentBd else borderCol,
