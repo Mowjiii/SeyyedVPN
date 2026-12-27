@@ -60,6 +60,9 @@ def install(api):
     app, connect = api["app"], api["get_db"]
     with connect() as db:
         db.executescript("""
+        CREATE TABLE IF NOT EXISTS sales_events(id INTEGER PRIMARY KEY,uid INTEGER,account INTEGER,
+            kind TEXT,stamp TEXT,created INTEGER,ack INTEGER DEFAULT 0,UNIQUE(uid,account,kind,stamp));
+        CREATE TABLE IF NOT EXISTS sales_optout(uid INTEGER PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS sales_devices(device TEXT PRIMARY KEY,proof TEXT UNIQUE,uid INTEGER,expires INTEGER);
         CREATE TABLE IF NOT EXISTS sales_bans(uid INTEGER PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS sales_accounts(account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
@@ -143,6 +146,22 @@ def install(api):
         now = int(time.time())
         with connect() as db:
             require(not db.execute("SELECT 1 FROM sales_bans WHERE uid=?", (b.uid,)).fetchone())
+            if b.action=="events":
+                rows=db.execute("""SELECT e.id,e.uid,e.account,e.kind,a.app_username FROM sales_events e
+                    JOIN sales_accounts s ON s.uid=e.uid AND s.account=e.account JOIN accounts a ON a.id=e.account
+                    WHERE e.ack=0 AND e.created>? AND e.uid NOT IN (SELECT uid FROM sales_bans)
+                    AND (e.kind='login' OR e.uid NOT IN (SELECT uid FROM sales_optout))
+                    ORDER BY e.id LIMIT 10""",(now-86400,)).fetchall()
+                return {"events":[dict(row) for row in rows]}
+            if b.action=="ack":
+                db.execute("UPDATE sales_events SET ack=1 WHERE uid=? AND id=?",(b.uid,b.account))
+                return {"ok":True}
+            if b.action in ("quiet","remind"):
+                if b.action=="quiet":
+                    db.execute("INSERT OR IGNORE INTO sales_optout VALUES(?)",(b.uid,))
+                else:
+                    db.execute("DELETE FROM sales_optout WHERE uid=?",(b.uid,))
+                return {"ok":True}
             if b.action == "list":
                 return {"services":[dict(r) for r in db.execute("""SELECT a.id,a.app_username FROM accounts a
                     JOIN sales_accounts s ON s.account=a.id WHERE s.uid=? ORDER BY a.id""",(b.uid,))]}
@@ -266,3 +285,18 @@ def redeem(db, token, device):
     db.commit()
     return db.execute("SELECT * FROM accounts WHERE id=?",(row[0],)).fetchone()
 
+
+def record_event(db,aid,kind,stamp):
+    db.execute('''INSERT OR IGNORE INTO sales_events(uid,account,kind,stamp,created)
+        SELECT uid,account,?,?,? FROM sales_accounts WHERE account=?''',
+        (kind,str(stamp),int(time.time()),aid))
+
+def usage_events(db,aid,summary):
+    expiry=int(summary.get("expire") or 0)
+    remaining=expiry-int(time.time())
+    if 0<remaining<=259200:
+        record_event(db,aid,"day" if remaining<=86400 else "three",expiry)
+    cap=int(summary.get("data_limit") or 0)
+    used=int(summary.get("used_traffic") or 0)
+    if 0<cap and 80*cap<=100*used<100*cap:
+        record_event(db,aid,"critical" if 100*used>=95*cap else "low",str(expiry)+"-"+str(cap))

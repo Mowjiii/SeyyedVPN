@@ -53,6 +53,10 @@ function confirmed($id){
     $q=$db->prepare('SELECT 1 FROM confirmed WHERE id=? LIMIT 1');
     $q->execute([$id]);return (bool)$q->fetchColumn();
 }
+function svDeliver($id,$invoice,$service,$name){
+    $result=bridge($id,'deliver',['invoice'=>$invoice,'name'=>$name==='none'?'':$name,'service'=>$service]);
+    credentials($id,$result);
+}
 function dispatch($u,$id,&$state){
     $q=$u['callback_query']??[];
     $msg=$u['message']??[];
@@ -65,7 +69,8 @@ function dispatch($u,$id,&$state){
         if(confirmed($id)) $state['verify']=1;
         else {
             $c=$msg['contact']??[];
-            if(($c['user_id']??null)!==$id || !preg_match('/^989[0-9]{9}$/',preg_replace('/\D+/','',$c['phone_number']??''))){
+            require_once __DIR__.'/mirza-contact.php';
+            if(!mirza_accept_contact($id,$c['user_id']??0,$c['phone_number']??'')){
                 send($id,"برای تأیید، فقط شمارهٔ خودتان را با دکمهٔ زیر ارسال کنید.",[],
                     ['keyboard'=>[[['text'=>'تأیید شمارهٔ من','request_contact'=>true]]],'resize_keyboard'=>true,'one_time_keyboard'=>true]);
                 return;
@@ -88,7 +93,10 @@ function dispatch($u,$id,&$state){
             [[['text'=>'بازگشت به برنامه','url'=>'https://api.itcenter.blog/tg-preview/return']]]);
     } elseif(preg_match('/^new_([a-f0-9]{12})$/D',$data,$m)){
         $invoice=$id.'_'.$m[1];
-        credentials($id,bridge($id,'deliver',['invoice'=>$invoice,'name'=>$q['from']['username']??'','service'=>'demo_'.$invoice]));
+        svDeliver($id,$invoice,'demo_'.$invoice,$q['from']['username']??'');
+    } elseif(in_array($data,['quiet','remind'],true)){
+        bridge($id,$data);
+        send($id,$data==='quiet'?'یادآوری‌ها متوقف شدند.':'یادآوری‌ها فعال شدند.',[[keyBtn($data==='quiet'?'فعال‌سازی':'توقف یادآوری',$data==='quiet'?'remind':'quiet')]]);
     } elseif($data==='services'||$text==='/services') menu($id);
     elseif(preg_match('/^(manage|rename|reset|confirm|logout)_(\d+)$/D',$data,$m)){
         $aid=(int)$m[2];
@@ -103,10 +111,24 @@ function dispatch($u,$id,&$state){
         credentials($id,bridge($id,'rename',['account'=>$aid,'name'=>$text]));
     } else home($id);
 }
+function pendingNotices(){
+    $messages=['login'=>'ورود از یک دستگاه جدید','three'=>'کمتر از سه روز تا پایان اشتراک','day'=>'کمتر از یک روز تا پایان اشتراک','low'=>'مصرف بیش از ۸۰ درصد','critical'=>'مصرف بیش از ۹۵ درصد'];
+    foreach(bridge(1,'events')['events'] as $event){
+        $uid=(int)$event['uid'];
+        if(!is_file('state-'.$uid)) continue;
+        $buttons=$event['kind']==='login' ? [[keyBtn('خروج از دستگاه‌ها','logout_'.$event['account'])]] :
+            [[keyBtn('سرویس‌های من','services'),keyBtn('توقف یادآوری','quiet')]];
+        try{
+            send($uid,$messages[$event['kind']]." • <code>".htmlspecialchars($event['app_username'])."</code>",$buttons);
+            bridge($uid,'ack',['account'=>(int)$event['id']]);
+        }catch(Throwable $e){error_log('notice deferred');}
+    }
+}
 function poll(){
     $offset=(int)@file_get_contents('offset');
     while(true){
         try {
+            try{pendingNotices();}catch(Throwable $e){error_log('notices unavailable');}
             $batch=tg('getUpdates',['timeout'=>25,'offset'=>$offset,'allowed_updates'=>['message','callback_query']]);
             foreach($batch as $u){
                 $offset=$u['update_id']+1;

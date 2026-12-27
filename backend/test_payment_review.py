@@ -21,6 +21,12 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         sys.modules[spec.name] = api
         self.addCleanup(sys.modules.pop, spec.name)
         spec.loader.exec_module(api)
+        original_connect = api.get_db
+        def tracked_connect():
+            connection = original_connect()
+            self.addCleanup(connection.close)
+            return connection
+        api.get_db = tracked_connect
         api.init_db()
         api.verify_admin_header = Mock()
         api.notify_admins_fcm = AsyncMock()

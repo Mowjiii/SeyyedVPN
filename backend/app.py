@@ -2941,6 +2941,8 @@ async def _fetch_live_pg_and_cache(account_id: int, pg_username: str, sub_url: s
                 "UPDATE accounts SET cached_links_json = ?, cached_pg_json = ?, cached_at = ? WHERE id = ?",
                 (json.dumps(links, ensure_ascii=False), json.dumps(pg_summary), now, account_id),
             )
+            if shop_identity.enabled():
+                shop_identity.usage_events(db,account_id,pg_summary)
             db.commit()
     return pg_user, links
 
@@ -3307,12 +3309,15 @@ async def auth_login(req: LoginRequest, request: Request):
         raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است / Invalid username or password")
     with get_db() as db:
         acc = db.execute("SELECT * FROM accounts WHERE id = ?", (acc["id"],)).fetchone() or acc
+        first_device = not db.execute("SELECT 1 FROM devices WHERE account_id=? AND device_id=?",(acc["id"],req.device_id)).fetchone()
         token = issue_device_session(
             db, acc, req.device_id, req.device_name, req.platform,
             device_code=req.device_code, device_model=req.device_model,
             os_version=req.os_version, app_version=req.app_version,
             app_version_code=req.app_version_code, client_ip=cip
         )
+        if first_device and shop_identity.enabled():
+            shop_identity.record_event(db,acc["id"],"login",secrets.token_hex(12))
     return await build_sync_response(acc, token, req.device_id, prefer_fast_cache=True)
 
 class CheckUsernameRequest(BaseModel):

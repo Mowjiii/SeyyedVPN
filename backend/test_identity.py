@@ -1,6 +1,6 @@
 import asyncio
 import os
-import secrets
+import time
 from unittest.mock import patch,AsyncMock
 from test_payment_review import ReviewTests
 from fastapi import HTTPException
@@ -71,6 +71,17 @@ class IdentityTests(ReviewTests):
         session=self.start()
         with self.api.get_db() as db: db.execute("UPDATE sales_tickets SET expires=0")
         with self.assertRaises(HTTPException): await self.bot("approve",ticket=session.ticket)
+
+    async def test_reminders(self):
+        import shop_identity
+        await self.bot("deliver",service="demo_reminder",invoice="888",name="aUser")
+        aid=(await self.bot("list"))["services"][0]["id"]
+        summary=dict(expire=int(time.time())+600,data_limit=100,used_traffic=97)
+        with self.api.get_db() as db:
+            for _ in range(2): shop_identity.usage_events(db,aid,summary)
+        self.assertEqual(len((await self.bot("events"))["events"]),2)
+        await self.bot("quiet")
+        self.assertFalse((await self.bot("events"))["events"])
 
     async def test_rescue(self):
         from types import SimpleNamespace
