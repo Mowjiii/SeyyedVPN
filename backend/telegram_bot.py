@@ -127,7 +127,7 @@ class SeyyedAdminTelegramBot:
         reject_fn: Callable[[int, str], Awaitable[dict[str, Any]]],
         fake_ban_fn: Callable[[int, str], Awaitable[dict[str, Any]]],
         unban_fn: Callable[[str], Awaitable[dict[str, Any]]],
-        save_msg_id_fn: Callable[[int, int], None],
+        save_msg_id_fn: Callable[..., None],
         receipts_dir: Path,
     ):
         self._get_config = get_config_fn
@@ -142,6 +142,15 @@ class SeyyedAdminTelegramBot:
         self._receipts_dir = receipts_dir
         self._offset = 0
         self._running = False
+        self._order_locks: dict[int, asyncio.Lock] = {}
+        self._notified_orders: set[int] = set()
+
+    def _lock_for(self, order_id: int) -> asyncio.Lock:
+        lk = self._order_locks.get(order_id)
+        if lk is None:
+            lk = asyncio.Lock()
+            self._order_locks[order_id] = lk
+        return lk
 
     def _creds(self) -> tuple[str, list[str]]:
         env_tok = os.environ.get("SEYYED_TG_BOT_TOKEN", "").strip()
@@ -186,65 +195,93 @@ class SeyyedAdminTelegramBot:
                 print(f"[TGBOT] sendMessage({cid}) error: {exc}", flush=True)
         return first_msg_id
 
-    async def notify_order_receipt(self, order_id: int, target_chat_id: str = "") -> int:
+    async def notify_order_receipt(self, order_id: int, target_chat_id: str = "", force_resend: bool = False) -> int:
         tok, chat_ids = self._creds()
         if not tok or not chat_ids:
             return 0
-        order = self._get_order(int(order_id))
-        if not order:
-            return 0
-        caption = format_order_caption(order)
-        kb = build_order_keyboard(int(order_id), str(order.get("status") or "pending"))
-        rcpt_file = str(order.get("receipt_file") or "").strip()
-        targets = [target_chat_id] if target_chat_id else chat_ids
-        raw_photo: Optional[bytes] = None
-        photo_name = ""
-        photo_mime = "image/jpeg"
-        if rcpt_file:
-            fpath = self._receipts_dir / Path(rcpt_file).name
-            if fpath.exists():
-                try:
-                    raw_photo = fpath.read_bytes()
-                    photo_name = fpath.name
-                    photo_mime = "image/png" if fpath.suffix.lower() == ".png" else "image/jpeg"
-                except Exception:
-                    raw_photo = None
+        oid = int(order_id)
+        async with self._lock_for(oid):
+            order = self._get_order(oid)
+            if not order:
+                return 0
+            # Strict single-send guard: never send duplicate receipt messages for the same order!
+            if not target_chat_id and not force_resend:
+                prev_mid = int(order.get("tg_admin_message_id") or 0)
+                prev_json = str(order.get("tg_admin_messages_json") or "").strip()
+                if oid in self._notified_orders or prev_mid > 0 or (prev_json and prev_json != "{}"):
+                    return prev_mid
 
-        first_msg_id = 0
-        for cid in targets:
-            msg_id = 0
-            if raw_photo:
-                try:
-                    import json as _json
-                    data = {
-                        "chat_id": cid,
-                        "caption": caption[:1024],
-                        "parse_mode": "HTML",
-                        "reply_markup": _json.dumps(kb, ensure_ascii=False),
-                    }
-                    async with httpx.AsyncClient(timeout=25.0) as client:
-                        r = await client.post(
-                            _tg_url(tok, "sendPhoto"),
-                            data=data,
-                            files={"photo": (photo_name, raw_photo, photo_mime)},
-                        )
-                        if r.status_code == 200:
-                            msg_id = int((r.json().get("result") or {}).get("message_id") or 0)
-                except Exception as exc:
-                    print(f"[TGBOT] sendPhoto({cid}) error: {exc}", flush=True)
+            caption = format_order_caption(order)
+            kb = build_order_keyboard(oid, str(order.get("status") or "pending"))
+            rcpt_file = str(order.get("receipt_file") or "").strip()
+            targets = [target_chat_id] if target_chat_id else chat_ids
+            raw_photo: Optional[bytes] = None
+            photo_name = ""
+            photo_mime = "image/jpeg"
+            if rcpt_file:
+                fpath = self._receipts_dir / Path(rcpt_file).name
+                if fpath.exists():
+                    try:
+                        raw_photo = fpath.read_bytes()
+                        photo_name = fpath.name
+                        photo_mime = "image/png" if fpath.suffix.lower() == ".png" else "image/jpeg"
+                    except Exception:
+                        raw_photo = None
 
-            if msg_id == 0:
-                msg_id = await self.send_text(caption, reply_markup=kb, target_chat_id=cid)
-
-            if first_msg_id == 0 and msg_id > 0:
-                first_msg_id = msg_id
-
-        if first_msg_id > 0 and not target_chat_id:
+            import json as _json
+            sent_map: dict[str, int] = {}
             try:
-                self._save_msg_id(int(order_id), first_msg_id)
+                old_m = _json.loads(str(order.get("tg_admin_messages_json") or "{}"))
+                if isinstance(old_m, dict):
+                    for k, v in old_m.items():
+                        if str(v).isdigit():
+                            sent_map[str(k)] = int(v)
             except Exception:
                 pass
-        return first_msg_id
+
+            first_msg_id = 0
+            for cid in targets:
+                msg_id = 0
+                if raw_photo:
+                    try:
+                        data = {
+                            "chat_id": cid,
+                            "caption": caption[:1024],
+                            "parse_mode": "HTML",
+                            "reply_markup": _json.dumps(kb, ensure_ascii=False),
+                        }
+                        async with httpx.AsyncClient(timeout=25.0) as client:
+                            r = await client.post(
+                                _tg_url(tok, "sendPhoto"),
+                                data=data,
+                                files={"photo": (photo_name, raw_photo, photo_mime)},
+                            )
+                            if r.status_code == 200:
+                                msg_id = int((r.json().get("result") or {}).get("message_id") or 0)
+                    except Exception as exc:
+                        print(f"[TGBOT] sendPhoto({cid}) error: {exc}", flush=True)
+
+                if msg_id == 0:
+                    msg_id = await self.send_text(caption, reply_markup=kb, target_chat_id=cid)
+
+                if msg_id > 0:
+                    sent_map[str(cid)] = msg_id
+                    if first_msg_id == 0:
+                        first_msg_id = msg_id
+
+            if first_msg_id > 0:
+                if not target_chat_id:
+                    self._notified_orders.add(oid)
+                try:
+                    self._save_msg_id(oid, first_msg_id, sent_map)
+                except TypeError:
+                    try:
+                        self._save_msg_id(oid, first_msg_id)
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+            return first_msg_id
 
     async def sync_order_message(self, order_id: int, suffix_note: str = "", specific_chat_id: str = "", specific_msg_id: int = 0) -> None:
         tok, chat_ids = self._creds()
@@ -258,11 +295,34 @@ class SeyyedAdminTelegramBot:
             caption += f"\n\n{suffix_note}"
         kb = build_order_keyboard(int(order_id), str(order.get("status") or "pending"))
 
-        edit_chat = specific_chat_id or chat_ids[0]
-        edit_mid = specific_msg_id or int(order.get("tg_admin_message_id") or 0)
-        if edit_mid > 0:
-            try:
-                async with httpx.AsyncClient(timeout=15.0) as client:
+        import json as _json
+        targets: list[tuple[str, int]] = []
+        seen_pairs: set[tuple[str, int]] = set()
+        try:
+            stored_map = _json.loads(str(order.get("tg_admin_messages_json") or "{}"))
+            if isinstance(stored_map, dict):
+                for k, v in stored_map.items():
+                    if str(v).isdigit() and int(v) > 0:
+                        pair = (str(k), int(v))
+                        if pair not in seen_pairs:
+                            seen_pairs.add(pair)
+                            targets.append(pair)
+        except Exception:
+            pass
+
+        if specific_chat_id and specific_msg_id > 0:
+            pair = (str(specific_chat_id), int(specific_msg_id))
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                targets.append(pair)
+
+        legacy_mid = int(order.get("tg_admin_message_id") or 0)
+        if not targets and legacy_mid > 0:
+            targets.append((chat_ids[0], legacy_mid))
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            for edit_chat, edit_mid in targets:
+                try:
                     if order.get("receipt_file"):
                         r = await client.post(
                             _tg_url(tok, "editMessageCaption"),
@@ -275,7 +335,7 @@ class SeyyedAdminTelegramBot:
                             },
                         )
                         if r.status_code == 200:
-                            return
+                            continue
                     await client.post(
                         _tg_url(tok, "editMessageText"),
                         json={
@@ -286,8 +346,8 @@ class SeyyedAdminTelegramBot:
                             "reply_markup": kb,
                         },
                     )
-            except Exception as exc:
-                print(f"[TGBOT] sync_order_message error: {exc}", flush=True)
+                except Exception as exc:
+                    print(f"[TGBOT] sync_order_message({edit_chat},{edit_mid}) error: {exc}", flush=True)
 
     async def _answer_cb(self, tok: str, cb_id: str, text: str, show_alert: bool = False) -> None:
         try:
@@ -319,24 +379,42 @@ class SeyyedAdminTelegramBot:
             return
         order_id = int(raw_id)
 
-        try:
-            if action == "ord_approve":
-                await self._approve(order_id, "telegram_admin")
-                await self._answer_cb(tok, cb_id, "✅ سفارش تایید و فعال شد!", show_alert=True)
-                await self.sync_order_message(order_id, "✅ <b>تاییدشده توسط ادمین از طریق ربات تلگرام</b>", specific_chat_id=msg_chat_id, specific_msg_id=msg_id)
-            elif action == "ord_reject":
-                await self._reject(order_id, "رد توسط ادمین از تلگرام")
-                await self._answer_cb(tok, cb_id, "❌ رسید رد و سرویس موقت قطع/مسدود شد.", show_alert=True)
-                await self.sync_order_message(order_id, "❌ <b>رد شده — سرویس موقت قطع و مسدود شد</b>", specific_chat_id=msg_chat_id, specific_msg_id=msg_id)
-            elif action == "ord_fake":
-                await self._fake_ban(order_id, "ارسال رسید جعلی (فیک)")
-                await self._answer_cb(tok, cb_id, "🚫 رسید فیک ثبت شد و کاربر + دستگاه کامل بن شدند!", show_alert=True)
-                await self.sync_order_message(order_id, "🚫 <b>رسید فیک — دسترسی اکانت و دستگاه برای همیشه مسدود شد</b>", specific_chat_id=msg_chat_id, specific_msg_id=msg_id)
-            else:
-                await self._answer_cb(tok, cb_id, "عملیات ناشناخته")
-        except Exception as exc:
-            err_msg = str(getattr(exc, "detail", exc))[:160]
-            await self._answer_cb(tok, cb_id, f"⚠️ خطا: {err_msg}", show_alert=True)
+        async with self._lock_for(order_id):
+            cur_ord = self._get_order(order_id)
+            if not cur_ord:
+                await self._answer_cb(tok, cb_id, "سفارش پیدا نشد", show_alert=True)
+                return
+            cur_st = str(cur_ord.get("status") or "pending")
+            if cur_st == "paid":
+                await self._answer_cb(tok, cb_id, "ℹ️ این سفارش قبلاً تایید و شارژ شده است.", show_alert=True)
+                await self.sync_order_message(order_id, "✅ <b>این سفارش قبلاً تایید شده است</b>", specific_chat_id=msg_chat_id, specific_msg_id=msg_id)
+                return
+            if cur_st == "rejected":
+                await self._answer_cb(tok, cb_id, "ℹ️ این سفارش قبلاً رد شده است.", show_alert=True)
+                await self.sync_order_message(order_id, "❌ <b>این سفارش قبلاً رد شده است</b>", specific_chat_id=msg_chat_id, specific_msg_id=msg_id)
+                return
+
+            try:
+                if action == "ord_approve":
+                    res = await self._approve(order_id, "telegram_admin")
+                    if isinstance(res, dict) and res.get("already_paid"):
+                        await self._answer_cb(tok, cb_id, "ℹ️ این سفارش قبلاً تایید شده بود.", show_alert=True)
+                    else:
+                        await self._answer_cb(tok, cb_id, "✅ سفارش تایید و فعال شد!", show_alert=True)
+                    await self.sync_order_message(order_id, "✅ <b>تاییدشده توسط ادمین از طریق ربات تلگرام</b>", specific_chat_id=msg_chat_id, specific_msg_id=msg_id)
+                elif action == "ord_reject":
+                    await self._reject(order_id, "رد توسط ادمین از تلگرام")
+                    await self._answer_cb(tok, cb_id, "❌ رسید رد و سرویس موقت قطع/مسدود شد.", show_alert=True)
+                    await self.sync_order_message(order_id, "❌ <b>رد شده — سرویس موقت قطع و مسدود شد</b>", specific_chat_id=msg_chat_id, specific_msg_id=msg_id)
+                elif action == "ord_fake":
+                    await self._fake_ban(order_id, "ارسال رسید جعلی (فیک)")
+                    await self._answer_cb(tok, cb_id, "🚫 رسید فیک ثبت شد و کاربر + دستگاه کامل بن شدند!", show_alert=True)
+                    await self.sync_order_message(order_id, "🚫 <b>رسید فیک — دسترسی اکانت و دستگاه برای همیشه مسدود شد</b>", specific_chat_id=msg_chat_id, specific_msg_id=msg_id)
+                else:
+                    await self._answer_cb(tok, cb_id, "عملیات ناشناخته")
+            except Exception as exc:
+                err_msg = str(getattr(exc, "detail", exc))[:160]
+                await self._answer_cb(tok, cb_id, f"⚠️ خطا: {err_msg}", show_alert=True)
 
     async def _handle_message(self, admin_chat_ids: list[str], msg: dict[str, Any]) -> None:
         chat_id = str((msg.get("chat") or {}).get("id") or "")

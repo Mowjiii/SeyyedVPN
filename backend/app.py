@@ -257,6 +257,7 @@ def init_db():
             ("temp_prev_limit_bytes", "INTEGER NOT NULL DEFAULT 0"),
             ("temp_prev_expire_ts", "INTEGER NOT NULL DEFAULT 0"),
             ("tg_admin_message_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("tg_admin_messages_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("reject_reason", "TEXT NOT NULL DEFAULT ''"),
             ("is_fake_receipt", "INTEGER NOT NULL DEFAULT 0"),
         ]:
@@ -772,7 +773,7 @@ def encrypt_for_client(plaintext_obj: dict, session_token: str, device_id: str) 
     return base64.b64encode(nonce + ct_and_tag).decode("ascii")
 
 def make_admin_token() -> str:
-    exp = int(time.time()) + 86400 * 7
+    exp = int(time.time()) + 86400 * 90
     payload = f"admin:{exp}"
     sig = hmac.new(JWT_SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
     return base64.urlsafe_b64encode(f"{payload}:{sig}".encode()).decode()
@@ -9302,9 +9303,15 @@ def _get_shop_stats_for_tg() -> dict:
     }
 
 
-def _save_tg_msg_id(order_id: int, msg_id: int) -> None:
+def _save_tg_msg_id(order_id: int, msg_id: int, msg_map: Optional[dict] = None) -> None:
     with get_db() as db:
-        db.execute("UPDATE shop_orders SET tg_admin_message_id = ? WHERE id = ?", (int(msg_id), int(order_id)))
+        if msg_map is not None:
+            db.execute(
+                "UPDATE shop_orders SET tg_admin_message_id = ?, tg_admin_messages_json = ? WHERE id = ?",
+                (int(msg_id), json.dumps(msg_map, ensure_ascii=False), int(order_id)),
+            )
+        else:
+            db.execute("UPDATE shop_orders SET tg_admin_message_id = ? WHERE id = ?", (int(msg_id), int(order_id)))
         db.commit()
 
 
@@ -10019,6 +10026,16 @@ async def client_verify_shop_order_tx(order_code: str, req: ShopVerifyTxReq, x_d
                 "status": row_d["status"],
                 "device_mismatch": True,
                 "message": "شما با یک دیوایس دیگر اقدام به تمدید کرده‌اید. لطفاً رسید را از همان دستگاه ارسال کنید.",
+            }
+
+        # Single-send guard: if a receipt was already submitted for this order, do NOT send duplicate Telegram/FCM alerts
+        if int(row_d.get("receipt_submitted_at") or 0) > 0 or int(row_d.get("tg_admin_message_id") or 0) > 0:
+            return {
+                "ok": True,
+                "status": row_d["status"],
+                "has_receipt": bool((row_d.get("receipt_file") or "").strip()),
+                "already_submitted": True,
+                "message": "رسید این سفارش قبلاً ثبت و برای ادمین ارسال شده است ⏳ لطفاً منتظر تایید بمانید.",
             }
 
         if not note and not img_b64:
