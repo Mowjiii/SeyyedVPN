@@ -3840,7 +3840,7 @@ class MainActivity : Activity() {
             setOnClickListener { submitLoginFlow() }
         }
         formCard.addView(loginSubmitBtn)
-        formCard.addView(makeLabel("ورود با تلگرام  •  سرویس‌های من",13f,accentRed).apply {
+        formCard.addView(makeLabel("ورود یا بازیابی حساب با تلگرام",13f,accentRed).apply {
             gravity = Gravity.CENTER
             setPadding(0,28,0,28)
             setOnClickListener {
@@ -4261,6 +4261,8 @@ class MainActivity : Activity() {
     }
 
     private fun performLogout(notifyServerLogout: Boolean = false) {
+        getSharedPreferences("sales.access",MODE_PRIVATE).edit().clear().apply()
+        getSharedPreferences("shop.pending",MODE_PRIVATE).edit().clear().apply()
         aiScanJob?.cancel()
         isTutorialOpen = false
         if (::tutorialOverlay.isInitialized) tutorialOverlay.visibility = View.GONE

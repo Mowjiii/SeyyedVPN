@@ -14,6 +14,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.addCleanup(gc.collect)
+        shutil.copy(Path(__file__).with_name("shop_identity.py"), tmp.name)
         path = shutil.copy(Path(__file__).with_name("app.py"), tmp.name)
         spec = importlib.util.spec_from_file_location("review_backend", path)
         self.api = api = importlib.util.module_from_spec(spec)

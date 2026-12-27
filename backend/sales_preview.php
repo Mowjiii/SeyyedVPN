@@ -1,0 +1,131 @@
+<?php
+// Private-chat adapter for Mirza's verified flag and get_number stage.
+declare(strict_types=1);
+function postJson($url,$body,$auth=''){
+    $c=curl_init($url);
+    $headers=['Content-Type: application/json'];
+    if($auth!=='') $headers[]='Authorization: Bearer '.$auth;
+    curl_setopt_array($c,[CURLOPT_HTTPHEADER=>$headers,CURLOPT_POST=>true,
+        CURLOPT_POSTFIELDS=>json_encode($body,JSON_THROW_ON_ERROR),CURLOPT_RETURNTRANSFER=>true,
+        CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>38]);
+    $reply=curl_exec($c);
+    $status=curl_getinfo($c,CURLINFO_RESPONSE_CODE);
+    if($status!==200) throw new RuntimeException("HTTP ".$status);
+    return json_decode($reply,true,512,JSON_THROW_ON_ERROR);
+}
+function bridge($uid,$action,$data=[]){
+    return postJson('https://api.itcenter.blog/tg-preview/api/v1/shop/telegram/bot',
+        ['uid'=>$uid,'action'=>$action]+$data,trim(file_get_contents(getenv('CREDENTIALS_DIRECTORY').'/bridge')));
+}
+function tg($action,$body){
+    return postJson('https://api.telegram.org/bot'.trim(file_get_contents(getenv('CREDENTIALS_DIRECTORY').'/token')).'/'.$action,$body)['result'];
+}
+function send($id,$text,$rows=[],$keyboard=null){
+    $payload=['chat_id'=>$id,'text'=>$text,'parse_mode'=>'HTML','protect_content'=>true];
+    if($rows) $payload['reply_markup']=['inline_keyboard'=>$rows];
+    if($keyboard) $payload['reply_markup']=$keyboard;
+    tg('sendMessage',$payload);
+}
+function keyBtn($txt,$cb){return ['text'=>$txt,'callback_data'=>$cb];}
+function copyBtn($txt,$value){return ['text'=>$txt,'copy_text'=>['text'=>$value]];}
+function home($uid){
+    send($uid,"<b>سید وی‌پی‌ان · نسخه آزمایشی</b>\nخریدها شبیه‌سازی می‌شوند و هزینه‌ای ندارند. برای تأیید پرداخت از داخل اپ شروع کنید.",
+        [[keyBtn('سرویس‌های من','services')],[keyBtn('خرید آزمایشی رایگان','new_'.bin2hex(random_bytes(6)))]]);
+}
+function credentials($id,$result){
+    if(isset($result['already'])){send($id,'سفارش قبلاً تحویل شده است.',[[keyBtn('سرویس‌های من','services')]]);return;}
+    $text="<b>اطلاعات ورود به Seyyed Preview</b>\n"; $buttons=[];
+    foreach(['username'=>'نام کاربری','password'=>'رمز عبور'] as $k=>$label){
+        if(!isset($result[$k])) continue;
+        $text.="\n".$label."\n<pre>".htmlspecialchars($result[$k])."</pre>";
+        $buttons[]=copyBtn('کپی '.$label,$result[$k]);
+    }
+    send($id,$text,[$buttons,[keyBtn('سرویس‌های من','services')]]);
+}
+function menu($id,$ticket=''){
+    $rows=[];
+    foreach(bridge($id,'list')['services'] as $acc)
+        $rows[]=[keyBtn($acc['app_username'],$ticket?'login_'.$ticket.'_'.$acc['id']:'manage_'.$acc['id'])];
+    send($id,$rows?($ticket?'حساب موردنظر را برای ورود به اپ انتخاب کنید':'مدیریت سرویس‌های من'):'هنوز سرویسی ندارید. برای خرید آزمایشی /start را بزنید.',$rows);
+}
+function confirmed($id){
+    $db=new PDO('mysql:unix_socket=/var/run/mysqld/mysqld.sock;dbname=seyyed_preview','svpreview');
+    $q=$db->prepare('SELECT 1 FROM confirmed WHERE id=? LIMIT 1');
+    $q->execute([$id]);return (bool)$q->fetchColumn();
+}
+function dispatch($u,$id,&$state){
+    $q=$u['callback_query']??[];
+    $msg=$u['message']??[];
+    $data=$q['data']??'';
+    $text=trim($msg['text']??'');
+    if($q) try{tg('answerCallbackQuery',['callback_query_id'=>$q['id']]);}catch(Throwable $e){}
+    if(str_starts_with($text,'/start')) unset($state['rename'],$state['ticket']);
+    if(preg_match('~^/start sv_([A-Za-z0-9_-]{32})$~D',$text,$m)) $state['ticket']=$m[1];
+    if(empty($state['verify'])) {
+        if(confirmed($id)) $state['verify']=1;
+        else {
+            $c=$msg['contact']??[];
+            if(($c['user_id']??null)!==$id || !preg_match('/^989[0-9]{9}$/',preg_replace('/\D+/','',$c['phone_number']??''))){
+                send($id,"برای تأیید، فقط شمارهٔ خودتان را با دکمهٔ زیر ارسال کنید.",[],
+                    ['keyboard'=>[[['text'=>'تأیید شمارهٔ من','request_contact'=>true]]],'resize_keyboard'=>true,'one_time_keyboard'=>true]);
+                return;
+            }
+            $state['verify']=1;
+            send($id,'شماره شما تأیید شد.',[],['remove_keyboard'=>true]);
+        }
+    }
+    if(!empty($state['ticket'])){
+        $ticket=$state['ticket'];unset($state['ticket']);
+        $login=bridge($id,'inspect',['ticket'=>$ticket])['purpose']==='login';
+        $title=$login?'ورود به حساب در اپ':'فعال‌سازی کارت به کارت';
+        send($id,"<b>".$title."</b>\nکد درخواست <code>".substr($ticket,-5)."</code>\nفقط اگر این درخواست را خودتان از اپ شروع کرده‌اید تأیید کنید.",
+            [[keyBtn('تأیید',($login?'choose_':'approve_').$ticket),keyBtn('لغو','cancel_'.$ticket)]]);
+    } elseif(preg_match('/^(approve|cancel|choose|login)_([a-zA-Z0-9_-]{32})(?:_(\d+))?$/D',$data,$m)){
+        if($m[1]==='choose'){menu($id,$m[2]);return;}
+        $cancel=$m[1]==='cancel';
+        bridge($id,$cancel?'cancel':'approve',['ticket'=>$m[2],'account'=>(int)($m[3]??0)]);
+        send($id,$cancel?'درخواست لغو شد.':'تأیید شد. به اپ برگردید تا ادامه دهید.',
+            [[['text'=>'بازگشت به برنامه','url'=>'https://api.itcenter.blog/tg-preview/return']]]);
+    } elseif(preg_match('/^new_([a-f0-9]{12})$/D',$data,$m)){
+        $invoice=$id.'_'.$m[1];
+        credentials($id,bridge($id,'deliver',['invoice'=>$invoice,'name'=>$q['from']['username']??'','service'=>'demo_'.$invoice]));
+    } elseif($data==='services'||$text==='/services') menu($id);
+    elseif(preg_match('/^(manage|rename|reset|confirm|logout)_(\d+)$/D',$data,$m)){
+        $aid=(int)$m[2];
+        if($m[1]==='manage') send($id,'تنظیمات حساب',[[keyBtn('تغییر نام کاربری','rename_'.$aid),keyBtn('رمز جدید','reset_'.$aid)],
+            [keyBtn('خروج از دستگاه‌ها','logout_'.$aid)],[keyBtn('بازگشت','services')]]);
+        if($m[1]==='rename'){$state['rename']=$aid;send($id,'نام کاربری جدید را با حروف انگلیسی و اعداد بفرستید. برای لغو /start');}
+        if($m[1]==='reset')send($id,'رمز قبلی و نشست‌های فعال باطل می‌شوند. ادامه می‌دهید؟',[[keyBtn('تولید رمز جدید','confirm_'.$aid),keyBtn('لغو','services')]]);
+        if($m[1]==='confirm')credentials($id,bridge($id,'reset',['account'=>$aid]));
+        if($m[1]==='logout'){bridge($id,'logout',['account'=>$aid]);send($id,'دستگاه‌ها خارج شدند.');}
+    } elseif(isset($state['rename']) && $text!==''){
+        $aid=$state['rename'];unset($state['rename']);
+        credentials($id,bridge($id,'rename',['account'=>$aid,'name'=>$text]));
+    } else home($id);
+}
+function poll(){
+    $offset=(int)@file_get_contents('offset');
+    while(true){
+        try {
+            $batch=tg('getUpdates',['timeout'=>25,'offset'=>$offset,'allowed_updates'=>['message','callback_query']]);
+            foreach($batch as $u){
+                $offset=$u['update_id']+1;
+                $chat=$u['message']['chat']??$u['callback_query']['message']['chat']??[];
+                $id=$u['message']['from']['id']??$u['callback_query']['from']['id']??0;
+                if($id>0 && ($chat['type']??'')==='private' && $chat['id']===$id){
+                    $file='state-'.$id;
+                    $state=json_decode((string)@file_get_contents($file),true)?:[];
+                    try{dispatch($u,$id,$state);}
+                    catch(Throwable $e){
+                        error_log('request failed '.(int)$e->getCode());
+                        try{send($id,'درخواست معتبر نیست یا زمان آن تمام شده است. دوباره از اپ یا /start شروع کنید.');}catch(Throwable $ignored){}
+                    }
+                    file_put_contents($file,json_encode($state),LOCK_EX);
+                }
+                file_put_contents('offset',(string)$offset,LOCK_EX);
+            }
+        } catch(Throwable $e){error_log('poll unavailable');sleep(5);}
+    }
+}
+if(PHP_SAPI==='cli' && realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__)poll();
+

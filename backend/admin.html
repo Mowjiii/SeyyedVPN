@@ -3786,6 +3786,21 @@
           <!-- ==================== SUB-PANE 3: GATEWAY & SMS BRIDGE SETTINGS ==================== -->
           <div id="shPaneSettings" class="sh-pane hidden">
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:16px;margin-bottom:16px;">
+              <section class="sub-panel" style="padding:18px;margin:0">
+                <h3>تلگرام و دسترسی اضطراری</h3>
+                <p id="salesStatus" aria-live="polite"></p>
+                <label><input id="salesAvailable" type="checkbox"> فعال بودن اینترنت اضطراری</label>
+                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0">
+                  <label>مگابایت<input id="salesMb" min="1" max="500" type="number"></label>
+                  <label>دقیقه<input id="salesMinutes" min="1" max="60" type="number"></label>
+                  <label>فاصله به روز<input id="salesDays" min="1" max="90" type="number"></label>
+                </div>
+                <button class="btn" onclick="salesControls('save')">ذخیره تنظیمات اضطراری</button>
+                <hr><input id="salesUid" placeholder="شناسه عددی تلگرام" inputmode="numeric">
+                <button class="btn" onclick="salesControls('revoke')">قطع اتصال حساب‌ها</button>
+                <button class="btn" onclick="salesControls('block')">مسدودسازی</button>
+                <button class="btn" onclick="salesControls('unblock')">رفع مسدودی</button>
+              </section>
               <!-- Live Virtual Bank Card Preview + Card Inputs -->
               <div class="sub-panel" style="margin:0;padding:18px;border-radius:18px;border-color:rgba(var(--s-rgb), 0.35);">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
@@ -7479,7 +7494,23 @@
     }).join('') : '<div style="font-size:12px;color:var(--text-muted);padding:12px;">پلنی ثبت نشده است.</div>';
   }
 
+  async function salesControls(operation) {
+    const field = id => document.getElementById('sales'+id);
+    const uid = Number(field('Uid').value);
+    if (!['save','read'].includes(operation) && (!Number.isSafeInteger(uid) || uid<=0 ||
+        !confirm('تغییر وضعیت حساب تلگرام ' + uid + ' انجام شود؟'))) return;
+    try {
+      const result = await api('/api/admin/shop/identity', {method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({operation,uid:uid||0,
+          mb:+field('Mb').value, minutes:+field('Minutes').value, days:+field('Days').value,
+          available:field('Available').checked})});
+      field('Available').checked=!!result.settings.available;
+      for (const k of ['Mb','Minutes','Days']) field(k).value=result.settings[k.toLowerCase()];
+      field('Status').textContent=(result.enabled?'ربات فعال':'ربات غیرفعال')+' • '+result.linked+' سرویس • '+result.devices+' دستگاه • '+result.active+' دسترسی موقت';
+    } catch (e) { field('Status').textContent='خطا در اجرای درخواست'; }
+  }
   async function loadShopAdminOverview(silent = false) {
+    if (!silent) salesControls('read');
     try {
       const res = await api('/api/admin/shop/overview');
       const s = res.settings || {};

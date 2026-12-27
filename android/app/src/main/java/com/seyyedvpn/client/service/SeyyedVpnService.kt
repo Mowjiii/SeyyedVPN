@@ -635,7 +635,13 @@ class SeyyedVpnService : VpnService() {
                 val disallowedPackages = com.seyyedvpn.client.core.IranAppBypassDetector
                     .resolvePackagesToDisallow(this@SeyyedVpnService, settings)
                 var excludedIranAppsCount = 0
-                for (pkg in disallowedPackages) {
+                if (rescue) {
+                    var clients=0
+                    for (pkg in listOf("org.telegram.messenger","org.telegram.messenger.web","org.thunderdog.challegram")) {
+                        try { b.addAllowedApplication(pkg); clients++ } catch (_:android.content.pm.PackageManager.NameNotFoundException) {}
+                    }
+                    check(clients>0) { "تلگرام روی دستگاه پیدا نشد" }
+                } else for (pkg in disallowedPackages) {
                     try {
                         b.addDisallowedApplication(pkg)
                         if (pkg != packageName) excludedIranAppsCount++

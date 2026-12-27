@@ -77,6 +77,7 @@ jobs:
             echo "Deploying backend, panel, country flags, and default operator logos..."
             STAGE_DIR=$(mktemp -d)
             mkdir -p "${STAGE_DIR}/static/flags" "${STAGE_DIR}/static/internet_providers"
+            cp -f backend/shop_identity.py "${STAGE_DIR}/shop_identity.py"
             cp -f backend/app.py "${STAGE_DIR}/app.py"
             cp -f backend/admin.html "${STAGE_DIR}/admin.html"
             cp -f windows/Assets/Flags/*.png "${STAGE_DIR}/static/flags/"

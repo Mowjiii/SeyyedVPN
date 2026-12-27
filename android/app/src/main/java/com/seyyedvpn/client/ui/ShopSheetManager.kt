@@ -98,6 +98,7 @@ class ShopSheetManager(
 
     private var plans: List<ShopPlanItem> = emptyList()
     private val sales by lazy { SalesAccess(activity,deviceIdProvider()) }
+    private val checkout by lazy { activity.getSharedPreferences("shop.pending",android.content.Context.MODE_PRIVATE) }
     private var verified = false
     private var cardEnabled = true
     private var bep20Enabled = true
@@ -320,7 +321,34 @@ class ShopSheetManager(
         dlg.show()
 
         renderLoading()
-        fetchCatalog()
+        val previous = checkout.getString("code","").orEmpty()
+        if (previous.isEmpty()) fetchCatalog() else io.execute {
+            val current = runCatching {
+                val id=java.net.URLEncoder.encode(deviceIdProvider(),"UTF-8")
+                JSONObject(httpGet("$apiBaseUrl/api/v1/shop/orders/$previous?device_id=$id"))
+            }.getOrNull()
+            main.post {
+                if (!dlg.isShowing) return@post
+                if (current == null || current.optString("status")!="pending") {
+                    if (current!=null) checkout.edit().clear().apply()
+                    fetchCatalog()
+                } else {
+                    android.app.AlertDialog.Builder(activity)
+                        .setMessage("سفارش $previous هنوز باز است. خرید را ادامه می‌دهید؟")
+                        .setCancelable(false)
+                        .setNegativeButton("خرید جدید") { _,_ -> checkout.edit().clear().apply(); fetchCatalog() }
+                        .setPositiveButton("ادامه سفارش") { _,_ ->
+                            orderType=current.optString("order_type",mode)
+                            activeOrderCode=previous
+                            activeOrderObj=current
+                            if (checkout.getBoolean("submitted",false)) showReview()
+                            else renderCheckoutUi(current,current.optInt("manual_unlock_in_sec"))
+                            startOrderPolling()
+                            startLocalCountdown()
+                        }.show()
+                }
+            }
+        }
     }
 
     private fun stopPolling() {
@@ -429,6 +457,12 @@ class ShopSheetManager(
             try {
                 val resp = httpGet("$apiBaseUrl/api/v1/shop/catalog")
                 val obj = JSONObject(resp)
+                if (sales.proof.isNotEmpty()) {
+                    verified = runCatching {
+                        val query = JSONObject().put("device_id",deviceIdProvider()).put("proof",sales.proof)
+                        JSONObject(httpPost("$apiBaseUrl/api/v1/shop/telegram/status",query.toString())).optBoolean("verified")
+                    }.getOrDefault(false)
+                }
                 cardEnabled = obj.optBoolean("card_enabled", false)
                 bep20Enabled = obj.optBoolean("bep20_enabled", false)
                 val arr = obj.optJSONArray("plans") ?: JSONArray()
@@ -1097,6 +1131,7 @@ class ShopSheetManager(
                     creating = false
                     if (dialog?.isShowing != true) return@post
                     activeOrderCode = obj.optString("order_code")
+                    checkout.edit().putString("code",activeOrderCode).putBoolean("submitted",false).apply()
                     activeOrderObj = obj
                     currentManualUnlockSec = 45
                     lastCheckoutManualUnlocked = false
@@ -1158,6 +1193,7 @@ class ShopSheetManager(
         contentHost.removeAllViews()
         val status = ord.optString("status", "pending")
         contentHost.addView(buildTopBar(if (status == "paid") 3 else 2))
+        contentHost.addView(lbl("پرداخت شبیه‌سازی می‌شود • وجهی واریز نکنید",13f,"#E99447",true).apply { gravity=Gravity.CENTER })
 
         val txtPrimary = if (isLight) "#0F172A" else "#F8FAFC"
         val txtMuted = if (isLight) "#475569" else "#94A3B8"
@@ -1695,6 +1731,7 @@ class ShopSheetManager(
             onTemporaryAccess()
         }
         if (payment.terminal) {
+            checkout.edit().clear().apply()
             stopPolling()
             stopCountdown()
             main.removeCallbacks(clockTick)
@@ -1710,6 +1747,7 @@ class ShopSheetManager(
     private fun submitManualOrTx(txHash: String, receiptNote: String) {
         if (activeOrderCode.isBlank() || sending || payment != PaymentState.CHECKOUT) return
         sending = true
+        checkout.edit().putBoolean("submitted",true).apply()
         stopPolling()
         showReview()
         val code = activeOrderCode

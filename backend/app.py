@@ -975,6 +975,7 @@ class PasarGuardClient:
         duration_days: int,
         group_ids: list[int],
         note: str = "Seyyed In-App Shop",
+        expires_at: int = 0,
     ) -> dict:
         tok = await self.get_token()
         now_ts = int(time.time())
@@ -992,6 +993,8 @@ class PasarGuardClient:
             "proxy_settings": {"vless": {}},
             "note": note[:200],
         }
+        if expires_at:
+            expire_iso = datetime.fromtimestamp(expires_at, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         if expire_iso:
             payload["expire"] = expire_iso
         r = await self._client().post(
@@ -3294,11 +3297,12 @@ class LoginRequest(BaseModel):
 async def auth_login(req: LoginRequest, request: Request):
     uname = req.username.strip().lower()
     cip = extract_client_ip(request)
+    by_ticket = uname == ":telegram:"
     with get_db() as db:
-        acc = db.execute("SELECT * FROM accounts WHERE LOWER(app_username) = ?", (uname,)).fetchone()
+        acc = shop_identity.redeem(db, req.password, req.device_id) if by_ticket else db.execute("SELECT * FROM accounts WHERE LOWER(app_username) = ?", (uname,)).fetchone()
     if not acc:
         raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است / Invalid username or password")
-    pw_ok = await asyncio.to_thread(verify_password, req.password, acc["password_hash"])
+    pw_ok = by_ticket or await asyncio.to_thread(verify_password, req.password, acc["password_hash"])
     if not pw_ok:
         raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است / Invalid username or password")
     with get_db() as db:
@@ -8596,6 +8600,7 @@ async def fulfill_shop_order(order_id: int, verified_by: str, tx_ref: str = "") 
                     ),
                 )
                 created_acc_id = int(cur.lastrowid)
+                shop_identity.bind_paid(db,int(order_id),created_acc_id)
                 if order_dict["coupon_code"]:
                     db.execute("UPDATE shop_coupons SET used_count = used_count + 1 WHERE upper(code) = upper(?)", (order_dict["coupon_code"],))
                 db.execute(
@@ -8932,6 +8937,7 @@ class ShopLookupAccountReq(BaseModel):
 
 
 class ShopCreateOrderReq(BaseModel):
+    telegram_proof: str = ""
     plan_id: int
     payment_method: str = "card"  # card | bep20
     order_type: str = "renew"  # renew | new_account
@@ -9022,6 +9028,7 @@ def client_shop_catalog():
     return {
         "ok": True,
         "shop_enabled": cfg["shop_enabled"],
+        "telegram_required":shop_identity.enabled(),
         "card_enabled": bool(cfg["card_number"]),
         "bep20_enabled": bool(re.fullmatch(r"0x[a-fA-F0-9]{40}", cfg["bep20_wallet"])),
         "usdt_rate_toman": rate,
@@ -9813,6 +9820,9 @@ async def client_create_shop_order(
         client_dev_id = (req.device_id or x_device_id or "").strip()[:100]
         client_plat = (req.client_platform or "").strip()[:32]
 
+        verified_uid = shop_identity.owner(db,client_dev_id,req.telegram_proof) if shop_identity.enabled() else None
+        if method=="card" and shop_identity.enabled() and not verified_uid:
+            raise HTTPException(403,"ابتدا حساب تلگرام را تأیید کنید")
         # Block banned devices & banned accounts from creating orders
         dev_ban = _is_device_banned(db, device_id=client_dev_id)
         if dev_ban:
@@ -9846,6 +9856,7 @@ async def client_create_shop_order(
             ),
         )
         order_id_new = int(cur.lastrowid)
+        shop_identity.bind_order(db,order_id_new,verified_uid)
         db.commit()
 
     return {
@@ -9935,9 +9946,9 @@ def client_get_shop_order(order_code: str, device_id: str = "", x_device_id: Opt
         "temp_service_hours": int(cfg.get("temp_service_hours") or 24),
         "device_mismatch": device_mismatch,
         "device_mismatch_msg": device_mismatch_msg,
-        "card_number": cfg["card_number"] if row["payment_method"] == "card" else "",
-        "card_holder": cfg["card_holder"] if row["payment_method"] == "card" else "",
-        "bank_name": cfg["bank_name"] if row["payment_method"] == "card" else "",
+        "card_number": cfg["card_number"] if row["payment_method"] == "card" and not shop_identity.enabled() else "",
+        "card_holder": cfg["card_holder"] if row["payment_method"] == "card" and not shop_identity.enabled() else "",
+        "bank_name": cfg["bank_name"] if row["payment_method"] == "card" and not shop_identity.enabled() else "",
         "bep20_wallet": cfg["bep20_wallet"] if row["payment_method"] == "bep20" else "",
     }
 
@@ -10651,3 +10662,6 @@ async def admin_page():
 @app.get("/")
 async def root_redirect():
     return RedirectResponse("/admin")
+
+import shop_identity
+shop_identity.install(globals())
