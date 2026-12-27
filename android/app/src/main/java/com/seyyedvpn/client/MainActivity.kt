@@ -229,6 +229,10 @@ class MainActivity : Activity() {
     private lateinit var balanceStrip: LinearLayout
     private lateinit var balanceName: TextView
     private lateinit var balanceAmount: TextView
+    private lateinit var balanceTime: TextView
+    private lateinit var balanceTotal: TextView
+    private lateinit var balancePercent: TextView
+    private var balanceMinute = -1L
     private lateinit var balanceTrack: BalanceTrack
     private var lastBalance: SubscriptionBalance? = null
     private lateinit var annBanner: LinearLayout
@@ -399,7 +403,6 @@ class MainActivity : Activity() {
     private var compactRows = false
     private var testingServers = false
     private lateinit var updatePickerControls: () -> Unit
-    private lateinit var smartSwitch: android.widget.Switch
 
     private var forestPanelCollapsed: Boolean = false
     private var forestLastCheckedLabel: String = ""
@@ -1564,24 +1567,29 @@ class MainActivity : Activity() {
             setPadding(dp(9f), dp(3f), dp(9f), dp(12f))
             visibility = View.GONE
         }
-        val balanceLine = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        balanceName = makeLabel("", 13f, txtPrimary, true).apply {
+        fun balanceRow(start: TextView, end: TextView, gap: Float) {
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            start.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            end.textAlignment = View.TEXT_ALIGNMENT_VIEW_END
+            end.maxWidth = (resources.displayMetrics.widthPixels * .43f).toInt()
+            row.addView(start, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6f) })
+            row.addView(end)
+            balanceStrip.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(gap) })
+        }
+        balanceName = makeLabel("", 13f, txtSecondary, true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         }
-        balanceAmount = makeLabel("", 12f, txtSecondary).apply {
-            maxLines = 2
-            maxWidth = (resources.displayMetrics.widthPixels * .56f).toInt()
-            textDirection = if (isFa) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_END
-        }
-        balanceLine.addView(balanceName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8f) })
-        balanceLine.addView(balanceAmount)
-        balanceStrip.addView(balanceLine, LinearLayout.LayoutParams(-1, -2))
+        balanceTime = makeLabel("", 14f, txtPrimary, true)
+        balanceRow(balanceName, balanceTime, 0f)
+        balanceAmount = makeLabel("", 16f, txtPrimary, true)
+        balancePercent = makeLabel("", 15f, txtPrimary, true)
+        balanceRow(balanceAmount, balancePercent, 6f)
         balanceTrack = BalanceTrack(this, ThemeRemap.pc(txtSecondary))
-        balanceStrip.addView(balanceTrack, LinearLayout.LayoutParams(-1, dp(3f)).apply { topMargin = dp(7f) })
+        balanceStrip.addView(balanceTrack, LinearLayout.LayoutParams(-1, dp(7f)).apply { topMargin = dp(6f) })
+        balanceTotal = makeLabel("", 12f, txtSecondary).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
+        balanceStrip.addView(balanceTotal, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4f) })
         body.addView(balanceStrip, LinearLayout.LayoutParams(-1, -2))
 
         // 6. Active Server Card
@@ -3552,22 +3560,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12f), 0, dp(12f), 0)
         }
-        smartSwitch = android.widget.Switch(this).apply {
-            text = if (isFa) "انتخاب خودکار سرور" else "Automatic server selection"
-            typeface = AppFonts.bold(context)
-            textSize = 15f
-            minimumHeight = dp(56f)
-            gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            setTextColor(Color.parseColor(tk.textPrimary))
-            setPadding(dp(8f), 0, dp(8f), 0)
-            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-            thumbTintList = android.content.res.ColorStateList(states, intArrayOf(
-                Color.parseColor(tk.primaryAccent), Color.parseColor(tk.textSecondary)))
-            trackTintList = android.content.res.ColorStateList(states, intArrayOf(
-                Color.parseColor(tk.secondaryAccent), Color.parseColor(tk.defaultBorder)))
-            setOnClickListener { toggleSmartAutoSwitchOnly() }
-        }
-        listHeader.addView(smartSwitch, full, wrap)
         val sortOptions = listOf(
             "ping" to (if (isFa) "کمترین پینگ" else "Lowest ping"),
             "multiplier" to (if (isFa) "کمترین مصرف" else "Lowest usage"),
@@ -3694,7 +3686,6 @@ class MainActivity : Activity() {
         root.addView(viewport, LinearLayout.LayoutParams(full, 0, 1f))
         updatePickerControls = {
             clear.visibility = if (picker.search.isEmpty()) View.GONE else View.VISIBLE
-            smartSwitch.visibility = if (picker.search.isBlank()) View.VISIBLE else View.GONE
             val aetherCount = allProfiles.count { it.protocol.equals("aether", true) }
             for ((key, pair) in tabViews) {
                 val (tab, line) = pair
@@ -5055,24 +5046,35 @@ class MainActivity : Activity() {
             state == TunnelState.CONNECTED -> View.VISIBLE
             else -> View.INVISIBLE
         }
-        if (balance == null || lastBalance == balance) return
+        if (balance == null) {
+            lastBalance = null
+            return
+        }
+        val now = System.currentTimeMillis() / 1000
+        if (lastBalance == balance && balanceMinute == now / 60) return
+        balanceMinute = now / 60
         lastBalance = balance
         val fa = settings.language == "fa"
         balanceName.text = balance.name.ifBlank { if (fa) "اشتراک من" else "My plan" }
+        balanceTime.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(balance.validity(now, fa))
         val fraction = balance.fraction
-        balanceTrack.visibility = if (fraction == null) View.GONE else View.VISIBLE
+        val show = if (fraction == null) View.GONE else View.VISIBLE
+        balanceTrack.visibility = show
+        balancePercent.visibility = show
+        balanceTotal.visibility = show
         if (fraction == null) {
             balanceAmount.text = if (fa) "حجم نامحدود" else "Unlimited data"
-        } else {
-            val amount = "\u2066" + formatSmartQuota(balance.remaining) + " / " + formatSmartQuota(balance.total) + "\u2069"
-            balanceAmount.text = if (fa) "باقی‌مانده  $amount" else "$amount left"
-            val color = when {
-                fraction <= .10f -> "#FF5C5C"
-                fraction <= .25f -> "#FF9E2C"
-                else -> accentEmerald
-            }
-            balanceTrack.bind(fraction, ThemeRemap.pc(color))
+            return
         }
+        val left = formatSmartQuota(balance.remaining)
+        val total = formatSmartQuota(balance.total)
+        val used = formatSmartQuota(balance.total - balance.remaining)
+        balanceAmount.text = if (fa) "$left باقی‌مانده" else "$left left"
+        balanceTotal.text = if (fa) "مصرف‌شده  $used  از  $total" else "$used used of $total"
+        val percent = if (fraction > 0 && fraction < .01f) "<1" else (fraction * 100).toInt().toString()
+        balancePercent.textDirection = View.TEXT_DIRECTION_LTR
+        balancePercent.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(percent + if (fa) "٪" else "%")
+        balanceTrack.bind(fraction)
     }
 
     // ==================== 7-STEP INTERACTIVE SPOTLIGHT COACH-MARK POP-UP TOUR & UPDATER ====================
@@ -6684,7 +6686,6 @@ class MainActivity : Activity() {
     }
 
     private fun updateMobileForestSmartSwitch() {
-        if (::smartSwitch.isInitialized) smartSwitch.isChecked = settings.smartAutoBest
     }
 
     private fun updateConnectedHeroCard() {
