@@ -3642,36 +3642,41 @@ class MainActivity : Activity() {
         // Keep the action anchored to the physical right edge in both layout directions.
         val viewport = FrameLayout(this)
         viewport.addView(serversListView, FrameLayout.LayoutParams(full, full))
-        val actionColor = Color.parseColor(tk.secondaryAccent)
-        val ink = if (android.graphics.Color.red(actionColor) * 299 +
-            Color.green(actionColor) * 587 + Color.blue(actionColor) * 114 > 146000)
-            Color.parseColor("#101722") else Color.WHITE
-        val bolt = ServerListVectorIconView(this, "bolt").apply {
-            tintColor = ink
-            filled = true
+        val actionColor = Color.parseColor(if (settings.isLightTheme) "#006450" else "#52F1C4")
+        val ink = Color.parseColor(if (settings.isLightTheme) "#FFFFFF" else "#05271F")
+        val bolt = com.seyyedvpn.client.ui.PingFlash(this, ink)
+        val pingLabel = makeLabel("", 15f, txtPrimary, true).apply {
+            setTextColor(ink)
+            maxLines = 1
         }
         val busy = ProgressBar(this, null, android.R.attr.progressBarStyleSmall).apply {
             indeterminateTintList = android.content.res.ColorStateList.valueOf(ink)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             visibility = View.GONE
         }
-        val pingAction = FrameLayout(this).apply {
-            val disc = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
+        val pingAction = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(50f)
+            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
+            val pill = GradientDrawable().apply {
+                cornerRadius = dpF(26f)
                 setColor(actionColor)
+                setStroke(dp(1f), 0x44FFFFFF)
             }
             background = android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(0x33000000), disc, null)
-            elevation = dpF(6f)
+                android.content.res.ColorStateList.valueOf(0x33000000), pill, null)
+            elevation = dpF(8f)
             isFocusable = true
-            addView(bolt, FrameLayout.LayoutParams(dp(28f), dp(28f), Gravity.CENTER))
-            addView(busy, FrameLayout.LayoutParams(dp(25f), dp(25f), Gravity.CENTER))
+            addView(bolt, dp(24f), dp(24f))
+            addView(busy, dp(21f), dp(21f))
+            addView(pingLabel, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(6f) })
             setOnClickListener {
                 dismissPickerKeyboard()
                 pingAllAndSort()
             }
         }
-        viewport.addView(pingAction, FrameLayout.LayoutParams(dp(54f), dp(54f), Gravity.BOTTOM or Gravity.RIGHT).apply {
+        viewport.addView(pingAction, FrameLayout.LayoutParams(wrap, wrap, Gravity.BOTTOM or Gravity.RIGHT).apply {
             bottomMargin = dp(18f)
             rightMargin = dp(18f)
         })
@@ -3726,6 +3731,9 @@ class MainActivity : Activity() {
             pingAction.alpha = if (allProfiles.isEmpty()) .45f else 1f
             bolt.visibility = if (testingServers) View.GONE else View.VISIBLE
             busy.visibility = if (testingServers) View.VISIBLE else View.GONE
+            pingLabel.text = if (testingServers) {
+                if (isFa) "در حال تست" else "Testing"
+            } else if (isFa) "تست پینگ" else "Test ping"
             pingAction.contentDescription = when {
                 testingServers -> if (isFa) "در حال تست…" else "Testing…"
                 picker.country.isNotEmpty() -> if (isFa) "تست کشور" else "Test country"
@@ -5049,64 +5057,125 @@ class MainActivity : Activity() {
         }
         line(if (fa) "مصرف ۷ روز اخیر" else "Last 7 days", bytes(points.sumOf { it.totalBytes }), true)
         panel.addView(makeLabel(if (fa) "ترافیک این برنامه روی همین گوشی، بدون ضریب مصرف" else "Traffic in this app on this device, before multipliers", 12f, txtSecondary))
-        val peak = points.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
+        val peak = points.maxOfOrNull { maxOf(it.downloadBytes, it.uploadBytes) }?.coerceAtLeast(1L) ?: 1L
         if (points.any { it.totalBytes > 0 }) {
+            val downColor = Color.parseColor(if (settings.isLightTheme) "#007D64" else "#42DFB7")
+            val upColor = Color.parseColor(if (settings.isLightTheme) "#6745C5" else "#B49AFF")
+            val unit = when {
+                peak >= 1L shl 40 -> 1L shl 40
+                peak >= 1L shl 30 -> 1L shl 30
+                peak >= 1L shl 20 -> 1L shl 20
+                peak >= 1024 -> 1024L
+                else -> 1L
+            }
+            val step = kotlin.math.ceil(peak.toDouble() / unit / 4 * 10).toLong().coerceAtLeast(1L) / 10.0
+            val ceiling = step * 4 * unit
+            val plot = FrameLayout(this)
+            val axisWidth = dp(62f)
+            val plotHeight = dp(144f)
+            for (tick in 0..4) {
+                val y = plotHeight * (4 - tick) / 4
+                val caption = UsageAnalyticsManager.formatBytesLocalized((tick * step * unit).toLong(), lang, true)
+                plot.addView(makeLabel(caption, 10f, txtSecondary).apply {
+                    textDirection = View.TEXT_DIRECTION_LTR
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT
+                    maxLines = 1
+                }, FrameLayout.LayoutParams(axisWidth, dp(20f), Gravity.LEFT).apply { topMargin = y })
+                plot.addView(View(this).apply {
+                    setBackgroundColor(ThemeRemap.pc(txtSecondary))
+                    alpha = if (tick == 0) .35f else .15f
+                }, FrameLayout.LayoutParams(-1, dp(1f)).apply { topMargin = y + dp(10f); leftMargin = axisWidth })
+            }
             val chart = LinearLayout(this).apply { gravity = Gravity.BOTTOM }
-            val detail = makeLabel("", 14f, txtPrimary, true).apply { gravity = Gravity.CENTER }
-            val split = makeLabel("", 13f, txtSecondary).apply { gravity = Gravity.CENTER }
-            val bars = mutableListOf<View>()
+            plot.addView(chart, FrameLayout.LayoutParams(-1, plotHeight + dp(32f)).apply {
+                leftMargin = axisWidth
+                topMargin = dp(10f)
+            })
+            val detail = makeLabel("", 12f, txtPrimary, true).apply { gravity = Gravity.CENTER }
+            val stats = LinearLayout(this).apply { gravity = Gravity.CENTER }
+            fun metric(name: String, color: Int): TextView {
+                val group = LinearLayout(this).apply { gravity = Gravity.CENTER }
+                group.addView(View(this).apply {
+                    background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+                }, dp(8f), dp(8f))
+                group.addView(makeLabel(name, 12f, txtSecondary), LinearLayout.LayoutParams(-2,-2).apply {
+                    marginStart = dp(5f); marginEnd = dp(6f)
+                })
+                val value = makeLabel("", 13f, txtPrimary, true).apply { textDirection = View.TEXT_DIRECTION_LTR }
+                group.addView(value)
+                stats.addView(group, LinearLayout.LayoutParams(0,-2,1f))
+                return value
+            }
+            val download = metric(if (fa) "دانلود" else "Down", downColor)
+            val upload = metric(if (fa) "آپلود" else "Up", upColor)
+            val curve = com.seyyedvpn.client.ui.WeekCurve(this, points, ceiling, downColor, upColor, ThemeRemap.pc(bgCard))
+            plot.addView(curve, plot.indexOfChild(chart), FrameLayout.LayoutParams(-1, plotHeight).apply {
+                leftMargin = axisWidth
+                topMargin = dp(10f)
+            })
             var selected = -1
             fun select(index: Int) {
                 selected = index
-                bars.forEachIndexed { i, bar ->
-                    bar.animate().alpha(if (index < 0 || i == index) 1f else .32f).setDuration(180).start()
-                    chart.getChildAt(i).isSelected = index == i
+                curve.focusDay(index)
+                for (i in points.indices) {
+                    val cell = chart.getChildAt(i) as TextView
+                    cell.isSelected = index == i
+                    cell.setTextColor(if (i == index) downColor else ThemeRemap.pc(txtSecondary))
                 }
                 val day = points.getOrNull(index)
-                val down = bytes(day?.downloadBytes ?: points.sumOf { it.downloadBytes })
-                val up = bytes(day?.uploadBytes ?: points.sumOf { it.uploadBytes })
-                detail.text = day?.let { "${it.tooltipTitle}    ${bytes(it.totalBytes)}" }
-                    ?: if (fa) "مجموع هفته" else "Week total"
-                split.text = if (fa) "دانلود  $down     ·     آپلود  $up" else "Download  $down     ·     Upload  $up"
+                download.text = UsageAnalyticsManager.formatBytesLocalized(day?.downloadBytes ?: points.sumOf { it.downloadBytes }, lang, true)
+                upload.text = UsageAnalyticsManager.formatBytesLocalized(day?.uploadBytes ?: points.sumOf { it.uploadBytes }, lang, true)
+                val previous = points.getOrNull(index - 1)
+                val delta = if (day != null && previous != null && previous.totalBytes > 0) {
+                    val pct = kotlin.math.round((day.totalBytes.toDouble() / previous.totalBytes - 1) * 100).toLong()
+                    val value = kotlin.math.abs(pct).toString()
+                    if (fa) when {
+                        pct == 0L -> "برابر با روز قبل"
+                        else -> UsageAnalyticsManager.toFaDigits(value) + if (pct > 0) "٪ بیشتر از روز قبل" else "٪ کمتر از روز قبل"
+                    } else "$pct% vs prior day"
+                } else ""
+                detail.text = if (day == null) {
+                    if (fa) "برای مقایسه روی نمودار بکشید" else "Slide across the chart to compare"
+                } else listOf(day.axisLabel, bytes(day.totalBytes), delta).filter { it.isNotBlank() }.joinToString("   ·   ")
+                detail.setTextColor(ThemeRemap.pc(if (day == null) txtSecondary else txtPrimary))
+                detail.alpha = .55f
+                detail.animate().alpha(1f).setDuration(160).start()
             }
             points.forEachIndexed { i, day ->
-                val cell = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
+                val label = if (i >= points.lastIndex - 1) day.axisLabel else
+                    if (fa) day.axisLabel.substringBefore(" ") else day.axisLabel.substringAfterLast(" ")
+                val cell = makeLabel(label, 11f, txtSecondary).apply {
                     gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                    setPadding(0,0,0,dp(8f))
+                    maxLines = 1
                     contentDescription = "${day.tooltipTitle}  ${bytes(day.totalBytes)}"
                     setOnClickListener { select(if (selected == i) -1 else i) }
-                }
-                val bar = View(this).apply {
-                    background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                        intArrayOf(ThemeRemap.pc(accentEmerald), ThemeRemap.pc(if (settings.isLightTheme) "#09816E" else "#176E67"))).apply {
-                        cornerRadius = dp(5f).toFloat()
+                    var scrubbed = false
+                    setOnTouchListener { v, e ->
+                        when (e.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                scrubbed = false
+                                v.parent.requestDisallowInterceptTouchEvent(true)
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                val fraction = (v.left + e.x) / chart.width.coerceAtLeast(1)
+                                val index = ((if (fa) 1f - fraction else fraction) * points.size).toInt().coerceIn(0, points.lastIndex)
+                                if (index != i) scrubbed = true
+                                if (scrubbed && index != selected) select(index)
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                v.parent.requestDisallowInterceptTouchEvent(false)
+                                if (!scrubbed && e.actionMasked == MotionEvent.ACTION_UP) v.performClick()
+                            }
+                        }
+                        true
                     }
-                    scaleY = 0f
                 }
-                val h = dp(116f * day.totalBytes.toFloat() / peak).coerceAtLeast(if (day.totalBytes > 0) dp(3f) else 0)
-                bar.pivotY = h.toFloat()
-                bars.add(bar)
-                cell.addView(bar, dp(20f), h)
-                val label = if (i >= points.lastIndex - 1) day.axisLabel else day.axisLabel.substringBefore(" ").let {
-                    if (fa) it else day.axisLabel.substringAfterLast(" ")
-                }
-                cell.addView(makeLabel(label, 11f, txtSecondary).apply {
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                }, -1, dp(32f))
                 chart.addView(cell, LinearLayout.LayoutParams(0, -1, 1f))
-                bar.post {
-                    android.animation.ObjectAnimator.ofFloat(bar, View.SCALE_Y, 0f, 1f).apply {
-                        duration = 540L
-                        startDelay = i * 55L
-                        interpolator = android.view.animation.DecelerateInterpolator()
-                        start()
-                    }
-                }
             }
-            panel.addView(chart, LinearLayout.LayoutParams(-1, dp(150f)).apply { topMargin = dp(20f) })
-            panel.addView(detail, -1, -2)
-            panel.addView(split, -1, -2)
+            panel.addView(plot, LinearLayout.LayoutParams(-1, plotHeight + dp(42f)).apply { topMargin = dp(18f) })
+            panel.addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6f) })
+            panel.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f); bottomMargin = dp(8f) })
             select(-1)
         } else {
             panel.addView(makeLabel(if (fa) "در این هفت روز ترافیکی ثبت نشده." else "No traffic recorded in the last seven days.", 15f, txtPrimary).apply {
