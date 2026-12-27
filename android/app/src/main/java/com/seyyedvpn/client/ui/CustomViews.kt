@@ -103,7 +103,6 @@ object I18n {
         "AllTitle1" to ("لیست " to "Server "),
         "AllTitle2" to ("کشورها" to "Locations"),
         "BestPingBtn" to ("اتصال بهترین پینگ" to "Connect Best Ping"),
-        "BestSpeedBtn" to ("اتصال بهترین سرعت" to "Connect Best Speed"),
         "SmartAutoTitle" to ("اتصال هوشمند بهترین لینک (پینگ + سرعت)" to "Smart Auto-Best (Ping + Speed)"),
         "SmartAutoSub" to ("سوییچ خودکار هنگام قطعی لینک یا بهتر شدن سرعت لینک دیگر" to "Auto-failover on drop & auto-switch when a faster link is found"),
         "SmartAutoBadge" to ("هوشمند" to "AUTO"),
@@ -119,8 +118,6 @@ object I18n {
         "WarpRefreshBtn" to ("↻ کلید جدید وارپ" to "↻ New WARP Key"),
         "PingShort" to ("پینگ" to "Ping"),
         "SpeedShort" to ("⏱ سرعت" to "⏱ Speed"),
-        "SpeedAllBtn" to ("تست همه سرورها" to "Test All Servers"),
-        "StopSpeed" to ("⏹ توقف تست" to "⏹ Stop Test"),
         "SearchHint" to ("جستجوی نام کشور یا پروتکل..." to "Search country or protocol..."),
         "AddExtSub" to ("＋ افزودن ساب دیگران" to "＋ Add External Sub"),
         "UpdateAll" to ("↻ بروزرسانی همه" to "↻ Refresh All"),
@@ -145,7 +142,6 @@ object I18n {
         "AiLeaderboardTitle" to ("جدول مقایسه لینک‌های تست‌شده" to "Tested Links AI Leaderboard"),
         "MenuExtSubs" to ("ساب دیگران" to "External Subscriptions"),
         "MenuLogs" to ("وضعیت و گزارش اتصال" to "Diagnostics & Status"),
-        "MenuSpeed" to ("⏱ سرعت‌سنج دانلود و آپلود" to "⏱ Speedometer Lab"),
         "MenuSettings" to ("⚙ تنظیمات پیشرفته" to "⚙ Preferences"),
         "MenuTunApps" to ("برنامه‌های فعال TUN" to "TUN Live Apps"),
         "MenuLanShare" to ("اشتراک‌گذاری کنسول و شبکه" to "Console & Hotspot Share"),
@@ -161,15 +157,9 @@ object I18n {
         "MenuTutorial" to ("راهنمای برنامه" to "App Tutorial"),
         "MenuCheckUpdate" to ("بررسی آپدیت برنامه" to "Check for Updates"),
         "MenuLogout" to ("⎋ خروج از حساب" to "⎋ Sign Out"),
-        "SpeedTitle" to ("⏱ سرعت‌سنج تونل (پینگ، جیتر، دانلود و آپلود)" to "⏱ Tunnel Speedtest (Ping, Jitter, DL & UL)"),
         "DownLabel" to ("دانلود" to "DOWNLOAD"),
         "UpLabel" to ("آپلود" to "UPLOAD"),
         "JitterLabel" to ("جیتر" to "JITTER"),
-        "SpeedIdle" to ("آماده سنجش پینگ، جیتر و سرعت واقعی دانلود و آپلود" to "Ready to measure real ping, jitter, download & upload"),
-        "SpeedPingPhase" to ("در حال سنجش پینگ و جیتر..." to "Measuring ping & jitter..."),
-        "SpeedDownPhase" to ("در حال سنجش سرعت دانلود..." to "Measuring download speed..."),
-        "SpeedUpPhase" to ("در حال سنجش سرعت آپلود..." to "Measuring upload speed..."),
-        "SpeedDonePhase" to ("تست سرعت کامل شد ✓" to "Speed test completed ✓"),
         "BtnTestOne" to ("▶ تست همین سرور" to "▶ Test This Server"),
         "BtnClose" to ("بستن" to "Close"),
         "DaysLeftLong" to ("روز باقی‌مانده" to "days left"),
@@ -204,8 +194,8 @@ object I18n {
         "BtnSaveBind" to ("ثبت رمز و ورود" to "Save & Sign In"),
         "Tut1T" to ("۱. اتصال امن با یک لمس" to "1. One-Tap Encrypted VPN"),
         "Tut1B" to ("با لمس دکمه بزرگ وسط صفحه، تمام ترافیک گوشی از طریق تونل رمزنگاری‌شده عبور می‌کند." to "Tap the glowing Power Button to tunnel all apps and games securely."),
-        "Tut2T" to ("۲. بهترین پینگ، بهترین سرعت و سرعت‌سنج عقربه‌ای" to "2. Best Ping, Best Speed & Speedometer"),
-        "Tut2B" to ("از لیست کشورها هر کشور را لمس کنید تا انتخاب شود و در صفحه اصلی وصل شوید؛ یا با دکمه‌های «بهترین پینگ» و «بهترین سرعت» سریع‌ترین سرور را خودکار متصل کنید." to "Tap any country to select it and return to Home, or use Connect Best Ping / Best Speed for instant smart connection."),
+        "Tut2T" to ("۲. انتخاب سرور و تست پینگ" to "2. Server selection and ping"),
+        "Tut2B" to ("برای سنجش تأخیر، تست پینگ را بزنید و سرور دلخواهتان را انتخاب کنید." to "Tap Test ping to compare latency and select a server."),
         "Tut3T" to ("۳. قفل امنیتی لینک‌ها و ساب دیگران" to "3. Locked Configs & External Subs"),
         "Tut3B" to ("سرورهای حساب شما کاملاً رمزنگاری و قفل شده‌اند. همچنین از منوی بالا می‌توانید لینک ساب متفرقه اضافه کنید." to "Your servers are encrypted in memory. You can also import external subscriptions from the top menu."),
         "Tut4T" to ("۴. تم تیره/روشن، دو زبانه و عبور مستقیم .ir" to "4. Dual Theme, Bilingual & Split Tunnel"),
@@ -376,244 +366,6 @@ class CountryFlagView(context: Context) : View(context) {
         } else {
             canvas.drawRoundRect(dstRect, corner, corner, borderPaint)
         }
-    }
-}
-
-/**
- * cc_ui_lab (.fx-gauge) 180-degree Semicircular Speedometer Gauge with spring needle physics and live digital telemetry.
- */
-class SpeedGaugeView(context: Context) : View(context) {
-    init {
-        layoutDirection = LAYOUT_DIRECTION_LTR
-    }
-
-    var isLightMode: Boolean = false
-        set(value) {
-            field = value
-            invalidate()
-        }
-
-    var phase: String = "idle"
-        set(value) {
-            field = value
-            invalidate()
-        }
-
-    var phaseLabel: String = "READY"
-        set(value) {
-            field = value
-            invalidate()
-        }
-
-    private var targetSpeed: Float = 0f
-    private var displaySpeed: Float = 0f
-    private var velocity: Float = 0f
-    private var peakSeen: Float = 25f
-    private var springRunning = false
-
-    fun resetScale() {
-        peakSeen = 25f
-        targetSpeed = 0f
-        displaySpeed = 0f
-        velocity = 0f
-        invalidate()
-    }
-
-    fun setSpeedMBps(mbpsVal: Double) {
-        val t = mbpsVal.toFloat().coerceAtLeast(0f)
-        targetSpeed = t
-        if (t > peakSeen) peakSeen = if (t <= 50f) 50f else 100f
-        if (t == 0f && phase == "idle") peakSeen = 25f
-        if (!springRunning) {
-            springRunning = true
-            postOnAnimation(springStep)
-        }
-    }
-
-    private val springStep = object : Runnable {
-        override fun run() {
-            val force = (targetSpeed - displaySpeed) * 0.18f
-            velocity = (velocity + force) * 0.74f
-            displaySpeed += velocity
-            if (displaySpeed < 0f) {
-                displaySpeed = 0f
-                velocity = 0f
-            }
-            invalidate()
-            if (abs(targetSpeed - displaySpeed) > 0.015f || abs(velocity) > 0.015f) {
-                postOnAnimation(this)
-            } else {
-                displaySpeed = targetSpeed
-                velocity = 0f
-                springRunning = false
-                invalidate()
-            }
-        }
-    }
-
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = context.dpF(11f)
-    }
-    private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = context.dpF(17f)
-    }
-    private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = context.dpF(11f)
-    }
-    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val needleGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = context.dpF(6f)
-    }
-    private val needleCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = context.dpF(2.6f)
-    }
-    private val tipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.MONOSPACE
-        isFakeBoldText = true
-    }
-    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = AppFonts.bold(context)
-        textAlign = Paint.Align.CENTER
-    }
-    private val arcRect = RectF()
-
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 20f || h <= 20f) return
-
-        val cx = w / 2f
-        val cy = h - context.dpF(18f)
-        val radius = min(w * 0.42f, h - context.dpF(26f))
-        if (radius < 20f) return
-
-        val maxScale = when {
-            peakSeen <= 25f -> 25f
-            peakSeen <= 50f -> 50f
-            else -> 100f
-        }
-        val ratio = (displaySpeed / maxScale).coerceIn(0f, 1f)
-        val ph = phase.lowercase()
-
-        // Radial stage glow
-        val gCol = when (ph) {
-            "up" -> Color.argb(if (isLightMode) 35 else 58, 255, 138, 0)
-            "down" -> Color.argb(if (isLightMode) 35 else 62, 56, 189, 248)
-            "done" -> Color.argb(if (isLightMode) 35 else 58, 76, 208, 138)
-            else -> Color.argb(if (isLightMode) 22 else 40, 59, 91, 255)
-        }
-        glowPaint.shader = RadialGradient(cx, cy, radius * 1.15f, gCol, Color.TRANSPARENT, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, w, h, glowPaint)
-        glowPaint.shader = null
-
-        // 1. Background 180° Arc
-        arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
-        trackPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#E2E4EC" else "#212638")
-        canvas.drawArc(arcRect, 180f, 180f, false, trackPaint)
-
-        // 2. Active Gradient Arc
-        if (ratio > 0.005f) {
-            val sweep = ratio * 180f
-            haloPaint.color = if (ph == "up") Color.argb(55, 255, 138, 0) else Color.argb(55, 56, 189, 248)
-            canvas.drawArc(arcRect, 180f, sweep, false, haloPaint)
-
-            activePaint.shader = if (ph == "up") {
-                LinearGradient(cx - radius, cy, cx + radius, cy, com.seyyedvpn.client.ThemeRemap.pc("#7C3AED"), com.seyyedvpn.client.ThemeRemap.pc("#FF8A00"), Shader.TileMode.CLAMP)
-            } else {
-                LinearGradient(cx - radius, cy, cx + radius, cy, com.seyyedvpn.client.ThemeRemap.pc("#3B5BFF"), com.seyyedvpn.client.ThemeRemap.pc("#4CD08A"), Shader.TileMode.CLAMP)
-            }
-            canvas.drawArc(arcRect, 180f, sweep, false, activePaint)
-            activePaint.shader = null
-        }
-
-        // 3. Radial Ticks
-        val litCol = com.seyyedvpn.client.ThemeRemap.pc(if (ph == "up") "#FF9E2C" else "#4CD08A")
-        val dimCol = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#CBD0DE" else "#343B52")
-        val totalTicks = 25
-        for (i in 0..totalTicks) {
-            val tRatio = i / totalTicks.toFloat()
-            val rad = ((180f - tRatio * 180f) * PI / 180.0)
-            val isMajor = (i % 5 == 0)
-            val rOuter = radius - context.dpF(11.5f)
-            val rInner = if (isMajor) radius - context.dpF(20f) else radius - context.dpF(16f)
-
-            val x1 = (cx + rOuter * cos(rad)).toFloat()
-            val y1 = (cy - rOuter * sin(rad)).toFloat()
-            val x2 = (cx + rInner * cos(rad)).toFloat()
-            val y2 = (cy - rInner * sin(rad)).toFloat()
-
-            tickPaint.strokeWidth = context.dpF(if (isMajor) 1.8f else 1.1f)
-            tickPaint.color = if (tRatio <= ratio + 0.002f && ratio > 0.005f) litCol else dimCol
-            canvas.drawLine(x1, y1, x2, y2, tickPaint)
-        }
-
-        // Endpoints 0 & maxScale
-        textPaint.textSize = context.dpF(9.5f)
-        textPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#64748B" else "#6E7894")
-        textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("0", cx - radius, cy + context.dpF(13f), textPaint)
-        canvas.drawText(maxScale.roundToInt().toString(), cx + radius, cy + context.dpF(13f), textPaint)
-
-        // 4. Hollow-Center Ring Pointer Needle
-        val nRad = ((180f - ratio * 180f) * PI / 180.0)
-        val nCol = when (ph) {
-            "up" -> com.seyyedvpn.client.ThemeRemap.pc("#FF9E2C")
-            "done" -> com.seyyedvpn.client.ThemeRemap.pc("#4CD08A")
-            else -> com.seyyedvpn.client.ThemeRemap.pc("#60A5FA")
-        }
-        val nInner = radius * 0.60f
-        val nOuter = radius - context.dpF(3f)
-        val nx1 = (cx + nInner * cos(nRad)).toFloat()
-        val ny1 = (cy - nInner * sin(nRad)).toFloat()
-        val nx2 = (cx + nOuter * cos(nRad)).toFloat()
-        val ny2 = (cy - nOuter * sin(nRad)).toFloat()
-
-        needleGlowPaint.color = Color.argb(88, Color.red(nCol), Color.green(nCol), Color.blue(nCol))
-        canvas.drawLine(nx1, ny1, nx2, ny2, needleGlowPaint)
-        needleCorePaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#1E293B" else "#F8FAFC")
-        canvas.drawLine(nx1, ny1, nx2, ny2, needleCorePaint)
-        tipPaint.color = nCol
-        canvas.drawCircle(nx2, ny2, context.dpF(3.6f), tipPaint)
-
-        // 5. Center Digital Readout
-        labelPaint.textSize = context.dpF(10f)
-        labelPaint.color = when (ph) {
-            "down" -> com.seyyedvpn.client.ThemeRemap.pc("#38BDF8")
-            "up" -> com.seyyedvpn.client.ThemeRemap.pc("#FF8A00")
-            "done" -> com.seyyedvpn.client.ThemeRemap.pc("#4CD08A")
-            "ping" -> com.seyyedvpn.client.ThemeRemap.pc("#A78BFA")
-            else -> com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#64748B" else "#8B95B0")
-        }
-        canvas.drawText(phaseLabel.ifBlank { "READY" }, cx, cy - radius * 0.46f, labelPaint)
-
-        val numStr = if (displaySpeed >= 100f) {
-            String.format(Locale.US, "%.1f", displaySpeed)
-        } else {
-            String.format(Locale.US, "%.2f", displaySpeed)
-        }
-        textPaint.textSize = context.dpF(24f)
-        textPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#0F172A" else "#F4F6FB")
-        textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("$numStr MB/s", cx, cy - context.dpF(17f), textPaint)
-
-        textPaint.textSize = context.dpF(10.5f)
-        textPaint.color = com.seyyedvpn.client.ThemeRemap.pc(if (isLightMode) "#64748B" else "#7682A3")
-        canvas.drawText(String.format(Locale.US, "%.1f Mbps", displaySpeed * 8f), cx, cy - context.dpF(2f), textPaint)
     }
 }
 
@@ -1260,7 +1012,7 @@ class ServerDockShimmerView(context: Context) : View(context) {
 
 /**
  * Crisp 24dp native Canvas vector icons for the 5 Bottom Navigation Bar tabs
- * (Home, Servers, SpeedTest, InternetStatus/Radar, Usage) with active fill.
+ * (Home, Servers, InternetStatus/Radar, Usage) with active fill.
  */
 class BottomNavIconView(context: Context, private val iconKey: String) : View(context) {
     var iconColor: Int = com.seyyedvpn.client.ThemeRemap.pc("#858AA4")
@@ -1339,18 +1091,6 @@ class BottomNavIconView(context: Context, private val iconKey: String) : View(co
                 canvas.drawLine(cx - r, cy, cx + r, cy, strokePaint)
                 canvas.drawLine(cx - r * 0.85f, cy - r * 0.44f, cx + r * 0.85f, cy - r * 0.44f, strokePaint)
                 canvas.drawLine(cx - r * 0.85f, cy + r * 0.44f, cx + r * 0.85f, cy + r * 0.44f, strokePaint)
-            }
-            "SpeedTest" -> {
-                // Sleek electric lightning bolt for Speed Test
-                path.moveTo(px(0.56f), py(0.12f))
-                path.lineTo(px(0.22f), py(0.54f))
-                path.lineTo(px(0.48f), py(0.54f))
-                path.lineTo(px(0.42f), py(0.88f))
-                path.lineTo(px(0.78f), py(0.44f))
-                path.lineTo(px(0.52f), py(0.44f))
-                path.close()
-                if (isActiveTab) canvas.drawPath(path, fillPaint)
-                canvas.drawPath(path, strokePaint)
             }
             "InternetStatus" -> {
                 // Live Radar concentric signal arcs + glowing center beacon

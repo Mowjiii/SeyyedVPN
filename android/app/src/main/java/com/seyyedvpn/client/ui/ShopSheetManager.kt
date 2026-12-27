@@ -81,12 +81,12 @@ class ShopSheetManager(
     private val isLight: Boolean,
     private val sessionTokenProvider: () -> String,
     private val onPickReceiptImage: ((Uri?) -> Unit) -> Unit,
+    private val onTemporaryAccess: () -> Unit,
     private val onRenewSuccess: () -> Unit,
     private val onNewAccountSuccess: (username: String, password: String) -> Unit,
     private val onPreLoginRenewSuccess: ((loginUsername: String, rawIdentifier: String, hasAppCredentials: Boolean) -> Unit)? = null,
     private val deviceIdProvider: () -> String = { "" }
 ) {
-    private var lastTempStatusShown: String = ""
     private val io = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
     private var dialog: Dialog? = null
@@ -263,6 +263,10 @@ class ShopSheetManager(
     }
 
     fun open(mode: String, initialIdentifier: String = "") {
+        payment = PaymentState.CHECKOUT
+        waitStarted = 0L
+        receiptRecorded = false
+        sending = false
         orderType = mode
         preLoginLookupInput = initialIdentifier.trim()
         lookedUpAccount = null
@@ -278,6 +282,7 @@ class ShopSheetManager(
         val dlg = Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dlg.setOnDismissListener {
+            main.removeCallbacks(clockTick)
             stopPolling()
             stopCountdown()
             clearAnimators()
@@ -348,7 +353,7 @@ class ShopSheetManager(
             17.5f, txtPrimary, true
         ))
         titleCol.addView(lbl(
-            if (isFa) "فعال‌سازی ۱۰۰٪ آنی و خودکار" else "100% Instant Auto-Activation",
+            if (isFa) "پیگیری وضعیت پرداخت" else "Track your payment",
             11f, "#4FE4BD", true
         ))
         row.addView(titleCol)
@@ -373,7 +378,7 @@ class ShopSheetManager(
         val steps = listOf(
             "۱. انتخاب پلن",
             "۲. پرداخت دقیق",
-            "۳. فعال‌سازی آنی"
+            "۳. نتیجه پرداخت"
         )
         steps.forEachIndexed { idx, label ->
             val active = (idx + 1) <= step
@@ -492,7 +497,7 @@ class ShopSheetManager(
         startPulseAnim(livePill, 0.72f, 1f, 1500L)
         hero.addView(livePill)
         hero.addView(lbl("اینترنت آزاد، پرسرعت و بدون قطعی با Seyyed", 15f, "#FFFFFF", true))
-        hero.addView(lbl("بلافاصله پس از کارت‌به‌کارت یا واریز تتر (BEP20)، اشتراک شما به صورت ۱۰۰٪ خودکار فعال می‌شود.", 11.5f, "#CBD5E1").apply {
+        hero.addView(lbl("پس از تأیید پرداخت بانکی یا تتر (BEP20)، اشتراک شما فعال می‌شود.", 11.5f, "#CBD5E1").apply {
             setPadding(0, dp(5f), 0, dp(12f))
         })
         val trustRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1018,10 +1023,12 @@ class ShopSheetManager(
     }
 
     private fun createOrder() {
+        if (creating || activeOrderCode.isNotBlank()) return
         if (!isLoggedIn && orderType == "renew" && lookedUpAccount == null && preLoginLookupInput.isBlank()) {
             Toast.makeText(activity, if (isFa) "لطفاً ابتدا در کادر بالای صفحه، نام کاربری یا لینک اشتراک خود را وارد کنید" else "Please enter your username or subscription link above first", Toast.LENGTH_LONG).show()
             return
         }
+        creating = true
         io.execute {
             try {
                 if (!isLoggedIn && orderType == "renew" && lookedUpAccount == null) {
@@ -1043,17 +1050,19 @@ class ShopSheetManager(
                     .toString()
                 val resp = httpPost("$apiBaseUrl/api/v1/shop/orders", payload, sessionTokenProvider())
                 val obj = JSONObject(resp).getJSONObject("order")
-                activeOrderCode = obj.optString("order_code")
-                activeOrderObj = obj
-                currentManualUnlockSec = 45
-                lastCheckoutManualUnlocked = false
                 main.post {
+                    creating = false
+                    if (dialog?.isShowing != true) return@post
+                    activeOrderCode = obj.optString("order_code")
+                    activeOrderObj = obj
+                    currentManualUnlockSec = 45
+                    lastCheckoutManualUnlocked = false
                     renderCheckoutUi(obj, manualUnlockSec = 45, animate = true)
                     startOrderPolling()
                     startLocalCountdown()
                 }
             } catch (e: Exception) {
-                main.post { Toast.makeText(activity, e.message ?: "خطا در ثبت سفارش", Toast.LENGTH_LONG).show() }
+                main.post { creating = false; Toast.makeText(activity, e.message ?: "خطا در ثبت سفارش", Toast.LENGTH_LONG).show() }
             }
         }
     }
@@ -1095,6 +1104,8 @@ class ShopSheetManager(
     }
 
     private fun renderCheckoutUi(ord: JSONObject, manualUnlockSec: Int, animate: Boolean = false) {
+        dialog?.setCancelable(true)
+        (contentHost.parent as? ScrollView)?.scrollTo(0,0)
         clearAnimators()
         countdownTextView = null
         countdownBarFill = null
@@ -1112,22 +1123,25 @@ class ShopSheetManager(
         val method = ord.optString("payment_method", "card")
         val code = ord.optString("order_code")
 
+        if (status == "expired") {
+            contentHost.addView(lbl("مهلت سفارش به پایان رسید", 19f, txtPrimary, true))
+            contentHost.addView(lbl("اگر پرداخت کرده‌اید، دوباره واریز نکنید. کد سفارش $code را برای پشتیبانی بفرستید.", 14f, txtMuted).apply {
+                setPadding(0,dp(16f),0,dp(22f))
+            })
+            contentHost.addView(supportButton())
+            return
+        }
+
         if (status == "paid") {
             stopPolling()
             stopCountdown()
             val winBox = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                background = triGradBox("#0D3B2E", "#192052", "#2B1858", 24f, "#4FE4BD", 1.8f)
+                background = box("#102A29", "#23534B", 22f)
                 setPadding(dp(22f), dp(30f), dp(22f), dp(28f))
             }
-            val badge = lbl("🎉", 48f, "#FFFFFF").apply {
-                gravity = Gravity.CENTER
-                scaleX = 0.2f
-                scaleY = 0.2f
-            }
-            badge.animate().scaleX(1f).scaleY(1f).setDuration(520L).setInterpolator(OvershootInterpolator(2.4f)).start()
-            winBox.addView(badge)
+            winBox.addView(PaymentMark(activity, true, Color.parseColor("#52F1C4")),dp(98f),dp(98f))
             winBox.addView(lbl("اشتراک شما با موفقیت فعال شد!", 19f, "#4FE4BD", true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(10f), 0, dp(6f))
@@ -1177,7 +1191,7 @@ class ShopSheetManager(
                 background = triGradBox("#30131C", "#231018", "#170C12", 22f, "#F43F5E", 1.8f)
                 setPadding(dp(22f), dp(26f), dp(22f), dp(26f))
             }
-            rejBox.addView(lbl(if (isFake) "🚫" else if (isDup) "⛔" else "❌", 36f, "#FDA4AF", true))
+            rejBox.addView(lbl("×", 42f, "#FDA4AF", true))
             rejBox.addView(lbl(
                 when {
                     isFake -> "رسید جعلی — دسترسی مسدود شد"
@@ -1187,7 +1201,7 @@ class ShopSheetManager(
                 17.5f, "#FDA4AF", true
             ).apply { setPadding(0, dp(8f), 0, dp(8f)) })
             rejBox.addView(lbl(
-                ord.optString("receipt_ocr_summary").ifBlank {
+                ord.optString("receipt_ocr_summary").ifBlank { ord.optString("message") }.ifBlank {
                     if (isFake) "به‌دلیل ارسال رسید جعلی، دسترسی حساب و دستگاه شما مسدود شده است."
                     else "در صورت فعال بودن سرویس موقت، قطع گردید. برای پیگیری با پشتیبانی تماس بگیرید."
                 },
@@ -1199,7 +1213,9 @@ class ShopSheetManager(
                 setPadding(dp(28f), dp(11f), dp(28f), dp(11f))
                 setOnClickListener { dialog?.dismiss() }
             }
-            rejBox.addView(closeBtn)
+            rejBox.addView(lbl("کد سفارش  $code", 13f, "#E2E8F0").apply { setPadding(0,0,0,dp(16f)) })
+            rejBox.addView(supportButton())
+            rejBox.addView(closeBtn, LinearLayout.LayoutParams(-2,-2).apply { topMargin = dp(18f) })
             contentHost.addView(rejBox)
             return
         }
@@ -1464,7 +1480,7 @@ class ShopSheetManager(
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8f) }
                     setOnClickListener {
                         onPickReceiptImage { uri ->
-                            if (uri != null) {
+                            if (uri != null && payment == PaymentState.CHECKOUT && dialog?.isShowing == true) {
                                 encodeReceiptUri(uri)
                                 renderCheckoutUi(ord, 0, animate = false)
                             }
@@ -1501,83 +1517,212 @@ class ShopSheetManager(
         } catch (_: Exception) {}
     }
 
+    private var payment = PaymentState.CHECKOUT
+    private var sending = false
+    private var creating = false
+    private var receiptRecorded = false
+    private var waitStarted = 0L
+    private var waitClock: TextView? = null
+    private var waitMessage: TextView? = null
+    private var editProof: TextView? = null
+    private val clockTick = object : Runnable {
+        override fun run() {
+            if (payment != PaymentState.WAITING || dialog?.isShowing != true) return
+            val sec = (android.os.SystemClock.elapsedRealtime() - waitStarted) / 1000
+            val time = d(String.format(Locale.US, "%02d:%02d", sec/60, sec%60))
+            waitClock?.text = if (isFa) "زمان انتظار  $time" else "Elapsed  $time"
+            main.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun supportButton(): View {
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://t.me/Seyyed"))
+        return LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+            background = box(if (isLight) "#EAF6FF" else "#14283E", if (isLight) "#C3DFF4" else "#26445D", 18f)
+            addView(TelegramMark(activity), dp(54f), dp(54f))
+            val text = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(lbl(if (isFa) "پشتیبانی تلگرام" else "Telegram support", 16f, if (isLight) "#102238" else "#F3F7FF", true))
+                addView(lbl("@Seyyed", 15f, if (isLight) "#006B99" else "#72CDFF", true).apply {
+                    textDirection = View.TEXT_DIRECTION_LTR
+                    gravity = Gravity.CENTER
+                })
+            }
+            addView(text, LinearLayout.LayoutParams(-2,-2).apply { marginStart = dp(15f) })
+            setOnClickListener {
+                try { activity.startActivity(intent) }
+                catch (_: android.content.ActivityNotFoundException) {
+                    copyText("@Seyyed", if (isFa) "شناسه پشتیبانی کپی شد" else "Support username copied")
+                }
+            }
+            pressFeedback()
+        }
+    }
+
+    private fun updateReview(message: String = "") {
+        val order = activeOrderObj ?: return
+        val crypto = order.optString("payment_method") == "bep20"
+        waitMessage?.text = when {
+            sending -> if (isFa) "در حال ارسال درخواست بررسی…" else "Sending verification request…"
+            message.isNotBlank() -> message
+            order.optString("device_mismatch_msg").isNotBlank() -> order.optString("device_mismatch_msg")
+            order.optString("temp_status") == "active" -> if (isFa) "سرویس موقت فعال است. تأیید نهایی هنوز انجام نشده." else "Temporary access is active. Final review is pending."
+            receiptRecorded -> if (isFa) "رسید ثبت شد. نتیجهٔ بررسی همین‌جا نمایش داده می‌شود." else "Receipt submitted. The decision will appear here."
+            crypto -> if (isFa) "منتظر تأیید شبکه هستیم. دوباره واریز نکنید." else "Awaiting network confirmation. Do not pay again."
+            else -> if (isFa) "منتظر تأیید بانک هستیم. در صورت کسر وجه، دوباره واریز نکنید." else "Awaiting bank confirmation. Do not pay again."
+        }
+        editProof?.visibility = if (!sending && !receiptRecorded) View.VISIBLE else View.GONE
+        editProof?.text = if (crypto) {
+            if (isFa) "بررسی با شناسه تراکنش" else "Check transaction ID"
+        } else if (currentManualUnlockSec > 0) {
+            if (isFa) "مشاهده اطلاعات پرداخت" else "View payment details"
+        } else if (isFa) "ارسال رسید یا شماره پیگیری" else "Submit receipt or reference"
+    }
+
+    private fun showReview() {
+        payment = PaymentState.WAITING
+        stopCountdown()
+        clearAnimators()
+        if (waitStarted == 0L) waitStarted = android.os.SystemClock.elapsedRealtime()
+        val primary = if (isLight) "#102238" else "#F3F7FF"
+        val muted = if (isLight) "#475569" else "#B9C9DE"
+        val mint = if (isLight) "#006450" else "#52F1C4"
+        contentHost.removeAllViews()
+        val panel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(10f),dp(24f),dp(10f),dp(20f))
+        }
+        fun caption(text: String, size: Float, color: String, bold: Boolean, gap: Float): TextView =
+            lbl(text,size,color,bold).apply {
+                gravity = Gravity.CENTER
+                panel.addView(this, LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(gap) })
+            }
+        panel.addView(PaymentMark(activity,false,Color.parseColor(mint)),dp(104f),dp(104f))
+        caption(if (isFa) "در انتظار تأیید پرداخت" else "Payment under review",21f,primary,true,20f)
+        waitClock = caption("",15f,mint,true,8f)
+        waitMessage = caption("",14f,muted,false,16f)
+        caption(if (isFa) "کد سفارش  $activeOrderCode" else "Order  $activeOrderCode",13f,primary,true,18f).apply {
+            minimumHeight = dp(44f)
+            setOnClickListener { copyText(activeOrderCode, if (isFa) "کد سفارش کپی شد" else "Order code copied") }
+        }
+        editProof = caption("",14f,mint,true,6f).apply {
+            minimumHeight = dp(48f)
+            setOnClickListener {
+                if (sending || receiptRecorded || payment != PaymentState.WAITING) return@setOnClickListener
+                payment = PaymentState.CHECKOUT
+                main.removeCallbacks(clockTick)
+                activeOrderObj?.let { renderCheckoutUi(it, currentManualUnlockSec) }
+                startLocalCountdown()
+            }
+        }
+        panel.addView(supportButton(), LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(20f) })
+        caption(if (isFa) "خروج از پیگیری" else "Leave tracking",13f,muted,false,14f).apply {
+            minimumHeight = dp(48f)
+            setOnClickListener {
+                android.app.AlertDialog.Builder(activity)
+                    .setMessage(if (isFa) "با خروج، پیگیری در این صفحه متوقف می‌شود. کد سفارش را نگه دارید." else "Leaving stops tracking here. Keep your order code.")
+                    .setNegativeButton(if (isFa) "ماندن" else "Stay", null)
+                    .setPositiveButton(if (isFa) "خروج" else "Leave") { _, _ ->
+                        if (payment == PaymentState.WAITING) dialog?.dismiss()
+                    }.show()
+            }
+        }
+        contentHost.addView(panel)
+        dialog?.setCancelable(false)
+        (contentHost.parent as? ScrollView)?.scrollTo(0,0)
+        updateReview()
+        main.removeCallbacks(clockTick)
+        clockTick.run()
+    }
+
+    private fun applyOrder(order: JSONObject, submitted: Boolean = false) {
+        if (payment.terminal || dialog?.isShowing != true) return
+        val was = payment
+        val oldTemp = activeOrderObj?.optString("temp_status")
+        activeOrderObj = order
+        receiptRecorded = receiptRecorded || order.optLong("receipt_submitted_at") > 0 || order.optBoolean("has_receipt")
+        currentManualUnlockSec = order.optInt("manual_unlock_in_sec", currentManualUnlockSec)
+        payment = payment.updated(order.optString("status"), submitted || receiptRecorded)
+        if (isLoggedIn && !payment.terminal && oldTemp != "active" && order.optString("temp_status") == "active") {
+            onTemporaryAccess()
+        }
+        if (payment.terminal) {
+            stopPolling()
+            stopCountdown()
+            main.removeCallbacks(clockTick)
+            receiptImageB64 = ""
+            renderCheckoutUi(order, 0, true)
+        } else if (payment == PaymentState.WAITING) {
+            if (was != payment) showReview() else updateReview()
+        } else if (currentManualUnlockSec <= 0 && !lastCheckoutManualUnlocked || oldTemp != order.optString("temp_status")) {
+            renderCheckoutUi(order,currentManualUnlockSec)
+        } else updateCountdownWidgets()
+    }
+
     private fun submitManualOrTx(txHash: String, receiptNote: String) {
-        if (activeOrderCode.isBlank()) return
+        if (activeOrderCode.isBlank() || sending || payment != PaymentState.CHECKOUT) return
+        sending = true
+        stopPolling()
+        showReview()
+        val code = activeOrderCode
+        val image = receiptImageB64
         io.execute {
             try {
-                val body = JSONObject()
-                    .put("tx_hash", txHash)
-                    .put("receipt_note", receiptNote)
-                    .put("receipt_image_b64", receiptImageB64)
-                    .put("device_id", deviceIdProvider())
-                    .put("client_platform", "android")
-                    .toString()
-                val resp = httpPost("$apiBaseUrl/api/v1/shop/orders/$activeOrderCode/verify-tx", body)
-                val obj = JSONObject(resp)
-                val msg = obj.optString("message", "ثبت شد")
+                val body = JSONObject().put("tx_hash",txHash).put("receipt_note",receiptNote)
+                    .put("receipt_image_b64",image).put("device_id",deviceIdProvider())
+                    .put("client_platform","android").toString()
+                val response = JSONObject(httpPost("$apiBaseUrl/api/v1/shop/orders/$code/verify-tx",body))
                 main.post {
-                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
-                    val stResp = obj.optString("status")
-                    if (stResp == "paid" || stResp == "rejected") {
-                        activeOrderObj?.put("status", stResp)
-                        activeOrderObj?.let { renderCheckoutUi(it, 0, animate = true) }
+                    if (code != activeOrderCode || dialog?.isShowing != true) return@post
+                    sending = false
+                    val status = response.optString("status","pending")
+                    receiptRecorded = response.optBoolean("has_receipt") ||
+                        (response.optBoolean("ok") && (image.isNotBlank() || receiptNote.isNotBlank()))
+                    val order = activeOrderObj ?: return@post
+                    order.put("status", status)
+                    for (field in listOf("message", "receipt_ocr_summary", "receipt_ocr_verdict", "is_fake_receipt", "created_username", "renewed_username")) {
+                        if (response.has(field)) order.put(field, response.get(field))
+                    }
+                    applyOrder(order, true)
+                    if (!payment.terminal) {
+                        updateReview(response.optString("message"))
+                        startOrderPolling()
                     }
                 }
-            } catch (e: Exception) {
-                main.post { Toast.makeText(activity, e.message ?: "خطا در ارسال", Toast.LENGTH_LONG).show() }
+            } catch (_: Exception) {
+                main.post {
+                    if (code != activeOrderCode || dialog?.isShowing != true) return@post
+                    sending = false
+                    updateReview(if (isFa) "ارسال تأیید نشد. وضعیت سفارش دوباره بررسی می‌شود؛ دوباره واریز نکنید." else "Submission unconfirmed. Rechecking order. Do not pay again.")
+                    startOrderPolling()
+                }
             }
         }
     }
 
     private fun startOrderPolling() {
         stopPolling()
+        val code = activeOrderCode
         val r = object : Runnable {
             override fun run() {
-                if (activeOrderCode.isBlank() || dialog?.isShowing != true) return
+                if (code.isBlank() || dialog?.isShowing != true || payment.terminal || pollRunnable !== this) return
                 io.execute {
-                    try {
-                        val devIdEnc = java.net.URLEncoder.encode(deviceIdProvider(), "UTF-8")
-                        val resp = httpGet("$apiBaseUrl/api/v1/shop/orders/$activeOrderCode?device_id=$devIdEnc")
-                        val obj = JSONObject(resp)
-                        activeOrderObj = obj
-                        val st = obj.optString("status", "pending")
-                        val manualSec = obj.optInt("manual_unlock_in_sec", 0)
-                        val tempSt = obj.optString("temp_status", "")
-                        val devMismatchMsg = obj.optString("device_mismatch_msg", "")
-                        val tempChanged = tempSt != lastTempStatusShown
-                        if (tempChanged) {
-                            lastTempStatusShown = tempSt
+                    val result = runCatching {
+                        val device = java.net.URLEncoder.encode(deviceIdProvider(), "UTF-8")
+                        JSONObject(httpGet("$apiBaseUrl/api/v1/shop/orders/$code?device_id=$device"))
+                    }.getOrNull()
+                    main.post {
+                        if (pollRunnable !== this || code != activeOrderCode || dialog?.isShowing != true) return@post
+                        if (result != null && result.optString("order_code") == code) {
+                            applyOrder(result)
+                        } else if (payment == PaymentState.WAITING) {
+                            updateReview(if (isFa) "ارتباط با سرور برقرار نشد. بررسی خودکار ادامه دارد." else "Connection interrupted. Retrying automatically.")
                         }
-                        main.post {
-                            if (dialog?.isShowing == true) {
-                                if (tempChanged && tempSt == "active") {
-                                    val mb = obj.optInt("temp_service_mb", 500)
-                                    val hrs = obj.optInt("temp_service_hours", 24)
-                                    Toast.makeText(
-                                        activity,
-                                        "تا تایید نهایی رسید ارسالی، سرویس موقت $mb مگابایتی ($hrs ساعته) فعال شد!",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                    if (isLoggedIn) onRenewSuccess()
-                                } else if (tempChanged && tempSt == "revoked") {
-                                    Toast.makeText(activity, "رسید رد شد و سرویس موقت قطع گردید.", Toast.LENGTH_LONG).show()
-                                } else if (devMismatchMsg.isNotBlank() && tempChanged) {
-                                    Toast.makeText(activity, devMismatchMsg, Toast.LENGTH_LONG).show()
-                                }
-                                currentManualUnlockSec = manualSec
-                                val shouldRebuild = (st != "pending") || tempChanged || (manualSec <= 0 && !lastCheckoutManualUnlocked)
-                                if (shouldRebuild) {
-                                    renderCheckoutUi(obj, manualSec, animate = true)
-                                } else {
-                                    updateCountdownWidgets()
-                                }
-                                if (st == "pending") {
-                                    main.postDelayed(this, 6000L)
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {
-                        main.postDelayed(this, 8000L)
+                        if (!payment.terminal) main.postDelayed(this, if (result == null) 8000L else 6000L)
                     }
                 }
             }
@@ -1585,6 +1730,7 @@ class ShopSheetManager(
         pollRunnable = r
         main.postDelayed(r, 6000L)
     }
+
 
     private fun httpGet(urlStr: String): String {
         val conn = com.seyyedvpn.client.core.ResilientDnsHttps.openConnection(urlStr, 12000, 12000).apply {

@@ -112,7 +112,6 @@ import com.seyyedvpn.client.ui.PowerRingButtonView
 import com.seyyedvpn.client.ui.ServerDockShimmerView
 import com.seyyedvpn.client.ui.SignalBarsView
 import com.seyyedvpn.client.ui.SlideToDisconnectView
-import com.seyyedvpn.client.ui.SpeedGaugeView
 import com.seyyedvpn.client.ui.VibeCartesianMode
 import com.seyyedvpn.client.ui.VibeFarsiCartesianChartView
 import com.seyyedvpn.client.ui.VibeFarsiDonutChartView
@@ -297,27 +296,6 @@ class MainActivity : Activity() {
     private val uploadSpeedRing = ArrayDeque<Long>()
     private val downloadSpeedRing = ArrayDeque<Long>()
 
-    // Dedicated Full-Screen Live Neon Speed Test Page Views (All Servers List + Top Actions)
-    private lateinit var speedTestContainer: LinearLayout
-    private lateinit var stBestSpeedBtn: TextView
-    private lateinit var stTestAllBtn: TextView
-    private lateinit var stProgressBanner: LinearLayout
-    private lateinit var stPhaseLabel: TextView
-    private lateinit var stCounterLabel: TextView
-    private lateinit var stStopBtn: TextView
-    private lateinit var stProgressBar: ProgressBar
-    private lateinit var stProgressTrack: FrameLayout
-    private lateinit var stProgressFill: View
-    private lateinit var stEmptyStateBox: LinearLayout
-    private lateinit var stServersListView: ListView
-    private lateinit var stServersAdapter: SpeedTestListAdapter
-    private var stRunning = false
-    private var stTestingServerId: String? = null
-    private var stLivePhase: String = ""
-    private val stQueuedServerIds = HashSet<String>()
-    private val stCompletedServerIds = HashSet<String>()
-    private var stTotalBatchCount = 0
-    private var stCompletedBatchCount = 0
     private lateinit var bypassIrSwitchBg: FrameLayout
     private lateinit var bypassIrSwitchKnob: View
     private lateinit var dpiOffBtn: TextView
@@ -371,11 +349,6 @@ class MainActivity : Activity() {
     private lateinit var smartAutoSwitchTrack: FrameLayout
     private lateinit var smartAutoSwitchKnob: View
     private lateinit var bestPingBtn: TextView
-    private lateinit var bestSpeedBtn: TextView
-    private lateinit var speedAllBtn: TextView
-    private lateinit var inlineSpeedBanner: LinearLayout
-    private lateinit var inlineSpeedText: TextView
-    private lateinit var inlineSpeedBar: ProgressBar
     private lateinit var searchBox: EditText
     private lateinit var serversListView: ListView
     private lateinit var serverAdapter: ServerListAdapter
@@ -626,11 +599,9 @@ class MainActivity : Activity() {
     private lateinit var loginSwitchModeBtn: TextView
 
     private var clockJob: Job? = null
-    private var speedTestJob: Job? = null
     private var initialSyncJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var pendingInstallApkFile: File? = null
-    private var isBatchSpeedRunning = false
     private var isOpenSyncBusy = false
     private var lastOpenSyncAtMs = 0L
     private var wasStoppedInBackground = false
@@ -1054,7 +1025,6 @@ class MainActivity : Activity() {
         recycleGestureVelocity()
         cancelIntroMotion()
         updateDownloadJob?.cancel()
-        speedTestJob?.cancel()
         aiScanJob?.cancel()
         tunAppsPollJob?.cancel()
         clockJob?.cancel()
@@ -1159,7 +1129,6 @@ class MainActivity : Activity() {
 
         homeContainer = buildHomeScreen()
         locationsContainer = buildLocationsScreen()
-        speedTestContainer = buildSpeedTestScreen()
         aiRadarContainer = buildAiRadarScreen()
         usageAnalyticsContainer = buildUsageAnalyticsScreen()
         subUsersContainer = buildSubUsersScreen()
@@ -1171,7 +1140,6 @@ class MainActivity : Activity() {
 
         mainContentStack.addView(homeContainer)
         mainContentStack.addView(locationsContainer)
-        mainContentStack.addView(speedTestContainer)
         mainContentStack.addView(aiRadarContainer)
         mainContentStack.addView(usageAnalyticsContainer)
         mainContentStack.addView(subUsersContainer)
@@ -1912,7 +1880,6 @@ class MainActivity : Activity() {
         val tabs = listOf(
             Pair("Home", if (isFa) "خانه" else "Home"),
             Pair("Servers", if (isFa) "سرورها" else "Servers"),
-            Pair("SpeedTest", if (isFa) "تست سرعت" else "Speed"),
             Pair("InternetStatus", if (isFa) "رادار" else "Radar"),
             Pair("Usage", if (isFa) "مصرف" else "Usage")
         )
@@ -1953,7 +1920,7 @@ class MainActivity : Activity() {
     private fun updateBottomNavSelection(screen: String) {
         if (screen != "Home" && ::wave.isInitialized) wave.stop()
         if (!::bottomNavBar.isInitialized) return
-        val primaryTabs = setOf("Home", "Servers", "SpeedTest", "InternetStatus", "Usage")
+        val primaryTabs = setOf("Home", "Servers", "InternetStatus", "Usage")
         bottomNavBar.visibility = if (screen in primaryTabs) View.VISIBLE else View.GONE
         for ((key, tab) in bottomNavTabs) {
             val active = key == screen
@@ -2308,7 +2275,7 @@ class MainActivity : Activity() {
                 navigateToScreenAnimated("SubUsers")
             }
         }
-        addActionRow(if (isFa) "خرید / تمدید اشتراک (آنی)" else "Buy / Renew Subscription", accentEmerald) {
+        addActionRow(if (isFa) "خرید یا تمدید اشتراک" else "Buy / Renew Subscription", accentEmerald) {
             openInAppShop("renew")
         }
         addActionRow(if (isFa) "خروج از حساب کاربری" else "Sign Out", accentRed) {
@@ -2319,678 +2286,6 @@ class MainActivity : Activity() {
         dlg.setContentView(scroll)
         dlg.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         dlg.show()
-    }
-
-    // ==================== DEDICATED FULL-LIST LIVE NEON SPEED TEST SCREEN ====================
-
-    private fun updateSpeedTestProgressVisual(completed: Int, total: Int, phaseText: String) {
-        val isFa = settings.language == "fa"
-        val pct = if (total > 0) ((completed.toFloat() / total.toFloat()) * 100f).toInt().coerceIn(0, 100) else 0
-        if (::stPhaseLabel.isInitialized) stPhaseLabel.text = phaseText
-        if (::stCounterLabel.isInitialized) {
-            stCounterLabel.text = if (total > 0) {
-                if (isFa) com.seyyedvpn.client.model.UiDigitLocalizer.digits("$completed از $total سرور • $pct٪")
-                else "$completed/$total • $pct%"
-            } else {
-                ""
-            }
-        }
-        if (::stProgressBar.isInitialized) stProgressBar.progress = pct
-        if (::stProgressTrack.isInitialized && ::stProgressFill.isInitialized) {
-            stProgressTrack.post {
-                val trackW = stProgressTrack.width
-                if (trackW > 0) {
-                    val targetW = ((trackW * pct) / 100f).toInt().coerceIn(if (pct > 0) dp(8f) else 0, trackW)
-                    val lp = stProgressFill.layoutParams
-                    lp.width = targetW
-                    stProgressFill.layoutParams = lp
-                }
-            }
-        }
-    }
-
-    private fun buildSpeedTestScreen(): LinearLayout {
-        val isFa = settings.language == "fa"
-        val isLight = settings.isLightTheme
-        val tk = com.seyyedvpn.client.ui.ServerListTokens.forTheme(isLight)
-        val dir = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor(tk.mainBg))
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-
-        // ── 1. HEADER (68dp, padding 16dp): Amber Lightning + Title + Subtitle | Stop Button ──
-        val hdr = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = dir
-            minimumHeight = dp(68f)
-            setPadding(dp(16f), dp(10f), dp(16f), dp(10f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-
-        val hdrTitleCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = dir
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8f)
-            }
-        }
-        hdrTitleCol.addView(TextView(this).apply {
-            text = if (isFa) "تست سرعت" else "Server Speed Test"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textPrimary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21.5f)
-            includeFontPadding = false
-        })
-        hdrTitleCol.addView(TextView(this).apply {
-            text = if (isFa) "مقایسهٔ دانلود، آپلود و پینگ" else "Measure server throughput & stability"
-            typeface = AppFonts.regular(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textSecondary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            includeFontPadding = false
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(2f)
-            }
-        })
-        hdr.addView(hdrTitleCol)
-
-        // Stop Button (Section 13: visible only during active testing)
-        stStopBtn = TextView(this).apply {
-            text = if (isFa) "■ توقف" else "■ Stop"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(if (isLight) "#DC2626" else "#FF627B"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            gravity = Gravity.CENTER
-            minimumWidth = dp(74f)
-            minimumHeight = dp(36f)
-            background = makeRawRoundedBox(if (isLight) "#FEE2E2" else "#301923", "#F34F69", 13f, 1.1f)
-            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
-            visibility = View.GONE
-            setOnClickListener { speedTestJob?.cancel() }
-        }
-        hdr.addView(stStopBtn)
-        root.addView(hdr)
-
-        // ── 2. PRIMARY ACTIONS (Two equal-width buttons, 48dp height, 9dp gap) ──
-        val topBtnsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutDirection = dir
-            setPadding(dp(16f), dp(2f), dp(16f), dp(10f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        stBestSpeedBtn = TextView(this).apply {
-                pressFeedback()
-            text = if (isFa) "اتصال به سریع‌ترین" else "Connect Fastest"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f)
-            gravity = Gravity.CENTER
-            minimumHeight = dp(48f)
-            setTextColor(Color.parseColor(actionInk))
-            background = makeRawRoundedBox(actionMint, null, 14f)
-            setPadding(dp(8f), dp(12f), dp(8f), dp(12f))
-            layoutParams = LinearLayout.LayoutParams(0, dp(48f), 1f).apply {
-                marginEnd = dp(9f)
-            }
-            setOnClickListener {
-                if (stRunning) {
-                    speedTestJob?.cancel()
-                } else {
-                    val alreadyFastest = allProfiles
-                        .filter { it.downMBps > 0.0 && it.latencyMs > 0 }
-                        .maxWithOrNull(compareBy<ServerProfile> { it.downMBps }.thenByDescending { -it.latencyMs })
-                    if (alreadyFastest != null) {
-                        connectToForestServer(alreadyFastest)
-                        toast(if (isFa) "اتصال به سریع‌ترین: ${alreadyFastest.name}" else "Connecting fastest: ${alreadyFastest.name}")
-                    } else {
-                        toast(if (isFa) "ابتدا تست سرعت انجام می‌شود..." else "Running speed test to find fastest server...")
-                        runSpeedTestQueue(allProfiles.toList(), autoConnectFastest = true)
-                    }
-                }
-            }
-        }
-        stTestAllBtn = TextView(this).apply {
-                pressFeedback()
-            text = if (isFa) "تست همه" else "Test All"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textPrimary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f)
-            gravity = Gravity.CENTER
-            minimumHeight = dp(48f)
-            background = makeRoundedBox(bgInput, borderCol, 12f)
-            setPadding(dp(8f), dp(12f), dp(8f), dp(12f))
-            layoutParams = LinearLayout.LayoutParams(0, dp(48f), 1f)
-            setOnClickListener {
-                if (stRunning) speedTestJob?.cancel()
-                else runSpeedTestQueue(allProfiles.toList(), autoConnectFastest = false)
-            }
-        }
-        topBtnsRow.addView(stBestSpeedBtn)
-        topBtnsRow.addView(stTestAllBtn)
-        root.addView(topBtnsRow)
-
-        // ── 3. BATCH PROGRESS CARD (Section 17-19: #141725 surface, #34384F border, 8dp purple gradient bar) ──
-        stProgressBanner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = dir
-            background = makeRoundedBox(bgCard, borderCol, 12f)
-            setPadding(dp(13f), dp(11f), dp(13f), dp(11f))
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(dp(16f), 0, dp(16f), dp(10f))
-            }
-        }
-        val progTopRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = dir
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        stPhaseLabel = TextView(this).apply {
-            text = ""
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textPrimary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.4f)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8f)
-            }
-        }
-        stCounterLabel = TextView(this).apply {
-            text = ""
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.secondaryAccent))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            maxLines = 1
-        }
-        progTopRow.addView(stPhaseLabel)
-        progTopRow.addView(stCounterLabel)
-        stProgressBanner.addView(progTopRow)
-
-        stProgressTrack = FrameLayout(this).apply {
-            layoutDirection = dir
-            background = makeRawRoundedBox(if (isLight) "#E2E6F3" else "#292D42", null, 5f)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8f)).apply {
-                topMargin = dp(9f)
-            }
-        }
-        stProgressFill = View(this).apply {
-            background = android.graphics.drawable.GradientDrawable(
-                if (isFa) android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT
-                else android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(ThemeRemap.pc(accentIndigo), ThemeRemap.pc(accentViolet))
-            ).apply { cornerRadius = dpF(5f) }
-            layoutParams = FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START)
-        }
-        stProgressTrack.addView(stProgressFill)
-        stProgressBanner.addView(stProgressTrack)
-
-        // Hidden legacy progress bar kept bound
-        stProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            visibility = View.GONE
-        }
-        stProgressBanner.addView(stProgressBar)
-        root.addView(stProgressBanner)
-
-        // Empty State (Section 51)
-        stEmptyStateBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            setPadding(dp(24f), dp(42f), dp(24f), dp(42f))
-        }
-        stEmptyStateBox.addView(TextView(this).apply {
-            text = if (isFa) "در حال حاضر سروری برای تست وجود ندارد." else "No servers currently available to test."
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.parseColor(tk.textSecondary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            gravity = Gravity.CENTER
-        })
-        root.addView(stEmptyStateBox)
-
-        // ── 4. SCROLLING SERVER SPEED CARDS (16dp margins, 10dp gap, 96dp bottom padding for fixed bottom nav) ──
-        stServersAdapter = SpeedTestListAdapter()
-        stServersListView = ListView(this).apply {
-            divider = null
-            dividerHeight = dp(10f)
-            setPadding(dp(16f), dp(2f), dp(16f), dp(96f))
-            clipToPadding = false
-            adapter = stServersAdapter
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        }
-        root.addView(stServersListView)
-        return root
-    }
-
-    private fun syncSpeedTestScreenTarget() {
-        if (::stEmptyStateBox.isInitialized) {
-            stEmptyStateBox.visibility = if (allProfiles.isEmpty()) View.VISIBLE else View.GONE
-        }
-        if (::stServersAdapter.isInitialized) {
-            stServersAdapter.notifyDataSetChanged()
-        }
-    }
-
-    private fun runSpeedTestQueue(targetsRaw: List<ServerProfile>, autoConnectFastest: Boolean) {
-        val isFa = settings.language == "fa"
-        if (targetsRaw.isEmpty()) {
-            toast(if (isFa) "در حال حاضر سروری برای تست وجود ندارد." else "No servers available")
-            return
-        }
-        speedTestJob?.cancel()
-        stRunning = true
-        stStopBtn.visibility = View.VISIBLE
-        stProgressBanner.visibility = View.VISIBLE
-        stQueuedServerIds.clear()
-        stTotalBatchCount = targetsRaw.size
-        stCompletedBatchCount = 0
-        targetsRaw.forEach { stQueuedServerIds.add(it.id) }
-        updateSpeedTestProgressVisual(0, stTotalBatchCount, if (isFa) "در حال آماده‌سازی تست سرعت..." else "Preparing speed test...")
-
-        speedTestJob = uiScope.launch {
-            var wasCancelled = false
-            try {
-                ensureFreshParsedProfiles()
-                val queue = targetsRaw.mapNotNull { raw ->
-                    allProfiles.firstOrNull { it.id == raw.id } ?: raw
-                }
-                val total = queue.size
-                stTotalBatchCount = total
-                stCompletedBatchCount = 0
-                stQueuedServerIds.clear()
-                queue.forEach { stQueuedServerIds.add(it.id) }
-
-                for ((idx, srv) in queue.withIndex()) {
-                    stQueuedServerIds.remove(srv.id)
-                    if (total > 1 && srv.latencyMs == 0) {
-                        stCompletedBatchCount++
-                        updateSpeedTestProgressVisual(stCompletedBatchCount, total, if (isFa) "رد شدن از سرور بدون پاسخ..." else "Skipping unreachable server...")
-                        continue
-                    }
-                    stTestingServerId = srv.id
-                    stLivePhase = "ping"
-                    srv.isSpeedTesting = true
-                    if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
-                    val cc = srv.countryCode.ifBlank { "GL" }.uppercase(Locale.ROOT)
-                    val cName = CountryDetector.getCountryName(cc, if (isFa) "fa" else "en")
-                    val srvLabel = resolveMobileServerCityTitle(srv, cName, idx, isFa)
-                    updateSpeedTestProgressVisual(
-                        stCompletedBatchCount,
-                        total,
-                        if (isFa) "در حال تست پینگ $srvLabel..." else "Testing ping for $srvLabel..."
-                    )
-
-                    try {
-                        val reuseActive = (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == srv.id)
-                        NetworkTester.runSpeedTest(srv, settings, reuseActive) { phase, dl, ul ->
-                            stLivePhase = phase
-                            val phaseMsg = when (phase) {
-                                "ping" -> if (isFa) "در حال تست پینگ $srvLabel..." else "Testing ping: $srvLabel..."
-                                "down" -> if (isFa) "در حال تست دانلود $srvLabel (${String.format(Locale.US, "%.1f", dl)} MB/s)..." else "Download $srvLabel (${String.format(Locale.US, "%.1f", dl)} MB/s)..."
-                                "up" -> if (isFa) "در حال تست آپلود $srvLabel (${String.format(Locale.US, "%.1f", ul)} MB/s)..." else "Upload $srvLabel (${String.format(Locale.US, "%.1f", ul)} MB/s)..."
-                                else -> if (isFa) "تکمیل تست $srvLabel ✓" else "Completed $srvLabel ✓"
-                            }
-                            updateSpeedTestProgressVisual(stCompletedBatchCount, total, phaseMsg)
-                            if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
-                        }
-                        stCompletedServerIds.add(srv.id)
-                    } finally {
-                        srv.isSpeedTesting = false
-                        stCompletedBatchCount++
-                        updateSpeedTestProgressVisual(
-                            stCompletedBatchCount,
-                            total,
-                            if (stCompletedBatchCount >= total) (if (isFa) "تست کامل شد ✓" else "Test completed ✓")
-                            else (if (isFa) "تکمیل شد: $srvLabel" else "Done: $srvLabel")
-                        )
-                        if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
-                    }
-                }
-
-                if (total > 1) {
-                    allProfiles.sortWith(
-                        compareByDescending<ServerProfile> { it.downMBps }
-                            .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
-                    )
-                    refreshVisibleServers()
-                }
-                updateSpeedTestProgressVisual(total, total, if (isFa) "تست کامل شد ✓" else "Test completed ✓")
-                if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
-
-                if (autoConnectFastest) {
-                    val fastest = allProfiles
-                        .filter { it.downMBps > 0.0 || it.latencyMs > 0 }
-                        .maxWithOrNull(compareBy<ServerProfile> { it.downMBps }.thenByDescending { if (it.latencyMs > 0) -it.latencyMs else Int.MIN_VALUE })
-                    if (fastest != null) {
-                        connectToForestServer(fastest)
-                        toast(
-                            if (isFa) "اتصال به پرسرعت‌ترین سرور: ${fastest.name}"
-                            else "Connecting fastest: ${fastest.name}"
-                        )
-                    } else {
-                        toast(if (isFa) "سرور سالمی برای اتصال پیدا نشد" else "No responsive server found")
-                    }
-                }
-            } catch (_: CancellationException) {
-                wasCancelled = true
-                updateSpeedTestProgressVisual(stCompletedBatchCount, stTotalBatchCount, if (isFa) "تست متوقف شد" else "Test stopped")
-            } finally {
-                allProfiles.forEach { it.isSpeedTesting = false }
-                stRunning = false
-                stTestingServerId = null
-                stLivePhase = ""
-                stQueuedServerIds.clear()
-                stStopBtn.visibility = View.GONE
-                if (::stServersAdapter.isInitialized) stServersAdapter.notifyDataSetChanged()
-                if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
-                delay(if (wasCancelled) 1800L else 2200L)
-                if (!stRunning) stProgressBanner.visibility = View.GONE
-            }
-        }
-    }
-
-    private inner class SpeedTestListAdapter : BaseAdapter() {
-        override fun getCount(): Int = allProfiles.size
-        override fun getItem(position: Int): ServerProfile = allProfiles[position]
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val p = getItem(position)
-            val isFa = settings.language == "fa"
-            val isLight = settings.isLightTheme
-            val tk = com.seyyedvpn.client.ui.ServerListTokens.forTheme(isLight)
-            val dir = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-
-            val isTestingNow = (stTestingServerId == p.id || p.isSpeedTesting)
-            val isQueuedNow = stRunning && stQueuedServerIds.contains(p.id)
-            val hasCompletedTest = stCompletedServerIds.contains(p.id) || p.downMBps > 0.0 || p.upMBps > 0.0
-            val isConnectedHere = latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == p.id
-
-            val cardBg = when {
-                isConnectedHere -> makeRoundedBox(bgCard, accentEmerald, 14f)
-                isTestingNow -> makeRoundedBox(bgCard, accentViolet, 14f)
-                else -> makeRoundedBox(bgCard, bgCard, 14f)
-            }
-
-            val card = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutDirection = dir
-                background = cardBg
-                setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
-            }
-
-            // ── UPPER AREA: Flag + Server Name/Subtitle | Favorite + Test/Retest + Connect/Connected ──
-            val topRow = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutDirection = dir
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-
-            val cc = p.countryCode.ifBlank { "GL" }.uppercase(Locale.ROOT)
-            val cName = CountryDetector.getCountryName(cc, if (isFa) "fa" else "en")
-            val displayName = p.name.ifBlank { cName }
-
-            topRow.addView(CountryFlagView(this@MainActivity).apply {
-                countryCode = cc
-                isCircular = false
-                trafficMultiplier = 1.0
-                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(25f)).apply { marginEnd = dp(10f) }
-            })
-
-            val nameCol = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutDirection = dir
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(6f)
-                }
-            }
-            nameCol.addView(TextView(this@MainActivity).apply {
-                text = displayName
-                typeface = AppFonts.bold(this@MainActivity)
-                setTextColor(Color.parseColor(tk.textPrimary))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                includeFontPadding = false
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            val subLine = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutDirection = dir
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(2f)
-                }
-            }
-            subLine.addView(TextView(this@MainActivity).apply {
-                text = listOf(p.protocolBadge, p.network.uppercase(Locale.ROOT)).filter { it.isNotBlank() }.joinToString(" / ")
-                typeface = AppFonts.regular(this@MainActivity)
-                setTextColor(Color.parseColor(tk.textSecondary))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
-                includeFontPadding = false
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            if (isConnectedHere) {
-                subLine.addView(View(this@MainActivity).apply {
-                    background = makeRawRoundedBox("#20DCA5", null, 99f)
-                    layoutParams = LinearLayout.LayoutParams(dp(6f), dp(6f)).apply {
-                        marginStart = dp(6f)
-                        marginEnd = dp(4f)
-                    }
-                })
-                subLine.addView(TextView(this@MainActivity).apply {
-                    text = if (isFa) "متصل" else "Connected"
-                    typeface = AppFonts.bold(this@MainActivity)
-                    setTextColor(Color.parseColor("#20DCA5"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-                    includeFontPadding = false
-                })
-            }
-            nameCol.addView(subLine)
-            topRow.addView(nameCol)
-
-            // Favorite Star (Section 26 — synced with Server List)
-            val starBtn = FrameLayout(this@MainActivity).apply {
-                contentDescription = if (p.isFavorite) (if (isFa) "حذف از محبوب‌ها" else "Remove favorite") else (if (isFa) "افزودن به محبوب‌ها" else "Add favorite")
-                layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(4f) }
-                setOnClickListener {
-                    p.isFavorite = !p.isFavorite
-                    uiScope.launch(Dispatchers.IO) { storage.saveVault(vault) }
-                    notifyDataSetChanged()
-                    refreshVisibleServers()
-                }
-            }
-            starBtn.addView(com.seyyedvpn.client.ui.ServerListVectorIconView(this@MainActivity, "star").apply {
-                filled = p.isFavorite
-                tintColor = Color.parseColor(if (p.isFavorite) "#F4C45E" else tk.textMuted)
-                layoutParams = FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.CENTER)
-            })
-            topRow.addView(starBtn)
-
-            // Test / Retest Button (Section 29)
-            val testBtn = TextView(this@MainActivity).apply {
-                pressFeedback()
-                text = when {
-                    isTestingNow -> "■"
-                    hasCompletedTest -> if (isFa) "↻ مجدد" else "↻ Retest"
-                    else -> if (isFa) "▶ تست" else "▶ Test"
-                }
-                typeface = AppFonts.bold(this@MainActivity)
-                setTextColor(Color.parseColor(if (isTestingNow) "#FF627B" else tk.textPrimary))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.6f)
-                gravity = Gravity.CENTER
-                minimumHeight = dp(40f)
-                background = if (isTestingNow) {
-                    makeRawRoundedBox("#301923", "#F34F69", 12f, 1f)
-                } else {
-                    makeRoundedBox(bgInput, borderCol, 10f)
-                }
-                setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40f)).apply {
-                    marginEnd = dp(6f)
-                }
-                setOnClickListener {
-                    if (isTestingNow) {
-                        speedTestJob?.cancel()
-                    } else {
-                        runSpeedTestQueue(listOf(p), autoConnectFastest = false)
-                    }
-                }
-            }
-            topRow.addView(testBtn)
-
-            // Connect / Connected Button (Sections 27-28)
-            val connectBtn = TextView(this@MainActivity).apply {
-                pressFeedback()
-                text = if (isConnectedHere) (if (isFa) "✓ متصل" else "✓ Active") else (if (isFa) "اتصال" else "Connect")
-                typeface = AppFonts.bold(this@MainActivity)
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                gravity = Gravity.CENTER
-                minimumWidth = dp(68f)
-                minimumHeight = dp(40f)
-                setTextColor(ThemeRemap.pc(if (isConnectedHere) accentEmerald else accentViolet))
-                background = makeRoundedBox(bgCardElevated, bgCardElevated, 10f)
-                setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40f))
-                setOnClickListener { connectToForestServer(p) }
-            }
-            topRow.addView(connectBtn)
-            card.addView(topRow)
-
-            // ── LOWER AREA: 3 Equal Metric Panels (RTL order: آپلود | دانلود | پینگ — Section 31-37) ──
-            val metricsGrid = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutDirection = dir
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(11f)
-                }
-            }
-
-            fun buildMetricPanel(
-                label: String,
-                value: String,
-                unit: String,
-                valueHex: String,
-                pulse: Boolean,
-                marginEndDp: Float
-            ): LinearLayout {
-                val panel = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    minimumHeight = dp(48f)
-                    background = null
-                    setPadding(dp(4f), dp(5f), dp(4f), 0)
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (marginEndDp > 0f) marginEnd = dp(marginEndDp)
-                    }
-                }
-                panel.addView(TextView(this@MainActivity).apply {
-                    text = label
-                    typeface = AppFonts.bold(this@MainActivity)
-                    setTextColor(Color.parseColor(tk.textSecondary))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.6f)
-                    includeFontPadding = false
-                })
-                val valView = TextView(this@MainActivity).apply {
-                    text = if (unit.isBlank()) value else android.text.SpannableString("$value $unit").apply {
-                        setSpan(android.text.style.RelativeSizeSpan(.62f), value.length, length, 0)
-                    }
-                    textDirection = if (unit.isBlank()) View.TEXT_DIRECTION_FIRST_STRONG else View.TEXT_DIRECTION_LTR
-                    gravity = Gravity.CENTER
-                    typeface = AppFonts.spaceBold(this@MainActivity)
-                    setTextColor(ThemeRemap.pc(valueHex))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (value.length > 5) 12.5f else if (unit == "MB/s") 14f else 17f)
-                    includeFontPadding = false
-                    layoutDirection = View.LAYOUT_DIRECTION_LTR
-                    maxLines = 1
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = dp(3f)
-                    }
-                }
-                if (pulse) valView.setTextColor(ThemeRemap.pc(accentViolet))
-                panel.addView(valView)
-                return panel
-            }
-
-            // 1. Upload Panel (RTL start = right)
-            val ulHas = p.upMBps > 0.0
-            val ulVal = when {
-                isTestingNow && stLivePhase == "up" -> if (ulHas) String.format(Locale.US, "%.1f", p.upMBps) else "..."
-                isQueuedNow -> if (isFa) "در انتظار" else "Wait"
-                ulHas -> String.format(Locale.US, "%.1f", p.upMBps)
-                else -> "—"
-            }
-            metricsGrid.addView(buildMetricPanel(
-                label = if (isFa) "↑ آپلود" else "↑ Upload",
-                value = ulVal,
-                unit = if (ulHas) "MB/s" else "",
-                valueHex = if (ulHas || (isTestingNow && stLivePhase == "up")) (if (isLight) "#6D28D9" else "#A477FF") else tk.textMuted,
-                pulse = isTestingNow && stLivePhase == "up",
-                marginEndDp = 7f
-            ))
-
-            // 2. Download Panel (center)
-            val dlHas = p.downMBps > 0.0
-            val dlVal = when {
-                isTestingNow && stLivePhase == "down" -> if (dlHas) String.format(Locale.US, "%.1f", p.downMBps) else "..."
-                isQueuedNow -> if (isFa) "در انتظار" else "Wait"
-                dlHas -> String.format(Locale.US, "%.1f", p.downMBps)
-                else -> "—"
-            }
-            metricsGrid.addView(buildMetricPanel(
-                label = if (isFa) "↓ دانلود" else "↓ Download",
-                value = dlVal,
-                unit = if (dlHas) "MB/s" else "",
-                valueHex = if (dlHas || (isTestingNow && stLivePhase == "down")) (if (isLight) "#059669" else "#27E4AE") else tk.textMuted,
-                pulse = isTestingNow && stLivePhase == "down",
-                marginEndDp = 7f
-            ))
-
-            // 3. Ping Panel (RTL end = left)
-            val pingVal = when {
-                isTestingNow && stLivePhase == "ping" -> "..."
-                isQueuedNow -> if (isFa) "در انتظار" else "Wait"
-                p.latencyMs > 0 -> "${p.latencyMs}"
-                p.latencyMs == 0 -> if (isFa) "عدم پاسخ" else "Timeout"
-                else -> "—"
-            }
-            val pingColor = when {
-                p.latencyMs in 1..100 -> if (isLight) "#059669" else "#36E69A"
-                p.latencyMs in 101..180 -> if (isLight) "#10B981" else "#5FE8A8"
-                p.latencyMs in 181..300 -> if (isLight) "#D97706" else "#F4C45E"
-                p.latencyMs > 300 -> if (isLight) "#EA580C" else "#F19A55"
-                p.latencyMs == 0 -> if (isLight) "#DC2626" else "#F16C78"
-                else -> tk.textMuted
-            }
-            metricsGrid.addView(buildMetricPanel(
-                label = if (isFa) "پینگ" else "Ping",
-                value = pingVal,
-                unit = if (p.latencyMs > 0 && !isQueuedNow) "ms" else "",
-                valueHex = pingColor,
-                pulse = isTestingNow && stLivePhase == "ping",
-                marginEndDp = 0f
-            ))
-
-            card.addView(metricsGrid)
-
-            // TalkBack Accessibility Announcement (Section 52)
-            card.contentDescription = if (isFa) {
-                "$displayName، $cName، پروتکل ${p.protocol.uppercase(Locale.ROOT)}، پینگ $pingVal، دانلود $dlVal، آپلود $ulVal"
-            } else {
-                "$displayName, $cName, ${p.protocol.uppercase(Locale.ROOT)}, ping $pingVal, download $dlVal, upload $ulVal"
-            }
-
-            return card
-        }
     }
 
     // ==================== SCREEN 2: FULL-SCREEN SERVER LIST + CONNECTED HERO CARD ====================
@@ -3403,11 +2698,6 @@ class MainActivity : Activity() {
         smartAutoSwitchKnob = View(this).apply { layoutParams = FrameLayout.LayoutParams(dp(12f), dp(12f)) }
         smartAutoSwitchTrack.addView(smartAutoSwitchKnob)
         bestPingBtn = TextView(this)
-        bestSpeedBtn = TextView(this)
-        speedAllBtn = TextView(this)
-        inlineSpeedBanner = LinearLayout(this)
-        inlineSpeedText = TextView(this)
-        inlineSpeedBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         forestFilterBtnBox = LinearLayout(this)
         forestFilterBtnIcon = ForestVectorIconView(this, "filter")
         forestFilterBtnText = TextView(this)
@@ -3432,7 +2722,6 @@ class MainActivity : Activity() {
         compatHidden.addView(favFilterBtn)
         compatHidden.addView(connectedHeroCard)
         compatHidden.addView(smartAutoBestCard)
-        compatHidden.addView(inlineSpeedBanner)
         root.addView(compatHidden)
 
         val full = ViewGroup.LayoutParams.MATCH_PARENT
@@ -4911,7 +4200,7 @@ class MainActivity : Activity() {
             }
             VpnStateBus.appendLog("[SYNC] Subscription links updated automatically.")
 
-            if (latestSnapshot.state == TunnelState.DISCONNECTED && !isBatchSpeedRunning) {
+            if (latestSnapshot.state == TunnelState.DISCONNECTED) {
                 val untested = allProfiles.filter { it.latencyMs == -1 }
                 if (untested.isNotEmpty()) {
                     uiScope.launch {
@@ -4955,7 +4244,6 @@ class MainActivity : Activity() {
     }
 
     private fun performLogout(notifyServerLogout: Boolean = false) {
-        speedTestJob?.cancel()
         aiScanJob?.cancel()
         isTutorialOpen = false
         if (::tutorialOverlay.isInitialized) tutorialOverlay.visibility = View.GONE
@@ -5469,9 +4757,9 @@ class MainActivity : Activity() {
             else -> SpotlightStepMeta(
                 "#C084FC", "#269333EA", "☰",
                 "منوی امکانات، ساب دیگران و تنظیمات",
-                "از منوی سه خط بالا به بخش «ساب دیگران» (افزودن لینک اشتراک خارجی)، «سرعت‌سنج گرافیکی»، «گزارش اتصال»، «تنظیمات و DNS»، تغییر نام کاربری و رمز عبور و اجرای دوباره همین «راهنمای برنامه» دسترسی دارید.",
+                "از منوی سه خط بالا به بخش «ساب دیگران» (افزودن لینک اشتراک خارجی)، «گزارش اتصال»، «تنظیمات و DNS»، تغییر نام کاربری و رمز عبور و اجرای دوباره همین «راهنمای برنامه» دسترسی دارید.",
                 "Full Menu, External Subs & Settings",
-                "Open the ☰ menu anytime for External Subscriptions, the Speedometer Studio, Connection Logs, Settings & DNS, username and password changes, and replaying this tutorial."
+                "Open the ☰ menu anytime for External Subscriptions, Connection Logs, Settings & DNS, username and password changes, and replaying this tutorial."
             )
         }
 
@@ -8028,6 +7316,9 @@ class MainActivity : Activity() {
                     cb(null)
                 }
             },
+            onTemporaryAccess = {
+                uiScope.launch { syncAccountSilent(notifyUser = false, forceFresh = true) }
+            },
             onRenewSuccess = {
                 serverReportedQuotaExhausted = false
                 exhaustedDialogDismissedOnce = false
@@ -8251,12 +7542,9 @@ class MainActivity : Activity() {
         if (allProfiles.isEmpty()) return
         val isFa = settings.language == "fa"
         bestPingBtn.isEnabled = false
-        bestSpeedBtn.isEnabled = false
         bestPingBtn.text = if (isFa) "تست پینگ جدید..." else "Fresh Ping..."
         uiScope.launch {
             try {
-                speedTestJob?.cancel()
-                isBatchSpeedRunning = false
                 ensureFreshParsedProfiles()
 
                 // Always clear old cached latency values and measure 100% fresh Real Delay (HTTP 204)
@@ -8288,126 +7576,8 @@ class MainActivity : Activity() {
             } finally {
                 bestPingBtn.text = T("BestPingBtn")
                 bestPingBtn.isEnabled = true
-                bestSpeedBtn.isEnabled = true
             }
         }
-    }
-
-    private fun connectBestBySpeed() {
-        if (allProfiles.isEmpty()) return
-        val isFa = settings.language == "fa"
-        bestSpeedBtn.isEnabled = false
-        bestPingBtn.isEnabled = false
-        bestSpeedBtn.text = if (isFa) "تست سرعت جدید..." else "Fresh Speed..."
-        uiScope.launch {
-            try {
-                speedTestJob?.cancel()
-                isBatchSpeedRunning = false
-                ensureFreshParsedProfiles()
-
-                // Step 1: Always clear ALL old cached speeds & pings so stale measurements can never win
-                allProfiles.forEach {
-                    it.downMBps = 0.0
-                    it.upMBps = 0.0
-                    it.jitterMs = -1
-                    it.latencyMs = -2
-                }
-                serverAdapter.notifyDataSetChanged()
-
-                inlineSpeedBanner.visibility = View.VISIBLE
-                inlineSpeedBar.progress = 12
-                inlineSpeedText.text = if (isFa) {
-                    "مرحله ۱/۲: سنجش پینگ جدید برای یافتن سرورهای آنلاین..."
-                } else {
-                    "Step 1/2: Fresh ping scan to find live candidates..."
-                }
-                toast(inlineSpeedText.text.toString())
-
-                NetworkTester.pingAll(allProfiles.toList(), settings) { result ->
-                    applyBatchLatency(result)
-                    serverAdapter.notifyDataSetChanged()
-                }
-                reportAnonymousIspProbes(allProfiles, force = true)
-                allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
-                refreshVisibleServers()
-
-                // Step 2: Fresh live speed test on top 4 responsive servers
-                val topCandidates = allProfiles
-                    .filter { it.latencyMs > 0 }
-                    .sortedBy { it.latencyMs }
-                    .take(4)
-                    .ifEmpty { allProfiles.take(3) }
-
-                for ((idx, srv) in topCandidates.withIndex()) {
-                    srv.isSpeedTesting = true
-                    serverAdapter.notifyDataSetChanged()
-                    val prefix = "[${idx + 1}/${topCandidates.size}] "
-                    inlineSpeedText.text = "$prefix${srv.name} — ${T("SpeedPingPhase")}"
-                    inlineSpeedBar.progress = 15 + ((idx * 85) / topCandidates.size.coerceAtLeast(1))
-                    val reuseActive = (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == srv.id)
-                    try {
-                        NetworkTester.runSpeedTest(srv, settings, reuseActive) { phase, dl, ul ->
-                            srv.downMBps = kotlin.math.round(dl * 10.0) / 10.0
-                            srv.upMBps = kotlin.math.round(ul * 10.0) / 10.0
-                            inlineSpeedText.text = when (phase) {
-                                "ping" -> "$prefix${srv.name}: ${srv.latencyText} (Jitter ${srv.jitterText})"
-                                "down" -> String.format(Locale.US, "%s%s: ↓ %.1f MB/s", prefix, srv.name, dl)
-                                else -> String.format(Locale.US, "%s%s: ↓ %.1f ↑ %.1f MB/s", prefix, srv.name, dl, ul)
-                            }
-                            serverAdapter.notifyDataSetChanged()
-                        }
-                    } finally {
-                        srv.isSpeedTesting = false
-                        serverAdapter.notifyDataSetChanged()
-                    }
-                }
-                inlineSpeedBar.progress = 100
-                inlineSpeedBanner.visibility = View.GONE
-
-                val bestSpeed = topCandidates
-                    .filter { it.downMBps > 0.0 || it.upMBps > 0.0 }
-                    .sortedWith(
-                        compareByDescending<ServerProfile> { it.downMBps }
-                            .thenByDescending { it.upMBps }
-                            .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
-                    )
-                    .firstOrNull()
-                    ?: topCandidates.firstOrNull { it.latencyMs > 0 }
-
-                if (bestSpeed == null) {
-                    toast(if (isFa) "تست سرعت ناموفق بود؛ سروری در دسترس نیست" else "Speed test found no reachable server")
-                    return@launch
-                }
-
-                allProfiles.sortWith(
-                    compareByDescending<ServerProfile> { it.downMBps }
-                        .thenByDescending { it.upMBps }
-                        .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
-                )
-                refreshVisibleServers()
-
-                toast(
-                    String.format(
-                        Locale.US,
-                        if (isFa) "بهترین سرعت جدید: %s (↓ %.1f MB/s)"
-                        else "New Best Speed: %s (↓ %.1f MB/s)",
-                        bestSpeed.name,
-                        bestSpeed.downMBps
-                    )
-                )
-                closeServersSheetAnimated()
-                requestAndStartVpn(bestSpeed)
-            } finally {
-                inlineSpeedBanner.visibility = View.GONE
-                bestSpeedBtn.text = T("BestSpeedBtn")
-                bestSpeedBtn.isEnabled = true
-                bestPingBtn.isEnabled = true
-            }
-        }
-    }
-
-    private fun runSingleRowSpeedTest(target: ServerProfile) {
-        showSpeedTestDialog(autoStartTarget = target)
     }
 
     // ==================== KINETIC SIDE NAVIGATION DRAWER & MODALS ====================
@@ -8899,12 +8069,6 @@ class MainActivity : Activity() {
             badgeText = lanBadgeTxt,
         ) { navigateToScreenAnimated("LanShare") }
 
-        addNavRow(
-            iconKind = "speed",
-            title = cleanNavTitleText(T("MenuSpeed")),
-            active = (currentScreen == "SpeedTest")
-        ) { navigateToScreenAnimated("SpeedTest") }
-
         val radarOnline = latestRouteRadar?.totalOnline ?: 0
         val radarBadge = if (radarOnline > 0) com.seyyedvpn.client.model.UiDigitLocalizer.digits("$radarOnline") else null
         addNavRow(
@@ -9180,382 +8344,6 @@ class MainActivity : Activity() {
             } finally {
                 isCheckingUpdateManual = false
             }
-        }
-    }
-
-    private fun showSpeedTestDialog(autoStartTarget: ServerProfile? = null) {
-        val target0 = autoStartTarget ?: selectedProfile ?: visibleProfiles.firstOrNull() ?: allProfiles.firstOrNull()
-        if (target0 == null) {
-            toast(if (settings.language == "fa") "ابتدا یک سرور انتخاب کنید" else "Select a server first")
-            return
-        }
-        val isFa = settings.language == "fa"
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutDirection = if (isFa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            background = makeRoundedBox(bgCard, "#6D4AFF", 24f)
-            setPadding(dp(18f), dp(16f), dp(18f), dp(16f))
-        }
-
-        val hdrRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(11f))
-        }
-        hdrRow.addView(makeLabel(T("SpeedTitle"), 14.5f, txtPrimary, bold = true).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        val queueBadge = makeChip(if (target0.hasSpeedBadge) "TESTED" else "READY", "#226D4AFF", "#556D4AFF", "#A78BFA").apply {
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
-        }
-        hdrRow.addView(queueBadge)
-        container.addView(hdrRow)
-
-        var activeTarget = target0
-        val srvRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = makeRoundedBox(bgInput, borderCol, 14f)
-            setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10f)
-            }
-        }
-        val targetFlag = CountryFlagView(this).apply {
-            countryCode = target0.countryCode
-            isCircular = true
-            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply { marginEnd = dp(10f) }
-        }
-        val targetCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val targetNameView = makeLabel(target0.name, 13.5f, txtPrimary, bold = true).apply {
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-        }
-        val targetMetaView = makeLabel(target0.transportSummary, 10.2f, txtMuted).apply {
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-        }
-        targetCol.addView(targetNameView)
-        targetCol.addView(targetMetaView)
-        val pickSrvChip = makeChip(if (isFa) "تغییر سرور ▾" else "Switch ▾", bgCard, borderCol, accentViolet).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.2f)
-            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
-        }
-        srvRow.addView(targetFlag)
-        srvRow.addView(targetCol)
-        srvRow.addView(pickSrvChip)
-        container.addView(srvRow)
-
-        // cc_ui_lab Radial Stage housing 180-Degree Semicircular SpeedGaugeView
-        val gaugeStage = FrameLayout(this).apply {
-            background = makeRoundedBox(bgInput, borderCol, 18f)
-            setPadding(dp(8f), dp(8f), dp(8f), dp(6f))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10f)
-            }
-        }
-        val speedGauge = SpeedGaugeView(this).apply {
-            isLightMode = settings.isLightTheme
-            phase = if (target0.hasSpeedBadge) "done" else "idle"
-            phaseLabel = if (target0.hasSpeedBadge) "PEAK DL" else "READY"
-            layoutParams = FrameLayout.LayoutParams(dp(258f), dp(152f), Gravity.CENTER)
-        }
-        if (target0.hasSpeedBadge) speedGauge.setSpeedMBps(target0.downMBps)
-        gaugeStage.addView(speedGauge)
-        container.addView(gaugeStage)
-
-        // 4 Equal Telemetry Tiles: Ping | Jitter | Download | Upload (100% Windows Parity!)
-        val tilesRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(10f)
-            }
-        }
-
-        val pingBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            background = makeRoundedBox(bgInput, "#444CD08A", 13f)
-            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.82f).apply { marginEnd = dp(5f) }
-        }
-        pingBox.addView(makeLabel("PING", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
-        val targetPingView = makeLabel(target0.latencyText, 12.8f, "#4CD08A", bold = true).apply {
-            typeface = metricTypeface()
-            gravity = Gravity.CENTER
-            setPadding(0, dp(3f), 0, dp(1f))
-        }
-        pingBox.addView(targetPingView)
-        pingBox.addView(makeLabel("Latency", 8.8f, txtMuted).apply { gravity = Gravity.CENTER })
-
-        val jitterBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            background = makeRoundedBox(bgInput, "#44A78BFA", 13f)
-            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.82f).apply { marginEnd = dp(5f) }
-        }
-        jitterBox.addView(makeLabel("〰 ${T("JitterLabel")}", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
-        val targetJitterView = makeLabel(target0.jitterText, 12.8f, "#A78BFA", bold = true).apply {
-            typeface = metricTypeface()
-            gravity = Gravity.CENTER
-            setPadding(0, dp(3f), 0, dp(1f))
-        }
-        jitterBox.addView(targetJitterView)
-        jitterBox.addView(makeLabel("Stability", 8.8f, txtMuted).apply { gravity = Gravity.CENTER })
-
-        val dlBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            background = makeRoundedBox(bgInput, "#4438BDF8", 13f)
-            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(5f) }
-        }
-        dlBox.addView(makeLabel("↓ ${T("DownLabel")}", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
-        val dlValText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", target0.downMBps)), 12.8f, "#38BDF8", bold = true).apply {
-            typeface = metricTypeface()
-            gravity = Gravity.CENTER
-            setPadding(0, dp(3f), 0, dp(1f))
-        }
-        val dlSubText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f Mbps", target0.downMBps * 8.0)), 8.8f, txtMuted).apply {
-            typeface = metricTypeface()
-            gravity = Gravity.CENTER
-        }
-        dlBox.addView(dlValText); dlBox.addView(dlSubText)
-
-        val ulBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            background = makeRoundedBox(bgInput, "#44FF8A00", 13f)
-            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        ulBox.addView(makeLabel("↑ ${T("UpLabel")}", 9.0f, txtMuted, bold = true).apply { gravity = Gravity.CENTER })
-        val ulValText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", target0.upMBps)), 12.8f, "#FF9E2C", bold = true).apply {
-            typeface = metricTypeface()
-            gravity = Gravity.CENTER
-            setPadding(0, dp(3f), 0, dp(1f))
-        }
-        val ulSubText = makeLabel(com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f Mbps", target0.upMBps * 8.0)), 8.8f, txtMuted).apply {
-            typeface = metricTypeface()
-            gravity = Gravity.CENTER
-        }
-        ulBox.addView(ulValText); ulBox.addView(ulSubText)
-
-        tilesRow.addView(pingBox); tilesRow.addView(jitterBox); tilesRow.addView(dlBox); tilesRow.addView(ulBox)
-        container.addView(tilesRow)
-
-        val phaseText = makeLabel(T("SpeedIdle"), 11.2f, txtSecondary).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(5f))
-        }
-        container.addView(phaseText)
-
-        val speedProg = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100; progress = 0
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5f)).apply { bottomMargin = dp(12f) }
-        }
-        container.addView(speedProg)
-
-        val actionsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            }
-        }
-        val btnSingle = TextView(this).apply {
-            text = if (isFa) "▶ شروع تست سرعت (دریافت و ارسال)" else "▶ Start Speed Test (DL & UL)"
-            typeface = AppFonts.bold(this@MainActivity)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
-            gravity = Gravity.CENTER
-            background = makeAccentGradient(13f)
-            setPadding(dp(10f), dp(11f), dp(10f), dp(11f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val btnAll = makeChip(T("SpeedAllBtn"), bgInput, "#6D4AFF", txtPrimary).apply {
-            visibility = View.GONE
-        }
-        actionsRow.addView(btnSingle); actionsRow.addView(btnAll)
-        container.addView(actionsRow)
-
-        @Suppress("DEPRECATION")
-        val dlg = AlertDialog.Builder(this, AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-            .setView(container)
-            .setCancelable(true)
-            .create()
-
-        val closeBtn = makeChip(T("BtnClose"), bgInput, borderCol, txtMuted).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            setOnClickListener {
-                speedTestJob?.cancel()
-                dlg.dismiss()
-            }
-        }
-        container.addView(closeBtn)
-
-        var modalRunning = false
-
-        fun updateGaugeUi(dl: Double, ul: Double) {
-            dlValText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", dl))
-            dlSubText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f Mbps", dl * 8.0))
-            ulValText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f MB/s", ul))
-            ulSubText.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(String.format(Locale.US, "%.1f Mbps", ul * 8.0))
-        }
-
-        fun runModalQueue(queue: List<ServerProfile>) {
-            speedTestJob?.cancel()
-            modalRunning = true
-            btnSingle.text = T("StopSpeed")
-            btnAll.isEnabled = false
-            speedTestJob = uiScope.launch {
-                try {
-                    ensureFreshParsedProfiles()
-                    val activeQueue = queue.map { q ->
-                        ServerProfile.findMatching(allProfiles, q) ?: q
-                    }
-                    if (activeQueue.size > 1) {
-                        activeQueue.forEach {
-                            it.downMBps = 0.0
-                            it.upMBps = 0.0
-                            it.jitterMs = -1
-                        }
-                        serverAdapter.notifyDataSetChanged()
-                    }
-                    for ((idx, srv) in activeQueue.withIndex()) {
-                        if (activeQueue.size > 1 && srv.latencyMs == 0) {
-                            // Skip already-known dead/Timeout servers in batch mode
-                            continue
-                        }
-                        srv.isSpeedTesting = true
-                        serverAdapter.notifyDataSetChanged()
-                        val prefix = if (queue.size > 1) "[${idx + 1}/${queue.size}] " else ""
-                        targetFlag.countryCode = srv.countryCode
-                        targetNameView.text = srv.name
-                        targetMetaView.text = srv.transportSummary
-                        targetPingView.text = srv.latencyText
-                        targetJitterView.text = srv.jitterText
-                        queueBadge.text = if (queue.size > 1) "${idx + 1}/${queue.size}" else "TESTING"
-                        updateGaugeUi(0.0, 0.0)
-                        speedGauge.resetScale()
-                        speedGauge.phase = "ping"
-                        speedGauge.phaseLabel = "PING & JITTER"
-                        phaseText.text = prefix + T("SpeedPingPhase")
-                        speedProg.progress = 8
-
-                        try {
-                            val reuseActive = (latestSnapshot.state == TunnelState.CONNECTED && latestSnapshot.activeServerId == srv.id)
-                            NetworkTester.runSpeedTest(srv, settings, reuseActive) { phase, dl, ul ->
-                                targetPingView.text = srv.latencyText
-                                targetJitterView.text = srv.jitterText
-                                updateGaugeUi(dl, ul)
-                                when (phase) {
-                                    "ping" -> {
-                                        speedGauge.phase = "ping"
-                                        speedGauge.phaseLabel = if (srv.latencyMs > 0) "${srv.latencyMs} ms • J ${srv.jitterText}" else "PING & JITTER"
-                                        speedGauge.setSpeedMBps(0.0)
-                                        phaseText.text = prefix + T("SpeedPingPhase")
-                                        speedProg.progress = 16
-                                    }
-                                    "down" -> {
-                                        speedGauge.phase = "down"
-                                        speedGauge.phaseLabel = "↓ DOWNLOAD"
-                                        speedGauge.setSpeedMBps(dl)
-                                        phaseText.text = prefix + T("SpeedDownPhase")
-                                        speedProg.progress = (20 + dl * 3.0).toInt().coerceAtMost(56)
-                                    }
-                                    "up" -> {
-                                        speedGauge.phase = "up"
-                                        speedGauge.phaseLabel = "↑ UPLOAD"
-                                        speedGauge.setSpeedMBps(ul)
-                                        phaseText.text = prefix + T("SpeedUpPhase")
-                                        speedProg.progress = (58 + ul * 5.0).toInt().coerceAtMost(95)
-                                    }
-                                    "done" -> {
-                                        speedGauge.phase = "done"
-                                        speedGauge.phaseLabel = "✓ PEAK DL"
-                                        speedGauge.setSpeedMBps(dl)
-                                        queueBadge.text = "DONE ✓"
-                                        phaseText.text = prefix + T("SpeedDonePhase")
-                                        speedProg.progress = 100
-                                    }
-                                }
-                                serverAdapter.notifyDataSetChanged()
-                            }
-                            serverAdapter.notifyDataSetChanged()
-                            updateActiveHeroCard()
-                        } finally {
-                            srv.isSpeedTesting = false
-                            serverAdapter.notifyDataSetChanged()
-                        }
-                    }
-                    if (queue.size > 1) {
-                        allProfiles.sortWith(
-                            compareByDescending<ServerProfile> { it.downMBps }
-                                .thenBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
-                        )
-                        refreshVisibleServers()
-                    }
-                    speedProg.progress = 100
-                    phaseText.text = T("SpeedDonePhase")
-                } catch (_: CancellationException) {
-                    speedGauge.phase = "idle"
-                    speedGauge.phaseLabel = "STOPPED"
-                    speedGauge.setSpeedMBps(0.0)
-                    queueBadge.text = "IDLE"
-                    phaseText.text = T("SpeedIdle")
-                    speedProg.progress = 0
-                } finally {
-                    queue.forEach { it.isSpeedTesting = false }
-                    modalRunning = false
-                    btnSingle.text = if (isFa) "▶ شروع تست سرعت (دریافت و ارسال)" else "▶ Start Speed Test (DL & UL)"
-                    btnAll.isEnabled = true
-                    serverAdapter.notifyDataSetChanged()
-                }
-            }
-        }
-
-        srvRow.setOnClickListener {
-            if (modalRunning || allProfiles.isEmpty()) return@setOnClickListener
-            val names = allProfiles.map { srv ->
-                val pTxt = if (srv.latencyMs > 0) " (${srv.latencyMs} ms)" else ""
-                "${srv.name}$pTxt"
-            }.toTypedArray()
-            @Suppress("DEPRECATION")
-            AlertDialog.Builder(
-                this,
-                if (settings.isLightTheme) AlertDialog.THEME_DEVICE_DEFAULT_LIGHT else AlertDialog.THEME_DEVICE_DEFAULT_DARK
-            )
-                .setTitle(if (isFa) "انتخاب سرور برای تست سرعت" else "Select Server to Test")
-                .setItems(names) { _, which ->
-                    val chosen = allProfiles.getOrNull(which) ?: return@setItems
-                    activeTarget = chosen
-                    targetFlag.countryCode = chosen.countryCode
-                    targetNameView.text = chosen.name
-                    targetMetaView.text = chosen.transportSummary
-                    targetPingView.text = chosen.latencyText
-                    targetJitterView.text = chosen.jitterText
-                    updateGaugeUi(chosen.downMBps, chosen.upMBps)
-                }
-                .show()
-        }
-
-        btnSingle.setOnClickListener {
-            if (modalRunning) speedTestJob?.cancel() else runModalQueue(listOf(activeTarget))
-        }
-        btnAll.setOnClickListener {
-            val all = allProfiles.sortedBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
-            if (all.isNotEmpty()) runModalQueue(all)
-        }
-        dlg.setOnDismissListener { speedTestJob?.cancel() }
-        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dlg.show()
-        animateDialogCardEntrance(container)
-
-        if (autoStartTarget != null) {
-            runModalQueue(listOf(autoStartTarget))
         }
     }
 
@@ -10855,7 +9643,6 @@ class MainActivity : Activity() {
 
     private fun getScreenContainer(screen: String): View = when (screen) {
         "Servers" -> locationsContainer
-        "SpeedTest" -> speedTestContainer
         "AiRadar" -> aiRadarContainer
         "Usage" -> usageAnalyticsContainer
         "SubUsers" -> subUsersContainer
@@ -10870,7 +9657,6 @@ class MainActivity : Activity() {
     private fun getScreenRank(screen: String): Int = when (screen) {
         "Home" -> 0
         "Servers" -> 1
-        "SpeedTest" -> 2
         "InternetStatus" -> 3
         "Usage" -> 4
         "AiRadar" -> 5
@@ -10905,7 +9691,6 @@ class MainActivity : Activity() {
 
         resetPageTransforms(homeContainer)
         resetPageTransforms(locationsContainer)
-        resetPageTransforms(speedTestContainer)
         resetPageTransforms(aiRadarContainer)
         resetPageTransforms(usageAnalyticsContainer)
         resetPageTransforms(subUsersContainer)
@@ -10917,7 +9702,6 @@ class MainActivity : Activity() {
 
         homeContainer.visibility = if (screen == "Home") View.VISIBLE else View.GONE
         locationsContainer.visibility = if (screen == "Servers") View.VISIBLE else View.GONE
-        speedTestContainer.visibility = if (screen == "SpeedTest") View.VISIBLE else View.GONE
         aiRadarContainer.visibility = if (screen == "AiRadar") View.VISIBLE else View.GONE
         usageAnalyticsContainer.visibility = if (screen == "Usage") View.VISIBLE else View.GONE
         subUsersContainer.visibility = if (screen == "SubUsers") View.VISIBLE else View.GONE
@@ -10945,8 +9729,6 @@ class MainActivity : Activity() {
             updateFavFilterButtonUi()
             updateConnectedHeroCard()
             refreshVisibleServers()
-        } else if (screen == "SpeedTest") {
-            syncSpeedTestScreenTarget()
         } else if (screen == "AiRadar") {
             ensureAiRadarReadyUi()
         } else if (screen == "Usage") {
@@ -10990,7 +9772,7 @@ class MainActivity : Activity() {
         currentScreen = target
         updateBottomNavSelection(target)
 
-        for (v in listOf(homeContainer, locationsContainer, speedTestContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, tunAppsContainer, lanShareContainer, internetStatusContainer, logsContainer)) {
+        for (v in listOf(homeContainer, locationsContainer, aiRadarContainer, usageAnalyticsContainer, subUsersContainer, subsContainer, tunAppsContainer, lanShareContainer, internetStatusContainer, logsContainer)) {
             if (v !== outView && v !== inView) {
                 v.visibility = View.GONE
                 resetPageTransforms(v)
@@ -11012,8 +9794,6 @@ class MainActivity : Activity() {
             updateFavFilterButtonUi()
             updateConnectedHeroCard()
             refreshVisibleServers()
-        } else if (target == "SpeedTest") {
-            syncSpeedTestScreenTarget()
         } else if (target == "AiRadar") {
             ensureAiRadarReadyUi()
         } else if (target == "Usage") {
@@ -11097,7 +9877,6 @@ class MainActivity : Activity() {
             tourServerSelector.scaleX = 1f
             tourServerSelector.scaleY = 1f
         }
-        speedTestContainer.visibility = View.GONE
         aiRadarContainer.visibility = View.GONE
         usageAnalyticsContainer.visibility = View.GONE
         subUsersContainer.visibility = View.GONE
@@ -11233,7 +10012,7 @@ class MainActivity : Activity() {
 
     private fun refreshVisibleServers() {
         visibleProfiles.clear()
-        // Speed tests can reorder allProfiles independently of the subscription.
+        // Sorting can reorder allProfiles independently of the subscription.
         val source = if (picker.sort == "default" && ::vault.isInitialized) {
             vault.accountProfiles + vault.externalProfiles
         } else allProfiles
