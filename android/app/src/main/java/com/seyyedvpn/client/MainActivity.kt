@@ -1590,6 +1590,10 @@ class MainActivity : Activity() {
         balanceStrip.addView(balanceTrack, LinearLayout.LayoutParams(-1, dp(7f)).apply { topMargin = dp(6f) })
         balanceTotal = makeLabel("", 12f, txtSecondary).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START }
         balanceStrip.addView(balanceTotal, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4f) })
+        balanceStrip.apply {
+            minimumHeight = dp(48f)
+            setOnClickListener { showWeeklyUsage() }
+        }
         body.addView(balanceStrip, LinearLayout.LayoutParams(-1, -2))
 
         // 6. Active Server Card
@@ -5028,13 +5032,80 @@ class MainActivity : Activity() {
         if (acc != null) com.seyyedvpn.client.service.SeyyedVpnWidgetProvider.refreshAll(this)
     }
 
+    private fun showWeeklyUsage() {
+        val lang = settings.language
+        val fa = lang == "fa"
+        val points = UsageAnalyticsManager.getTimeSeriesPoints(this, "7d", lang)
+        fun bytes(value: Long) = UsageAnalyticsManager.formatBytesLocalized(value, lang)
+        val dialog = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            window?.setGravity(Gravity.BOTTOM)
+            setCanceledOnTouchOutside(true)
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = if (fa) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(22f), dp(20f), dp(22f), dp(16f))
+            background = makeRoundedBox(bgCard, borderCol, 24f)
+        }
+        fun line(left: String, right: String, title: Boolean = false) {
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addView(makeLabel(left, if (title) 18f else 14f, txtPrimary, title).apply {
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(makeLabel(right, if (title) 18f else 14f, txtPrimary, true).apply {
+                textDirection = View.TEXT_DIRECTION_LTR
+            })
+            panel.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(if (title) 0f else 13f) })
+        }
+        line(if (fa) "مصرف ۷ روز اخیر" else "Last 7 days", bytes(points.sumOf { it.totalBytes }), true)
+        panel.addView(makeLabel(if (fa) "ترافیک این برنامه روی همین گوشی، بدون ضریب مصرف" else "Traffic in this app on this device, before multipliers", 12f, txtSecondary))
+        val peak = points.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
+        if (points.any { it.totalBytes > 0 }) {
+            val down = bytes(points.sumOf { it.downloadBytes })
+            val up = bytes(points.sumOf { it.uploadBytes })
+            panel.addView(makeLabel(if (fa) "دانلود  $down     ·     آپلود  $up" else "Download  $down     ·     Upload  $up", 13f, txtSecondary).apply {
+                setPadding(0, dp(10f), 0, 0)
+            })
+            for (day in points.asReversed()) {
+                line(day.axisLabel, if (day.totalBytes == 0L) "—" else bytes(day.totalBytes))
+                val rail = FrameLayout(this).apply {
+                    background = makeRoundedBox(borderCol, borderCol, 3f)
+                }
+                val fill = View(this).apply {
+                    background = makeRoundedBox(accentEmerald, accentEmerald, 3f)
+                    scaleX = 0f
+                }
+                rail.addView(fill, -1, -1)
+                rail.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+                    fill.pivotX = if (fa) (r - l).toFloat() else 0f
+                    fill.animate().scaleX(day.totalBytes.toFloat() / peak).setDuration(380).start()
+                }
+                panel.addView(rail, LinearLayout.LayoutParams(-1, dp(5f)).apply { topMargin = dp(5f) })
+            }
+        } else {
+            panel.addView(makeLabel(if (fa) "در این هفت روز ترافیکی ثبت نشده." else "No traffic recorded in the last seven days.", 15f, txtPrimary).apply {
+                setPadding(0, dp(24f), 0, dp(12f))
+            })
+        }
+        panel.addView(makeLabel(if (fa) "بستن" else "Close", 15f, txtPrimary, true).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(48f)
+            setOnClickListener { dialog.dismiss() }
+        })
+        dialog.setContentView(ScrollView(this).apply { addView(panel) })
+        dialog.show()
+        dialog.window?.setLayout(-1, -2)
+    }
+
     private fun updateBalanceStrip() {
         if (!::balanceStrip.isInitialized) return
         val state = latestSnapshot.state
         val active = if (state == TunnelState.CONNECTED || state == TunnelState.CONNECTING) {
             val id = latestSnapshot.activeServerId
             if (id.isBlank()) selectedProfile else allProfiles.firstOrNull { it.id == id }
-        } else null
+        } else selectedProfile
         val balance = when {
             active == null -> null
             vault.accountProfiles.any { it.id == active.id } -> vault.account?.let { SubscriptionBalance.account(it) }
@@ -5043,8 +5114,7 @@ class MainActivity : Activity() {
         // Reserve space before the green wave starts so its origin stays centred on the dial.
         balanceStrip.visibility = when {
             balance == null -> View.GONE
-            state == TunnelState.CONNECTED -> View.VISIBLE
-            else -> View.INVISIBLE
+            else -> View.VISIBLE
         }
         if (balance == null) {
             lastBalance = null
@@ -5070,7 +5140,7 @@ class MainActivity : Activity() {
         val total = formatSmartQuota(balance.total)
         val used = formatSmartQuota(balance.total - balance.remaining)
         balanceAmount.text = if (fa) "$left باقی‌مانده" else "$left left"
-        balanceTotal.text = if (fa) "مصرف‌شده  $used  از  $total" else "$used used of $total"
+        balanceTotal.text = if (fa) "مصرف‌شده  $used  از  $total     ·     ۷ روز اخیر ‹" else "$used used of $total   ·   Last 7 days ›"
         val percent = if (fraction > 0 && fraction < .01f) "<1" else (fraction * 100).toInt().toString()
         balancePercent.textDirection = View.TEXT_DIRECTION_LTR
         balancePercent.text = com.seyyedvpn.client.model.UiDigitLocalizer.digits(percent + if (fa) "٪" else "%")
