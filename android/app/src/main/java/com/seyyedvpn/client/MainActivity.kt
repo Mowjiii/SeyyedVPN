@@ -4837,7 +4837,10 @@ class MainActivity : Activity() {
             refreshInternetStatusAsync(showLoading = false)
             val untested = allProfiles.filter { it.latencyMs == -1 }
             if (untested.isNotEmpty()) {
-                NetworkTester.pingAll(untested, settings) { serverAdapter.notifyDataSetChanged(); updateActiveHeroCard() }
+                NetworkTester.pingAll(untested, settings) { result ->
+                    applyBatchLatency(result)
+                    serverAdapter.notifyDataSetChanged(); updateActiveHeroCard()
+                }
                 reportAnonymousIspProbes(untested)
             }
         }
@@ -4920,7 +4923,8 @@ class MainActivity : Activity() {
                 val untested = allProfiles.filter { it.latencyMs == -1 }
                 if (untested.isNotEmpty()) {
                     uiScope.launch {
-                        NetworkTester.pingAll(untested, settings) {
+                        NetworkTester.pingAll(untested, settings) { result ->
+                            applyBatchLatency(result)
                             if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
                             updateActiveHeroCard()
                         }
@@ -8054,6 +8058,15 @@ class MainActivity : Activity() {
         }
     }
 
+    // A subscription refresh can replace the rows while the batch is running.
+    private fun applyBatchLatency(result: ServerProfile) {
+        val current = ServerProfile.findMatching(allProfiles, result) ?: return
+        if (current !== result && current.latencyMs == -2 &&
+            current.stableSyncKey() == result.stableSyncKey()) {
+            current.latencyMs = result.latencyMs
+        }
+    }
+
     private fun pingAllAndSort() {
         if (allProfiles.isEmpty() || testingServers) return
         val country = picker.country
@@ -8063,7 +8076,10 @@ class MainActivity : Activity() {
             try {
                 ensureFreshParsedProfiles()
                 val targets = allProfiles.filter { country.isEmpty() || picker.code(it) == country }
-                NetworkTester.pingAll(targets, settings) { serverAdapter.notifyDataSetChanged() }
+                NetworkTester.pingAll(targets, settings) { result ->
+                    applyBatchLatency(result)
+                    serverAdapter.notifyDataSetChanged()
+                }
                 reportAnonymousIspProbes(targets, force = true)
             } finally {
                 testingServers = false
@@ -8090,7 +8106,10 @@ class MainActivity : Activity() {
                 serverAdapter.notifyDataSetChanged()
                 toast(if (isFa) "در حال سنجش پینگ جدید تمام سرورها..." else "Measuring fresh latency across all servers...")
 
-                NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+                NetworkTester.pingAll(allProfiles.toList(), settings) { result ->
+                    applyBatchLatency(result)
+                    serverAdapter.notifyDataSetChanged()
+                }
                 reportAnonymousIspProbes(allProfiles, force = true)
 
                 allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
@@ -8146,7 +8165,10 @@ class MainActivity : Activity() {
                 }
                 toast(inlineSpeedText.text.toString())
 
-                NetworkTester.pingAll(allProfiles, settings) { serverAdapter.notifyDataSetChanged() }
+                NetworkTester.pingAll(allProfiles.toList(), settings) { result ->
+                    applyBatchLatency(result)
+                    serverAdapter.notifyDataSetChanged()
+                }
                 reportAnonymousIspProbes(allProfiles, force = true)
                 allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
                 refreshVisibleServers()
