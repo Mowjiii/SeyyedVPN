@@ -1,0 +1,13 @@
+[Unit]
+Description=Verify and update the stable SeyyedVPN Universal APK for the test bot
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /root/seyyed-test/cache_universal.py
+TimeoutStartSec=20min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/cache/sv-testbot
+UMask=0022

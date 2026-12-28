@@ -70,6 +70,25 @@ async def approve(oid):
 @app.middleware("http")
 async def restrict(request,call_next):
     path=request.url.path
+    if path=="/open":
+        return HTMLResponse("""<!doctype html><html dir=rtl lang=fa><meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="referrer" content="no-referrer"><title>ورود به سید</title>
+        <style>body{background:#10141c;color:#f3f5fa;text-align:center;padding:15vh 7%;font:17px/2 Tahoma}
+        a{display:block;color:#78e6c6;margin:22px auto}#go{background:#78e6c6;color:#10212c;border-radius:14px;max-width:320px;padding:8px;text-decoration:none}</style>
+        <h2>ورود به اپ اختصاصی</h2><a id="go">باز کردن Seyyed Preview</a>
+        <p>اگر اپ باز نشد، ممکن است نصب نباشد یا مرورگر اجازهٔ باز شدن ندهد. دکمهٔ بالا را بزنید یا نسخهٔ آزمایشی را نصب کنید.</p>
+        <p>اگر بیش از ۵ دقیقه گذشته، از «سرویس‌های من» و «مدیریت ورود به اپ» لینک تازه بگیرید.</p>
+        <a href="https://t.me/seyyedwithdettestbot?start=apk">دریافت فایل اندروید از ربات</a>
+        <script>
+        const key=location.hash.slice(1);
+        history.replaceState(null,'',location.pathname);
+        const go=document.getElementById('go');
+        if(/^[A-Za-z0-9_-]{43}$/.test(key)){
+          go.href='intent://auth/login#'+key+'#Intent;scheme=seyyedpreview;package=com.seyyedvpn.client.preview;end';
+          location.href=go.href;
+        }else go.textContent='از ربات لینک ورود جدید بگیرید';
+        </script></html>""",headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer",
+            "X-Frame-Options":"DENY","X-Robots-Tag":"noindex"})
     if path=="/api/v1/shop/telegram/bot" and request.method=="POST":
         import hmac
         if not hmac.compare_digest(request.headers.get("authorization",""),"Bearer "+os.environ["SALES_BRIDGE_KEY"]):

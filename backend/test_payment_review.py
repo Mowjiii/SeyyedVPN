@@ -31,6 +31,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         api.verify_admin_header = Mock()
         api.notify_admins_fcm = AsyncMock()
         api.poll_bep20_pending_orders = AsyncMock()
+        api._refresh_nobitex_rate_bg = Mock()
         with api.get_db() as db:
             api._ensure_default_shop_plans(db)
             api._set_shop_cfg_kv(db, "shop_enabled", "1")

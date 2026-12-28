@@ -83,6 +83,64 @@ class IdentityTests(ReviewTests):
         await self.bot("quiet")
         self.assertFalse((await self.bot("events"))["events"])
 
+    async def test_checkout_handoff(self):
+        name="chosen_12"
+        self.assertTrue((await self.bot("reserve",name=name))["ok"])
+        self.assertFalse((await self.bot("reserve",uid=51,name=name))["ok"])
+        args=dict(service="demo_44",name=name,invoice="abc",chosen_hash=self.api.hash_password("example-only"))
+        with self.assertRaises(HTTPException): await self.bot("deliver",uid=51,**args)
+        result=await self.bot("deliver",**args)
+        self.assertNotIn("password",result)
+        self.assertFalse((await self.bot("reserve",name=name))["ok"])
+        aid=result["account"]
+        with self.assertRaises(HTTPException): await self.bot("handoff",uid=51,account=aid)
+        first=(await self.bot("handoff",account=aid))["ticket"]
+        token=(await self.bot("handoff",account=aid))["ticket"]
+        with self.api.get_db() as db:
+            with self.assertRaises(HTTPException): redeem(db,first,self.device)
+            db.rollback()
+            acc=redeem(db,token,self.device)
+            self.assertEqual(acc["app_username"],name)
+            self.assertTrue(self.api.verify_password("example-only",acc["password_hash"]))
+            with self.assertRaises(HTTPException): redeem(db,token,self.device)
+
+    async def test_cancel_and_expiry(self):
+        self.assertTrue((await self.bot("reserve",name="demo_a"))["ok"])
+        await self.bot("release")
+        self.assertFalse((await self.bot("ready",name="demo_a"))["ok"])
+        self.assertTrue((await self.bot("reserve",uid=51,name="demo_a"))["ok"])
+        with self.api.get_db() as db:
+            db.execute("UPDATE sales_names SET expires=0")
+        self.assertTrue((await self.bot("reserve",name="demo_a"))["ok"])
+        result=await self.bot("deliver",service="demo_45",name="demo_a",invoice="i45",
+                              chosen_hash=self.api.hash_password("example-only"))
+        ticket=(await self.bot("handoff",account=result["account"]))["ticket"]
+        with self.api.get_db() as db:
+            db.execute("UPDATE sales_tickets SET expires=0")
+        with self.api.get_db() as db:
+            with self.assertRaises(HTTPException): redeem(db,ticket,self.device)
+
+    async def test_device_visibility(self):
+        await self.bot("deliver",service="demo_phone",invoice="780",name="Owner")
+        aid=(await self.bot("list"))["services"][0]["id"]
+        self.assertEqual((await self.bot("devices",account=aid))["devices"],[])
+        with self.api.get_db() as db:
+            for idx in range(2):
+                db.execute("""INSERT INTO devices(account_id,device_id,session_token,platform,device_model,
+                   os_version,last_seen_at) VALUES (?,?,?,'android','Oneplus15+(PLK110)','Android+17+(SDK+37)',?)""",
+                   (aid,'hardware'+str(idx),'secret'+str(idx),100+idx))
+        data=await self.bot("devices",invoice="780")
+        self.assertEqual(data,await self.bot("devices",account=aid))
+        first,second=data["devices"]
+        self.assertEqual(first["model"],"OnePlus 15 (PLK110)")
+        self.assertEqual(first["os"],"Android 17")
+        self.assertNotEqual(first["label"],second["label"])
+        self.assertNotIn("secret",str(data))
+        self.assertNotIn("hardware",str(data))
+        for request in (dict(account=aid),dict(invoice="780")):
+            with self.assertRaises(HTTPException):
+                await self.bot("devices",uid=888,**request)
+
     async def test_rescue(self):
         from types import SimpleNamespace
         api=self.api

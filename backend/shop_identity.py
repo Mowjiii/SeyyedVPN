@@ -5,8 +5,25 @@ import os
 import re
 import secrets
 import time
+from urllib.parse import unquote_plus
 from fastapi import Header, HTTPException, Request
 from pydantic import BaseModel
+
+def device_display(row):
+    def clean(value):
+        text = str(value or "")
+        # Older Android sync requests stored form-encoded headers.
+        if "%" in text or "+" in text.rstrip("+"):
+            text = unquote_plus(text)
+        return " ".join(re.sub(r"[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", text).split())[:72]
+
+    platform = clean(row["platform"])
+    model = clean(row["device_model"]) or clean(row["device_name"])
+    model = re.sub(r"^oneplus\s*(?=\d)", "OnePlus ", model, flags=re.I)
+    os_name = clean(row["os_version"]).split(" (SDK")[0].split(" •")[0]
+    return {"model": model or platform.capitalize() or "مدل نامشخص",
+            "os": os_name or platform.capitalize(), "version": clean(row["app_version"])[:18],
+            "label": "D" + str(row["id"]), "seen": int(row["last_seen_at"] or 0)}
 
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
@@ -37,6 +54,7 @@ class BotAction(BaseModel):
     service: str = ""
     account: int = 0
     invoice: str = ""
+    chosen_hash: str = ""
 
 def enabled():
     return bool(os.getenv("SALES_BOT_NAME") and len(os.getenv("SALES_BRIDGE_KEY","")) >= 32)
@@ -68,6 +86,7 @@ def install(api):
         CREATE TABLE IF NOT EXISTS sales_accounts(account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
             uid INTEGER,invoice TEXT UNIQUE);
         CREATE TABLE IF NOT EXISTS sales_orders(oid INTEGER PRIMARY KEY,uid INTEGER);
+        CREATE TABLE IF NOT EXISTS sales_names(name TEXT PRIMARY KEY COLLATE NOCASE,uid INTEGER UNIQUE,expires INTEGER);
         CREATE TABLE IF NOT EXISTS sales_tickets(ticket TEXT PRIMARY KEY,device TEXT,secret TEXT,expires INTEGER,uid INTEGER,action TEXT,account INTEGER);
         CREATE TABLE IF NOT EXISTS rescue(device TEXT PRIMARY KEY,network TEXT,created INTEGER,pg TEXT,expires INTEGER);
         CREATE TABLE IF NOT EXISTS sales_settings(id INTEGER PRIMARY KEY,mb INTEGER,minutes INTEGER,days INTEGER,available INTEGER);
@@ -180,6 +199,28 @@ def install(api):
                 db.execute("UPDATE sales_tickets SET uid=?,account=? WHERE ticket=?",
                     (b.uid,b.account if row["action"]=="login" else None,row["ticket"]))
                 return {"ok":True}
+            if b.action in ("reserve","release","ready"):
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("DELETE FROM sales_names WHERE expires<=?",(now,))
+                if b.action=="release":
+                    db.execute("DELETE FROM sales_names WHERE uid=?",(b.uid,))
+                    return {"ok":True}
+                require(re.fullmatch(r"[a-z][a-z0-9_]{1,30}[a-z0-9]",b.name),"نام نامعتبر است",400)
+                held=db.execute("SELECT uid FROM sales_names WHERE name=?",(b.name,)).fetchone()
+                if (held and held[0]!=b.uid) or db.execute("SELECT 1 FROM accounts WHERE lower(app_username)=?",(b.name,)).fetchone():
+                    return {"ok":False}
+                if b.action=="ready" and not held:
+                    return {"ok":False}
+                db.execute("INSERT OR REPLACE INTO sales_names VALUES(?,?,?)",(b.name,b.uid,now+1800))
+                return {"ok":True}
+            if b.action=="handoff":
+                db.execute("BEGIN IMMEDIATE")
+                require(db.execute("SELECT 1 FROM sales_accounts WHERE account=? AND uid=?",(b.account,b.uid)).fetchone())
+                token=secrets.token_urlsafe(32)
+                db.execute("DELETE FROM sales_tickets WHERE expires<=? OR (account=? AND action='handoff')",(now,b.account))
+                db.execute("INSERT INTO sales_tickets VALUES(?,?,?,?,?,?,?)",
+                    (digest(token),"","",now+300,b.uid,"handoff",b.account))
+                return {"ticket":token}
             if b.action=="deliver":
                 require(b.invoice and re.fullmatch(r"[a-zA-Z0-9_-]{1,60}",b.invoice))
                 key="bot:"+b.invoice
@@ -201,18 +242,39 @@ def install(api):
                 base=b.name if re.fullmatch("[a-zA-Z0-9_]{3,32}",b.name) else "Seyyed"+str(10000+secrets.randbelow(90000))
                 name=base
                 n=1
-                while db.execute("SELECT 1 FROM accounts WHERE lower(app_username)=lower(?)",(name,)).fetchone():
+                if b.chosen_hash:
+                    require(re.fullmatch(r"[0-9a-f]{32}\$[0-9a-f]{64}",b.chosen_hash))
+                    require(name==b.name and db.execute("SELECT 1 FROM sales_names WHERE name=? AND uid=? AND expires>?",
+                            (name,b.uid,now)).fetchone(),"زمان رزرو تمام شده است",409)
+                    db.execute("DELETE FROM sales_names WHERE uid=?",(b.uid,))
+                while db.execute("""SELECT 1 FROM accounts WHERE lower(app_username)=lower(?)
+                    UNION ALL SELECT 1 FROM sales_names WHERE name=? AND expires>?""",(name,name,now)).fetchone():
+                    require(not b.chosen_hash,"نام تکراری است",409)
                     n+=1
                     name=base[:32-len(str(n))]+str(n)
-                password=secrets.token_urlsafe(15)
+                password=None if b.chosen_hash else secrets.token_urlsafe(15)
                 aid=db.execute("""INSERT INTO accounts(pg_username,sub_url,app_username,password_hash,access_code,
                     max_devices,is_blocked,created_at,last_login_at) VALUES(?,?,?,?,?,3,0,?,0)""",
-                    (b.service,url,name,api["hash_password"](password),api["generate_access_code"](),now)).lastrowid
+                    (b.service,url,name,b.chosen_hash or api["hash_password"](password),api["generate_access_code"](),now)).lastrowid
                 db.execute("INSERT INTO sales_accounts VALUES(?,?,?)",(aid,b.uid,key))
-                return {"username":name,"password":password}
+                if b.chosen_hash:
+                    return {"username":name,"account":aid}
+                return {"username":name,"password":password,"account":aid}
+            if b.action=="devices":
+                account=db.execute("""SELECT a.id,a.app_username FROM sales_accounts s
+                    JOIN accounts a ON a.id=s.account WHERE s.uid=? AND
+                    ((? != '' AND s.invoice=?) OR (?='' AND s.account=?))""",
+                    (b.uid,b.invoice,"bot:"+b.invoice,b.invoice,b.account)).fetchone()
+                require(account)
+                rows=db.execute("""SELECT id,platform,device_model,device_name,os_version,app_version,last_seen_at
+                    FROM devices WHERE account_id=? AND session_token!='' ORDER BY last_seen_at DESC,id""",
+                    (account["id"],)).fetchall()
+                return {"account":account["id"],"username":account["app_username"],
+                        "devices":[device_display(r) for r in rows]}
             db.execute("BEGIN IMMEDIATE")
             require(db.execute("SELECT 1 FROM sales_accounts WHERE account=? AND uid=?",(b.account,b.uid)).fetchone())
             if b.action=="rename":
+                require(not db.execute("SELECT 1 FROM sales_names WHERE name=? AND expires>?",(b.name,now)).fetchone(),"نام رزرو شده است",409)
                 require(re.fullmatch(r"[a-zA-Z0-9_.-]{3,32}",b.name),"نام نامعتبر است",400)
                 require(not db.execute("SELECT 1 FROM accounts WHERE lower(app_username)=lower(?) AND id!=?",(b.name,b.account)).fetchone(),"نام تکراری است",409)
                 db.execute("UPDATE accounts SET app_username=? WHERE id=?",(b.name,b.account))
@@ -272,13 +334,16 @@ def install(api):
         require(user and user.get("status")=="active","سهمیه در دسترس نیست",409)
         links=await api["pg"].fetch_links_for_pg_user(user)
         require(links,"سرور در دسترس نیست",503)
-        return {"links":links[:30],"seconds":until-now}
+        remaining=until-int(time.time())
+        require(remaining>0,"زمان استفاده از سهمیه تمام شده است",410)
+        return {"links":links[:30],"seconds":remaining}
 
 def redeem(db, token, device):
     require(enabled())
     db.execute("BEGIN IMMEDIATE")
     row=db.execute("""SELECT account FROM sales_tickets t JOIN sales_accounts s USING(account,uid)
-        WHERE ticket=? AND device=? AND action='redeem' AND expires>? AND uid NOT IN (SELECT uid FROM sales_bans)""",
+        WHERE ticket=? AND ((device=? AND action='redeem') OR (device='' AND action='handoff'))
+        AND expires>? AND uid NOT IN (SELECT uid FROM sales_bans)""",
         (digest(token),digest(device),int(time.time()))).fetchone()
     require(row)
     db.execute("DELETE FROM sales_tickets WHERE ticket=?",(digest(token),))

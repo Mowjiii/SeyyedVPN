@@ -28,6 +28,118 @@ function send($id,$text,$rows=[],$keyboard=null){
 }
 function keyBtn($txt,$cb){return ['text'=>$txt,'callback_data'=>$cb];}
 function copyBtn($txt,$value){return ['text'=>$txt,'copy_text'=>['text'=>$value]];}
+function svKey($id){
+    return hash_hkdf('sha256',trim(file_get_contents(getenv('CREDENTIALS_DIRECTORY').'/bridge')),32,'checkout:'.$id);
+}
+function svPassword($id,$name){
+    $file='/var/lib/sv-testbot/password-'.intval($id);
+    if(!is_file($file) || filemtime($file)<time()-1800)return null;
+    $raw=file_get_contents($file);
+    $plain=sodium_crypto_secretbox_open(substr($raw,24),substr($raw,0,24),svKey($id));
+    if(!$plain)return null;
+    $data=json_decode($plain,true);
+    return $data['name']===$name?$data['password']:null;
+}
+function svLoginButton($id,$aid){
+    $ticket=bridge($id,'handoff',['account'=>(int)$aid])['ticket'];
+    return ['text'=>'ورود به اپ اختصاصی','url'=>'https://api.itcenter.blog/tg-preview/open#'.$ticket];
+}
+function svApk($id){
+    $qa='/var/cache/sv-testbot/qa';
+    $preview='/var/lib/sv-testbot/preview-file';
+    if(is_file($qa)&&is_file($preview)&&hash_equals(trim(file_get_contents($qa)),(string)$id)){
+        try{
+            tg('sendDocument',['chat_id'=>$id,'document'=>trim(file_get_contents($preview)),
+                'caption'=>"Seyyed Preview • Android ARM64\nبرای ورود به حساب آزمایشی این نسخه را نصب کنید. بعد از نصب، از مدیریت حساب لینک ورود تازه بگیرید.",
+                'protect_content'=>true,'reply_markup'=>['inline_keyboard'=>[[keyBtn('مدیریت حساب','services')]]]]);
+        }catch(Throwable $e){}
+    }
+    $meta=json_decode(file_get_contents('/var/cache/sv-testbot/latest.json'),true);
+    $file='/var/lib/sv-testbot/apk-'.$meta['sha256'];
+    $hint="نسخهٔ اصلی اندروید • Universal\nبرای ورود مستقیم به حساب آزمایشی، نسخهٔ Seyyed Preview لازم است.";
+    if(is_file($file)){
+        try{tg('sendDocument',['chat_id'=>$id,'document'=>trim(file_get_contents($file)),'caption'=>$hint]);return;}
+        catch(Throwable $e){}
+    }
+    send($id,$hint,[[['text'=>'دانلود آخرین نسخهٔ اصلی','url'=>$meta['url']]]]);
+}
+// Process secret messages before dispatching any update to the legacy bot.
+function svFilter(&$u,$id){
+    $file='/var/lib/sv-testbot/state-'.$id;
+    $secret='/var/lib/sv-testbot/password-'.$id;
+    $s=json_decode((string)@file_get_contents($file),true)?:[];
+    $text=$u['message']['text']??'';
+    $cb=$u['callback_query']['data']??'';
+    // The operator may prime Telegram's large-file cache from the verified release.
+    // Only accept one upload from the designated account within the provisioning window.
+    $gate='/var/cache/sv-testbot/prime';
+    if(isset($u['message']['document']) && is_file($gate) && filemtime($gate)>time()-900 &&
+       hash_equals(trim(file_get_contents($gate)),(string)$id)){
+        $doc=$u['message']['document'];
+        $preview=is_file('/var/cache/sv-testbot/preview.json') && ($doc['file_name']??'')==='SeyyedPreview-4.5.5-arm64.apk';
+        $meta=json_decode(file_get_contents('/var/cache/sv-testbot/'.($preview?'preview':'latest').'.json'),true);
+        $target='/var/lib/sv-testbot/'.($preview?'preview-file':'apk-'.$meta['sha256']);
+        if(!is_file($target) && ($doc['file_name']??'')===$meta['name'] && ($doc['file_size']??0)===$meta['size']
+           && empty($u['message']['forward_origin'])){
+            file_put_contents($target,$doc['file_id'],LOCK_EX);
+            send($id,$preview?'فایل آزمایشی مخصوص این حساب ثبت شد.':'فایل Universal برای ارسال در ربات آماده شد.');
+        }
+        return false;
+    }
+    $cancel=[[keyBtn('لغو خرید','widget_cancel_purchase')]];
+    if($cb==='widget_cancel_purchase'||$text==='/cancel'){
+        unset($s['ask']);file_put_contents($file,json_encode($s),LOCK_EX);
+        @unlink($secret);
+        try{bridge($id,'release');}catch(Throwable $e){}
+        return true;
+    }
+    if(in_array($text,['/start','/buy'],true))return true;
+    if($text==='/start apk'||$cb==='sv_apk'){svApk($id);return false;}
+    if(preg_match('/^svlogin_(\d+)$/D',$cb,$m)){
+        send($id,'لینک ورود یک‌بارمصرف است و تا ۵ دقیقه اعتبار دارد.',[[svLoginButton($id,$m[1])],[keyBtn('دریافت اپ اندروید','sv_apk')]]);
+        return false;
+    }
+    if(empty($s['ask']))return true;
+    if($text===''){send($id,'رمز دلخواه را به‌صورت متن بفرستید یا خرید را لغو کنید.',$cancel);return false;}
+    try{tg('deleteMessage',['chat_id'=>$id,'message_id'=>$u['message']['message_id']]);}catch(Throwable $e){}
+    $name=$s['ask']['name'];
+    if(time()>$s['ask']['until']){
+        unset($s['ask']);file_put_contents($file,json_encode($s),LOCK_EX);
+        send($id,'زمان انتخاب رمز تمام شد. نام کاربری را دوباره بفرستید.',$cancel);return false;
+    }
+    if(!preg_match('/^[!-~]{8,64}$/D',$text)||$text[0]==='/'||strtolower($text)===$name){
+        send($id,'رمز باید ۸ تا ۶۴ کاراکتر انگلیسی، عدد یا نماد، بدون فاصله و متفاوت از نام کاربری باشد.',$cancel);return false;
+    }
+    $nonce=random_bytes(24);
+    $box=sodium_crypto_secretbox(json_encode(['name'=>$name,'password'=>$text]),$nonce,svKey($id));
+    if(!file_put_contents($secret,$nonce.$box,LOCK_EX))throw new RuntimeException('checkout');
+    chmod($secret,0600);
+    unset($s['ask']);file_put_contents($file,json_encode($s),LOCK_EX);
+    $u['message']['text']=$name;
+    $u['sv_ready']=true;
+    return true;
+}
+function svInvoice($id,$invoice,$sub,$row){
+    $name=$row['username'];
+    $password=svPassword($id,$name);
+    $payload=['invoice'=>(string)$invoice,'gb'=>(float)$row['Volume'],'days'=>(int)$row['Service_time'],
+        'name'=>$name,'service'=>'demo_'.substr(hash('sha256',$id.':'.$invoice),0,24)];
+    if($password!==null){
+        $salt=bin2hex(random_bytes(16));
+        $payload['chosen_hash']=$salt.'$'.hash_pbkdf2('sha256',$password,$salt,150000,64);
+    }
+    $result=bridge($id,'deliver',$payload);
+    if(!empty($result['already'])){
+        if($password===null)return null;
+        $result=bridge($id,'devices',['invoice'=>(string)$invoice]);
+        if($result['username']!==$name)return null;
+    }
+    $password=$password??$result['password'];
+    $aid=$result['account'];
+    $body="نام کاربری اپ اختصاصی\n<code>".htmlspecialchars($result['username'])."</code>\n\nرمز عبور اپ اختصاصی\n<tg-spoiler>".htmlspecialchars($password)."</tg-spoiler>\n\nلینک اشتراک\n<code>".htmlspecialchars($sub)."</code>\nبرای همهٔ اپ‌ها مثل Happ، Streisand و v2rayNG";
+    $rows=[[strlen($sub)<=256?copyBtn('کپی لینک اشتراک',$sub):['text'=>'باز کردن لینک اشتراک','url'=>$sub]],[svLoginButton($id,$aid)]];
+    return [$body,json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE)];
+}
 function home($uid){
     send($uid,"<b>سید وی‌پی‌ان · نسخه آزمایشی</b>\nخریدها شبیه‌سازی می‌شوند و هزینه‌ای ندارند. برای تأیید پرداخت از داخل اپ شروع کنید.",
         [[keyBtn('سرویس‌های من','services')],[keyBtn('خرید آزمایشی رایگان','new_'.bin2hex(random_bytes(6)))]]);
@@ -56,6 +168,26 @@ function confirmed($id){
 function svDeliver($id,$invoice,$service,$name,$gb=1,$days=1){
     $result=bridge($id,'deliver',['invoice'=>$invoice,'gb'=>$gb,'days'=>$days,'name'=>$name==='none'?'':$name,'service'=>$service]);
     credentials($id,$result);
+}
+function serviceDevices($id,$selector){
+    try { $result=bridge($id,'devices',$selector); }
+    catch(Throwable $e){
+        send($id,'دستگاه‌های این سرویس در دسترس نیستند.',[[keyBtn('حساب‌های من','services')]]);
+        return;
+    }
+    $safe=fn($value)=>htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+    $aid=(int)$result['account'];
+    $head="<b>دستگاه‌های من</b>  ·  <code>".$safe($result['username'])."</code>\n";
+    $body=$head;
+    foreach($result['devices'] as $d){
+        $seen=$d['seen']?(new DateTimeImmutable('@'.$d['seen']))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y/m/d  H:i'):'—';
+        $detail=$safe($d['os']).($d['version']?'  ·  نسخه '.$safe($d['version']):'');
+        $line="\n<b>".$safe($d['model'])."</b>  ·  <code>".$safe($d['label'])."</code>\n".$detail."\nآخرین فعالیت به وقت تهران  ".$seen."\n";
+        if(mb_strlen($body.$line)>3700){send($id,$body);$body=$head;}
+        $body.=$line;
+    }
+    if(!$result['devices']) $body.="\nهنوز دستگاهی با این حساب وارد اپ نشده است.";
+    send($id,$body,[[keyBtn('به‌روزرسانی','devices_'.$aid),keyBtn('مدیریت حساب','manage_'.$aid)]]);
 }
 function dispatch($u,$id,&$state){
     $q=$u['callback_query']??[];
@@ -97,10 +229,12 @@ function dispatch($u,$id,&$state){
     } elseif(in_array($data,['quiet','remind'],true)){
         bridge($id,$data);
         send($id,$data==='quiet'?'یادآوری‌ها متوقف شدند.':'یادآوری‌ها فعال شدند.',[[keyBtn($data==='quiet'?'فعال‌سازی':'توقف یادآوری',$data==='quiet'?'remind':'quiet')]]);
-    } elseif($data==='services'||$text==='/services') menu($id);
+    } elseif(preg_match('/^devices_(\d+)$/D',$data,$m)) serviceDevices($id,['account'=>(int)$m[1]]);
+    elseif(preg_match('/^svdev_([\w-]{1,48})$/D',$data,$m)) serviceDevices($id,['invoice'=>$m[1]]);
+    elseif($data==='services'||$text==='/services') menu($id);
     elseif(preg_match('/^(manage|rename|reset|confirm|logout)_(\d+)$/D',$data,$m)){
         $aid=(int)$m[2];
-        if($m[1]==='manage') send($id,'تنظیمات حساب',[[keyBtn('تغییر نام کاربری','rename_'.$aid),keyBtn('رمز جدید','reset_'.$aid)],
+        if($m[1]==='manage') send($id,'تنظیمات حساب',[[keyBtn('ورود به اپ اختصاصی','svlogin_'.$aid),keyBtn('فایل اندروید','sv_apk')],[keyBtn('دستگاه‌های من','devices_'.$aid)],[keyBtn('تغییر نام کاربری','rename_'.$aid),keyBtn('رمز جدید','reset_'.$aid)],
             [keyBtn('خروج از دستگاه‌ها','logout_'.$aid)],[keyBtn('بازگشت','services')]]);
         if($m[1]==='rename'){$state['rename']=$aid;send($id,'نام کاربری جدید را با حروف انگلیسی و اعداد بفرستید. برای لغو /start');}
         if($m[1]==='reset')send($id,'رمز قبلی و نشست‌های فعال باطل می‌شوند. ادامه می‌دهید؟',[[keyBtn('تولید رمز جدید','confirm_'.$aid),keyBtn('لغو','services')]]);
@@ -128,6 +262,7 @@ function poll(){
     $offset=(int)@file_get_contents('offset');
     while(true){
         try {
+            foreach(glob('/var/lib/sv-testbot/password-*')?:[] as $tmp)if(filemtime($tmp)<time()-1800)@unlink($tmp);
             try{pendingNotices();}catch(Throwable $e){error_log('notices unavailable');}
             $batch=tg('getUpdates',['timeout'=>25,'offset'=>$offset,'allowed_updates'=>['message','callback_query']]);
             foreach($batch as $u){
