@@ -581,8 +581,14 @@ class SeyyedVpnService : VpnService() {
                 val candidates = rescueLinks.mapNotNull {
                     com.seyyedvpn.client.core.V2RayLinkParser.parseSingleLink(it,"Checkout")
                 }
-                val best = NetworkTester.firstCheckoutRoute(candidates)
-                    ?: error("✕ هیچ مسیر اضطراری پاسخ نداد. دوباره تلاش کنید.")
+                val best = NetworkTester.firstCheckoutRoute(candidates) ?: run {
+                    currentCoroutineContext().ensureActive()
+                    check(!isStaleOrCancelled() && rescueUntil > android.os.SystemClock.elapsedRealtime())
+                    VpnStateBus.update { it.copy(connectingHint = "در حال بررسی مسیرهای جایگزین تلگرام…") }
+                    delay(200)
+                    NetworkTester.firstCheckoutRoute(candidates.asReversed())
+                        ?: error("✕ هیچ مسیر اضطراری پاسخ نداد. دوباره تلاش کنید.")
+                }
                 val left = rescueUntil - android.os.SystemClock.elapsedRealtime()
                 check(left > 0) { "✕ مهلت دسترسی اضطراری تمام شد" }
                 val sequence = connectIntentSeq.get()

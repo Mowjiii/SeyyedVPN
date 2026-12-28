@@ -288,6 +288,7 @@ class ShopSheetManager(
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dlg.setOnDismissListener {
             sales.cancel()
+            onStopRescue()
             main.removeCallbacks(clockTick)
             stopPolling()
             stopCountdown()
@@ -1027,15 +1028,21 @@ class ShopSheetManager(
                         button.text="در حال اتصال برای تلگرام…"
                         onRescue(links,seconds)
                         val until=android.os.SystemClock.elapsedRealtime()+30000
+                        var observedStart = false
                         fun listen() {
                             if (dialog?.isShowing!=true || !button.isAttachedToWindow) return
                             val snapshot = com.seyyedvpn.client.service.VpnStateBus.snapshot.value
+                            if (snapshot.state==com.seyyedvpn.client.service.TunnelState.CONNECTING) observedStart=true
                             val ready = com.seyyedvpn.client.service.SeyyedVpnService.rescueRunning &&
                                 snapshot.state==com.seyyedvpn.client.service.TunnelState.CONNECTED
                             when {
                                 ready -> {
                                     button.text="اتصال اضطراری برقرار شد"
                                     cta.performClick()
+                                }
+                                observedStart && snapshot.state==com.seyyedvpn.client.service.TunnelState.ERROR -> {
+                                    button.text="اتصال برقرار نشد • تلاش دوباره"
+                                    button.isEnabled=true
                                 }
                                 android.os.SystemClock.elapsedRealtime() >= until -> {
                                     button.text=initial

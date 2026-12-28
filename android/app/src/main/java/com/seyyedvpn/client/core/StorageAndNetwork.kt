@@ -2970,7 +2970,11 @@ object NetworkTester {
             speedTestMutex.withLock {
                 val choices = profiles.filter {
                     it.address.isNotBlank() && it.protocol.lowercase() in setOf("vless","vmess","trojan","ss")
-                }.distinctBy { listOf(it.address,it.port,it.network,it.protocol) }.take(12)
+                }.distinctBy { listOf(it.address,it.port,it.network,it.protocol) }
+                    .let { unique ->
+                        // Keep a mix of transports even when the subscription groups CDN nodes together.
+                        (unique.distinctBy { it.network to it.port } + unique).distinct().take(12)
+                    }
                 if (choices.isEmpty()) return@withLock null
                 val pool = java.util.concurrent.Executors.newFixedThreadPool(choices.size)
                 val ctrl = createFreshSpeedController()

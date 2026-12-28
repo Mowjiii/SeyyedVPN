@@ -4116,6 +4116,7 @@ class MainActivity : Activity() {
     }
 
     private fun onLoginCompleted(res: SyncPayloadResult) {
+        if (SeyyedVpnService.rescueRunning) stopVpnService()
         applySyncResult(res)
         resolveMissingMobileCitiesAsync()
         loginPassInput.setText("")
