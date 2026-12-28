@@ -1006,6 +1006,25 @@ class MainActivity : Activity() {
     private var rescuePending = false
     private fun handleDeepLink(intent: Intent?) {
         val uri = intent?.data ?: return
+        if (uri.scheme == "seyyedpreview" && uri.host == "auth" && uri.path == "/login") {
+            intent.data = null
+            val token = uri.fragment.orEmpty()
+            if (!token.matches(Regex("[A-Za-z0-9_-]{43}"))) return
+            if (vault.sessionToken.isNotBlank()) {
+                toast("برای ورود به حساب جدید، ابتدا از حساب فعلی خارج شوید")
+                return
+            }
+            telegramLogin.cancel()
+            uiScope.launch {
+                try {
+                    val result = BackendApi.login(":telegram:",token,settings.deviceId)
+                    if (vault.sessionToken.isBlank()) onLoginCompleted(result)
+                } catch (_: Exception) {
+                    toast("ورود انجام نشد. در ربات دوباره لینک ورود بگیرید")
+                }
+            }
+            return
+        }
         if (uri.scheme.equals("seyyedvpn", true)) {
             val code = uri.lastPathSegment.orEmpty()
             if (code.isNotBlank() && vault.sessionToken.isBlank()) {
