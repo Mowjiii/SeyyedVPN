@@ -578,14 +578,19 @@ class SeyyedVpnService : VpnService() {
             val profiles = if (rescue) {
                 val remaining = rescueUntil - android.os.SystemClock.elapsedRealtime()
                 check(remaining>0)
-                val candidates = rescueLinks.mapNotNull { com.seyyedvpn.client.core.V2RayLinkParser.parseSingleLink(it,"Checkout") }.take(8)
-                val batch = candidates.toMutableList()
-                NetworkTester.probeBatchPingSilent(batch)
-                serviceScope.launch {
-                    kotlinx.coroutines.delay(remaining)
-                    if (rescueRunning && connectIntentSeq.get()==expectedSeq) stopSelf()
+                val candidates = rescueLinks.mapNotNull {
+                    com.seyyedvpn.client.core.V2RayLinkParser.parseSingleLink(it,"Checkout")
                 }
-                batch.sortedBy { if (it.latencyMs>0) it.latencyMs else Int.MAX_VALUE }.toMutableList()
+                val best = NetworkTester.firstCheckoutRoute(candidates)
+                    ?: error("✕ هیچ مسیر اضطراری پاسخ نداد. دوباره تلاش کنید.")
+                val left = rescueUntil - android.os.SystemClock.elapsedRealtime()
+                check(left > 0) { "✕ مهلت دسترسی اضطراری تمام شد" }
+                val sequence = connectIntentSeq.get()
+                serviceScope.launch {
+                    kotlinx.coroutines.delay(left)
+                    if (rescueRunning && connectIntentSeq.get()==sequence) stopSelf()
+                }
+                mutableListOf(best)
             } else (vault.accountProfiles + vault.externalProfiles).toMutableList()
             CountryDetector.applyCleanCountryNames(profiles, settings.language)
             val targetId = requestedId.ifBlank { settings.selectedServerId }
@@ -1080,6 +1085,7 @@ class SeyyedVpnService : VpnService() {
             }
             val s = StorageManager(this).loadSettings()
             val isFa = s.language == "fa"
+            if (requestedId=="checkout-rescue") rescueRunning=false
             val rawMsg = e.message ?: e.javaClass.simpleName
             val lowMsg = rawMsg.lowercase(java.util.Locale.US)
             val uiErr = when {
@@ -1339,7 +1345,7 @@ class SeyyedVpnService : VpnService() {
                         val previous = XrayConfigBuilder.overrideAntiDpiProfile
                         XrayConfigBuilder.overrideAntiDpiProfile = modes[failures % modes.size]
                         try {
-                            startTunnelInternal(id, recovering = true)
+                            startTunnelInternal(if (rescueRunning) "checkout-rescue" else id, recovering = true)
                         } finally {
                             XrayConfigBuilder.overrideAntiDpiProfile = previous
                         }

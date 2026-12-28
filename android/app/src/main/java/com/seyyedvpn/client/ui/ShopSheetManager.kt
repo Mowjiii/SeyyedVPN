@@ -1018,7 +1018,34 @@ class ShopSheetManager(
                 text="در حال دریافت سرور اضطراری…"
                 sales.cancel()
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    sales.rescue({ button.text=initial }, onRescue)
+                    button.isEnabled = false
+                    var started = false
+                    sales.rescue({
+                        if (!started) { button.text=initial; button.isEnabled=true }
+                    }) { links, seconds ->
+                        started=true
+                        button.text="در حال اتصال برای تلگرام…"
+                        onRescue(links,seconds)
+                        val until=android.os.SystemClock.elapsedRealtime()+30000
+                        fun listen() {
+                            if (dialog?.isShowing!=true || !button.isAttachedToWindow) return
+                            val snapshot = com.seyyedvpn.client.service.VpnStateBus.snapshot.value
+                            val ready = com.seyyedvpn.client.service.SeyyedVpnService.rescueRunning &&
+                                snapshot.state==com.seyyedvpn.client.service.TunnelState.CONNECTED
+                            when {
+                                ready -> {
+                                    button.text="اتصال اضطراری برقرار شد"
+                                    cta.performClick()
+                                }
+                                android.os.SystemClock.elapsedRealtime() >= until -> {
+                                    button.text=initial
+                                    button.isEnabled=true
+                                }
+                                else -> button.postDelayed({ listen() },200)
+                            }
+                        }
+                        button.postDelayed({ listen() },250)
+                    }
                 }
             }
         })
@@ -1616,7 +1643,6 @@ class ShopSheetManager(
     }
 
     private fun supportButton(): View {
-        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://t.me/Seyyed"))
         return LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -1633,7 +1659,7 @@ class ShopSheetManager(
             }
             addView(text, LinearLayout.LayoutParams(-2,-2).apply { marginStart = dp(15f) })
             setOnClickListener {
-                try { activity.startActivity(intent) }
+                try { SalesAccess.openTelegram(activity,"Seyyed") }
                 catch (_: android.content.ActivityNotFoundException) {
                     copyText("@Seyyed", if (isFa) "شناسه پشتیبانی کپی شد" else "Support username copied")
                 }

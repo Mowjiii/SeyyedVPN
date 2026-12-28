@@ -2743,7 +2743,9 @@ object NetworkTester {
                 write(request)
                 flush()
             }
-            if (readHttpStatus(tunnel, deadline) != HttpURLConnection.HTTP_NO_CONTENT) return null
+            val responseCode = readHttpStatus(tunnel, deadline)
+            if (responseCode != HttpURLConnection.HTTP_NO_CONTENT &&
+                !(host == "telegram.org" && reference.path=="/" && responseCode in 200..399)) return null
 
             keepSocket = true
             val warmMs = (SystemClock.elapsedRealtime() - started).toInt().coerceAtLeast(1)
@@ -2961,6 +2963,54 @@ object NetworkTester {
         val speedScore = minOf(160.0, effSpeed * 22.0)
         return (pingScore + speedScore).coerceAtLeast(1.0)
     }
+
+    // Checkout needs one working route, not a fully ranked latency table.
+    suspend fun firstCheckoutRoute(profiles: List<ServerProfile>): ServerProfile? =
+        withContext(Dispatchers.IO) {
+            speedTestMutex.withLock {
+                val choices = profiles.filter {
+                    it.address.isNotBlank() && it.protocol.lowercase() in setOf("vless","vmess","trojan","ss")
+                }.distinctBy { listOf(it.address,it.port,it.network,it.protocol) }.take(12)
+                if (choices.isEmpty()) return@withLock null
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(choices.size)
+                val ctrl = createFreshSpeedController()
+                try {
+                    val hosts = java.util.concurrent.ConcurrentHashMap<String,String>()
+                    val queries = choices.map { it.address }.distinct().map { host ->
+                        java.util.concurrent.Callable<Unit> {
+                            runCatching { pingHost(host) }.getOrNull()?.let { hosts[it.first] = it.second }
+                        }
+                    }
+                    pool.invokeAll(queries,1100L,java.util.concurrent.TimeUnit.MILLISECONDS)
+                    val items = choices.map { it to allocateFreePort() }
+                    ctrl.startLoop(XrayConfigBuilder.buildBatchPingConfig(items,hosts.toMap()),0)
+                    if (!ctrl.isRunning || !waitForLocalPort(items.first().second,900L)) return@withLock null
+                    val race = java.util.concurrent.ExecutorCompletionService<ServerProfile?>(pool)
+                    for ((candidate,port) in items) {
+                        race.submit(java.util.concurrent.Callable<ServerProfile?> {
+                            val session = tryWarmReference(candidate,port,URL("https://telegram.org/"),3600)
+                                ?: openWarmSslTunnelSession(candidate,port,2600)
+                            if (session==null) null else {
+                                session.close()
+                                candidate
+                            }
+                        })
+                    }
+                    val deadline=SystemClock.elapsedRealtime()+6500L
+                    for (unused in items.indices) {
+                        val left=deadline-SystemClock.elapsedRealtime()
+                        if (left<=0) break
+                        val result=race.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
+                        val candidate=runCatching { result.get() }.getOrNull()
+                        if (candidate!=null) return@withLock candidate
+                    }
+                    null
+                } finally {
+                    pool.shutdownNow()
+                    runCatching { if (ctrl.isRunning) ctrl.stopLoop() }
+                }
+            }
+        }
 
     suspend fun probeBatchPingSilent(profiles: List<ServerProfile>): Map<String, Int> {
         if (profiles.isEmpty()) return emptyMap()
