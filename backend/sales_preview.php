@@ -53,8 +53,8 @@ function confirmed($id){
     $q=$db->prepare('SELECT 1 FROM confirmed WHERE id=? LIMIT 1');
     $q->execute([$id]);return (bool)$q->fetchColumn();
 }
-function svDeliver($id,$invoice,$service,$name){
-    $result=bridge($id,'deliver',['invoice'=>$invoice,'name'=>$name==='none'?'':$name,'service'=>$service]);
+function svDeliver($id,$invoice,$service,$name,$gb=1,$days=1){
+    $result=bridge($id,'deliver',['invoice'=>$invoice,'gb'=>$gb,'days'=>$days,'name'=>$name==='none'?'':$name,'service'=>$service]);
     credentials($id,$result);
 }
 function dispatch($u,$id,&$state){

@@ -16,6 +16,8 @@ os.environ.update(SALES_BRIDGE_KEY=(here/"bridge.key").read_text().strip(),
 import app as core
 app=core.app
 with core.get_db() as db:
+    db.execute("""CREATE TABLE IF NOT EXISTS demo_plans(
+        pg TEXT PRIMARY KEY, gb REAL NOT NULL, expires INTEGER NOT NULL)""")
     for k,v in {"card_number":"0000000000000000","bank_name":"آزمایشی","card_holder":"واریز نکنید",
         "bep20_wallet":"0x"+"0"*40,"shop_enabled":"1"}.items():
         core._set_shop_cfg_kv(db,k,v)
@@ -32,8 +34,19 @@ class Sandbox:
             return await self.rescue.get_user(name)
         if not name.startswith(("demo_","sy_")):
             return None
-        return dict(username=name,status="active",subscription_url="https://example.invalid/"+name,
-            data_limit=2**30,used_traffic=0,expire=int(time.time())+86400)
+        with core.get_db() as db:
+            order=db.execute("""SELECT data_gb,paid_at+duration_days*86400 FROM shop_orders
+                WHERE created_pg_username=? AND status='paid' ORDER BY id DESC LIMIT 1""",(name,)).fetchone()
+            plan=order or db.execute("SELECT gb,expires FROM demo_plans WHERE pg=?",(name,)).fetchone()
+            gb,end=plan or (1,int(time.time())+86400)
+            renewals=db.execute("""SELECT o.data_gb,o.duration_days,o.paid_at FROM shop_orders o
+                JOIN accounts a ON a.id=o.account_id WHERE o.status='paid' AND o.order_type='renew'
+                AND a.pg_username=? ORDER BY o.paid_at""",(name,)).fetchall()
+            for volume,days,paid in renewals:
+                gb+=volume
+                end=max(paid,end)+days*86400
+        return dict(username=name,status="active" if end>time.time() else "expired",
+            subscription_url="https://example.invalid/"+name,data_limit=int(gb*2**30),used_traffic=0,expire=end)
 
     async def create_shop_user(self,*args,**kwargs):
         if args and args[0].startswith("sv_help_") and kwargs.get("expires_at"):
@@ -57,6 +70,21 @@ async def approve(oid):
 @app.middleware("http")
 async def restrict(request,call_next):
     path=request.url.path
+    if path=="/api/v1/shop/telegram/bot" and request.method=="POST":
+        import hmac
+        if not hmac.compare_digest(request.headers.get("authorization",""),"Bearer "+os.environ["SALES_BRIDGE_KEY"]):
+            return JSONResponse({},403)
+        payload=await request.json()
+        if payload.get("action") in ("plan","deliver") and "gb" in payload:
+            name=payload.get("service","")
+            gb=float(payload["gb"])
+            days=int(payload["days"])
+            if not name.startswith("demo_") or not 0<gb<=100000 or not 0<days<=3650:
+                return JSONResponse({},400)
+            with core.get_db() as db:
+                db.execute("INSERT OR IGNORE INTO demo_plans VALUES (?,?,?)",(name,gb,int(time.time())+86400*days))
+            if payload["action"]=="plan":
+                return JSONResponse({"ok":True})
     if path=="/return":
         return HTMLResponse("""<!doctype html><html dir=rtl lang=fa><meta name=viewport content="width=device-width,initial-scale=1">
         <body style="background:#10141c;color:white;text-align:center;padding:20vh 20px;font:18px Tahoma">

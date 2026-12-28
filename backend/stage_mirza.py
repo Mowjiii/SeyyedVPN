@@ -28,11 +28,11 @@ assert needle in s
 s=s.replace(needle,""" if (getenv('MIRZA_PREVIEW')==='1') {
     require_once __DIR__.'/sales_preview.php';
     global $pdo;
-    $q=$pdo->prepare("SELECT i.username,u.username AS tg FROM invoice i JOIN user u ON u.id=i.id_user
+    $q=$pdo->prepare("SELECT i.username,i.Volume,i.Service_time,u.username AS tg FROM invoice i JOIN user u ON u.id=i.id_user
         WHERE i.id_user=? AND i.id_invoice=? AND i.Status='active' AND u.verify=1 AND u.User_Status!='block' LIMIT 1");
     $q->execute([$uid,$invoiceId]);
     if($row=$q->fetch(PDO::FETCH_ASSOC)) {
-        svDeliver((int)$uid,(string)$invoiceId,(string)$row['username'],ltrim((string)$row['tg'],'@'));
+        svDeliver((int)$uid,(string)$invoiceId,'demo_'.substr(hash('sha256',$uid.':'.$invoiceId),0,24),ltrim((string)$row['tg'],'@'),(float)$row['Volume'],(int)$row['Service_time']);
     }
  }
 """+needle,1)
