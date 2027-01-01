@@ -56,6 +56,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="seyyedvpn" android:host="auth" />
+                <data android:scheme="seyyedvpn" android:host="login" />
             </intent-filter>
         </activity>
 

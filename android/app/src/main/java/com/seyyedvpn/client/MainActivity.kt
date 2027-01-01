@@ -996,8 +996,70 @@ class MainActivity : Activity() {
         }
     }
 
+    private var loginLinkBusy = false
+    private fun isLoginLink(uri: Uri): Boolean =
+        (uri.scheme=="seyyedvpn" && uri.authority=="login" && uri.path.isNullOrEmpty()) &&
+            uri.query==null && uri.fragment.orEmpty().matches(Regex("[A-Za-z0-9_-]{43}"))
+
+    private fun finishTelegramLogin(ticket: String, approvedSwitch: Boolean = false) {
+        if (loginLinkBusy) return
+        val current = vault.sessionToken
+        loginLinkBusy = true
+        uiScope.launch {
+            try {
+                if (current.isNotBlank() && !approvedSwitch) {
+                    val same = BackendApi.resumeTelegram(ticket, current, settings.deviceId)
+                    if (vault.sessionToken != current || isFinishing || isDestroyed) return@launch
+                    if (same) {
+                        closeSideNavigationDrawer(animated = false)
+                        switchScreen("Home")
+                    } else {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("تغییر حساب")
+                            .setMessage("این سرویس برای حساب دیگری است. با تغییر حساب، اتصال فعلی سید قطع می‌شود.")
+                            .setPositiveButton("تغییر حساب") { _, _ ->
+                                if (vault.sessionToken == current) finishTelegramLogin(ticket, approvedSwitch = true)
+                            }.setNegativeButton("انصراف",null).show()
+                    }
+                    return@launch
+                }
+                val result = BackendApi.login(":telegram:", ticket, settings.deviceId)
+                if (vault.sessionToken != current) return@launch
+                if (approvedSwitch) performLogout(notifyServerLogout = true)
+                onLoginCompleted(result)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isFinishing || isDestroyed || vault.sessionToken != current) return@launch
+                val message = when (e) {
+                    is com.seyyedvpn.client.core.TelegramLoginException -> when (e.status) {
+                        410 -> "مجوز ورود منقضی شد. دوباره همان دکمهٔ ورود را در تلگرام بزنید."
+                        403, 401 -> "دسترسی این حساب یا دستگاه تأیید نشد. وضعیت سرویس را در ربات بررسی کنید."
+                        409, 429 -> "درخواست ورود محدود شده است. وضعیت دستگاه‌ها را در ربات بررسی کنید."
+                        else -> "سرور ورود را تکمیل نکرد (کد ${e.status})."
+                    }
+                    is java.io.IOException -> "پاسخ سرور دریافت نشد. اتصال اینترنت را بررسی کنید."
+                    else -> "دریافت اطلاعات حساب کامل نشد. نسخهٔ اپ را بررسی کنید."
+                }
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("ورود با تلگرام").setMessage(message)
+                    .setPositiveButton("باشه",null).show()
+            } finally {
+                loginLinkBusy = false
+            }
+        }
+    }
+
     private fun handleDeepLink(intent: Intent?) {
         val uri = intent?.data ?: return
+        if (uri.scheme=="seyyedvpn" && uri.host=="login") {
+            intent.data = null
+            if (!isLoginLink(uri) || loginLinkBusy) return
+            val token = uri.fragment.orEmpty()
+
+            finishTelegramLogin(token)
+            return
+        }
         if (uri.scheme.equals("seyyedvpn", true)) {
             val code = uri.lastPathSegment.orEmpty()
             if (code.isNotBlank() && vault.sessionToken.isBlank()) {

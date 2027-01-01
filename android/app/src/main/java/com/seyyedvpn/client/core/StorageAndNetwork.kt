@@ -1029,6 +1029,8 @@ object ResilientDnsHttps {
     }
 }
 
+class TelegramLoginException(val status: Int) : IllegalStateException()
+
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
     val CURRENT_VERSION_CODE = BuildConfig.VERSION_CODE
@@ -2336,12 +2338,20 @@ object BackendApi {
         return list
     }
 
-    private fun postJson(path: String, payload: JSONObject): JSONObject {
+    suspend fun resumeTelegram(ticket: String, session: String, deviceId: String) = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("device_id", deviceId).put("ticket", ticket)
+        postJson("/api/v1/shop/telegram/resume", body, session).getBoolean("same")
+    }
+
+    private fun postJson(path: String, payload: JSONObject, session: String? = null): JSONObject {
+        val once = session != null || payload.optString("username") == ":telegram:"
         var lastErr: Exception? = null
         for (attempt in 0..1) {
             val conn = ResilientDnsHttps.openConnection("$BASE_URL$path", 15000, 25000).apply {
                 requestMethod = "POST"
                 doOutput = true
+                if (once) instanceFollowRedirects = false
+                if (session != null) setRequestProperty("Authorization", "Bearer $session")
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
             try {
@@ -2349,9 +2359,11 @@ object BackendApi {
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (once && code !in 200..299) throw TelegramLoginException(code)
                 if (code !in 200..299) throw IllegalStateException(extractError(body, code))
                 return JSONObject(body)
             } catch (e: java.net.SocketTimeoutException) {
+                if (once) throw e
                 lastErr = e
                 if (attempt == 1) {
                     throw IllegalStateException("پاسخ سرور با تأخیر مواجه شد؛ لطفاً مجدداً تلاش کنید / Server timed out, please retry")
