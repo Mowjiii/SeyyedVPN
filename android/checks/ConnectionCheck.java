@@ -78,6 +78,8 @@ class ConnectionCheck {
         assert links.size() == 2;
         var profiles = List.of(p,links.get(0),links.get(1));
         picker.setSort("default");
+        assert picker.results(profiles,"fa").equals(List.of(p));
+        picker.selectFamily("aether");
         for (String term : List.of("Aether", "ATHER", "آتر", "اتر", "ایتر", "آیتر")) {
             picker.setSearch(term);
             assert picker.requestsAether();
@@ -89,7 +91,7 @@ class ConnectionCheck {
         picker.setSearch("WG H3");
         assert picker.results(profiles,"en").equals(List.of(links.get(1)));
         picker.clearFilters();
-        assert picker.results(profiles,"fa").equals(profiles);
+        assert picker.results(profiles,"fa").equals(links);
         links.get(0).setFavorite(true);
         links.get(1).setTrafficMultiplier(0.7);
         picker.toggleFilter("fav");
@@ -97,12 +99,14 @@ class ConnectionCheck {
         picker.toggleFilter("low_mult");
         assert picker.results(profiles,"fa").equals(List.of(links.get(1)));
         picker.toggleFilter("low_mult");
-        assert picker.results(profiles,"fa").equals(profiles);
+        assert picker.results(profiles,"fa").equals(links);
         picker.setProtocol("aether");
         assert picker.results(profiles,"fa").equals(links);
         picker.clearFilters();
-        assert picker.results(profiles,"fa").equals(profiles);
-        System.out.println("Aether import, aliases, transports, combined list and filters passed");
+        assert picker.results(profiles,"fa").equals(links);
+        picker.selectFamily("xray");
+        assert picker.results(profiles,"en").equals(List.of(p));
+        System.out.println("Ather import, aliases, transports, isolated tabs and filters passed");
         var bridge = AetherBridgeHelper.INSTANCE;
         var original = bridge.parseUri("aether://192.0.2.1:8443?protocol=masque&transport=h3&psiphon=chain&region=NL");
         var plan = bridge.transportAttempts(original);

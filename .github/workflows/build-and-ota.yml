@@ -387,9 +387,9 @@ jobs:
       - name: Fetch Official AndroidLibXrayLite (Xray 26) & SUDOKU Android Core
         run: |
           mkdir -p android/app/libs android/app/src/main/jniLibs/arm64-v8a
-          curl --retry 4 --retry-delay 2 -fL "https://github.com/patterniha/AndroidLibXrayLite/releases/download/v26.12.27/libv2ray.aar" \
+          curl --retry 4 --retry-delay 2 -fL "https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.31/libv2ray.aar" \
             -o android/app/libs/libv2ray.aar
-          echo "b3de4fd0ba66d2d4a0cff38cb9cf3e2e4a4bafd372106be0cc04d4bf1b7826b8  android/app/libs/libv2ray.aar" | sha256sum -c -
+          echo "bb419960ebfc29fb876b533d8e2f232cb5b85c087bfe52fd22a4a5f57d45f99e  android/app/libs/libv2ray.aar" | sha256sum -c -
           if curl --retry 3 --retry-delay 2 -fL "https://github.com/SUDOKU-ASCII/sudoku/releases/latest/download/sudoku-android-arm64.tar.gz" \
             -o /tmp/sudoku-android.tar.gz; then
             mkdir -p /tmp/sudoku_and_ext

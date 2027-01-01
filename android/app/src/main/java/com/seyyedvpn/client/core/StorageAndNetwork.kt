@@ -1031,8 +1031,8 @@ object ResilientDnsHttps {
 
 object BackendApi {
     const val BASE_URL = "https://api.itcenter.blog"
-    const val CURRENT_VERSION_CODE = 450
-    const val CURRENT_VERSION_NAME = "4.5.0"
+    val CURRENT_VERSION_CODE = BuildConfig.VERSION_CODE
+    val CURRENT_VERSION_NAME = BuildConfig.VERSION_NAME
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     private val PEPPER: String
         get() = BuildConfig.SEYYEDVPN_PEPPER
@@ -2376,7 +2376,7 @@ object SubscriptionFetcher {
     suspend fun fetch(sub: SubscriptionItem): List<ServerProfile> = withContext(Dispatchers.IO) {
         val conn = ResilientDnsHttps.openConnection(sub.url, 15000, 15000).apply {
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "v2rayNG/1.9.30")
+            setRequestProperty("User-Agent", "SeyyedVPN-Android/${BuildConfig.VERSION_NAME}")
             setRequestProperty("Accept", "*/*")
         }
 
@@ -2402,6 +2402,7 @@ object SubscriptionFetcher {
 
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val parsed = V2RayLinkParser.parseInput(body, sub.name, sub.id)
+            if (parsed.profiles.isEmpty()) throw IllegalStateException("No supported server links in subscription")
             parsed.profiles.forEach { it.rawUri = "" } // Lock external sub servers too
             sub.serverCount = parsed.profiles.size
             sub.lastUpdatedMs = System.currentTimeMillis()
@@ -2475,6 +2476,7 @@ object NetworkTester {
     suspend fun pingAll(
         profiles: List<ServerProfile>,
         @Suppress("UNUSED_PARAMETER") settings: AppSettings = AppSettings(),
+        interactive: Boolean = false,
         onEachDone: (ServerProfile) -> Unit
     ) {
         if (profiles.isEmpty()) return
@@ -2513,39 +2515,50 @@ object NetworkTester {
                                 }
                                 maxOf(1, (SystemClock.elapsedRealtime() - t0).toInt())
                             } catch (_: Exception) {
-                                if (sp.protocol.equals("aether", true)) {
-                                    try {
-                                        val t1 = SystemClock.elapsedRealtime()
-                                        Socket().use { sock2 ->
-                                            sock2.connect(InetSocketAddress("162.159.198.2", 443), 900)
-                                        }
-                                        maxOf(1, (SystemClock.elapsedRealtime() - t1).toInt())
-                                    } catch (_: Exception) {
-                                        0
-                                    }
-                                } else {
-                                    0
-                                }
+                                0
                             }
                             withContext(Dispatchers.Main) { onEachDone(sp) }
                         }
                     }
 
-                    if (valid.isNotEmpty()) {
-                        val items = valid.map { it to allocateFreePort() }
+                    if (valid.isNotEmpty() && RouteDelay.supported) {
+                        val start = SystemClock.elapsedRealtime()
+                        val slots = Semaphore(10)
+                        val retries = Semaphore(4)
+                        valid.map { p -> async(Dispatchers.IO) {
+                            var ms = slots.withPermit { RouteDelay.test(p,false) }
+                            if (ms == 0) ms = retries.withPermit { RouteDelay.test(p,true) }
+                            withContext(Dispatchers.Main) {
+                                p.latencyMs = ms
+                                onEachDone(p)
+                            }
+                        } }.awaitAll()
+                        android.util.Log.i("SeyyedProbe","batch=${valid.size} ok=${valid.count { it.latencyMs>0 }} elapsedMs=${SystemClock.elapsedRealtime()-start}")
+                    } else if (valid.isNotEmpty()) {
+                        val assigned = hashSetOf<Int>()
+                        val items = valid.map { profile ->
+                            var port = allocateFreePort()
+                            while (!assigned.add(port)) port = allocateFreePort()
+                            profile to port
+                        }
                         val ctrl = createFreshSpeedController()
-                        var startedBatch = false
-
                         try {
-                            val batchCfg = XrayConfigBuilder.buildBatchPingConfig(items, pingHosts(valid))
-                            ctrl.startLoop(batchCfg, 0)
-                            startedBatch = ctrl.isRunning && waitForLocalPort(items[0].second, 1200L)
+                            // A rejected outbound must not take the rest of the list down.
+                            val startedBatch = try {
+                                val batchCfg = XrayConfigBuilder.buildBatchPingConfig(items, pingHosts(valid))
+                                ctrl.startLoop(batchCfg, 0)
+                                ctrl.isRunning && waitForLocalPort(items[0].second, 1200L)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                false
+                            }
 
                             if (startedBatch) {
                                 val network = physicalNetworkKey()
                                 // XHTTP cold starts can block each other on a shared edge.
                                 // Retry only failed routes after the first wave has drained.
-                                val sem = Semaphore(5)
+                                val sem = Semaphore(if (interactive) 8 else 5)
                                 suspend fun probe(profile: ServerProfile, port: Int, budget: Int): Int {
                                     val session = openWarmSslTunnelSession(profile, port, budget, network) ?: return 0
                                     return try {
@@ -2555,19 +2568,22 @@ object NetworkTester {
                                 items.map { (profile, port) ->
                                     async(Dispatchers.IO) {
                                         sem.withPermit {
-                                            val ms = probe(profile, port, 10000)
-                                            if (ms > 0 || !profile.network.equals("xhttp", true)) {
+                                            val ms = probe(profile, port, if (interactive) 5000 else 10000)
+                                            if (ms > 0 || (!interactive && !profile.network.equals("xhttp", true))) {
                                                 profile.latencyMs = ms
                                                 withContext(Dispatchers.Main) { onEachDone(profile) }
                                             }
                                         }
                                     }
                                 }.awaitAll()
-                                val retrySlots = Semaphore(2)
+                                val retrySlots = Semaphore(if (interactive) 3 else 2)
                                 items.filter { it.first.latencyMs == -2 }.map { (profile, port) ->
                                     async(Dispatchers.IO) {
                                         retrySlots.withPermit {
-                                            profile.latencyMs = probe(profile, port, 15000)
+                                            profile.latencyMs = if (interactive) {
+                                                // Retry from a clean core so one broken batch route cannot mask a good server.
+                                                measureSingleProfileFallbackLocked(createFreshSpeedController(), profile, 7500)
+                                            } else probe(profile, port, 15000)
                                             withContext(Dispatchers.Main) { onEachDone(profile) }
                                         }
                                     }
@@ -2624,31 +2640,21 @@ object NetworkTester {
                         }
                         maxOf(1, (SystemClock.elapsedRealtime() - t0).toInt())
                     } catch (_: Exception) {
-                        if (profile.protocol.equals("aether", true)) {
-                            try {
-                                val t1 = SystemClock.elapsedRealtime()
-                                Socket().use { sock2 ->
-                                    sock2.connect(InetSocketAddress("162.159.198.2", 443), 2400)
-                                }
-                                maxOf(1, (SystemClock.elapsedRealtime() - t1).toInt())
-                            } catch (_: Exception) {
-                                0
-                            }
-                        } else {
-                            0
-                        }
+                        0
                     }
                     profile.latencyMs = ms
                     return@withContext ms
                 }
                 val ctrl = createFreshSpeedController()
-                val ms = measureSingleProfileFallbackLocked(ctrl, profile)
+                val ms = if (RouteDelay.supported) {
+                    RouteDelay.test(profile,false).takeIf { it>0 } ?: RouteDelay.test(profile,true)
+                } else measureSingleProfileFallbackLocked(ctrl, profile)
                 profile.latencyMs = ms
                 ms
             }
         }
 
-    private fun measureSingleProfileFallbackLocked(ctrl: CoreController, profile: ServerProfile): Int {
+    private fun measureSingleProfileFallbackLocked(ctrl: CoreController, profile: ServerProfile, timeout: Int = 10000): Int {
         val port = allocateFreePort()
         return try {
             try {
@@ -2658,7 +2664,7 @@ object NetworkTester {
             val cfg = XrayConfigBuilder.buildMinimalTestConfig(profile, httpPort = port, hosts = hosts)
             ctrl.startLoop(cfg, 0)
             if (!ctrl.isRunning || !waitForLocalPort(port, 800L)) return 0
-            measureWarmTunnelHttp204(port, 10000)
+            measureWarmTunnelHttp204(port, timeout)
         } catch (_: Exception) {
             0
         } finally {

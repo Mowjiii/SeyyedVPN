@@ -2637,6 +2637,8 @@ class MainActivity : Activity() {
         } else if (fa) "نمای فشرده" else "Compact rows"
         val choices = listOf(
             "sync" to (if (fa) "به‌روزرسانی سرورها" else "Refresh servers"),
+            "fav" to (if (fa) "منتخب‌ها" else "Favorites"),
+            "low_mult" to (if (fa) "کم‌مصرف" else "Low usage"),
             "protocol" to protocol,
             "density" to density,
             "settings" to (if (fa) "تنظیمات سرورها" else "Server settings")
@@ -2644,9 +2646,13 @@ class MainActivity : Activity() {
         pickerOptionSheet(if (fa) "سرورها" else "Servers", choices) { key ->
             when (key) {
                 "sync" -> refreshPickerSubscriptions()
+                "fav", "low_mult" -> {
+                    picker.toggleFilter(key)
+                    resetPickerPosition()
+                }
                 "protocol" -> {
-                    val counts = allProfiles.groupingBy { it.protocol.lowercase(Locale.ROOT) }.eachCount()
-                    val options = (counts.keys + "aether").sorted().map { key ->
+                    val counts = allProfiles.filter(picker::belongs).groupingBy { it.protocol.lowercase(Locale.ROOT) }.eachCount()
+                    val options = counts.keys.sorted().map { key ->
                         val title = if (key == "aether") "Aether" else key.uppercase(Locale.ROOT)
                         key to com.seyyedvpn.client.model.UiDigitLocalizer.digits("$title  ·  " + (counts[key] ?: 0))
                     }
@@ -2811,8 +2817,8 @@ class MainActivity : Activity() {
 
         val tabs = horizontal().apply { setPadding(dp(10f), 0, dp(10f), 0) }
         val categories = listOf(
-            "fav" to (if (isFa) "منتخب‌ها" else "Favorites"),
-            "low_mult" to (if (isFa) "کم‌مصرف" else "Low usage")
+            "xray" to (if (isFa) "پروتکل ⁦Xray⁩" else "Xray"),
+            "aether" to (if (isFa) "پروتکل ⁦Ather⁩" else "Ather")
         )
         val tabViews = categories.associate { (key, title) ->
             val tab = label(title, 14f).apply {
@@ -2820,8 +2826,11 @@ class MainActivity : Activity() {
                 minimumWidth = dp(52f)
                 setPadding(dp(12f), 0, dp(12f), 0)
                 setOnClickListener {
-                    picker.toggleFilter(key)
-                    resetPickerPosition()
+                    if (picker.family != key) {
+                        picker.selectFamily(key)
+                        searchBox.text.clear()
+                        resetPickerPosition()
+                    }
                 }
             }
             val underline = View(this)
@@ -2851,7 +2860,7 @@ class MainActivity : Activity() {
         val allCountries = if (isFa) "همه کشورها" else "All countries"
         val country = label("", 14f).apply {
             setOnClickListener {
-                val countries = allProfiles.map { picker.code(it) }.distinct()
+                val countries = allProfiles.filter(picker::belongs).map { picker.code(it) }.distinct()
                     .map { it to CountryDetector.getCountryName(it, settings.language) }.sortedBy { it.second }
                 pickerOptionSheet(if (isFa) "کشور" else "Country", listOf("" to allCountries) + countries,
                     picker.country, flags = true) {
@@ -2976,7 +2985,7 @@ class MainActivity : Activity() {
             val aetherCount = allProfiles.count { it.protocol.equals("aether", true) }
             for ((key, pair) in tabViews) {
                 val (tab, line) = pair
-                tab.isSelected = key == picker.filter
+                tab.isSelected = key == picker.family
                 tab.setTextColor(Color.parseColor(if (tab.isSelected) tk.textPrimary else tk.textSecondary))
                 line.setBackgroundColor(if (tab.isSelected) Color.parseColor(tk.secondaryAccent) else Color.TRANSPARENT)
             }
@@ -3017,8 +3026,8 @@ class MainActivity : Activity() {
                 count == 1 -> "$n servers in 1 country"
                 else -> "$n servers in $count countries"
             }
-            pingAction.isEnabled = !testingServers && allProfiles.isNotEmpty()
-            pingAction.alpha = if (allProfiles.isEmpty()) .45f else 1f
+            pingAction.isEnabled = !testingServers && n > 0
+            pingAction.alpha = if (n == 0) .45f else 1f
             bolt.visibility = if (testingServers) View.GONE else View.VISIBLE
             busy.visibility = if (testingServers) View.VISIBLE else View.GONE
             pingLabel.text = if (testingServers) {
@@ -3027,7 +3036,7 @@ class MainActivity : Activity() {
             pingAction.contentDescription = when {
                 testingServers -> if (isFa) "در حال تست…" else "Testing…"
                 picker.country.isNotEmpty() -> if (isFa) "تست کشور" else "Test country"
-                else -> if (isFa) "پینگ همه" else "Test all"
+                else -> if (isFa) "تست سرورهای فهرست" else "Test listed servers"
             }
         }
         updatePickerControls()
@@ -7518,16 +7527,21 @@ class MainActivity : Activity() {
 
     private fun pingAllAndSort() {
         if (allProfiles.isEmpty() || testingServers) return
-        val country = picker.country
+        val targets = picker.results(allProfiles, settings.language)
+        if (targets.isEmpty()) return
         testingServers = true
         updatePickerControls()
         uiScope.launch {
             try {
-                ensureFreshParsedProfiles()
-                val targets = allProfiles.filter { country.isEmpty() || picker.code(it) == country }
-                NetworkTester.pingAll(targets, settings) { result ->
+                // Snapshot this tab before any suspension. Refreshing subscriptions is a separate action.
+                var lastDraw = 0L
+                NetworkTester.pingAll(targets, settings, interactive = true) { result ->
                     applyBatchLatency(result)
-                    serverAdapter.notifyDataSetChanged()
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastDraw >= 80L) {
+                        serverAdapter.notifyDataSetChanged()
+                        lastDraw = now
+                    }
                 }
                 reportAnonymousIspProbes(targets, force = true)
             } finally {
@@ -10415,7 +10429,7 @@ class MainActivity : Activity() {
             val active = latestSnapshot.activeServerId == profile.id
             val live = state == TunnelState.CONNECTING || state == TunnelState.CONNECTED
             row.bind(
-                profile, compactRows, isProfileIpv6Node(profile),
+                profile, compactRows,
                 selected = !live && selectedProfile?.id == profile.id,
                 connected = active && state == TunnelState.CONNECTED,
                 connecting = active && state == TunnelState.CONNECTING

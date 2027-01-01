@@ -5,6 +5,18 @@ import com.seyyedvpn.client.model.ServerProfile
 import java.util.Locale
 
 internal class ServerPickerQuery {
+    var family = "xray"
+        private set
+
+    fun belongs(profile: ServerProfile) = profile.protocol.equals("aether", true) == (family == "aether")
+
+    fun selectFamily(key: String) {
+        require(key == "xray" || key == "aether")
+        if (family == key) return
+        family = key
+        clearFilters()
+    }
+
     var search = ""
     var country = ""
     var protocol = ""
@@ -27,15 +39,16 @@ internal class ServerPickerQuery {
         .map { it.digitToIntOrNull()?.digitToChar() ?: it }.joinToString("")
 
     private val aetherNames = setOf("ather", "aether", "آتر", "اتر", "ایتر", "آیتر")
-    fun requestsAether() = protocol == "aether" || normalized(search).split(' ').any { it in aetherNames }
+    fun requestsAether() = family == "aether" || normalized(search).split(' ').any { it in aetherNames }
 
-    // No highlighted filter means the full server list, including Aether.
+
     fun toggleFilter(key: String) {
         require(key == "fav" || key == "low_mult")
         filter = if (key == filter) "all" else key
     }
 
     private fun matches(profile: ServerProfile, terms: List<String>): Boolean {
+        if (!belongs(profile)) return false
         val cc = code(profile)
         if (country.isNotEmpty() && country != cc) return false
         if (protocol.isNotEmpty() && !profile.protocol.equals(protocol, ignoreCase = true)) return false

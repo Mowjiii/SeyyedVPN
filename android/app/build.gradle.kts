@@ -33,12 +33,14 @@ android {
 
     defaultConfig {
         applicationId = "com.seyyedvpn.client"
-        minSdk = 21
+        minSdk = 24
         targetSdk = 35
-        versionCode = 450
-        versionName = "4.5.0"
+        versionCode = 460
+        versionName = "4.6.0"
         buildConfigField("String", "SEYYEDVPN_PEPPER", "\"$resolvedPepper\"")
     }
+
+    sourceSets.getByName("main").kotlin.srcDir("src/compat/java")
 
     buildFeatures {
         buildConfig = true
@@ -69,7 +71,7 @@ android {
             signingConfig = if (hasReleaseKey) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                null
             }
         }
         debug {
@@ -85,7 +87,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
             isUniversalApk = true
         }
     }

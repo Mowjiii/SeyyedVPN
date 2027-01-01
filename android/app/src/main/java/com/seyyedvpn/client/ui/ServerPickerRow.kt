@@ -125,7 +125,7 @@ internal class ServerPickerRow(
             LayoutParams(LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(66) })
     }
 
-    fun bind(item: ServerProfile, compact: Boolean, ipv6: Boolean, selected: Boolean, connected: Boolean, connecting: Boolean) {
+    fun bind(item: ServerProfile, compact: Boolean, selected: Boolean, connected: Boolean, connecting: Boolean) {
         profile = item
         val marked = selected || connected || connecting
         val state = when {
@@ -138,28 +138,9 @@ internal class ServerPickerRow(
         check.visibility = if (marked) VISIBLE else GONE
         setBackgroundColor(Color.parseColor(if (marked) colors.selectedServerSurface else colors.mainBg))
         title.text = item.name
-        val city = if (fa) item.cityFa.ifBlank { item.cityEn } else item.cityEn.ifBlank { item.cityFa }
-        val aether = item.protocol.equals("aether", true)
-        detail.setTextColor(Color.parseColor(if (marked) colors.secondaryAccent else colors.textSecondary))
-        if (aether) {
-            val label = android.text.SpannableString("Ather")
-            val red = if (colors.isLight) "#B61C32" else "#FF7D87"
-            label.setSpan(android.text.style.ForegroundColorSpan(Color.parseColor(red)), 0, label.length, 0)
-            label.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, label.length, 0)
-            detail.text = android.text.SpannableStringBuilder().apply {
-                if (state.isNotEmpty()) append(state).append("  ·  ")
-                append(label)
-            }
-        } else {
-            val transport = item.network.uppercase(Locale.ROOT).takeIf {
-                item.protocol.lowercase(Locale.ROOT) in listOf("vless", "vmess", "trojan")
-            }
-            val route = listOfNotNull(item.protocolBadge, transport, "IPv6".takeIf { ipv6 })
-                .filter { it.isNotBlank() }.joinToString(" / ")
-            val location = city.takeIf { it.isNotBlank() && !item.name.contains(it, ignoreCase = true) }
-            detail.text = listOfNotNull(state.ifBlank { null }, location, "\u2066$route\u2069").joinToString("  ·  ")
-        }
-        detail.visibility = if (compact && !marked && !aether) GONE else VISIBLE
+        detail.setTextColor(Color.parseColor(colors.secondaryAccent))
+        detail.text = state
+        detail.visibility = if (state.isEmpty()) GONE else VISIBLE
         destination.minimumHeight = dp(if (compact) 54 else 72)
         destination.isSelected = marked
         destination.contentDescription = (if (fa) "اتصال به " else "Connect to ") + item.name + ", " + detail.text
