@@ -90,6 +90,7 @@ object CountryDetector {
     )
 
     private val countryNames = mapOf(
+        "AL" to ("آلبانی" to "Albania"),
         "DE" to ("آلمان" to "Germany"),
         "NL" to ("هلند" to "Netherlands"),
         "FI" to ("فنلاند" to "Finland"),
@@ -174,7 +175,7 @@ object CountryDetector {
                 val c2 = ('A'.code + (rawRemark[i + 3].code - '\uDDE6'.code)).toChar()
                 var flagIso = "$c1$c2"
                 if (flagIso == "UK") flagIso = "GB"
-                if (detected.isEmpty()) detected = flagIso
+                if (flagIso != "UN") detected = flagIso
                 i += 4
                 continue
             }
@@ -185,6 +186,11 @@ object CountryDetector {
         val cleaned = sb.toString().trim(' ', '-', '_', '|', '•')
         val normRemark = Normalizer.normalize(cleaned, Normalizer.Form.NFKD).lowercase()
 
+        // A relay can advertise only its ingress flag alongside a named exit.
+        if (detected == "IR") {
+            keywordMap.firstOrNull { (word, code) -> code != "IR" && normRemark.contains(word) }
+                ?.let { detected = it.second }
+        }
         // 1. Check remark keywords FIRST
         if (detected.isEmpty()) {
             for ((kw, code) in keywordMap) {
@@ -208,22 +214,7 @@ object CountryDetector {
             }
         }
 
-        // 3. Fallback to host ONLY if remark gave no country
-        if (detected.isEmpty() && host.isNotBlank()) {
-            val hLow = host.lowercase()
-            for ((kw, code) in keywordMap) {
-                if (hLow.contains(kw)) {
-                    detected = code
-                    break
-                }
-            }
-            if (detected.isEmpty()) {
-                val firstLabel = hLow.substringBefore('.')
-                val lettersOnly = firstLabel.takeWhile { it.isLetter() }.uppercase()
-                isoMap[lettersOnly]?.let { detected = it }
-            }
-        }
-
+        // A CDN or relay address is not evidence of the exit country.
         if (detected.isEmpty()) detected = "GL"
         val codeUpper = detected.uppercase()
         return codeUpper to getCountryName(codeUpper, "en")
@@ -232,6 +223,17 @@ object CountryDetector {
     fun getCountryName(code: String, lang: String = "en"): String {
         val pair = countryNames[code.trim().uppercase()] ?: return code.uppercase()
         return if (lang.equals("fa", true)) pair.first else pair.second
+    }
+
+    // Subscription info rows can duplicate a named route without carrying its flags.
+    fun inheritExitCountries(profiles: List<ServerProfile>) {
+        fun route(p: ServerProfile) = listOf(p.subscriptionId,p.protocol,p.address,p.port.toString(),
+            p.uuidOrPassword,p.network,p.security,p.hostHeader,p.sni,p.path)
+        val named = profiles.filter { it.countryCode.isNotBlank() && it.countryCode != "GL" }
+            .groupBy(::route).mapValues { (_,rows) -> rows.map { it.countryCode }.distinct().singleOrNull() }
+        for (p in profiles) if (p.countryCode.isBlank() || p.countryCode == "GL") {
+            named[route(p)]?.let { p.countryCode = it }
+        }
     }
 
     fun applyCleanCountryNames(profiles: List<ServerProfile>, lang: String) {

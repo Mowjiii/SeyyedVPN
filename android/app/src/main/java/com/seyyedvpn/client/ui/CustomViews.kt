@@ -339,6 +339,13 @@ class CountryFlagView(context: Context) : View(context) {
             )
             canvas.drawRect(dstRect, sheenPaint)
             sheenPaint.shader = null
+        } else if (countryCode != "GL" && countryCode in java.util.Locale.getISOCountries()) {
+            val emoji = countryCode.map { String(Character.toChars(0x1F1E6 + (it - 'A'))) }.joinToString("")
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = min(h * 0.88f, w * 0.70f)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(emoji, w / 2f, (h - paint.ascent() - paint.descent()) / 2f, paint)
         } else {
             bgPaint.style = Paint.Style.FILL
             bgPaint.shader = LinearGradient(

@@ -23,7 +23,7 @@ internal class ServerPickerQuery {
     var filter = "all"
     var sort = "ping"
 
-    fun code(profile: ServerProfile) = profile.countryCode.ifBlank { "GL" }.uppercase(Locale.ROOT)
+    fun code(profile: ServerProfile) = profile.exitCountry.ifBlank { "GL" }.uppercase(Locale.ROOT)
 
     fun hasFilters() = search.isNotBlank() || country.isNotEmpty() || protocol.isNotEmpty() || filter != "all"
 
@@ -62,7 +62,7 @@ internal class ServerPickerQuery {
         val text = normalized(listOf(
             profile.name, profile.customNameFa, profile.customNameEn, cc,
             CountryDetector.getCountryName(cc, "fa"), CountryDetector.getCountryName(cc, "en"),
-            profile.cityFa, profile.cityEn, profile.protocol, profile.protocolBadge, profile.network,
+            profile.cityFa, profile.cityEn, profile.protocol, profile.routeLabel, profile.protocolBadge, profile.network,
             if (aether) profile.security else ""
         ).joinToString(" "))
         return terms.all { if (it in aetherNames) aether else text.contains(it) }

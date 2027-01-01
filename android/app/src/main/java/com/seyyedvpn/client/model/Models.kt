@@ -264,6 +264,15 @@ data class ServerProfile(
     var ispHealthLabelEn: String = "",
     var ispHealthAvgMs: Int = 0
 ) {
+    @Transient var exitCountry = ""
+    val routeLabel: String get() = when {
+        port == 22 || port == 25556 -> "Cdn"
+        listOf(hostHeader, sni, address).any { it.contains("fastly", true) } -> "Fastly"
+        security.equals("reality", true) || realityPublicKey.isNotBlank() -> "Reality"
+        protocol.equals("aether", true) -> "Ather"
+        else -> protocolBadge
+    }
+
     fun ispHealthBadgeText(isFa: Boolean): String {
         val txt = if (isFa) ispHealthLabelFa else ispHealthLabelEn
         return txt.ifBlank { if (isFa) ispHealthLabelEn else ispHealthLabelFa }

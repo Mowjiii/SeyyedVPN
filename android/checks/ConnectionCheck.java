@@ -10,6 +10,15 @@ import java.util.List;
 // Run with assertions enabled and app classes, kotlin-stdlib and org.json on the JVM classpath.
 class ConnectionCheck {
     public static void main(String[] args) {
+        var route = new com.seyyedvpn.client.model.ServerProfile();
+        route.setSecurity("reality");
+        assert route.getRouteLabel().equals("Reality");
+        route.setHostHeader("edge.Fastly.net");
+        assert route.getRouteLabel().equals("Fastly");
+        for(int port : new int[]{22,25556}) {
+            route.setPort(port);
+            assert route.getRouteLabel().equals("Cdn");
+        }
         if (!ConnectionCheck.class.desiredAssertionStatus()) throw new IllegalStateException("Enable -ea");
         var builder = XrayConfigBuilder.INSTANCE;
         var p = new ServerProfile();
@@ -68,6 +77,11 @@ class ConnectionCheck {
             checks++;
         }
         System.out.println(checks+" configuration cases passed");
+        for (String label : List.of("[1.5X] 🇮🇷🇫🇮 Finland1", "🇮🇷 Finland1 | 1.5×")) {
+            var relay = V2RayLinkParser.INSTANCE.parseInput("vless://00000000-0000-4000-8000-000000000001@ir.example.org:443#"+label,"demo","test").getProfiles().get(0);
+            assert relay.getCountryCode().equals("FI");
+            assert relay.getTrafficMultiplier()==1.5;
+        }
         var picker = new ServerPickerQuery();
         p.setProtocol("vless");
         p.setName("Feather");

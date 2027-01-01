@@ -2282,7 +2282,7 @@ object BackendApi {
                     p.cityFa = meta.optString("city_fa").trim()
                     p.cityEn = meta.optString("city_en").trim()
                     p.resolvedIp = meta.optString("resolved_ip").trim()
-                    val tm = meta.optDouble("traffic_multiplier", 1.0)
+                    val tm = meta.optDouble("traffic_multiplier", p.trafficMultiplier)
                     p.trafficMultiplier = if (!tm.isNaN() && tm >= 0.0) tm else 1.0
                 }
                 p.rawUri = "" // Wipe raw link so it can never be extracted
@@ -2403,6 +2403,7 @@ object SubscriptionFetcher {
             val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val parsed = V2RayLinkParser.parseInput(body, sub.name, sub.id)
             if (parsed.profiles.isEmpty()) throw IllegalStateException("No supported server links in subscription")
+            CountryDetector.inheritExitCountries(parsed.profiles)
             parsed.profiles.forEach { it.rawUri = "" } // Lock external sub servers too
             sub.serverCount = parsed.profiles.size
             sub.lastUpdatedMs = System.currentTimeMillis()
@@ -2433,6 +2434,64 @@ object NetworkTester {
     }.getOrNull()
     private const val CF_DOWN_URL = "https://speed.cloudflare.com/__down?bytes=16000000"
     private const val CF_UP_URL = "https://speed.cloudflare.com/__up"
+
+    // A separate loopback HTTP inbound per outbound. Never fall back to the device route.
+    private fun traceCountry(port: Int): String {
+        for (host in listOf("www.cloudflare.com", "1.1.1.1")) {
+            val value = runCatching { traceCountryAt(port,host) }.getOrDefault("")
+            if (value.isNotEmpty()) return value
+        }
+        return ""
+    }
+
+    private fun traceCountryAt(port: Int, host: String): String {
+        val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port))
+        val conn = URL("https://$host/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection
+        return try {
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.connectTimeout = 3500
+            conn.readTimeout = 3500
+            conn.setRequestProperty("Connection", "close")
+            if (conn.responseCode != 200) return ""
+            val fields = conn.inputStream.bufferedReader().useLines { lines ->
+                lines.take(40).associate { it.substringBefore("=") to it.substringAfter("=", "") }
+            }
+            if (!ResilientDnsHttps.isLiteralIp(fields["ip"].orEmpty())) return ""
+            fields["loc"].orEmpty().takeIf { it in java.util.Locale.getISOCountries() }.orEmpty()
+        } finally { conn.disconnect() }
+    }
+
+    private val traceMutex = Mutex()
+    suspend fun currentExitCountry() = withContext(Dispatchers.IO) { traceCountry(10809) }
+
+    suspend fun measureExits(profiles: List<ServerProfile>) = withContext(Dispatchers.IO) {
+        traceMutex.withLock {
+            val routes = profiles.filter { it.latencyMs > 0 && it.protocol.lowercase() !in listOf("ssh","sudoku","aether") }
+            if (routes.isEmpty()) return@withLock
+            val ports = hashSetOf<Int>()
+            val items = routes.map {
+                var port = allocateFreePort()
+                while (!ports.add(port)) port = allocateFreePort()
+                it to port
+            }
+            val ctrl = createFreshSpeedController()
+            try {
+                ctrl.startLoop(XrayConfigBuilder.buildBatchPingConfig(items, pingHosts(routes)), 0)
+                if (!ctrl.isRunning || !waitForLocalPort(items.first().second,1200L)) return@withLock
+                val limit = Semaphore(5)
+                val results = coroutineScope {
+                    items.map { (p,port) -> async {
+                        p to limit.withPermit { runCatching { traceCountry(port) }.getOrDefault("") }
+                    } }.awaitAll()
+                }
+                withContext(Dispatchers.Main) { results.forEach { (p,cc) -> p.exitCountry = cc } }
+                android.util.Log.i("SeyyedProbe","exit verified="+results.count { it.second.isNotEmpty() }+"/"+routes.size)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { android.util.Log.w("SeyyedProbe","exit check unavailable") }
+            finally { runCatching { if (ctrl.isRunning) ctrl.stopLoop() } }
+        }
+    }
 
     private val speedTestMutex = Mutex()
     private var sharedSpeedCtrl: CoreController? = null

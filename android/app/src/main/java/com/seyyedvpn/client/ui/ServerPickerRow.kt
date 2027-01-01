@@ -24,7 +24,7 @@ internal class ServerPickerRow(
     onStar: (ServerProfile) -> Unit
 ) : LinearLayout(activity) {
     companion object {
-        const val MULTIPLIER_DP = 52
+        const val MULTIPLIER_DP = 62
         const val PING_DP = 76
         const val STAR_DP = 48
         const val END_DP = 4
@@ -37,8 +37,16 @@ internal class ServerPickerRow(
     private val star = ServerListVectorIconView(activity, "star")
     private val favorite = FrameLayout(activity)
     private val title = label(16f, colors.textPrimary)
+    private val transport = label(11f, "#FF626C").apply {
+        typeface = AppFonts.spaceBold(context)
+        textAlignment = TEXT_ALIGNMENT_VIEW_START
+    }
     private val detail = label(12f, colors.textSecondary)
-    private val multiplier = metric(13f)
+    private val multiplier = metric(14f).apply {
+        typeface = AppFonts.spaceBold(context)
+        compoundDrawablePadding = dp(3)
+    }
+    private val highUsage = UsageBoostIcon(dp(14))
     private val ping = metric(14f)
 
     private fun dp(value: Int) = context.dp(value.toFloat())
@@ -96,6 +104,7 @@ internal class ServerPickerRow(
             orientation = VERTICAL
             setPaddingRelative(dp(10), dp(8), dp(4), dp(8))
             addView(title, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            addView(transport, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             addView(detail, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
         }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         row.addView(destination, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -134,16 +143,30 @@ internal class ServerPickerRow(
             selected -> if (fa) "انتخاب شده" else "Selected"
             else -> ""
         }
-        flag.countryCode = item.countryCode.ifBlank { "GL" }.uppercase(Locale.ROOT)
+        flag.countryCode = item.exitCountry.ifBlank { "GL" }.uppercase(Locale.ROOT)
         check.visibility = if (marked) VISIBLE else GONE
         setBackgroundColor(Color.parseColor(if (marked) colors.selectedServerSurface else colors.mainBg))
-        title.text = item.name
+        transport.text = item.routeLabel
+        title.text = if (item.exitCountry.isBlank() || item.exitCountry == item.countryCode) item.name
+            else com.seyyedvpn.client.core.CountryDetector.getCountryName(item.exitCountry, if (fa) "fa" else "en") + " · " + item.name
+        if (item.exitCountry.ifBlank { item.countryCode } == "AL") {
+            title.text = android.text.SpannableStringBuilder(title.text).apply {
+                append("  🎬 ")
+                val start = length
+                append(if (fa) "یوتوب" else "YouTube")
+                setSpan(android.text.style.RelativeSizeSpan(0.69f), start, length, 33)
+                setSpan(android.text.style.ForegroundColorSpan(Color.parseColor(colors.textSecondary)), start, length, 33)
+            }
+        }
         detail.setTextColor(Color.parseColor(colors.secondaryAccent))
         detail.text = state
         detail.visibility = if (state.isEmpty()) GONE else VISIBLE
         destination.minimumHeight = dp(if (compact) 54 else 72)
         destination.isSelected = marked
         destination.contentDescription = (if (fa) "اتصال به " else "Connect to ") + item.name + ", " + detail.text
+        val costly = item.trafficMultiplier > 1.0
+        multiplier.setTextColor(Color.parseColor(if (costly) colors.textPrimary else colors.textSecondary))
+        multiplier.setCompoundDrawablesWithIntrinsicBounds(if (costly) highUsage else null, null, null, null)
         multiplier.text = ServerListBadgeHelper.formatMultiplier(item.trafficMultiplier)
         multiplier.contentDescription = (if (fa) "ضریب مصرف " else "Traffic multiplier ") + multiplier.text
         ping.text = when {
@@ -167,4 +190,38 @@ internal class ServerPickerRow(
             else -> if (fa) "افزودن به منتخب‌ها" else "Add favorite"
         } + " " + item.name
     }
+}
+
+private class UsageBoostIcon(private val size: Int) : android.graphics.drawable.Drawable() {
+    private val pen = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+        strokeWidth = size * .15f
+    }
+    private val arrows = android.graphics.Path().apply {
+        for (y in listOf(.15f, .54f)) {
+            moveTo(.17f*size,(y+.28f)*size)
+            lineTo(.5f*size,y*size)
+            lineTo(.83f*size,(y+.28f)*size)
+        }
+    }
+    private val hsv = floatArrayOf(0f,.78f,1f)
+    override fun getIntrinsicWidth() = size
+    override fun getIntrinsicHeight() = size
+    override fun draw(canvas: android.graphics.Canvas) {
+        val animate = android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()
+        hsv[0] = if (animate) android.os.SystemClock.uptimeMillis() % 4800L * .075f else 12f
+        pen.color = Color.HSVToColor(pen.alpha,hsv)
+        canvas.save()
+        canvas.translate(bounds.left.toFloat(),bounds.top.toFloat())
+        canvas.drawPath(arrows,pen)
+        canvas.restore()
+        if (animate && isVisible) scheduleSelf(tick,android.os.SystemClock.uptimeMillis()+50L)
+    }
+    private val tick = Runnable { invalidateSelf() }
+    override fun setAlpha(alpha: Int) { pen.alpha = alpha }
+    override fun setColorFilter(filter: android.graphics.ColorFilter?) { pen.colorFilter = filter }
+    @Deprecated("Deprecated in Android")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }

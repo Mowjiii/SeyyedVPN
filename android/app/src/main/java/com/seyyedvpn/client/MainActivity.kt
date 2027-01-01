@@ -349,7 +349,6 @@ class MainActivity : Activity() {
     private lateinit var smartAutoSwitchTrack: FrameLayout
     private lateinit var smartAutoSwitchKnob: View
     private lateinit var bestPingBtn: TextView
-    private lateinit var searchBox: EditText
     private lateinit var serversListView: ListView
     private lateinit var serverAdapter: ServerListAdapter
 
@@ -774,11 +773,6 @@ class MainActivity : Activity() {
         }
         if (vault.sessionToken.isBlank() && loginMode == "signup" && signUpStep == 2) {
             setLoginModeUi("signup", 1)
-            return
-        }
-        if (currentScreen == "Servers" && picker.search.isNotEmpty()) {
-            searchBox.text.clear()
-            dismissPickerKeyboard()
             return
         }
         if (vault.sessionToken.isNotBlank() && currentScreen != "Home") {
@@ -2773,48 +2767,6 @@ class MainActivity : Activity() {
         })
         root.addView(header)
 
-        val search = horizontal().apply {
-            background = makeRawRoundedBox(tk.elevatedSurface, null, 14f)
-            setPaddingRelative(dp(14f), 0, 0, 0)
-            minimumHeight = dp(48f)
-        }
-        search.addView(ServerListVectorIconView(this, "search").apply {
-            tintColor = Color.parseColor(tk.textSecondary)
-        }, dp(20f), dp(20f))
-        searchBox = EditText(this).apply {
-            hint = if (isFa) "جستجوی کشور، شهر یا سرور" else "Search country, city or server"
-            setText(picker.search)
-            setHintTextColor(Color.parseColor(tk.textSecondary))
-            setTextColor(Color.parseColor(tk.textPrimary))
-            textSize = 15f
-            typeface = AppFonts.regular(context)
-            isSingleLine = true
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-            background = null
-            setPadding(dp(10f), 0, dp(10f), 0)
-            minimumHeight = dp(48f)
-            setOnEditorActionListener { _, _, _ ->
-                dismissPickerKeyboard()
-                true
-            }
-        }
-        search.addView(searchBox, LinearLayout.LayoutParams(0, wrap, 1f))
-        val clear = icon("close", if (isFa) "پاک کردن جستجو" else "Clear search") { searchBox.text.clear() }
-        search.addView(clear)
-        searchBox.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                picker.search = s.toString()
-                resetPickerPosition()
-            }
-        })
-        root.addView(search, LinearLayout.LayoutParams(full, wrap).apply { setMargins(dp(16f), 0, dp(16f), 0) })
-        // Keep the search field from opening the keyboard when the screen first becomes visible.
-        header.isFocusableInTouchMode = true
-        header.requestFocus()
-
         val tabs = horizontal().apply { setPadding(dp(10f), 0, dp(10f), 0) }
         val categories = listOf(
             "xray" to (if (isFa) "پروتکل ⁦Xray⁩" else "Xray"),
@@ -2828,7 +2780,6 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     if (picker.family != key) {
                         picker.selectFamily(key)
-                        searchBox.text.clear()
                         resetPickerPosition()
                     }
                 }
@@ -2932,7 +2883,6 @@ class MainActivity : Activity() {
             adapter = serverAdapter
             setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
                 override fun onScrollStateChanged(view: android.widget.AbsListView?, state: Int) {
-                    if (state == android.widget.AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL) dismissPickerKeyboard()
                 }
                 override fun onScroll(view: android.widget.AbsListView?, first: Int, count: Int, total: Int) {}
             })
@@ -2971,7 +2921,6 @@ class MainActivity : Activity() {
             addView(busy, dp(21f), dp(21f))
             addView(pingLabel, LinearLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(6f) })
             setOnClickListener {
-                dismissPickerKeyboard()
                 pingAllAndSort()
             }
         }
@@ -2981,7 +2930,6 @@ class MainActivity : Activity() {
         })
         root.addView(viewport, LinearLayout.LayoutParams(full, 0, 1f))
         updatePickerControls = {
-            clear.visibility = if (picker.search.isEmpty()) View.GONE else View.VISIBLE
             val aetherCount = allProfiles.count { it.protocol.equals("aether", true) }
             for ((key, pair) in tabViews) {
                 val (tab, line) = pair
@@ -3006,14 +2954,13 @@ class MainActivity : Activity() {
             reset.setOnClickListener {
                 if (filtered) {
                     picker.clearFilters()
-                    searchBox.text.clear()
                     resetPickerPosition()
                 } else refreshPickerSubscriptions()
             }
             val n = visibleProfiles.size
             rateHeader.visibility = if (n > 0) View.VISIBLE else View.GONE
             endColumn.visibility = if (n > 0 || reset.visibility == View.VISIBLE) View.VISIBLE else View.GONE
-            val count = visibleProfiles.distinctBy { picker.code(it) }.size
+            val count = visibleProfiles.map { picker.code(it) }.distinct().count { it != "GL" }
             forestServerCountText.text = when {
                 allProfiles.isEmpty() -> if (isFa) "سروری در دسترس نیست" else "No servers available"
                 n == 0 && aetherCount == 0 && picker.requestsAether() ->
@@ -3044,13 +2991,6 @@ class MainActivity : Activity() {
         updateMobileForestSmartSwitch()
         updateMobileForestConnectionPanel()
         return root
-    }
-
-    private fun dismissPickerKeyboard() {
-        if (!::searchBox.isInitialized || !searchBox.hasFocus()) return
-        val keyboard = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-        keyboard.hideSoftInputFromWindow(searchBox.windowToken, 0)
-        searchBox.clearFocus()
     }
 
     // ==================== SCREEN 3 & 4: EXTERNAL SUBS & DIAGNOSTICS ====================
@@ -4131,6 +4071,7 @@ class MainActivity : Activity() {
                     applyBatchLatency(result)
                     serverAdapter.notifyDataSetChanged(); updateActiveHeroCard()
                 }
+                refreshExitFlags(untested)
                 reportAnonymousIspProbes(untested)
             }
         }
@@ -4218,6 +4159,7 @@ class MainActivity : Activity() {
                             if (::serverAdapter.isInitialized) serverAdapter.notifyDataSetChanged()
                             updateActiveHeroCard()
                         }
+                        refreshExitFlags(untested)
                         reportAnonymousIspProbes(untested)
                     }
                 }
@@ -4294,12 +4236,34 @@ class MainActivity : Activity() {
             .start()
     }
 
+    // Subscription sync can replace the list while a probe is in flight.
+    // Only carry observations across an exact match of the original config.
+    private fun restoreExitFlags(previous: List<ServerProfile>) {
+        // Raw links are deliberately erased. Compare the parsed tunnel parameters in memory.
+        fun route(p: ServerProfile) = with(p) {
+            listOf(subscriptionId, protocol, address, port, uuidOrPassword, method, alterId,
+                flow, network, headerType, hostHeader, path, serviceName, security, sni, fingerprint,
+                alpn, allowInsecure, pinnedPeerCertSha256, verifyPeerCertByName, realityPublicKey,
+                realityShortId, realityPqv, spiderX, xhttpMode)
+        }
+        val verified = previous.filter { it.exitCountry.isNotEmpty() }.associateBy(::route)
+        for (p in allProfiles) {
+            if (p.exitCountry.isNotEmpty()) continue
+            val old = verified[route(p)] ?: continue
+            p.exitCountry = old.exitCountry
+            if (p.latencyMs == -1 && old.latencyMs > 0) p.latencyMs = old.latencyMs
+        }
+    }
+
     private fun rebuildCombinedProfiles() {
+        val previousRoutes = allProfiles.toList()
         val prevSel = selectedProfile
         allProfiles.clear()
         allProfiles.addAll(vault.accountProfiles)
         allProfiles.addAll(vault.externalProfiles)
         ServerProfile.ensureUniqueIds(allProfiles)
+        restoreExitFlags(previousRoutes)
+        CountryDetector.inheritExitCountries(allProfiles)
         CountryDetector.applyCleanCountryNames(allProfiles, settings.language)
         applyIspHealthBadgesToProfiles()
 
@@ -6095,7 +6059,7 @@ class MainActivity : Activity() {
         val siblings = allProfiles.filter { it.countryCode.ifBlank { "GL" }.equals(cc, ignoreCase = true) }
         val slotIdx = siblings.indexOfFirst { it.id == activeSrv.id }.coerceAtLeast(0)
         val subCity = resolveMobileServerCityTitle(activeSrv, cName, slotIdx, isFa)
-        forestActiveFlag.countryCode = cc
+        forestActiveFlag.countryCode = activeSrv.exitCountry.ifBlank { "GL" }
         forestActiveCountryText.text = cName
         forestActiveCityText.text = if (subCity.equals(cName, ignoreCase = true)) "" else "· $subCity"
 
@@ -6152,7 +6116,7 @@ class MainActivity : Activity() {
             return
         }
         connectedHeroCard.visibility = View.VISIBLE
-        connHeroFlag.countryCode = activeSrv.countryCode
+        connHeroFlag.countryCode = activeSrv.exitCountry.ifBlank { "GL" }
         connHeroFlag.trafficMultiplier = activeSrv.trafficMultiplier
         connHeroName.text = activeSrv.name
         val warpTag = when (settings.warpMode) {
@@ -7455,6 +7419,14 @@ class MainActivity : Activity() {
             }
             // Every state or server change cancels this job, including rapid reconnects.
             if (!isActive || latestSnapshot.state != TunnelState.CONNECTED) return@launch
+            launch {
+                val cc = NetworkTester.currentExitCountry()
+                if (isActive && cc.isNotEmpty()) {
+                    allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId }?.exitCountry = cc
+                    refreshVisibleServers()
+                    updateActiveHeroCard()
+                }
+            }
             publicIp = IpLabel.address(result)
             ipPending = false
             updateIpText()
@@ -7543,6 +7515,7 @@ class MainActivity : Activity() {
                         lastDraw = now
                     }
                 }
+                refreshExitFlags(targets)
                 reportAnonymousIspProbes(targets, force = true)
             } finally {
                 testingServers = false
@@ -7570,6 +7543,7 @@ class MainActivity : Activity() {
                     applyBatchLatency(result)
                     serverAdapter.notifyDataSetChanged()
                 }
+                refreshExitFlags(allProfiles)
                 reportAnonymousIspProbes(allProfiles, force = true)
 
                 allProfiles.sortBy { if (it.latencyMs > 0) it.latencyMs else Int.MAX_VALUE }
@@ -9761,7 +9735,6 @@ class MainActivity : Activity() {
     }
 
     private fun navigateToScreenAnimated(target: String) {
-        if (currentScreen == "Servers" && target != currentScreen) dismissPickerKeyboard()
         if (target == "SubUsers" && vault.account?.isSubUser == true) return
         if (target == currentScreen) {
             switchScreen(target)
@@ -9955,7 +9928,6 @@ class MainActivity : Activity() {
     }
 
     private fun closeServersSheetAnimated() {
-        dismissPickerKeyboard()
         if (currentScreen != "Servers") {
             navigateToScreenAnimated("Home")
             return
@@ -10075,7 +10047,7 @@ class MainActivity : Activity() {
             allProfiles.firstOrNull { it.id == latestSnapshot.activeServerId } ?: p
         } else p
 
-        activeFlagView.countryCode = p.countryCode
+        activeFlagView.countryCode = p.exitCountry.ifBlank { "GL" }
         activeFlagView.trafficMultiplier = p.trafficMultiplier
         activeNameText.text = p.name
         if (::homeActiveMultiplierBadge.isInitialized) {
@@ -10352,6 +10324,16 @@ class MainActivity : Activity() {
         updateConnectedHeroCard()
     }
 
+    private fun refreshExitFlags(rows: List<ServerProfile>) {
+        val snapshot = rows.toList()
+        uiScope.launch {
+            NetworkTester.measureExits(snapshot)
+            restoreExitFlags(snapshot)
+            refreshVisibleServers()
+            updateActiveHeroCard()
+        }
+    }
+
     private fun pingSingleServerUnlocked(target: ServerProfile) {
         val isFa = settings.language == "fa"
         target.latencyMs = -2
@@ -10369,6 +10351,7 @@ class MainActivity : Activity() {
                 NetworkTester.pingOne(current, settings)
             }
             current.latencyMs = ms
+            refreshExitFlags(listOf(current))
             refreshVisibleServers()
             updateActiveHeroCard()
             toast(
@@ -10379,7 +10362,6 @@ class MainActivity : Activity() {
     }
 
     private fun connectToForestServer(p: ServerProfile) {
-        dismissPickerKeyboard()
         if (settings.smartAutoBest) {
             settings.smartAutoBest = false
             updateSmartAutoBestUi()
